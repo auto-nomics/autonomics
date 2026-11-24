@@ -1,3 +1,4 @@
+import { applyWikiChange, bumpWikiRevision } from "@/features/wiki/wiki-state";
 import { mergeDraftContext, restoreFailedContextDraft } from "@/features/context/context-draft";
 import i18n from "@/i18n";
 import { parseContextMessage } from "@/features/context/context-model";
@@ -75,6 +76,7 @@ function frameSummary(frame: GatewayFrame): string {
     const data = frame.data ?? {};
     return Object.keys(data).join(",") || "notice";
   }
+  if (frame.kind === "wiki") return `wiki ${frame.data?.kind ?? ""}`;
   return "events lag — resuming";
 }
 
@@ -376,7 +378,16 @@ export function useAgentRuntime() {
 
   const handleFrame = useCallback((frame: GatewayFrame) => {
     if (frame.kind === "lag") {
+      // The replay ring was overrun: wiki frames in the gap are lost, so
+      // the wiki reloads from scratch alongside the agent snapshot.
+      bumpWikiRevision();
       void hydrateRef.current?.();
+      return;
+    }
+    // A committed wiki write (agent, tool, another window): invalidate
+    // the named entries. Ids only — the wiki state refetches.
+    if (frame.kind === "wiki") {
+      applyWikiChange(frame.data);
       return;
     }
     if (frame.kind === "agent") {

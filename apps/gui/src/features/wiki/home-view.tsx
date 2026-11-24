@@ -9,7 +9,8 @@ import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { formatTime, type EntrySummary } from "./wiki-api";
+import { formatTime } from "./wiki-api";
+import type { EntrySummary } from "./wiki-types";
 
 /** 服务端 `?limit=` 的硬上限(api-server clamp(1, 200))。 */
 export const PAGE_SIZE = 200;

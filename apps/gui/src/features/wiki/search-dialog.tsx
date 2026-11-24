@@ -23,9 +23,8 @@ import {
   getEntry,
   listEntries,
   searchEntries,
-  type EntrySummary,
-  type SearchHit,
 } from "./wiki-api";
+import type { EntrySummary, SearchHit } from "./wiki-types";
 
 /** 弹窗内检索的结果封顶(BM25 与标签浏览同限)。 */
 const SEARCH_LIMIT = 50;

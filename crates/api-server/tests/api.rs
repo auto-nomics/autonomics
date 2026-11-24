@@ -2619,3 +2619,166 @@ async fn wiki_graph_pages_include_live_nodes_and_batched_links() {
     assert_eq!(edges[0]["source"], ids[1]);
     assert_eq!(edges[0]["target"], ids[0]);
 }
+
+#[tokio::test]
+async fn wiki_put_rejects_stale_mtime() {
+    let app = api_server::wiki::router(wiki_handle().await);
+    let created: serde_json::Value = serde_json::from_slice(
+        &app.clone()
+            .oneshot(
+                Request::post("/entries")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"title":"并发","content":"v1"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    let id = created["id"].as_str().unwrap();
+
+    let put = |body: String| {
+        Request::put(format!("/entries/{id}/content"))
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .unwrap()
+    };
+    // 调用方读到的是旧 mtime → 409,且正文保持不变。
+    let response = app
+        .clone()
+        .oneshot(put(format!(
+            r#"{{"content":"v2","expected_mtime":{}}}"#,
+            1
+        )))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    // 不带 expected_mtime 的旧调用方语义不变(后写覆盖)。
+    let response = app
+        .clone()
+        .oneshot(put(r#"{"content":"v3"}"#.into()))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn wiki_put_entry_returns_nested_entry_and_renamed_count() {
+    use axum::body::Body;
+    use http_body_util::BodyExt;
+
+    let app = api_server::wiki::router(wiki_handle().await);
+    let post = |body: &str| {
+        Request::post("/entries")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_owned()))
+            .unwrap()
+    };
+    let json = |response: axum::response::Response| async move {
+        serde_json::from_slice::<serde_json::Value>(
+            &response.into_body().collect().await.unwrap().to_bytes(),
+        )
+        .unwrap()
+    };
+
+    let target = json(app.clone().oneshot(post(r#"{"title":"旧名","content":"x"}"#)).await.unwrap()).await;
+    let id = target["id"].as_str().unwrap();
+    let source = json(
+        app.clone()
+            .oneshot(post(r#"{"title":"引用方","content":"参见 [[旧名|显示]]"}"#))
+            .await
+            .unwrap(),
+    )
+    .await;
+    let source_id = source["id"].as_str().unwrap();
+
+    let put = |path: String, body: String| {
+        Request::put(path)
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .unwrap()
+    };
+    // 改名:{ entry, renamed_count },词条字段不再平铺在顶层。
+    let renamed = json(
+        app.clone()
+            .oneshot(put(
+                format!("/entries/{id}"),
+                r#"{"new_title":" 新名 ","alias":["别名","别名"],"tags":["b","a","a"]}"#.to_owned(),
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(renamed["entry"]["id"], id);
+    assert_eq!(renamed["entry"]["title"], "新名");
+    assert_eq!(renamed["renamed_count"], 1);
+    assert!(renamed.get("rewrote_links_in").is_none());
+    assert!(renamed.get("title").is_none());
+    // 响应词条与 GET 同形同值(规范化后的别名/标签)。
+    let fetched = json(
+        app.clone()
+            .oneshot(Request::get(format!("/entries/{id}")).body(Body::empty()).unwrap())
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(renamed["entry"], fetched);
+    let citing = json(
+        app.clone()
+            .oneshot(Request::get(format!("/entries/{source_id}")).body(Body::empty()).unwrap())
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(citing["content"], "参见 [[新名|显示]]");
+
+    // 不改名:renamed_count 为 0。
+    let same_title = json(
+        app.clone()
+            .oneshot(put(
+                format!("/entries/{id}"),
+                r#"{"tags":["c"]}"#.to_owned(),
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(same_title["renamed_count"], 0);
+    assert_eq!(same_title["entry"]["tags"], serde_json::json!(["c"]));
+
+    // 正文接口回传新 mtime,供调用方做下一次 expected_mtime。
+    let content = json(
+        app.clone()
+            .oneshot(put(
+                format!("/entries/{id}/content"),
+                r#"{"content":"y"}"#.to_owned(),
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+    // 与库中一致(mtime 是秒级,同一秒内连续两次保存可以相等)。
+    let after = json(
+        app.clone()
+            .oneshot(Request::get(format!("/entries/{id}")).body(Body::empty()).unwrap())
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(content["mtime"], after["mtime"]);
+    let stale = app
+        .clone()
+        .oneshot(put(
+            format!("/entries/{id}"),
+            // 秒级 mtime 检不出同一秒内的连续写入,这里用明显过期的值。
+            r#"{"tags":["d"],"expected_mtime":1}"#.to_owned(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+}

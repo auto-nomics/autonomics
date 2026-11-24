@@ -114,3 +114,104 @@ async fn search_entries_backfills_body_with_score() {
     let versions = handle.list_versions(target).await.unwrap();
     assert_eq!(versions.len(), 1);
 }
+
+#[tokio::test]
+async fn committed_writes_publish_changes_and_failed_writes_do_not() {
+    use wiki::service::WikiChange;
+
+    let storage = Arc::new(TursoWikiStorage::open_in_memory().await.unwrap());
+    let handle = start(storage);
+    // 先订阅再写:订阅前的变更不回放。
+    let mut changes = handle.subscribe_changes();
+
+    let id = uuid::Uuid::new_v4();
+    let other = uuid::Uuid::new_v4();
+    handle.create_entry(entry(id, "A")).await.unwrap();
+    assert_eq!(
+        changes.recv().await.unwrap(),
+        WikiChange::Created { ids: vec![id.to_string()] }
+    );
+
+    // 撞名的写入失败 → 不发布。
+    let mut clashing = entry(other, "A");
+    clashing.content = "[[A]]".into();
+    assert!(handle.create_entry(clashing).await.is_err());
+    assert!(changes.try_recv().is_err());
+
+    handle.update_entry(entry(id, "A-v2")).await.unwrap();
+    assert_eq!(
+        changes.recv().await.unwrap(),
+        WikiChange::Updated { ids: vec![id.to_string()] }
+    );
+
+    // 批量更新:一条事件带出全部 id。
+    handle.create_entry(entry(other, "B")).await.unwrap();
+    assert!(matches!(
+        changes.recv().await.unwrap(),
+        WikiChange::Created { .. }
+    ));
+    handle
+        .update_entry_batch(vec![entry(id, "A-v3"), entry(other, "B-v2")])
+        .await
+        .unwrap();
+    assert_eq!(
+        changes.recv().await.unwrap(),
+        WikiChange::Updated {
+            ids: vec![id.to_string(), other.to_string()]
+        }
+    );
+
+    handle.delete_entry(id).await.unwrap();
+    assert_eq!(
+        changes.recv().await.unwrap(),
+        WikiChange::Deleted { ids: vec![id.to_string()] }
+    );
+    handle.restore_entry(id).await.unwrap();
+    assert_eq!(
+        changes.recv().await.unwrap(),
+        WikiChange::Restored { ids: vec![id.to_string()] }
+    );
+    handle.delete_entry(id).await.unwrap();
+    assert!(matches!(
+        changes.recv().await.unwrap(),
+        WikiChange::Deleted { .. }
+    ));
+    handle.purge_entry(id).await.unwrap();
+    assert_eq!(
+        changes.recv().await.unwrap(),
+        WikiChange::Purged { ids: vec![id.to_string()] }
+    );
+
+    // 只读命令不产生事件。
+    handle.get_entry(other).await.unwrap();
+    assert!(changes.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn rename_publishes_a_change_for_the_rewritten_sources() {
+    use wiki::service::WikiChange;
+
+    let storage = Arc::new(TursoWikiStorage::open_in_memory().await.unwrap());
+    let handle = start(storage);
+    let (target, source) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+    handle.create_entry(entry(target, "旧名")).await.unwrap();
+    let mut citing = entry(source, "B");
+    citing.content = "参见 [[旧名]]".into();
+    handle.create_entry(citing).await.unwrap();
+    let mut changes = handle.subscribe_changes();
+
+    let mut renamed = entry(target, "新名");
+    renamed.mtime = 2_000;
+    handle.update_entry_meta(renamed, "旧名").await.unwrap();
+
+    assert_eq!(
+        changes.recv().await.unwrap(),
+        WikiChange::Updated { ids: vec![target.to_string()] }
+    );
+    // 引用方正文被改写:必须紧跟一条点名引用方的事件,否则
+    // 打开中的 B 一直显示断链。
+    assert_eq!(
+        changes.recv().await.unwrap(),
+        WikiChange::Updated { ids: vec![source.to_string()] }
+    );
+}

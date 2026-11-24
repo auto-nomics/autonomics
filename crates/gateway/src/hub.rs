@@ -39,6 +39,9 @@ pub enum EventKind {
     },
     Host(HostEventView),
     Notice(GatewayNotice),
+    /// A committed wiki write (ids only, never content) — the GUI
+    /// invalidates and refetches the named entries.
+    Wiki(wiki::service::WikiChange),
 }
 
 impl EventKind {
@@ -48,6 +51,7 @@ impl EventKind {
             EventKind::Agent { .. } => "agent",
             EventKind::Host(_) => "host",
             EventKind::Notice(_) => "notice",
+            EventKind::Wiki(_) => "wiki",
         }
     }
 }
@@ -153,6 +157,7 @@ pub fn envelope_to_sse(envelope: &Envelope) -> axum::response::sse::Event {
         }),
         EventKind::Host(view) => serde_json::to_value(view).unwrap_or_default(),
         EventKind::Notice(notice) => serde_json::to_value(notice).unwrap_or_default(),
+        EventKind::Wiki(change) => serde_json::to_value(change).unwrap_or_default(),
     };
     SseEvent::default()
         .id(envelope.seq.to_string())
@@ -167,6 +172,29 @@ pub fn lag_to_sse(lag: LagFrame) -> axum::response::sse::Event {
     SseEvent::default()
         .event("lag")
         .data(serde_json::to_string(&lag).unwrap_or_else(|_| "{}".into()))
+}
+
+/// Bridge committed wiki writes onto the hub as `wiki` frames. Spawn
+/// once per daemon next to the wiki handle; exits by itself when the
+/// wiki worker is dropped (the change channel closes). A lagging
+/// receiver resyncs from the latest change — the frame only names
+/// entries, so the newest one invalidates everything an older one did.
+pub fn spawn_wiki_event_bridge(
+    hub: EventHub,
+    wiki: wiki::service::WikiHandle,
+) {
+    let mut rx = wiki.subscribe_changes();
+    tokio::spawn(async move {
+        loop {
+            match rx.recv().await {
+                Ok(change) => {
+                    hub.publish(EventKind::Wiki(change));
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+            }
+        }
+    });
 }
 
 /// Bridge the model worker's outbound events onto the hub as

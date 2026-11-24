@@ -110,9 +110,9 @@ export async function gatewayRequest(
   finally {signal?.removeEventListener("abort",cancel);}
 }
 
-export async function gatewayRequestOptional(path: string): Promise<any | null> {
+export async function gatewayRequestOptional<T = unknown>(path: string, signal?: AbortSignal): Promise<T | null> {
   try {
-    return await gatewayRequest("GET", path);
+    return await gatewayRequest("GET", path, undefined, { signal });
   } catch (error) {
     if (isNotFound(error)) return null;
     throw error;
@@ -315,7 +315,7 @@ function parseSseEvent(raw: string): {
     }
   }
   if (id === null || !data) return null;
-  if (kind !== "agent" && kind !== "host" && kind !== "notice" && kind !== "lag") {
+  if (kind !== "agent" && kind !== "host" && kind !== "notice" && kind !== "wiki" && kind !== "lag") {
     return null;
   }
   try {

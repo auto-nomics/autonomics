@@ -30,11 +30,8 @@ import {
   listVersions,
   restoreVersion,
   uploadAttachment,
-  type AttachmentMeta,
-  type WikiEntry,
-  type WikiLinkRef,
-  type VersionSummary,
 } from "./wiki-api";
+import type { AttachmentMeta, VersionSummary, WikiEntry, WikiLinkRef } from "./wiki-types";
 import {
   bumpWikiRevision,
   cacheEntry,
@@ -70,12 +67,29 @@ export function WikiEntrySurface({
   const [missingLink, setMissingLink] = useState<string | null>(null);
   const [creatingLink, setCreatingLink] = useState(false);
   const revision = useWikiRevision();
+  // Live changes (agent writes, other windows) bump the revision and
+  // every open entry refetches here. A clean editor moves to the new
+  // copy; a dirty one keeps its draft and shows a "有新版本" badge
+  // (`useWikiDocument.sync`).
+  const deletionNotified = useRef(false);
   useEffect(() => {
     if (!revision) return;
     let cancelled = false;
-    void fetchEntryCached(entryId).then(found => { if (!cancelled) setEntry(found); });
+    void fetchEntryCached(entryId).then(found => {
+      if (cancelled) return;
+      if (!found && mode === "edit") {
+        // Deleted elsewhere while being edited: swapping in the "missing"
+        // pane would destroy the draft. Keep the editor (saving it fails
+        // with a clear error) and say why.
+        if (!deletionNotified.current) toast.warning("此词条已被删除,当前草稿无法再保存");
+        deletionNotified.current = true;
+        return;
+      }
+      deletionNotified.current = false;
+      setEntry(found);
+    });
     return () => { cancelled = true; };
-  }, [entryId, revision]);
+  }, [entryId, revision, mode]);
 
   useEffect(() => {
     let cancelled = false;

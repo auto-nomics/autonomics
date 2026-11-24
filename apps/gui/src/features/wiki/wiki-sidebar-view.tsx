@@ -25,9 +25,8 @@ import {
   listRecycle,
   purgeEntry,
   restoreEntry,
-  type RecycleItem,
-  type EntrySummary,
 } from "./wiki-api";
+import type { EntrySummary, RecycleItem } from "./wiki-types";
 import {
   bumpWikiRevision,
   openWikiEntry,

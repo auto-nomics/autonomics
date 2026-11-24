@@ -1,17 +1,26 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import type { WikiEntry } from "./wiki-api";
+import type { WikiEntry } from "./wiki-types";
 import { setDocumentDirty } from "@/app/workbench/dirty-documents";
 
 type Draft = { title: string; alias: string; tags: string; content: string };
+const draftKeys = Object.keys({ title: "", alias: "", tags: "", content: "" }) as (keyof Draft)[];
 const fields = (entry: WikiEntry): Draft => ({ title: entry.title, alias: entry.alias.join(", "), tags: entry.tags.join(", "), content: entry.content });
 class WikiDocument {
-  state: Draft & { entry: WikiEntry; saving: boolean; pendingImages: number };
+  state: Draft & {
+    entry: WikiEntry;
+    saving: boolean;
+    pendingImages: number;
+    /** A newer server copy that could not be applied because the draft
+     *  is dirty. The editor offers to load it; saving returns 409 until
+     *  the writer resolves the conflict. */
+    remote: WikiEntry | null;
+  };
   uploads = new Set<string>();
   listeners = new Set<() => void>();
-  constructor(entry: WikiEntry) { this.state = { ...fields(entry), entry, saving: false, pendingImages: 0 }; }
+  constructor(entry: WikiEntry) { this.state = { ...fields(entry), entry, saving: false, pendingImages: 0, remote: null }; }
   get dirty() {
     const baseline = fields(this.state.entry);
-    return (Object.keys(baseline) as (keyof Draft)[]).some(key => baseline[key] !== this.state[key]);
+    return draftKeys.some(key => baseline[key] !== this.state[key]);
   }
   private emit() {
     setDocumentDirty(`wiki:${this.state.entry.id}`, this.dirty || this.state.saving || this.state.pendingImages > 0);
@@ -21,7 +30,38 @@ class WikiDocument {
   accept = (entry: WikiEntry, sent: Draft) => {
     const next = fields(entry);
     for (const key of Object.keys(next) as (keyof Draft)[]) if (this.state[key] !== sent[key]) next[key] = this.state[key];
-    this.state = { ...this.state, ...next, entry };
+    this.state = { ...this.state, ...next, entry, remote: null };
+    this.emit();
+  };
+  /** A fresher copy of this entry arrived from the server (live wiki
+   *  event). Never touches a dirty draft: a clean document just moves to
+   *  the new copy, a dirty one parks it as `remote`. */
+  sync = (entry: WikiEntry) => {
+    const base = fields(this.state.entry);
+    const next = fields(entry);
+    const changed = draftKeys.some(key => base[key] !== next[key]);
+    if (!changed) {
+      if (entry.mtime === this.state.entry.mtime) return;
+      // Same text, newer mtime: adopt it so the next save sends it.
+      this.state = { ...this.state, entry };
+      this.emit();
+      return;
+    }
+    if (!this.dirty) { this.accept(entry, next); return; }
+    if (this.state.remote !== entry) {
+      this.state = { ...this.state, remote: entry };
+      this.emit();
+    }
+  };
+  /** Drop the draft and move to the parked server copy. */
+  loadRemote = () => {
+    if (!this.state.remote) return;
+    this.discard();
+  };
+  /** Drop the draft and return to the baseline (the parked remote, if any). */
+  discard = () => {
+    const target = this.state.remote ?? this.state.entry;
+    this.state = { ...this.state, ...fields(target), entry: target, remote: null };
     this.emit();
   };
   setUploading = (source: string, pending: boolean) => {
@@ -55,7 +95,7 @@ export function useWikiDocument(entry: WikiEntry) {
   }, [entry.id]);
   useEffect(() => {
     if (model.state.entry !== entry && !model.state.saving) {
-      model.accept(entry, fields(model.state.entry));
+      model.sync(entry);
     }
   }, [entry, model]);
   const state = useSyncExternalStore(model.subscribe, model.snapshot);

@@ -14,7 +14,9 @@ import { Input } from "@/components/ui/input";
 import { newId } from "@/lib/utils";
 import { VditorEditor } from "./vditor-editor";
 import { ModeSwitch, type WikiMode } from "./reading-view";
-import { formatTime, putEntryContent, updateEntryMeta, type WikiEntry } from "./wiki-api";
+import { GatewayHttpError } from "@/gateway";
+import { formatTime, getEntry, putEntryContent, updateEntryMeta } from "./wiki-api";
+import type { WikiEntry } from "./wiki-types";
 
 export function EditorView({
   entry: initialEntry,
@@ -27,7 +29,7 @@ export function EditorView({
   onModeChange: (mode: WikiMode) => void;
   onSaved: (entry: WikiEntry, stayEditing: boolean) => void;
 }) {
-  const { title, alias, tags, content, saving, pendingImages, entry, model } = useWikiDocument(initialEntry);
+  const { title, alias, tags, content, saving, pendingImages, entry, remote, model } = useWikiDocument(initialEntry);
   const setTitle = (title: string) => model.update({ title });
   const setAlias = (alias: string) => model.update({ alias });
   const setTags = (tags: string) => model.update({ tags });
@@ -55,31 +57,49 @@ export function EditorView({
       toast.error(t("editor.titleEmpty"));
       return;
     }
+    // 乐观并发基线:保存期间继续输入不改它;响应回来后 accept 换成新基线。
+    const expectedMtime = entry.mtime;
     setSaving(true);
     try {
       const aliasList = split(alias);
       const tagList = split(tags);
       let latest = entry;
+      let renamedCount = 0;
       if (
         trimmed !== entry.title ||
         aliasList.join(",") !== entry.alias.join(",") ||
         tagList.join(",") !== entry.tags.join(",")
       ) {
-        latest = await updateEntryMeta(entry.id, {
+        const meta = await updateEntryMeta(entry.id, {
           new_title: trimmed !== entry.title ? trimmed : undefined,
           alias: aliasList,
           tags: tagList,
+          expected_mtime: expectedMtime,
         });
+        latest = meta.entry;
+        renamedCount = meta.renamed_count;
       }
       if (content !== entry.content) {
-        await putEntryContent(entry.id, content);
+        // 只改正文时基线还是旧词条;改了元数据则接上一步返回的新 mtime。
+        const stored = await putEntryContent(
+          entry.id,
+          content,
+          latest === entry ? expectedMtime : latest.mtime,
+        );
+        latest = { ...latest, mtime: stored.mtime };
       }
       const saved = { ...latest, title: trimmed, alias: aliasList, tags: tagList, content };
       model.accept(saved, { title, alias, tags, content });
       onSaved(saved, model.dirty || model.state.pendingImages > 0);
-      toast.success(t("editor.saved"));
+      toast.success(renamedCount > 0 ? `${t("editor.saved")} (${renamedCount})` : t("editor.saved"));
     } catch (error) {
       toast.error((error as Error).message);
+      if (error instanceof GatewayHttpError && error.status === 409) {
+        // Someone else wrote this entry. Surface the newer copy so the
+        // conflict is visible here, not only in the toast.
+        const fresh = await getEntry(entry.id).catch(() => null);
+        if (fresh) model.sync(fresh);
+      }
     } finally {
       setSaving(false);
     }
@@ -87,7 +107,7 @@ export function EditorView({
 
   const requestDone = () => {
     if (dirty && !window.confirm(t("editor.confirmBack"))) return;
-    if (dirty) model.update({ title: entry.title, alias: entry.alias.join(", "), tags: entry.tags.join(", "), content: entry.content });
+    if (dirty || remote) model.discard();
     onModeChange("read");
   };
 
@@ -115,6 +135,32 @@ export function EditorView({
             <Badge variant="outline" className="shrink-0 border-amber-500/40 text-[10px] text-amber-400">
               {t("editor.unsaved")}
             </Badge>
+          ) : null}
+          {remote ? (
+            <>
+              <Badge
+                variant="outline"
+                className="shrink-0 border-sky-500/40 text-[10px] text-sky-400"
+                title={dirty
+                  ? "此词条已被其他来源更新。保存会被拒绝,请先对照最新版本。"
+                  : "此词条已被其他来源更新。"}
+              >
+                有新版本
+              </Badge>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-6 px-2 text-xs"
+                disabled={saving}
+                title={dirty ? "放弃当前草稿并载入最新版本" : "载入最新版本"}
+                onClick={() => {
+                  if (dirty && !window.confirm("放弃当前未保存的修改,载入最新版本?")) return;
+                  model.loadRemote();
+                }}
+              >
+                载入最新
+              </Button>
+            </>
           ) : null}
           <ModeSwitch
             mode="edit"
