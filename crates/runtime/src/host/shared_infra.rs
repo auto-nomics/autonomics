@@ -629,7 +629,11 @@ impl SharedInfra {
                     Arc::new(shared)
                 }
             };
-            let bib_tools = bib_base::bib_all_registrations(bib_shared.clone());
+            let mut bib_tools = bib_base::bib_all_registrations(bib_shared.clone());
+            // The browser-backed version can also archive the current page.
+            if kind.enable_browser() {
+                bib_tools.retain(|tool| tool.definition.name != "literature_import_manual");
+            }
             tools.extend(bib_tools);
 
             // Unified retrieval: one query across the local library and

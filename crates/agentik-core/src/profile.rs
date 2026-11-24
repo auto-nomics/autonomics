@@ -1,6 +1,6 @@
 //! Hardcoded agent kinds and the per-agent persisted configuration.
 //!
-//! Agents come in six kinds — [`AgentKind::Researcher`],
+//! Agents come in seven kinds — [`AgentKind::Researcher`],
 //! [`AgentKind::Developer`], [`AgentKind::Browser`],
 //! [`AgentKind::Curator`], [`AgentKind::Illustrator`], and
 //! [`AgentKind::HpcOps`] — whose identity, prompts, and tool
@@ -29,6 +29,8 @@ pub enum AgentKind {
     #[default]
     Researcher,
     Developer,
+    /// General-purpose agent with every profile-gated tool group.
+    Omni,
     /// Headless web-browsing specialist. Each `Browser` agent gets a
     /// private [`browser_use::BrowserSession`] at spawn time; the session
     /// is closed when the agent's runtime handle drops. The agent sees
@@ -58,8 +60,9 @@ pub enum AgentKind {
 
 impl AgentKind {
     /// Every kind, in picker/display order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Researcher,
+        Self::Omni,
         Self::Developer,
         Self::Browser,
         Self::Curator,
@@ -72,6 +75,7 @@ impl AgentKind {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Researcher => "researcher",
+            Self::Omni => "omni",
             Self::Developer => "developer",
             Self::Browser => "browser",
             Self::Curator => "curator",
@@ -84,6 +88,7 @@ impl AgentKind {
     pub fn from_name(name: &str) -> Option<Self> {
         match name {
             "researcher" => Some(Self::Researcher),
+            "omni" => Some(Self::Omni),
             "developer" => Some(Self::Developer),
             "browser" => Some(Self::Browser),
             "curator" => Some(Self::Curator),
@@ -104,7 +109,9 @@ impl AgentKind {
     /// [`AgentKind::Researcher`]. This mirrors the role enforcement the
     /// runtime host applied before kinds existed.
     pub fn from_legacy_profile_path(path: &str) -> Self {
-        if path == "developer" || path.starts_with("developer/") {
+        if path == "omni" || path.starts_with("omni/") {
+            Self::Omni
+        } else if path == "developer" || path.starts_with("developer/") {
             Self::Developer
         } else if path == "browser" || path.starts_with("browser/") {
             Self::Browser
@@ -122,6 +129,7 @@ impl AgentKind {
     pub const fn description(self) -> &'static str {
         match self {
             Self::Researcher => "Full-featured biomedical research assistant.",
+            Self::Omni => "General-purpose assistant with access to all tool groups.",
             Self::Illustrator => {
                 "Scientific illustration specialist for editable figures, diagrams, and biomedical artwork."
             }
@@ -136,6 +144,9 @@ impl AgentKind {
 
     pub const fn agent_identity(self) -> &'static str {
         match self {
+            Self::Omni => {
+                "You are a general-purpose assistant with access to all available tool groups. Use the appropriate tools to carry out the user’s request, preserving existing data and respecting the permissions of each resource."
+            }
             Self::Researcher => {
                 "You are a biomedical research assistant specializing in genomics, GWAS analysis, and literature mining."
             }
@@ -158,11 +169,11 @@ impl AgentKind {
     }
 
     const fn is_researcher(self) -> bool {
-        matches!(self, Self::Researcher)
+        matches!(self, Self::Researcher | Self::Omni)
     }
 
     const fn is_browser(self) -> bool {
-        matches!(self, Self::Browser)
+        matches!(self, Self::Browser | Self::Omni)
     }
 
     // ── Tool capability flags ────────────────────────────────
@@ -173,12 +184,15 @@ impl AgentKind {
     /// it because importing and organizing literature is part of
     /// maintaining the knowledge base. Illustrators use it to verify figure sources.
     pub const fn enable_bibliography(self) -> bool {
-        matches!(self, Self::Researcher | Self::Curator | Self::Illustrator)
+        matches!(
+            self,
+            Self::Researcher | Self::Curator | Self::Illustrator | Self::Omni
+        )
     }
 
     /// Editable figures and scientific artwork tools.
     pub const fn enable_visualization(self) -> bool {
-        matches!(self, Self::Researcher | Self::Illustrator)
+        matches!(self, Self::Researcher | Self::Illustrator | Self::Omni)
     }
 
     pub const fn enable_writing(self) -> bool {
@@ -218,7 +232,7 @@ impl AgentKind {
     /// no plugin-development tools, since constructing a debug container
     /// in the middle of a browsing task is not what those agents are for.
     pub const fn enable_plugin_rsi(self) -> bool {
-        matches!(self, Self::Developer)
+        matches!(self, Self::Developer | Self::Omni)
     }
 
     /// Expose DAG history tools. Enabled for every kind.
@@ -239,7 +253,7 @@ impl AgentKind {
     /// the curator kind — task agents must stay read-only over the
     /// knowledge base so curation flows through one auditable role.
     pub const fn enable_wiki_write(self) -> bool {
-        matches!(self, Self::Curator)
+        matches!(self, Self::Curator | Self::Omni)
     }
 
     /// Expose the `hpc_*` tool group (`hpc_cluster`, `hpc_jobs`,
@@ -249,7 +263,7 @@ impl AgentKind {
     /// execution reaches remote targets through the coordinator's
     /// executor and needs no agent tool.
     pub const fn enable_hpc(self) -> bool {
-        matches!(self, Self::HpcOps)
+        matches!(self, Self::HpcOps | Self::Omni)
     }
 
     /// Enable the `browser_*` tool group backed by a per-agent
@@ -276,7 +290,7 @@ impl FromStr for AgentKind {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Self::from_name(s).ok_or_else(|| {
             format!(
-                "unknown agent kind `{s}`; expected researcher, developer, browser, curator, illustrator, or hpc-ops"
+                "unknown agent kind `{s}`; expected researcher, omni, developer, browser, curator, illustrator, or hpc-ops"
             )
         })
     }
@@ -543,7 +557,7 @@ mod tests {
         let err = "wizard".parse::<AgentKind>().unwrap_err();
         assert_eq!(
             err,
-            "unknown agent kind `wizard`; expected researcher, developer, browser, curator, illustrator, or hpc-ops"
+            "unknown agent kind `wizard`; expected researcher, omni, developer, browser, curator, illustrator, or hpc-ops"
         );
     }
 
@@ -644,7 +658,7 @@ mod tests {
         for kind in AgentKind::ALL {
             assert_eq!(
                 kind.enable_hpc(),
-                kind == AgentKind::HpcOps,
+                matches!(kind, AgentKind::HpcOps | AgentKind::Omni),
                 "{} must {} the hpc tool group",
                 kind.name(),
                 if kind == AgentKind::HpcOps {
@@ -666,7 +680,7 @@ mod tests {
             );
             assert_eq!(
                 kind.enable_wiki_write(),
-                kind == AgentKind::Curator,
+                matches!(kind, AgentKind::Curator | AgentKind::Omni),
                 "{} must {} wiki write tools",
                 kind.name(),
                 if kind == AgentKind::Curator {
@@ -700,15 +714,51 @@ mod tests {
         for kind in AgentKind::ALL {
             assert_eq!(
                 kind.enable_visualization(),
-                matches!(kind, AgentKind::Researcher | AgentKind::Illustrator)
+                matches!(
+                    kind,
+                    AgentKind::Researcher | AgentKind::Illustrator | AgentKind::Omni
+                )
             );
         }
         assert!(kind.agent_identity().contains("leave candidates pending"));
     }
 
     #[test]
+    fn omni_round_trips_and_enables_every_tool_group() {
+        let k = AgentKind::Omni;
+        assert_eq!(AgentKind::from_legacy_profile_path("omni/worker"), k);
+        assert_eq!(
+            AgentProfileConfig::from_json(&AgentProfileConfig::new(k).to_json()).kind,
+            k
+        );
+        assert!(
+            [
+                k.enable_bibliography(),
+                k.enable_visualization(),
+                k.enable_writing(),
+                k.enable_opengwas(),
+                k.enable_opentargets(),
+                k.enable_gwascatalog(),
+                k.enable_chembl(),
+                k.enable_rcsb(),
+                k.enable_string(),
+                k.enable_kegg(),
+                k.enable_plugin_rsi(),
+                k.enable_dag_history(),
+                k.enable_wiki_read(),
+                k.enable_wiki_write(),
+                k.enable_hpc(),
+                k.enable_browser(),
+                k.enable_resource_downloads()
+            ]
+            .into_iter()
+            .all(|enabled| enabled)
+        );
+    }
+
+    #[test]
     fn all_lists_every_kind_with_matching_names() {
-        assert_eq!(AgentKind::ALL.len(), 6);
+        assert_eq!(AgentKind::ALL.len(), 7);
         for kind in AgentKind::ALL {
             assert_eq!(AgentKind::from_name(kind.name()), Some(kind));
             assert_eq!(kind.to_string(), kind.name());

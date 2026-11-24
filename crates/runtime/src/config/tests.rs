@@ -262,7 +262,7 @@ fn system_prompt_advertises_wiki_read_for_every_kind_and_write_for_curator_only(
             "{} must name the retrieval tool",
             kind.name()
         );
-        if kind == AgentKind::Curator {
+        if kind.enable_wiki_write() {
             continue;
         }
         assert!(

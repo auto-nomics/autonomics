@@ -15,7 +15,7 @@ pub(in crate::host) fn capability_from_kind(
     let mut tags = Vec::new();
     let mut expertise = Vec::new();
 
-    if kind == AgentKind::Researcher {
+    if matches!(kind, AgentKind::Researcher | AgentKind::Omni) {
         tags.push("research".into());
         tags.push("analysis".into());
         tags.push("dag-analysis".into());

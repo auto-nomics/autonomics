@@ -260,7 +260,7 @@ mod wiki_entry_content_tests {
     #[test]
     fn non_curator_kinds_do_not_get_entry_content_rules() {
         for kind in AgentKind::ALL {
-            if kind == AgentKind::Curator {
+            if kind.enable_wiki_write() {
                 continue;
             }
             let prompt = super::build_system_prompt(&kind);
