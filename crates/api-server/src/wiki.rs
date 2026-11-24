@@ -45,6 +45,9 @@ struct UpdateEntryBody {
     new_title: Option<String>,
     alias: Option<Vec<String>>,
     tags: Option<Vec<String>>,
+    /// 乐观并发:调用方读到词条时的 `mtime`。与库中不符即 409,
+    /// 不写入 —— 编辑器据此发现 agent 等他方已改过本词条。
+    expected_mtime: Option<i64>,
 }
 
 #[derive(Deserialize, Default)]
@@ -267,6 +270,7 @@ async fn update_entry(
 ) -> ApiResult {
     let id = parse_uuid(&id, "entry")?;
     let mut entry = handle.get_entry(id).await.map_err(api_err)?;
+    check_mtime(body.expected_mtime, &entry)?;
     // 纯元数据合并(与工具面同语义):正文改动走 wiki_patch 端点链路
     // (edit/patch 属 agent 工具面;REST v1 以整篇 PUT 为准时不在此处)。
     let old_title = entry.title.clone();
@@ -284,29 +288,39 @@ async fn update_entry(
         .map(|d| d.as_secs() as i64)
         .unwrap_or(entry.mtime);
     // 改名时同步改写引用方正文里的 [[旧标题]] 内链,防断链。
-    let rewritten = handle
-        .update_entry_meta(entry.clone(), &old_title)
+    let outcome = handle
+        .update_entry_meta(entry, &old_title)
         .await
         .map_err(api_err)?;
-    let mut body = json!(entry);
-    // 响应保持词条字段平铺(GUI 直接当 WikiEntry 用),只追加改写报告。
-    if let Some(map) = body.as_object_mut() {
-        map.insert(
-            "rewrote_links_in".to_string(),
-            json!(
-                rewritten
-                    .iter()
-                    .map(|(id, title)| json!({ "id": id, "title": title }))
-                    .collect::<Vec<_>>()
-            ),
-        );
-    }
-    Ok(Json(body))
+    // `{ entry, renamed_count }`:词条完整收在 `entry` 里(与 GET 同形,
+    // `rewrote_links_in` 明细只留给工具面),调用方再按需追加字段不会
+    // 和词条字段混在同一层。
+    Ok(Json(json!({
+        "entry": outcome.entry,
+        "renamed_count": outcome.renamed_count(),
+    })))
 }
 
 #[derive(Deserialize)]
 struct PutContentBody {
     content: String,
+    /// 乐观并发,语义同 [`UpdateEntryBody::expected_mtime`]。
+    #[serde(default)]
+    expected_mtime: Option<i64>,
+}
+
+/// `expected_mtime` 与词条当前 `mtime` 不符 → 409。
+fn check_mtime(expected: Option<i64>, entry: &wiki::storage::types::KnowledgeEntryData) -> Result<(), ApiErr> {
+    match expected {
+        Some(expected) if expected != entry.mtime => Err(error(
+            StatusCode::CONFLICT,
+            format!(
+                "词条已被其他来源修改(当前 mtime {}),请加载最新版本后再保存",
+                entry.mtime
+            ),
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// 整篇替换正文(存储层同事务重建倒排/链接/版本快照)。元数据更新走
@@ -318,16 +332,19 @@ async fn put_entry_content(
 ) -> ApiResult {
     let id = parse_uuid(&id, "entry")?;
     let mut entry = handle.get_entry(id).await.map_err(api_err)?;
+    check_mtime(body.expected_mtime, &entry)?;
     entry.content = body.content;
     entry.mtime = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(entry.mtime);
     handle.update_entry(entry.clone()).await.map_err(api_err)?;
+    // `mtime` 是刚落库的新值:调用方带着它做下一次 `expected_mtime`。
     Ok(Json(json!({
         "id": entry.id,
         "title": entry.title,
         "size": entry.content.len(),
+        "mtime": entry.mtime,
     })))
 }
 

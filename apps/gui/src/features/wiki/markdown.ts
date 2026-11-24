@@ -24,13 +24,13 @@
  */
 import { useEffect, useState } from "react";
 import { renderHtml } from "@comark/html";
-import { defineComarkPlugin } from "comark";
+import { defineComarkPlugin, type ElementNode, type MarkdownExitPlugin } from "comark";
 import DOMPurify from "dompurify";
 import { comarkBasePlugins, comarkBaseComponents } from "@/lib/comark-markdown";
 import { escapeHtml, SANITIZE, wikiLexer } from "@/lib/markdown";
+import { CITATION_AT_START, citationParts, createCitationNumbering } from "./citations";
 import { wikiAttachmentRef, wikiAttachmentUrl } from "@/lib/wiki-attachment-ref";
-import type { ElementNode } from "comark";
-import type { RuleInline, RuleBlock, StateInline, StateBlock, Token, MarkdownExit } from "markdown-exit/core";
+type MarkdownExit = Parameters<MarkdownExitPlugin>[0];
 
 // ── wikilinks ─────────────────────────────────────────────────────────
 
@@ -48,7 +48,7 @@ const wikilinkPlugin = defineComarkPlugin(() => ({
   name: "wikilink",
   markdownItPlugins: [
     (md: MarkdownExit) => {
-      md.inline.ruler.before("escape", "wikilink", ((state: StateInline, silent: boolean) => {
+      md.inline.ruler.before("escape", "wikilink", (state, silent) => {
         const match = WIKILINK_TOKEN_RE.exec(state.src.slice(state.pos, state.posMax));
         if (!match) return false;
         const pipe = match[1].indexOf("|");
@@ -65,47 +65,36 @@ const wikilinkPlugin = defineComarkPlugin(() => ({
         }
         state.pos += match[0].length;
         return true;
-      }) as RuleInline);
+      });
     },
   ],
 }));
 
 // ── citations ─────────────────────────────────────────────────────────
 
-const CITATION_TOKEN_RE = /^\[\@([A-Za-z0-9_][A-Za-z0-9_.\-]*(?:[ \t]*;[ \t]*\@[A-Za-z0-9_][A-Za-z0-9_.\-]*)*)\]/;
-
-/**
- * Pandoc-style citations `[@smith2024a-k3x9]` / `[@k1; @k2]`. Each key in
- * the group renders as its own chip (`a[data-citekey]`); the bracket glue
- * stays as plain text so the citation reads as one group. Click routing is
- * delegated like wikilinks — see reading-view (the value is a citekey; the
- * bib record endpoint resolves citekeys transparently).
- */
-const citationPlugin = defineComarkPlugin(() => ({
-  name: "citation",
-  markdownItPlugins: [
-    (md: MarkdownExit) => {
-      md.inline.ruler.before("escape", "citation", ((state: StateInline, silent: boolean) => {
-        const match = CITATION_TOKEN_RE.exec(state.src.slice(state.pos, state.posMax));
-        if (!match) return false;
-        if (!silent) {
-          let token = state.push("html_inline", "", 0);
-          token.content = '<span class="md-citation-group">';
-          for (const raw of match[1].split(";")) {
-            const key = raw.trim().replace(/^\@/, "");
-            if (!key) continue;
-            token = state.push("html_inline", "", 0);
-            token.content = `<a data-citekey="${escapeHtml(key)}" class="md-citation">@${escapeHtml(key)}</a>`;
+const citationPlugin = defineComarkPlugin(() => {
+  const numberOf = createCitationNumbering();
+  return {
+    name: "citation",
+    markdownItPlugins: [
+      (md: MarkdownExit) => {
+        md.inline.ruler.before("escape", "citation", (state, silent) => {
+          const match = CITATION_AT_START.exec(state.src.slice(state.pos, state.posMax));
+          if (!match || state.linkLevel > 0) return false;
+          if (!silent) {
+            state.push("html_inline", "", 0).content = '<sup class="md-citation-group">';
+            for (const { type, content } of citationParts(match[1], numberOf)) {
+              state.push(type, "", 0).content = content;
+            }
+            state.push("html_inline", "", 0).content = "</sup>";
           }
-          token = state.push("html_inline", "", 0);
-          token.content = "</span>";
-        }
-        state.pos += match[0].length;
-        return true;
-      }) as RuleInline);
-    },
-  ],
-}));
+          state.pos += match[0].length;
+          return true;
+        });
+      },
+    ],
+  };
+});
 
 // Upload markers are document-local placeholders, replaced by the editor after upload.
 const IMAGE_UPLOAD_TOKEN_RE = /^<!--wiki-image-upload:([0-9a-f-]{36})-->[ \t]*$/i;
@@ -114,25 +103,27 @@ const imageUploadPlugin = defineComarkPlugin(() => ({
   name: "wiki-image-upload",
   markdownItPlugins: [
     (md: MarkdownExit) => {
-      md.block.ruler.before("html_block", "wiki_image_upload", ((state: StateBlock, startLine: number, _endLine: number, silent: boolean) => {
+      md.block.ruler.before("html_block", "wiki_image_upload", (state, startLine, _endLine, silent) => {
         const start = state.bMarks[startLine] + state.tShift[startLine];
         const max = state.eMarks[startLine];
         const match = IMAGE_UPLOAD_TOKEN_RE.exec(state.src.slice(start, max));
         if (!match) return false;
         if (silent) return true;
-        const token: Token = state.push("html_block", "", 0);
+        const token = state.push("html_block", "", 0);
         token.content = '<p class="wiki-image-pending" role="status">图片待插入…</p>';
         token.map = [startLine, startLine + 1];
         state.line = startLine + 1;
         return true;
-      }) as RuleBlock);
+      });
     },
   ],
 }));
 
 // ── pipeline ──────────────────────────────────────────────────────────
 
-const wikiPlugins = [...comarkBasePlugins, wikilinkPlugin(), citationPlugin(), imageUploadPlugin()];
+// Per render: the citation plugin numbers references by first appearance
+// in the document, so its state must not leak between documents.
+const wikiPlugins = () => [...comarkBasePlugins, wikilinkPlugin(), citationPlugin(), imageUploadPlugin()];
 
 function wikiComponents(entryId?: string) {
   return {
@@ -158,7 +149,7 @@ function wikiComponents(entryId?: string) {
  *  from render, so the renderer returns a promise). */
 export async function renderWikiMarkdown(text: string, entryId?: string): Promise<string> {
   const html = await renderHtml(text, {
-    plugins: wikiPlugins,
+    plugins: wikiPlugins(),
     components: wikiComponents(entryId),
   });
   return DOMPurify.sanitize(html, SANITIZE);

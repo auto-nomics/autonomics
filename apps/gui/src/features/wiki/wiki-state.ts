@@ -10,7 +10,8 @@
 
 import { useSyncExternalStore } from "react";
 import { toast } from "sonner";
-import { getEntry, type WikiEntry } from "./wiki-api";
+import { getEntry } from "./wiki-api";
+import type { WikiEntry } from "./wiki-types";
 
 // ---------------------------------------------------------------------------
 // Cross-tab entry cache (id → entry) and id → title completion cache.
@@ -151,4 +152,30 @@ export function bumpWikiRevision(): void {
 
 export function useWikiRevision(): number {
   return useSyncExternalStore(subscribeWikiRevision, getWikiRevision);
+}
+
+// ---------------------------------------------------------------------------
+// Live changes pushed by the daemon (`wiki` frames on the gateway event
+// stream). Every committed write — agent, tool, another window — lands
+// here; this is what keeps open entries current without a manual reload.
+// ---------------------------------------------------------------------------
+
+/** Wire shape of a `wiki` frame (mirrors `wiki::service::WikiChange`). */
+export type WikiChange =
+  | { kind: "created" | "updated" | "deleted" | "restored" | "purged"; ids: string[] }
+  | { kind: "attachment_changed"; id: string };
+
+/** Frames arrive one per write; an agent integrating a batch emits many
+ *  within milliseconds. Collapse a burst into one revision bump so each
+ *  open entry refetches once, not once per frame. */
+const CHANGE_COALESCE_MS = 200;
+let changeTimer: ReturnType<typeof setTimeout> | null = null;
+
+export function applyWikiChange(change: WikiChange | undefined): void {
+  if (!change || typeof change.kind !== "string") return;
+  if (changeTimer !== null) return;
+  changeTimer = setTimeout(() => {
+    changeTimer = null;
+    bumpWikiRevision();
+  }, CHANGE_COALESCE_MS);
 }

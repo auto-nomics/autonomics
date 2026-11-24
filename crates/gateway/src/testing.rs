@@ -312,6 +312,7 @@ async fn start_model_gateway(
 
     let bib_shared = state.infra.bib.as_ref().clone();
     let wiki_shared = state.infra.wiki.clone();
+    crate::hub::spawn_wiki_event_bridge(state.hub.clone(), (*wiki_shared).clone());
     let deck_shared = state.infra.deck.clone();
     let token = uuid::Uuid::new_v4().simple().to_string();
     let router = router_with_bib(

@@ -9,13 +9,14 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{broadcast, mpsc, oneshot};
 
 use crate::error::{Error, Result};
 use crate::storage::types::{
     AttachmentMeta, EntryVersionSummary, KnowledgeEntryData, ListEntrySummary, ListFilter,
     RecycleItem, SearchFilter, SearchHit, WikiStorage,
 };
+use crate::types::{RewrittenLinkSource, UpdateMetaOutcome};
 
 /// worker 从控制通道消费的命令。每条命令携带 oneshot 回执;调用方
 /// drop 回执即变为 fire-and-forget。
@@ -127,25 +128,53 @@ pub enum WikiCommand {
     },
 }
 
+/// 一次**已提交**的 wiki 写入。worker 在存储事务成功之后、回执之前
+/// 发布到变更广播;失败命令不发布。只带词条 id 不带正文 —— 订阅方
+/// (网关 SSE → GUI)据此让缓存失效并重拉,事件体与正文大小无关。
+/// 改名会连带改写引用方正文,经 `Updated` 的 id 列表一次性带出。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WikiChange {
+    Created { ids: Vec<String> },
+    Updated { ids: Vec<String> },
+    Deleted { ids: Vec<String> },
+    Restored { ids: Vec<String> },
+    Purged { ids: Vec<String> },
+    AttachmentChanged { id: String },
+}
+
 /// 启动 wiki worker 并返回其控制句柄。须在 tokio runtime 上下文调用
 /// (内部 `tokio::spawn`)。容量 128:命令突发
 /// 时进缓冲,不把调用方顶出局。
 pub fn start<T: WikiStorage + ?Sized + 'static>(store: Arc<T>) -> WikiHandle {
     let (tx, rx) = mpsc::channel::<WikiCommand>(128);
-    let worker = WikiWorker::new(store, rx);
+    // 无订阅者时 send 只是返回 Err,零成本。
+    let (changes, _) = broadcast::channel::<WikiChange>(64);
+    let worker = WikiWorker::new(store, rx, changes.clone());
     tokio::spawn(worker.run());
-    WikiHandle { tx }
+    WikiHandle { tx, changes }
 }
 
 /// wiki worker:持有存储与命令接收端,逐条串行处理。
 pub struct WikiWorker<T: WikiStorage + ?Sized> {
     store: Arc<T>,
     rx: mpsc::Receiver<WikiCommand>,
+    changes: broadcast::Sender<WikiChange>,
 }
 
 impl<T: WikiStorage + ?Sized> WikiWorker<T> {
-    pub fn new(store: Arc<T>, rx: mpsc::Receiver<WikiCommand>) -> Self {
-        Self { store, rx }
+    pub fn new(
+        store: Arc<T>,
+        rx: mpsc::Receiver<WikiCommand>,
+        changes: broadcast::Sender<WikiChange>,
+    ) -> Self {
+        Self { store, rx, changes }
+    }
+
+    /// 发布已提交的变更。订阅者掉队(`send` 报错)只影响该订阅方,
+    /// 不回压写入方。
+    fn notify(&self, change: WikiChange) {
+        let _ = self.changes.send(change);
     }
 
     /// 控制循环:一次一条命令,存储访问严格串行。最后一个句柄 drop、
@@ -155,16 +184,40 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
         while let Some(command) = self.rx.recv().await {
             match command {
                 WikiCommand::CreateEntry { entry, reply } => {
-                    let _ = reply.send(self.store.create_entry(entry).await.map_err(Error::from));
+                    let result = self.store.create_entry(entry.clone()).await.map_err(Error::from);
+                    if result.is_ok() {
+                        self.notify(WikiChange::Created {
+                            ids: vec![entry.id],
+                        });
+                    }
+                    let _ = reply.send(result);
                 }
                 WikiCommand::DeleteEntry { id, reply } => {
-                    let _ = reply.send(self.store.delete_entry(id).await.map_err(Error::from));
+                    let result = self.store.delete_entry(id).await.map_err(Error::from);
+                    if result.is_ok() {
+                        self.notify(WikiChange::Deleted {
+                            ids: vec![id.to_string()],
+                        });
+                    }
+                    let _ = reply.send(result);
                 }
                 WikiCommand::RestoreEntry { id, reply } => {
-                    let _ = reply.send(self.store.restore_entry(id).await.map_err(Error::from));
+                    let result = self.store.restore_entry(id).await.map_err(Error::from);
+                    if result.is_ok() {
+                        self.notify(WikiChange::Restored {
+                            ids: vec![id.to_string()],
+                        });
+                    }
+                    let _ = reply.send(result);
                 }
                 WikiCommand::PurgeEntry { id, reply } => {
-                    let _ = reply.send(self.store.purge_entry(id).await.map_err(Error::from));
+                    let result = self.store.purge_entry(id).await.map_err(Error::from);
+                    if result.is_ok() {
+                        self.notify(WikiChange::Purged {
+                            ids: vec![id.to_string()],
+                        });
+                    }
+                    let _ = reply.send(result);
                 }
                 WikiCommand::ListDeleted { reply } => {
                     let _ = reply.send(self.store.list_deleted().await.map_err(Error::from));
@@ -182,15 +235,26 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
                     let _ = reply.send(self.store.list_entries(&filter).await.map_err(Error::from));
                 }
                 WikiCommand::UpdateEntry { entry, reply } => {
-                    let _ = reply.send(self.store.update_entry(entry).await.map_err(Error::from));
+                    let result = self.store.update_entry(entry.clone()).await.map_err(Error::from);
+                    if result.is_ok() {
+                        self.notify(WikiChange::Updated {
+                            ids: vec![entry.id],
+                        });
+                    }
+                    let _ = reply.send(result);
                 }
                 WikiCommand::UpdateEntryBatch { entries, reply } => {
-                    let _ = reply.send(
-                        self.store
-                            .update_entry_batch(&entries)
-                            .await
-                            .map_err(Error::from),
-                    );
+                    let result = self
+                        .store
+                        .update_entry_batch(&entries)
+                        .await
+                        .map_err(Error::from);
+                    if result.is_ok() {
+                        self.notify(WikiChange::Updated {
+                            ids: entries.iter().map(|entry| entry.id.clone()).collect(),
+                        });
+                    }
+                    let _ = reply.send(result);
                 }
                 WikiCommand::ListVersions { id, reply } => {
                     let _ = reply.send(self.store.list_versions(id).await.map_err(Error::from));
@@ -255,12 +319,17 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
                     data,
                     reply,
                 } => {
-                    let _ = reply.send(
-                        self.store
-                            .attach_image(entry_id, filename, data)
+                    let result = self
+                        .store
+                        .attach_image(entry_id, filename, data)
                             .await
-                            .map_err(Error::from),
-                    );
+                            .map_err(Error::from);
+                    if result.is_ok() {
+                        self.notify(WikiChange::AttachmentChanged {
+                            id: entry_id.to_string(),
+                        });
+                    }
+                    let _ = reply.send(result);
                 }
                 WikiCommand::ListAttachments { entry_id, reply } => {
                     let _ = reply.send(
@@ -287,12 +356,17 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
                     attachment_id,
                     reply,
                 } => {
-                    let _ = reply.send(
-                        self.store
+                    let result = self
+                        .store
                             .detach_attachment(entry_id, attachment_id)
                             .await
-                            .map_err(Error::from),
-                    );
+                            .map_err(Error::from);
+                    if result.is_ok() {
+                        self.notify(WikiChange::AttachmentChanged {
+                            id: entry_id.to_string(),
+                        });
+                    }
+                    let _ = reply.send(result);
                 }
             }
         }
@@ -305,9 +379,16 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
 #[derive(Clone)]
 pub struct WikiHandle {
     tx: mpsc::Sender<WikiCommand>,
+    changes: broadcast::Sender<WikiChange>,
 }
 
 impl WikiHandle {
+    /// 订阅已提交的写入([`WikiChange`])。晚订阅者看不到订阅前的
+    /// 变更 —— 调用方应先订阅再读取初态。
+    pub fn subscribe_changes(&self) -> broadcast::Receiver<WikiChange> {
+        self.changes.subscribe()
+    }
+
     /// 发送命令并等待回执。发送失败(通道已关)与回执丢失(worker 未能
     /// 回复)都归为 [`Error::WorkerGone`]。
     async fn call<T>(
@@ -399,8 +480,8 @@ impl WikiHandle {
     }
 
     /// 元数据更新入口(工具面与 REST 面共用):改名时同步改写所有
-    /// `[[旧标题]]` 内链,保证反向链接不断链。返回被改写的词条
-    /// `(id, title)` 列表;未改名或无人引用时为空。
+    /// `[[旧标题]]` 内链,保证反向链接不断链。返回写入后的词条与
+    /// 被改写的引用方([`UpdateMetaOutcome`]);未改名或无人引用时列表为空。
     ///
     /// 顺序刻意为先改名后改写:引用方的 `[[新标题]]` 只有在改名落库
     /// 之后才能经标题解析命中本词条(出边由存储层在每次更新时重建)。
@@ -409,11 +490,34 @@ impl WikiHandle {
         &self,
         entry: KnowledgeEntryData,
         old_title: &str,
-    ) -> Result<Vec<(String, String)>> {
-        self.update_entry(entry.clone()).await?;
-        if entry.title == old_title {
-            return Ok(Vec::new());
-        }
+    ) -> Result<UpdateMetaOutcome> {
+        let id = uuid::Uuid::parse_str(&entry.id).map_err(|_| {
+            Error::Storage(crate::storage::error::Error::NotFound(entry.id.clone()))
+        })?;
+        self.update_entry(entry).await?;
+        // 回读库中词条:标题已 trim、别名/标签已去重排序,与 GET 同形
+        // 同值。引用方也必须改写成这个规范化后的标题 —— 回显入参会把
+        // 未 trim 的标题写进别人的 `[[…]]`。
+        let entry = self.get_entry(id).await?;
+        let rewritten = if entry.title == old_title {
+            Vec::new()
+        } else {
+            self.rewrite_in_links(&entry, old_title).await?
+        };
+        Ok(UpdateMetaOutcome {
+            entry,
+            rewrote_links_in: rewritten,
+        })
+    }
+
+    /// 改名后把引用方正文里的 `[[old_title]]` 改写成新标题,返回被改写
+    /// 的引用方。须在改名落库之后调用:引用方的 `[[新标题]]` 只有这时
+    /// 才能经标题解析命中本词条(出边由存储层在每次更新时重建)。
+    async fn rewrite_in_links(
+        &self,
+        entry: &KnowledgeEntryData,
+        old_title: &str,
+    ) -> Result<Vec<RewrittenLinkSource>> {
         let in_links = self
             .get_in_links_batch(std::slice::from_ref(&entry.id))
             .await?
@@ -438,7 +542,10 @@ impl WikiHandle {
             }
             src.content = content;
             src.mtime = now;
-            rewritten.push((src.id.clone(), src.title.clone()));
+            rewritten.push(RewrittenLinkSource {
+                id: src.id.clone(),
+                title: src.title.clone(),
+            });
             updates.push(src);
         }
         if !updates.is_empty() {

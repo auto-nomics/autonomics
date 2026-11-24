@@ -1,51 +1,33 @@
 /** Wiki REST client over gatewayRequest — mirrors `/api/v1/wiki`. */
 import { gatewayRequest } from "@/gateway";
 
-export interface WikiEntry {
-  id: string;
-  title: string;
-  alias: string[];
-  tags: string[];
-  content: string;
-  ctime: number;
-  mtime: number;
-}
+import type {
+  AttachmentMeta,
+  EntrySummary,
+  RecycleItem,
+  SearchHit,
+  LinkGraph,
+  PutWikiContentResponse,
+  UpdateWikiMetaBody,
+  UpdateWikiMetaResponse,
+  VersionSummary,
+  WikiEntry,
+  WikiLinkRef,
+} from "./wiki-types";
 
-/** Browse/list payload: entry summary without `content`. */
-export interface EntrySummary {
-  id: string;
-  title: string;
-  alias: string[];
-  tags: string[];
-  ctime: number;
-  mtime: number;
-}
-
-export interface SearchHit {
-  entry_id: string;
-  score: number;
-}
-
-export interface RecycleItem {
-  entry: WikiEntry;
-  deleted_at: number;
-}
-
-export interface VersionSummary {
-  version: number;
-  created_at: number;
-}
-
-export interface AttachmentMeta {
-  attachment_id?: string;
-  id?: string;
-  entry_id?: string;
-  filename: string;
-  mime: string;
-  size: number;
-  sha256: string;
-  created_at?: number;
-}
+export type {
+  AttachmentMeta,
+  EntrySummary,
+  RecycleItem,
+  SearchHit,
+  LinkGraph,
+  PutWikiContentResponse,
+  UpdateWikiMetaBody,
+  UpdateWikiMetaResponse,
+  VersionSummary,
+  WikiEntry,
+  WikiLinkRef,
+} from "./wiki-types";
 
 /** gatewayRequest returns untyped payloads; narrow here. */
 async function get<T>(path: string): Promise<T> {
@@ -96,13 +78,20 @@ export async function createEntry(body: {
 
 export async function updateEntryMeta(
   id: string,
-  body: { new_title?: string; alias?: string[]; tags?: string[] },
-): Promise<WikiEntry> {
+  body: UpdateWikiMetaBody,
+): Promise<UpdateWikiMetaResponse> {
   return gatewayRequest("PUT", `/wiki/entries/${encodeURIComponent(id)}`, body);
 }
 
-export async function putEntryContent(id: string, content: string): Promise<void> {
-  await gatewayRequest("PUT", `/wiki/entries/${encodeURIComponent(id)}/content`, { content });
+export async function putEntryContent(
+  id: string,
+  content: string,
+  expectedMtime?: number,
+): Promise<PutWikiContentResponse> {
+  return gatewayRequest("PUT", `/wiki/entries/${encodeURIComponent(id)}/content`, {
+    content,
+    expected_mtime: expectedMtime,
+  });
 }
 
 export async function deleteEntry(id: string): Promise<void> {
@@ -146,18 +135,6 @@ export async function searchEntries(
     `/wiki/search?${params.toString()}${tagsQuery(options.tags ?? [])}`,
   );
   return data.results;
-}
-
-/** 链接目标:REST 已把 id 批量解析成词条名(查不到时 title 回退为 id)。 */
-export interface WikiLinkRef {
-  id: string;
-  title: string;
-}
-
-export interface LinkGraph {
-  entry: { id: string; title: string };
-  out_links: WikiLinkRef[];
-  in_links: WikiLinkRef[];
 }
 
 export async function getLinks(id: string): Promise<LinkGraph> {

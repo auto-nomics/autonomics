@@ -190,6 +190,7 @@ pub async fn run_daemon(
     // Clone for the extraction sweep before the move into the router.
     let sweep_shared = bib_shared.clone();
     let wiki_shared = state.infra.wiki.clone();
+    crate::hub::spawn_wiki_event_bridge(state.hub.clone(), (*wiki_shared).clone());
     let deck_shared = state.infra.deck.clone();
     let visualization_store =
         visualization::Store::open(config.app_db_path.with_file_name("visualizations.sqlite"))

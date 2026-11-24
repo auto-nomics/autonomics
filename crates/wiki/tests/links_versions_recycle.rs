@@ -257,14 +257,23 @@ async fn rename_rewrites_backlinks() {
             .update_entry_meta(same, "旧名")
             .await
             .unwrap()
-            .is_empty()
+            .renamed_count() == 0
     );
 
     // 改名:标题内链改写,别名链接与悬空链接不动。
     let mut renamed = e(a, "新名", &["别名"], "词条正文");
     renamed.mtime = 3_000;
-    let rewritten = handle.update_entry_meta(renamed, "旧名").await.unwrap();
-    assert_eq!(rewritten, vec![(b.to_string(), "B".to_string())]);
+    let outcome = handle.update_entry_meta(renamed, "旧名").await.unwrap();
+    assert_eq!(outcome.entry.title, "新名");
+    assert_eq!(outcome.renamed_count(), 1);
+    let rewritten = outcome.rewrote_links_in;
+    assert_eq!(
+        rewritten,
+        vec![wiki::types::RewrittenLinkSource {
+            id: b.to_string(),
+            title: "B".to_string(),
+        }]
+    );
     let got = handle.get_entry(b).await.unwrap();
     assert_eq!(
         got.content,

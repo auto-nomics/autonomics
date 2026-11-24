@@ -58,7 +58,7 @@ impl ToolFunction for WikiUpdateTool {
         }
         entry.mtime = unix_now();
         // 改名时同步改写引用方正文里的 [[旧标题]] 内链,防断链。
-        let rewritten = self
+        let outcome = self
             .handle
             .update_entry_meta(entry.clone(), &old_title)
             .await
@@ -67,9 +67,7 @@ impl ToolFunction for WikiUpdateTool {
             "id": entry.id,
             "title": entry.title,
             "tags": entry.tags,
-            "rewrote_links_in": rewritten.iter()
-                .map(|(id, title)| json!({ "id": id, "title": title }))
-                .collect::<Vec<_>>(),
+            "rewrote_links_in": outcome.rewrote_links_in,
         })))
     }
 }

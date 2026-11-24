@@ -1518,3 +1518,53 @@ async fn visualization_projects_require_auth_and_persist_revisions() {
     assert_eq!(stale_preview.status(), reqwest::StatusCode::CONFLICT);
     gateway.stop().await;
 }
+
+/// A committed wiki write surfaces on the one shared SSE stream as a
+/// `wiki` frame naming the entry (ids only). Covers the worker →
+/// broadcast → hub bridge wiring.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn wiki_write_is_published_as_a_wiki_frame() {
+    let gateway_daemon = start_mock_gateway("unused").await;
+    let base = format!("http://{}", gateway_daemon.addr);
+    // Subscribe before writing: the stream does not replay pre-connect changes.
+    let response = reqwest::Client::new()
+        .get(format!("{base}/api/v1/events"))
+        .bearer_auth(&gateway_daemon.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    let mut events = response.bytes_stream().eventsource();
+
+    let id = uuid::Uuid::new_v4();
+    gateway_daemon
+        .infra
+        .wiki
+        .create_entry(wiki::storage::types::KnowledgeEntryData {
+            id: id.to_string(),
+            title: "SSE 词条".into(),
+            alias: vec![],
+            tags: vec![],
+            content: "正文".into(),
+            ctime: 1_000,
+            mtime: 1_000,
+        })
+        .await
+        .unwrap();
+
+    let frame = tokio::time::timeout(TEST_TIMEOUT, async {
+        loop {
+            let event = events.next().await.expect("stream open").unwrap();
+            if event.event == "wiki" {
+                return event;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&frame.data).unwrap(),
+        serde_json::json!({ "kind": "created", "ids": [id.to_string()] })
+    );
+    gateway_daemon.stop().await;
+}

@@ -2,10 +2,19 @@ import type Vditor from "vditor";
 import { toast } from "sonner";
 import { findEntryByTitle } from "./wiki-api";
 import { openWikiEntry } from "./wiki-state";
+import { attachCitationHoverCards } from "./citation-hover-card";
+import { CITATION_AT_START, CITATION_GROUP, citationParts, createCitationNumbering } from "./citations";
 
-const excluded = 'code, kbd, script, style, textarea, [data-type="code-block"], [data-type="math-block"], [data-type="inline-math"], [data-type="a"], .vditor-ir__marker, .vditor-ir__preview, .katex, [data-wiki-link-source]';
+const excluded = 'a, code, kbd, script, style, textarea, [data-type="code-block"], [data-type="math-block"], [data-type="inline-math"], [data-type="a"], .vditor-ir__marker, .vditor-ir__preview, .katex, [data-wiki-link-source]';
 
-/** Display links as atomic chips; Lute always receives their original syntax. */
+const inlineToken = new RegExp(String.raw`\[\[([^\[\]\n]+)\]\]|${CITATION_GROUP}`, "g");
+
+function citationMarkup(group: string, numberOf: ReturnType<typeof createCitationNumbering>): string {
+  return citationParts(group, numberOf).map(part => part.content).join("");
+}
+
+/** Display wikilinks and citations as atomic chips; Lute always receives
+ *  their original syntax. */
 export function observeWikiEditorLinks(editor: Vditor) {
   const { element: root, lute } = editor.vditor;
   const entries = new Map<string, ReturnType<typeof findEntryByTitle>>();
@@ -41,32 +50,64 @@ export function observeWikiEditorLinks(editor: Vditor) {
   const scan = () => {
     queued = false;
     if (disposed) return;
-    const selection = window.getSelection();
-    root.querySelectorAll<HTMLElement>('[contenteditable="true"], .vditor-preview .vditor-reset').forEach(body => {
-      const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
-      const nodes: Text[] = [];
-      while (walker.nextNode()) nodes.push(walker.currentNode as Text);
-      for (const text of nodes) {
-        if (!text.data.includes("[[") || text.parentElement?.closest(excluded)) continue;
-        // Keep source under the caret stable while the user types or edits it.
-        if (root.contains(document.activeElement) && (selection?.anchorNode === text || selection?.focusNode === text)) continue;
+    const selection = root.contains(document.activeElement) ? window.getSelection() : null;
+    for (const body of root.querySelectorAll<HTMLElement>('[contenteditable="true"], .vditor-preview .vditor-reset')) {
+      const numberOf = createCitationNumbering();
+      const walker = document.createTreeWalker(body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+        acceptNode(node) {
+          if (node instanceof HTMLElement && node.matches("sup.md-citation-group[data-wiki-link-source]")) {
+            return NodeFilter.FILTER_ACCEPT;
+          }
+          if (node instanceof Element && node.matches(excluded)) return NodeFilter.FILTER_REJECT;
+          return node instanceof Text ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+        },
+      });
+      // Snapshot before editing the tree so newly created marks are never
+      // taken for source. A group always contributes all its original keys.
+      const nodes: (HTMLElement | Text)[] = [];
+      while (walker.nextNode()) nodes.push(walker.currentNode as HTMLElement | Text);
+      for (const node of nodes) {
+        if (node instanceof HTMLElement) {
+          const match = CITATION_AT_START.exec(node.dataset.wikiLinkSource ?? "");
+          if (match) {
+            const markup = citationMarkup(match[1], numberOf);
+            if (node.innerHTML !== markup) node.innerHTML = markup;
+          }
+          continue;
+        }
+        if (!node.data.includes("[[") && !node.data.includes("[@")) continue;
+        const underCaret = selection?.anchorNode === node || selection?.focusNode === node;
         const fragment = document.createDocumentFragment();
         let offset = 0;
-        for (const match of text.data.matchAll(/\[\[([^\[\]\n]+)\]\]/g)) {
-          const pipe = match[1].indexOf("|");
-          const target = (pipe < 0 ? match[1] : match[1].slice(0, pipe)).trim();
-          if (!target) continue;
-          const display = pipe < 0 ? target : match[1].slice(pipe + 1).trim() || target;
-          fragment.append(text.data.slice(offset, match.index));
+        for (const match of node.data.matchAll(inlineToken)) {
+          const [source, wikiLink, citation] = match;
+          const markup = citation ? citationMarkup(citation, numberOf) : null;
+          if (underCaret) continue;
+          fragment.append(node.data.slice(offset, match.index));
+          offset = match.index + source.length;
+          if (markup !== null) {
+            const group = document.createElement("sup");
+            group.className = "md-citation-group";
+            group.contentEditable = "false";
+            group.dataset.wikiLinkSource = source;
+            group.innerHTML = markup;
+            fragment.append(group);
+            continue;
+          }
+          const [targetPart, ...displayParts] = wikiLink.split("|");
+          const target = targetPart.trim();
+          if (!target) {
+            fragment.append(source);
+            continue;
+          }
           const link = document.createElement("span");
           link.className = "md-wikilink";
           link.contentEditable = "false";
           link.dataset.wikilink = target;
-          link.dataset.wikiLinkSource = match[0];
-          link.textContent = display;
+          link.dataset.wikiLinkSource = source;
+          link.textContent = displayParts.join("|").trim() || target;
           link.title = `${target} · Ctrl/Cmd+点击打开`;
           fragment.append(link);
-          offset = match.index! + match[0].length;
           void resolve(target).then(entry => {
             if (disposed || !link.isConnected) return;
             link.classList.toggle("md-wikilink--missing", !entry);
@@ -74,9 +115,12 @@ export function observeWikiEditorLinks(editor: Vditor) {
             link.title = entry ? `${entry.title}\n${entry.content.slice(0, 200)}\nCtrl/Cmd+点击打开` : `${target} · 词条尚不存在`;
           });
         }
-        if (offset) { fragment.append(text.data.slice(offset)); text.replaceWith(fragment); }
+        if (offset) {
+          fragment.append(node.data.slice(offset));
+          node.replaceWith(fragment);
+        }
       }
-    });
+    }
   };
   const schedule = () => {
     if (disposed || queued) return;
@@ -84,9 +128,14 @@ export function observeWikiEditorLinks(editor: Vditor) {
     queueMicrotask(scan);
   };
   const activate = (event: MouseEvent) => {
-    if (!(event.target instanceof Element)) return;
-    const link = event.target.closest<HTMLElement>("[data-wiki-link-source]");
-    if (!link || !root.contains(link) || event.button !== 0) return;
+    if (event.button !== 0 || !(event.target instanceof Element)) return;
+    if (event.target.closest(".md-citation")) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    const link = event.target.closest<HTMLElement>(".md-wikilink[data-wiki-link-source]");
+    if (!link) return;
     event.preventDefault();
     event.stopPropagation();
     if (event.ctrlKey || event.metaKey) {
@@ -109,12 +158,14 @@ export function observeWikiEditorLinks(editor: Vditor) {
   observer.observe(root, { childList: true, subtree: true, characterData: true });
   document.addEventListener("selectionchange", schedule);
   root.addEventListener("mousedown", activate, true);
-  schedule();
+  const releaseHoverCards = attachCitationHoverCards(root);
+  scan();
   return () => {
     disposed = true;
     observer.disconnect();
     document.removeEventListener("selectionchange", schedule);
     root.removeEventListener("mousedown", activate, true);
+    releaseHoverCards();
   };
 }
 
