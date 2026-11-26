@@ -13,6 +13,7 @@ mod discovery;
 mod rss;
 pub mod server;
 pub mod wiki;
+pub mod wiki_openapi;
 
 pub use server::{
     DEFAULT_HTTP_API_ADDR, HttpServerHandle, api_router, api_router_with_auth, start,

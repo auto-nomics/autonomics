@@ -32,13 +32,14 @@ Create a lowercase kebab-case directory under your plugin checkout root, for
 example `/mnt/projects/node-plugins/clusterprofiler`:
 
 ```bash
-cd /path/to/autonomics
-cargo run -p plugin --bin nodedev -- \
-  init --name clusterprofiler --dir /mnt/projects/node-plugins
+mkdir -p /mnt/projects/node-plugins/clusterprofiler
 ```
 
-`nodedev init` only creates a manifest skeleton with a placeholder image. The
-remaining layout is yours to complete:
+Developing a plugin is the agent's job: ask an agent to create or fork a
+plugin workspace (`plugin_create` / `plugin_fork`) and it scaffolds and
+validates the tree. There is no user-facing editor or scaffold command; a
+directory created by hand starts from an empty `manifest.toml` and the layout
+below:
 
 ```text
 clusterprofiler/

@@ -19,8 +19,7 @@ pub struct TypeTextInput {
     pub selector: String,
     #[desc = "Text to enter into the field."]
     pub text: String,
-    #[desc = "Zero-based tab index; defaults to the active tab."]
-    #[default = 0]
+    #[desc = "Zero-based tab index. Omit to use the active tab."]
     pub tab_index: Option<usize>,
     #[desc = "Maximum time to wait for the selector to appear, in milliseconds."]
     #[default = 10000]

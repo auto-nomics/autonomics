@@ -70,18 +70,9 @@ use crate::proto::*;
         settings::get_settings,
         settings::put_setting,
         plugins::list_plugins,
-        plugins::list_projects,
-        plugins::create_project,
-        plugins::list_project_nodes,
-        plugins::dev_session_status,
-        plugins::dev_session_action,
-        plugins::validate_project,
-        plugins::activate_project,
-        plugins::latest_report,
-        plugins::test_run_node,
+        plugins::install_plugin,
         plugins::uninstall_plugin,
         plugins::rollback_plugin,
-        plugins::fork_plugin,
         plugin_environments::list_environments,
         plugin_environments::search_docker_hub,
         plugin_environments::inspect_docker_hub_tag,
@@ -124,9 +115,8 @@ use crate::proto::*;
         ChatgptRefreshResponse,
         SettingsMap,
         PutSettingRequest,
-        PluginProjectView,
-        PluginProjectListView,
-        CreatePluginProjectRequest,
+        InstallPluginRequest,
+        GitPluginSourceRequest,
         PluginListView,
         PluginView,
         PluginPanelView,
@@ -137,8 +127,6 @@ use crate::proto::*;
         DockerHubRepositoryView,
         DockerHubTagView,
         ApprovePluginEnvironmentRequest,
-        plugins::DevSessionAction,
-        plugins::ForkPluginRequest,
         vfs::MkdirRequest,
         vfs::TransferRequest,
         vfs::SaveTextRequest,
@@ -153,20 +141,27 @@ use crate::proto::*;
         (name = "storage", description = "Persisted agents, sessions, and history"),
         (name = "model-config", description = "Model providers, active model, and embedding"),
         (name = "settings", description = "Display settings"),
-        (name = "plugins", description = "Manifest plugin family management"),
+        (name = "plugins", description = "Plugin management: list, install, roll back, uninstall"),
         (name = "vfs", description = "Virtual filesystem browse and file management"),
     ),
     modifiers(&BearerSecurityAddon)
 )]
 pub(crate) struct ApiDoc;
 
+/// Mount prefixes whose router is only guarded when a token is configured.
+const OPTIONALLY_AUTHENTICATED: &[&str] = &["/api/v1/bib/", "/api/v1/wiki/"];
+
 impl ApiDoc {
-    /// Match the bibliography router's optional environment-token guard.
-    pub(crate) fn for_server(bibliography_auth_required: bool) -> utoipa::openapi::OpenApi {
+    /// Match the optional environment-token guard on the bibliography and
+    /// wiki routers: without a token those routes accept anonymous requests.
+    pub(crate) fn for_server(optional_auth_required: bool) -> utoipa::openapi::OpenApi {
         let mut doc = Self::openapi();
-        if !bibliography_auth_required {
+        if !optional_auth_required {
             for (path, item) in &mut doc.paths.paths {
-                if !path.starts_with("/api/v1/bib/") {
+                if !OPTIONALLY_AUTHENTICATED
+                    .iter()
+                    .any(|prefix| path.starts_with(prefix))
+                {
                     continue;
                 }
                 for operation in [
@@ -198,6 +193,7 @@ struct BearerSecurityAddon;
 impl Modify for BearerSecurityAddon {
     fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
         openapi.merge(api_server::bib_openapi::BibliographyApiDoc::openapi());
+        openapi.merge(api_server::wiki_openapi::WikiApiDoc::openapi());
         let security = vec![SecurityRequirement::new(
             "bearer_auth",
             Vec::<String>::new(),
@@ -256,7 +252,55 @@ mod tests {
     }
 
     #[test]
-    fn bibliography_auth_matches_server_configuration() {
+    fn wiki_documentation_is_merged_without_operation_id_clashes() {
+        let doc = serde_json::to_value(ApiDoc::for_server(true)).unwrap();
+        let paths = doc["paths"].as_object().unwrap();
+        let wiki: Vec<_> = paths
+            .iter()
+            .filter(|(path, _)| path.starts_with("/api/v1/wiki/"))
+            .collect();
+        assert_eq!(wiki.len(), 17, "wiki paths missing from the merged doc");
+        let mut ids = std::collections::BTreeSet::new();
+        let mut operations = 0;
+        let mut wiki_operations = 0;
+        for (path, item) in paths {
+            for (method, operation) in item.as_object().unwrap() {
+                let Some(id) = operation["operationId"].as_str() else {
+                    continue;
+                };
+                operations += 1;
+                if path.starts_with("/api/v1/wiki/") {
+                    wiki_operations += 1;
+                    assert!(id.starts_with("wiki_"), "{method} {path}: {id}");
+                    assert!(
+                        operation["tags"][0] == "wiki"
+                            || operation["tags"][0]
+                                .as_str()
+                                .is_some_and(|t| t.starts_with("wiki-")),
+                        "{method} {path}: {:?}",
+                        operation["tags"]
+                    );
+                }
+                assert!(ids.insert(id), "duplicate operationId {id}");
+            }
+        }
+        assert_eq!(wiki_operations, 22);
+        assert!(ids.len() >= operations);
+        let tags: Vec<_> = doc["tags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .filter(|t| t.starts_with("wiki"))
+            .collect();
+        assert_eq!(
+            tags,
+            ["wiki", "wiki-entries", "wiki-versions", "wiki-search", "wiki-links", "wiki-attachments"]
+        );
+    }
+
+    #[test]
+    fn optional_auth_matches_server_configuration() {
         let optional = serde_json::to_value(ApiDoc::for_server(false)).unwrap();
         let required = serde_json::to_value(ApiDoc::for_server(true)).unwrap();
         let operation = |doc: &serde_json::Value, path: &str| {
@@ -275,6 +319,24 @@ mod tests {
                 .iter()
                 .any(|rule| rule == &serde_json::json!({}))
         );
+        for path in [
+            "/api/v1/wiki/entries",
+            "/api/v1/wiki/search",
+            "/api/v1/wiki/entries/{id}/attachments/{attachment_id}/raw",
+        ] {
+            assert!(
+                operation(&optional, path)
+                    .iter()
+                    .any(|rule| rule == &serde_json::json!({})),
+                "{path} should accept anonymous requests without a token"
+            );
+            assert!(
+                !operation(&required, path)
+                    .iter()
+                    .any(|rule| rule == &serde_json::json!({})),
+                "{path} should require auth with a token"
+            );
+        }
         assert!(
             !operation(&optional, "/api/v1/agents")
                 .iter()

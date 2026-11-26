@@ -43,6 +43,7 @@ try {
     const path = url.pathname.replace(/^\/api\/v1/, '');
     requests.push(`${request.method()} ${path}${url.search}`);
     if (request.method() === 'GET' && path === '/bib/collections') return route.fulfill({ json: { collections: [] } });
+    if (request.method() === 'GET' && path === '/bib/duplicates') return route.fulfill({ json: { groups: [], truncated: false } });
     if (request.method() === 'POST' && path === '/bib/articles/manual') {
       const article = { ...request.postDataJSON(), id: 'manual-created' };
       manualCreates.push(article); articles.push(article);
@@ -295,6 +296,18 @@ try {
   const refreshedEditor = page.getByRole('dialog', { name: 'Edit metadata', exact: true });
   assert.match(await refreshedEditor.getByLabel('Tags (one per line)', { exact: true }).inputValue(), /batch-tag/);
   await refreshedEditor.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+  // Library actions live in the ellipsis menu and each item opens its dialog.
+  for (const item of ['Import file', 'Find duplicates', 'Browser import connector', 'Migrate Zotero library']) {
+    await page.getByRole('button', { name: 'Open library menu', exact: true }).click();
+    await page.getByRole('menuitem', { name: item, exact: true }).click();
+    const dialog = page.locator('dialog[open]');
+    await dialog.waitFor();
+    assert.ok(await dialog.getAttribute('aria-label'));
+    await page.getByRole('menu').waitFor({ state: 'detached' });
+    await dialog.locator('button').first().click();
+    await dialog.waitFor({ state: 'detached' });
+  }
 
   // The desktop path uses the native save dialog and preserves attachment identity.
   const desktop = await browser.newPage();

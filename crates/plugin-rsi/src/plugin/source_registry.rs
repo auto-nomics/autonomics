@@ -1,17 +1,19 @@
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
 use crate::foundation::toml::atomic_toml;
 use crate::{Error, Result};
 
-/// An immutable GitHub installation source.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// An immutable git installation source (remote + pinned commit).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GitInstalledPluginSource {
     pub remote: String,
     pub commit: String,
 }
 
 /// A daemon-owned immutable local snapshot.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocalInstalledPluginSource {
     pub path: PathBuf,
     pub commit: String,
@@ -19,7 +21,8 @@ pub struct LocalInstalledPluginSource {
 }
 
 /// One plugin's immutable runtime source.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum InstalledPluginSource {
     Git(GitInstalledPluginSource),
     Local(LocalInstalledPluginSource),
@@ -224,10 +227,13 @@ fn mutate_plugin_entry(
 
 fn find_plugin_entry(config_path: &Path, plugin_name: &str) -> Result<toml::Table> {
     let config = read_config(config_path)?;
-    let entries = config
-        .get("plugin")
-        .and_then(toml::Value::as_array)
-        .ok_or_else(|| Error::Validation("`plugin` must be an array".into()))?;
+    // Removing the last entry leaves an empty table behind: that is a
+    // registry with nothing installed, not a malformed one.
+    let entries = match config.get("plugin") {
+        None => &[][..],
+        Some(toml::Value::Array(entries)) => entries,
+        Some(_) => return Err(Error::Validation("`plugin` must be an array".into())),
+    };
     let mut matched = None;
     for entry in entries {
         let table = entry
@@ -304,12 +310,17 @@ fn validate_commit(commit: &str) -> Result<()> {
     }
 }
 
+/// Accept any address the system `git` can clone: HTTPS, SSH, or a local
+/// `file://` path. The pin is the commit SHA, never the transport.
 fn validate_github_remote(url: &str) -> Result<()> {
-    if url.starts_with("https://github.com/") || url.starts_with("git@github.com:") {
+    let scheme = url.split_once("://").map(|(scheme, _)| scheme);
+    let known = matches!(scheme, Some("https" | "http" | "ssh" | "git" | "file"))
+        || url.starts_with("git@");
+    if known && !url.contains(char::is_whitespace) {
         Ok(())
     } else {
         Err(Error::Validation(
-            "RSI plugin source must be a GitHub repository".into(),
+            "plugin git source must be an http(s), ssh, git or file:// remote".into(),
         ))
     }
 }

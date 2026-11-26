@@ -4,13 +4,15 @@ import { Button } from "@/components/ui/button";
 import { useState } from "react";
 import { SearchDialog } from "./search-dialog";
 
-export function BrowserConnectorHelp() {
+export function BrowserConnectorHelp({ trigger = true, open: controlledOpen, onOpenChange }: { trigger?: boolean; open?: boolean; onOpenChange?: (open: boolean) => void } = {}) {
   const { t } = useTranslation("bibliography");
-  const [open, setOpen] = useState(false);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const open = controlledOpen ?? uncontrolledOpen;
+  const setOpen = onOpenChange ?? setUncontrolledOpen;
   const gateway = /^https?:$/.test(window.location.protocol) && !("__TAURI_INTERNALS__" in window)
     ? window.location.origin : "http://127.0.0.1:8765";
   return <>
-    <Button size="icon-sm" variant="ghost" title={t("browserConnector.buttonTitle")} aria-label={t("browserConnector.buttonTitle")} onClick={() => setOpen(true)}><Puzzle /></Button>
+    {trigger && <Button size="icon-sm" variant="ghost" title={t("browserConnector.buttonTitle")} aria-label={t("browserConnector.buttonTitle")} onClick={() => setOpen(true)}><Puzzle /></Button>}
     {open && <SearchDialog title={t("browserConnector.title")} onClose={() => setOpen(false)}>
       <div className="space-y-4 text-sm">
         <p>{t("browserConnector.intro")}</p>

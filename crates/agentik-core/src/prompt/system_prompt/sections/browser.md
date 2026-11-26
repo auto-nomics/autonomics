@@ -16,7 +16,7 @@ must support vision for this to be useful; otherwise the bytes are noise.
 get the JSON-serialized return value. Prefer this over dumping the whole DOM
 when you need a narrow slice (e.g. `Array.from(document.querySelectorAll('h2'))
 .map(e => e.innerText)`).
-- `browser_click(selector[, tab_index, timeout_ms])` /
+- `browser_click(selector[, tab_index])` /
 `browser_type_text(selector, text[, tab_index, timeout_ms])` /
 `browser_wait_for_selector(selector[, tab_index, timeout_ms])` — interact
 with elements by CSS selector.
@@ -35,7 +35,9 @@ download link or submitting a form that starts a download.
 `browser_switch_tab(tab_index)` / `browser_list_tabs` — manage multiple
 tabs. The most recently opened tab becomes active automatically.
 
-`tab_index` is zero-based; omit it to target the active tab. After every
+`tab_index` is zero-based. Omit it to target the active tab — only pass it
+explicitly when you mean a specific tab (checked via `browser_list_tabs`); `0`
+is the first tab, not necessarily the active one. After every
 click, type, scroll, or navigate you MUST call `browser_extract_text` or
 `browser_screenshot` yourself to see the new state — action tools never
 auto-report page content. A click that starts a download should be followed by

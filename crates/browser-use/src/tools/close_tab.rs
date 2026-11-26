@@ -16,8 +16,7 @@ use crate::tools::tool_err;
                   is shifted down by one (clamped to 0)."
 )]
 pub struct CloseTabInput {
-    #[desc = "Zero-based index of the tab to close. Defaults to the active tab."]
-    #[default = 0]
+    #[desc = "Zero-based tab index. Omit to close the active tab."]
     pub tab_index: Option<usize>,
 }
 

@@ -38,7 +38,3 @@ data-catalog = { path = "../data-catalog", features = ["test-util"] }
 
 [lints]
 workspace = true
-
-# [[bin]]
-# name = "nodedev"
-# path = "src/bin/nodedev"

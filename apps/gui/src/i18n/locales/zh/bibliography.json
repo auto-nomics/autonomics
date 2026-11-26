@@ -159,7 +159,9 @@
     "arxivEntry": "arXiv 条目",
     "openalexEntry": "OpenAlex 条目",
     "identifierEntry": "{{kind}} 条目",
-    "itemCount": "{{count}} 项"
+    "itemCount": "{{count}} 项",
+    "libraryMenuAria": "打开文献库菜单",
+    "libraryMenuTitle": "文献库菜单"
   },
   "searchDialog": {
     "close": "关闭",

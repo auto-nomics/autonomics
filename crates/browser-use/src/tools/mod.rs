@@ -97,7 +97,10 @@ mod tests {
             tab_desc.contains("Zero-based"),
             "tab_index description missing: {tab_desc}"
         );
-        assert_eq!(props["tab_index"]["default"], serde_json::json!(0));
+        // No schema default: `tab_index` omitted means "active tab", which is
+        // not the same as `0` once more than one tab is open.
+        assert!(props["tab_index"].get("default").is_none());
+        assert!(!def.input_schema.required.iter().any(|r| r == "tab_index"));
 
         let download = super::download::DownloadInput::definition();
         let download_props = &download.input_schema.properties;

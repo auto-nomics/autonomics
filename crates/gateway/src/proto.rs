@@ -642,9 +642,10 @@ pub struct PluginSourceView {
     /// Pinned commit SHA for git sources (tags/branches are rejected by
     /// the sync layer).
     pub rev: Option<String>,
-    /// Local directory installed as a symlink (development iterations).
+    /// Local directory installed as a symlink: an immutable snapshot for a
+    /// managed install, a development workspace otherwise.
     pub path: Option<String>,
-    /// Development-workspace commit for a daemon-owned local snapshot.
+    /// Content commit for a daemon-owned local snapshot.
     pub local_commit: Option<String>,
     /// Immutable tree digest for a daemon-owned local snapshot.
     pub local_digest: Option<String>,
@@ -713,26 +714,24 @@ fn default_true() -> bool {
     true
 }
 
-/// A development workspace and its manifest health.
+/// `POST /api/v1/plugins/{name}/install` — pin a finished plugin from
+/// exactly one of a git commit or a host directory.
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
-pub struct PluginProjectView {
-    pub name: String,
-    pub status: Option<String>,
-    pub image: Option<String>,
-    pub kinds: Vec<String>,
-    pub error: Option<String>,
+pub struct InstallPluginRequest {
+    /// Pin a git commit.
+    pub git: Option<GitPluginSourceRequest>,
+    /// Freeze a host directory into an immutable snapshot. A git checkout
+    /// must be clean.
+    pub directory: Option<String>,
 }
 
+/// A git remote pinned to one commit.
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
-pub struct PluginProjectListView {
-    pub projects: Vec<PluginProjectView>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
-pub struct CreatePluginProjectRequest {
-    pub name: String,
-    pub environment_id: String,
-    pub purpose: String,
+pub struct GitPluginSourceRequest {
+    /// Git remote: `https://`, `ssh://`, `git@host:` or `file://`.
+    pub remote: String,
+    /// Full 40-hex commit SHA to pin. Tags and branches are refused.
+    pub commit: String,
 }
 
 /// `/vfs/mounts` reply: the declarative mount table.

@@ -17,8 +17,7 @@ use crate::tools::tool_err;
                   matter. Returns base64-encoded PNG bytes."
 )]
 pub struct ScreenshotInput {
-    #[desc = "Zero-based tab index; defaults to the active tab."]
-    #[default = 0]
+    #[desc = "Zero-based tab index. Omit to use the active tab."]
     pub tab_index: Option<usize>,
 }
 

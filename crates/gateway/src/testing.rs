@@ -300,7 +300,6 @@ async fn start_model_gateway(
         contexts: contexts.clone(),
         control: host.control(),
         infra: host.infra(),
-        devcontainers: Arc::new(crate::server::devcontainer::DevContainers::default()),
         dockerhub: Arc::new(DockerHubClient::default()),
         models,
         model_slot,

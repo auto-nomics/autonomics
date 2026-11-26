@@ -28,7 +28,7 @@ import { DeckEditorBody, registerDeckOpener } from "@/features/deck";
 import { getDeckDocument } from "@/features/deck/deck-document";
 import { findWikiDocument } from "@/features/wiki/wiki-document";
 import { boundedContextText, editorContextSnapshot } from "./editor-context-snapshots";
-import { ProjectEditor } from "@/features/projects/project-editor";
+import { PluginManager } from "@/features/plugins/plugin-manager";
 import { VfsFileEditorBody } from "@/features/vfs";
 import { ConfigView, DagView, FlowView } from "@/features/system";
 import { HpcJobsEditorView } from "@/features/hpc";
@@ -412,20 +412,16 @@ export function registerWorkbenchEditorKinds(): void {
   registerBibRecordOpener((spec) => {
     openBibliographyRecordEditor(spec.articleId);
   });
+  // Plugin management. Developing a plugin is the agent's job, so this tab
+  // only lists, installs, rolls back and uninstalls; nothing is left dirty.
   registerEditorKind({
     kind: "plugin-projects",
-    agentContext: (editor) => {
-      const live = editorContextSnapshot(editor.id);
-      if (live) return live;
-      const state = editor.state as { project?: string; dirty?: boolean; containerVersion?: number } | null;
-      return { project: state?.project ?? null, dirty: state?.dirty ?? false, containerVersion: state?.containerVersion ?? null, scope: "项目标识与编辑状态，不含文件正文" };
-    },
+    agentContext: (editor) => editorContextSnapshot(editor.id) ?? { scope: "" },
     title: () => i18n.t("workbench:views.projects"),
     name: () => "Plugins",
     icon: () => FolderCode,
-    body: ProjectEditor,
+    body: PluginManager,
     mount: "keep-alive",
-    confirmLeave: (editor) => Boolean((editor.state as { dirty?: boolean } | null)?.dirty) && !window.confirm(i18n.t("workbench:editorKinds.pluginDirty")),
   });
   registerEditorKind({
     kind: "vfs-file",

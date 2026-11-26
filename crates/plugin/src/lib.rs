@@ -1,4 +1,6 @@
-//! Crate for developing DAG container nodes
+//! Kernel for manifest-based DAG container plugins: loading, compiling,
+//! syncing and registering node families. Plugin development on top of it is
+//! agent-driven (`plugin-rsi`).
 //!
 
 pub mod bundles;

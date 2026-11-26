@@ -316,8 +316,8 @@ fn default_label(path: &str) -> String {
         .to_string()
 }
 
-/// Cross-field validation over one node entry. Pure: reused by the M4
-/// loader and the `nodedev validate` subcommand.
+/// Cross-field validation over one node entry. Pure: reused by the loader
+/// and by plugin validation.
 pub fn validate(node: &NodeDefinition) -> Result<(), String> {
     if node.ports.inputs.len() > u8::MAX as usize + 1 {
         return Err(format!("node `{}` has too many input ports", node.kind));

@@ -8,9 +8,11 @@ import { SearchDialog } from "./search-dialog";
 import { matchBundleFile, parseZoteroBundle, zoteroMetadataWarnings, type ZoteroBundle } from "./zotero-bundle-model";
 import { migrateZoteroBundle, type BundleReport } from "./zotero-bundle-runner";
 
-export function ZoteroBundleImport({ onImported }: { onImported: () => void }) {
+export function ZoteroBundleImport({ onImported, trigger = true, open: controlledOpen, onOpenChange }: { onImported: () => void; trigger?: boolean; open?: boolean; onOpenChange?: (open: boolean) => void }) {
   const { t } = useTranslation("bibliography");
-  const [open, setOpen] = useState(false);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const open = controlledOpen ?? uncontrolledOpen;
+  const setOpen = onOpenChange ?? setUncontrolledOpen;
   const [contents, setContents] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [sourceLabel, setSourceLabel] = useState(t("zoteroImport.defaultSourceLabel"));
@@ -55,7 +57,7 @@ export function ZoteroBundleImport({ onImported }: { onImported: () => void }) {
     finally { setBusy(false); }
   };
   return <>
-    <Button size="icon-sm" variant="ghost" title={t("zoteroImport.buttonTitle")} aria-label={t("zoteroImport.buttonTitle")} onClick={() => setOpen(true)}><FolderInput /></Button>
+    {trigger && <Button size="icon-sm" variant="ghost" title={t("zoteroImport.buttonTitle")} aria-label={t("zoteroImport.buttonTitle")} onClick={() => setOpen(true)}><FolderInput /></Button>}
     {open && <SearchDialog title={t("zoteroImport.title")} onClose={() => { if (!busy) setOpen(false); }} footer={
       <div className="flex flex-wrap justify-end gap-2">
         {report && <Button variant="outline" onClick={() => void saveTextFile("zotero-migration-report.json", JSON.stringify(report, null, 2), "application/json").catch(failure => setError(String(failure)))}>{t("zoteroImport.downloadReport")}</Button>}

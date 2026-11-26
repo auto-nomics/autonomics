@@ -21,8 +21,7 @@ use crate::tools::tool_err;
 pub struct ClickInput {
     #[desc = "CSS selector of the element to click."]
     pub selector: String,
-    #[desc = "Zero-based tab index; defaults to the active tab."]
-    #[default = 0]
+    #[desc = "Zero-based tab index. Omit to use the active tab."]
     pub tab_index: Option<usize>,
 }
 

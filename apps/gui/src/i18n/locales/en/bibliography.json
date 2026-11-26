@@ -159,7 +159,9 @@
     "arxivEntry": "arXiv entry",
     "openalexEntry": "OpenAlex entry",
     "identifierEntry": "{{kind}} entry",
-    "itemCount": "{{count}} items"
+    "itemCount": "{{count}} items",
+    "libraryMenuAria": "Open library menu",
+    "libraryMenuTitle": "Library menu"
   },
   "searchDialog": {
     "close": "Close",

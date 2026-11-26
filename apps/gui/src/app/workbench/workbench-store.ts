@@ -18,7 +18,7 @@ import { layoutGroups, removeLayoutGroup, resizeLayout, splitLayout, validLayout
 export type ContainerId = string;
 export type GroupId = string;
 export type EditorId = string;
-export type PanelTab = "events" | "notices" | "terminal";
+export type PanelTab = "events" | "notices";
 
 export type EditorRef = {
   id: EditorId;

@@ -12,8 +12,8 @@ use super::auth::{self, AuthContext, bearer_or_session};
 use super::docs::ApiDoc;
 use super::state::GatewayState;
 use super::{
-    agents, compute, context, dev_terminal, events, gui, hpc_config, hpc_jobs, hydration,
-    lifecycle, model_config, plugin_environments, plugins, settings, storage, vfs,
+    agents, compute, context, events, gui, hpc_config, hpc_jobs, hydration, lifecycle,
+    model_config, plugin_environments, plugins, settings, storage, vfs,
 };
 
 /// Build the gateway API router. Routes are relative and mounted by the
@@ -102,76 +102,11 @@ pub fn api_router(state: GatewayState) -> Router {
             "/settings",
             get(settings::get_settings).put(settings::put_setting),
         )
-        .route(
-            "/plugin-projects",
-            get(plugins::list_projects).post(plugins::create_project),
-        )
-        .route("/plugin-projects/{name}/files", get(plugins::project_files))
-        .route(
-            "/plugin-projects/{name}/snapshot",
-            get(plugins::project_snapshot),
-        )
-        .merge(super::devcontainer::routes())
-        .route(
-            "/plugin-projects/{name}/file",
-            get(plugins::read_project_file)
-                .put(plugins::save_project_file)
-                .post(plugins::create_project_file)
-                .delete(plugins::delete_project_file),
-        )
-        .route(
-            "/plugin-projects/{name}/file/rename",
-            post(plugins::rename_project_file),
-        )
-        .route(
-            "/plugin-projects/{name}/directory",
-            post(plugins::create_project_directory).delete(plugins::delete_project_directory),
-        )
-        .route(
-            "/plugin-projects/{name}/directory/rename",
-            post(plugins::rename_project_directory),
-        )
-        .route(
-            "/plugin-projects/{name}/nodes",
-            get(plugins::list_project_nodes),
-        )
-        .route(
-            "/plugin-projects/{name}/dev-files",
-            get(plugins::dev_project_files),
-        )
-        .route(
-            "/plugin-projects/{name}/dev-file",
-            get(plugins::read_dev_project_file).put(plugins::save_dev_project_file),
-        )
-        .route(
-            "/plugin-projects/{name}/dev-terminal",
-            get(dev_terminal::terminal),
-        )
-        .route(
-            "/plugin-projects/{name}/dev-session",
-            get(plugins::dev_session_status).post(plugins::dev_session_action),
-        )
-        .route(
-            "/plugin-projects/{name}/validate",
-            post(plugins::validate_project),
-        )
-        .route(
-            "/plugin-projects/{name}/activate",
-            post(plugins::activate_project),
-        )
-        .route(
-            "/plugin-projects/{name}/report",
-            get(plugins::latest_report),
-        )
-        .route(
-            "/plugin-projects/{name}/nodes/{kind}/test-run",
-            post(plugins::test_run_node),
-        )
         // ── plugins ──
         .route("/plugins", get(plugins::list_plugins))
+        .route("/plugins/{name}/install", post(plugins::install_plugin))
         .route("/plugins/{name}/uninstall", post(plugins::uninstall_plugin))
         .route("/plugins/{name}/rollback", post(plugins::rollback_plugin))
-        .route("/plugins/{name}/fork", post(plugins::fork_plugin))
         .route(
             "/plugins/environments",
             get(plugin_environments::list_environments),

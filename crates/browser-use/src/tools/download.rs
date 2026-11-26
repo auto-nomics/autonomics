@@ -30,8 +30,7 @@ const PROGRESS_POLL_INTERVAL: Duration = Duration::from_millis(500);
 pub struct DownloadInput {
     #[desc = "URL to download. `https://` is prepended if the scheme is missing."]
     pub url: String,
-    #[desc = "Zero-based index of the tab to use; defaults to the active tab."]
-    #[default = 0]
+    #[desc = "Zero-based tab index. Omit to use the active tab."]
     pub tab_index: Option<usize>,
     #[desc = "Maximum time to wait for a final download state, in milliseconds."]
     #[default = 120000]

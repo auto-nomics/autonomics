@@ -1,5 +1,10 @@
 # Plugin RSI architecture
 
+Plugin development is agent-driven. Users only manage installed plugins (list,
+install from a git commit or a host directory, roll back, uninstall) through
+`PluginInfra::install_managed`; there is no user-facing editor or scaffold.
+
+
 `plugin-rsi` is the daemon-owned foundation for internal plugin and runtime
 environment development. Agents get narrow tools; this crate owns state, git,
 validation, publication, and live-registry transitions.
@@ -11,6 +16,7 @@ validation, publication, and live-registry transitions.
 | `src/foundation` | Errors, plugin names, validation reports, safe workspace access, and atomic TOML |
 | `src/intake` | Agent profiles bound to the plugin development toolset |
 | `src/plugin` | Plugin store/operator, lifecycle, source registry, distiller, and workspace validation |
+| `src/plugin/store/management.rs` | Management-only installs: pin a finished plugin from a git commit or a host directory, with rollback history; independent of the development loop |
 | `src/plugin/validation` | The six deterministic plugin gates, split by concern and orchestrated by `WorkspaceValidator` |
 | `src/environment` | Runtime-environment registry, manifests, store, validation, development, distiller, and image publication |
 | `src/publication` | Trusted GitHub plugin publication and pull-request adapters |

@@ -14,6 +14,9 @@ import {
   Quote,
   ExternalLink,
   Camera,
+  Ellipsis,
+  FolderInput,
+  Puzzle,
   File,
   FileQuestion,
   FileText,
@@ -66,6 +69,7 @@ import { SavedSearches } from "./saved-searches";
 import { SearchFiltersPanel } from "./search-filters";
 import { SearchEvidencePanel } from "./search-evidence";
 import { SearchIndexStatus } from "./search-index-status";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useBibSearch } from "./use-bib-search";
 import { SearchSnippet } from "./search-snippet";
 import { SemanticSearchControls, RecallLabel } from "./semantic-search";
@@ -495,6 +499,8 @@ function LibraryView({ focusArticleId, focusNonce, sidebarSlot, externalSidebar,
   const [editingArticle, setEditingArticle] = useState<BibArticle | null>(null);
   const [editingRevision, setEditingRevision] = useState<string | undefined>();
   const [creatingArticle, setCreatingArticle] = useState(false);
+  const [connectorOpen, setConnectorOpen] = useState(false);
+  const [zoteroOpen, setZoteroOpen] = useState(false);
   const [transferMode, setTransferMode] = useState<"import" | "export" | null>(null);
   const [exportIds, setExportIds] = useState<string[]>([]);
   const [duplicatesOpen, setDuplicatesOpen] = useState(false);
@@ -1110,16 +1116,24 @@ function LibraryView({ focusArticleId, focusNonce, sidebarSlot, externalSidebar,
           <Button size="icon-sm" variant="ghost" aria-label={t("main.exportBibtexAria")} title={retrieval ? t("main.exportCandidatesTitle") : t("main.exportBibtexAria")} onClick={() => void exportLibrary()} disabled={loading || busy === "export" || (mode === "hybrid" && resultContext !== JSON.stringify(currentRequest))}>
             <Download />
           </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<Button size="icon-sm" variant="ghost" aria-label={t("main.libraryMenuAria")} title={t("main.libraryMenuTitle")} />}><Ellipsis /></DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-52">
+              <DropdownMenuItem onClick={() => setTransferMode("import")}><Upload />{t("main.importFile")}</DropdownMenuItem>
+              <DropdownMenuItem disabled={!checkedIds.length && !selected} title={t("main.exportCheckedTitle")} onClick={() => { setExportIds(checkedIds.length ? [...checkedIds] : selected ? [selected.id] : []); setTransferMode("export"); }}><Quote />{t("main.exportAndCite")}</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => setDuplicatesOpen(true)}><Copy />{t("main.findDuplicates")}</DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={() => setConnectorOpen(true)}><Puzzle />{t("browserConnector.buttonTitle")}</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => setZoteroOpen(true)}><FolderInput />{t("zoteroImport.buttonTitle")}</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <BrowserConnectorHelp trigger={false} open={connectorOpen} onOpenChange={setConnectorOpen} />
+          <ZoteroBundleImport trigger={false} open={zoteroOpen} onOpenChange={setZoteroOpen} onImported={() => { invalidateMetadata(); void loadLibrary(query); }} />
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-1 border-b px-2 py-1" aria-label={t("main.libraryActionsAria")}>
-          <BrowserConnectorHelp />
-          <ZoteroBundleImport onImported={() => { invalidateMetadata(); void loadLibrary(query); }} />
-          <Button size="xs" variant="ghost" onClick={() => setTransferMode("import")}><Upload />{t("main.importFile")}</Button>
-          <Button size="xs" variant="ghost" disabled={!checkedIds.length && !selected} title={t("main.exportCheckedTitle")} onClick={() => { setExportIds(checkedIds.length ? [...checkedIds] : selected ? [selected.id] : []); setTransferMode("export"); }}><Quote />{t("main.exportAndCite")}</Button>
-          <Button size="xs" variant="ghost" onClick={() => setDuplicatesOpen(true)}><Copy />{t("main.findDuplicates")}</Button>
-          {checkedIds.length > 0 && <Button size="xs" variant="secondary" onClick={() => setOrganizingIds([...checkedIds])}>{t("main.organize", { count: checkedIds.length })}</Button>}
-        </div>
+        {checkedIds.length > 0 && <div className="flex shrink-0 flex-wrap items-center gap-1 border-b px-2 py-1" aria-label={t("main.libraryActionsAria")}>
+          <Button size="xs" variant="secondary" onClick={() => setOrganizingIds([...checkedIds])}>{t("main.organize", { count: checkedIds.length })}</Button>
+        </div>}
         <div className="flex flex-wrap items-center gap-2 border-b px-2 py-1.5 text-xs">
           <select aria-label={t("main.searchModeAria")} className="rounded border bg-background p-0.5" disabled={indexEngine === "legacy"} value={mode} onChange={event => {setLocationError("");setMode(event.target.value as SearchMode);}}><option value="lexical">{t("main.modeKeywords")}</option><option value="hybrid">{t("main.modeTopic")}</option></select>
           <span className="min-w-0 truncate text-muted-foreground">{scopeLabel}{selectedCollection && includeDescendants ? t("main.includingSubcollections") : ""}</span>

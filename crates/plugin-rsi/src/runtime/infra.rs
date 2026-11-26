@@ -10,9 +10,10 @@ use std::{
 };
 
 use crate::{
-    EnvironmentCatalog, EnvironmentRegistry, Error, LocalActivationOutcome, PluginCacheReport,
-    PluginLifecycle, PluginPublisher, PluginPullRequestPublisher, PluginStatus, PluginStore,
-    Result, ValidationOutcome, plugin::distiller::DistillationCandidate,
+    EnvironmentCatalog, EnvironmentRegistry, Error, InstalledPluginSource, LocalActivationOutcome,
+    ManagedPluginSource, PluginCacheReport, PluginLifecycle, PluginPublisher,
+    PluginPullRequestPublisher, PluginStatus, PluginStore, Result, ValidationOutcome,
+    plugin::distiller::DistillationCandidate,
 };
 
 /// Trusted publisher used for plugin releases and installs.
@@ -30,6 +31,13 @@ pub trait PluginRegistryControl: Send + Sync {
 
     /// Remove the live factories contributed by one plugin.
     fn uninstall_plugin(&self, plugin_name: &str) -> Result<()>;
+}
+
+/// The result of a managed install: what is pinned now and what it owns.
+#[derive(Debug, Clone)]
+pub struct ManagedInstallOutcome {
+    pub source: InstalledPluginSource,
+    pub owned_kinds: Vec<String>,
 }
 
 /// One trusted plugin subsystem.
@@ -167,6 +175,157 @@ impl PluginInfra {
     ) -> Result<crate::PluginOperator<'_>> {
         self.store
             .fork(reference_plugin_name, plugin_name, purpose, &self.catalog())
+    }
+
+    /// Install a finished plugin for the user from a git commit or a host
+    /// directory, replacing whatever the plugin name currently pins.
+    ///
+    /// The candidate is fetched and admitted before the registry changes. If
+    /// pinning or the registry reload fails, the previous declaration and its
+    /// runtime registration are restored.
+    pub fn install_managed(
+        &self,
+        plugin_name: &str,
+        source: &ManagedPluginSource,
+    ) -> Result<ManagedInstallOutcome> {
+        let _guard = self
+            .activation_lock
+            .lock()
+            .map_err(|_| Error::Validation("activation lock poisoned".into()))?;
+        self.install_managed_locked(plugin_name, source)
+    }
+
+    /// Body of [`Self::install_managed`]; the caller holds the activation lock.
+    fn install_managed_locked(
+        &self,
+        plugin_name: &str,
+        source: &ManagedPluginSource,
+    ) -> Result<ManagedInstallOutcome> {
+        let previous = self.store.registry_snapshot()?;
+        let installed = self.store.installed_source(plugin_name).ok();
+        // The plugin's own current kinds are replaced, not collided with.
+        let prefix = format!("{plugin_name}/");
+        let others: Vec<String> = self
+            .installed_node_addresses()?
+            .into_iter()
+            .filter(|address| !address.starts_with(&prefix))
+            .collect();
+
+        let staged = match self.store.stage_managed(plugin_name, source) {
+            Ok(staged) => staged,
+            Err(error) => {
+                let _ = self.store.clear_staging(plugin_name);
+                return Err(error);
+            }
+        };
+        let admitted = self.store.admit_managed(plugin_name, &staged, &others);
+        if let Err(error) = admitted {
+            let _ = self.store.clear_staging(plugin_name);
+            return Err(error);
+        }
+        let owned_kinds = admitted?.owned_kinds;
+
+        let activated = self
+            .store
+            .activate_staged(plugin_name, staged)
+            .and_then(|source| {
+                self.reload_plugin(plugin_name)?;
+                self.store.record_replaced_source(plugin_name, installed)?;
+                Ok(source)
+            });
+        match activated {
+            Ok(source) => Ok(ManagedInstallOutcome {
+                source,
+                owned_kinds,
+            }),
+            Err(error) => {
+                let _ = self.store.clear_staging(plugin_name);
+                Err(self.restore_failed(plugin_name, previous, error))
+            }
+        }
+    }
+
+    /// Undo the most recent managed install of a plugin that has no
+    /// development workspace, restoring the source it replaced.
+    ///
+    /// The caller holds the activation lock, so this must not call
+    /// [`Self::install_managed`].
+    fn rollback_managed(&self, plugin_name: &str) -> Result<InstalledPluginSource> {
+        let previous = self
+            .store
+            .pop_replaced_source(plugin_name)?
+            .ok_or_else(|| {
+                Error::Validation(format!("plugin `{plugin_name}` has no rollback base"))
+            })?;
+        let current = self.store.installed_source(plugin_name).ok();
+
+        let outcome = match &previous {
+            // A git pin is fetched and admitted again.
+            InstalledPluginSource::Git(source) => self
+                .install_managed_locked(
+                    plugin_name,
+                    &ManagedPluginSource::Git {
+                        remote: source.remote.clone(),
+                        commit: source.commit.clone(),
+                    },
+                )
+                .map(|outcome| outcome.source),
+            // An immutable snapshot is still on disk: point back at it.
+            InstalledPluginSource::Local(source) => {
+                let before = self.store.registry_snapshot()?;
+                let repin = || -> Result<()> {
+                    crate::remove_installed_plugin_source(
+                        &self.store.registry_path(),
+                        plugin_name,
+                    )?;
+                    crate::write_local_plugin_source(
+                        &self.store.registry_path(),
+                        plugin_name,
+                        &source.path,
+                        &source.commit,
+                        &source.digest,
+                    )?;
+                    self.store.materialize_registry()?;
+                    self.reload_plugin(plugin_name)
+                };
+                repin()
+                    .map(|()| InstalledPluginSource::Local(source.clone()))
+                    .map_err(|error| self.restore_failed(plugin_name, before, error))
+            }
+        };
+
+        match outcome {
+            // The source rolled back from becomes the next rollback target.
+            Ok(source) => {
+                self.store.record_replaced_source(plugin_name, current)?;
+                Ok(source)
+            }
+            Err(error) => {
+                let _ = self
+                    .store
+                    .record_replaced_source(plugin_name, Some(previous));
+                Err(error)
+            }
+        }
+    }
+
+    /// Put the registry and the live registration back after a failed change.
+    fn restore_failed(&self, plugin_name: &str, previous: Option<Vec<u8>>, error: Error) -> Error {
+        let restore = (|| -> Result<()> {
+            self.store.restore_registry(previous)?;
+            if self.store.registry_sources()?.contains_key(plugin_name) {
+                self.reload_plugin(plugin_name)?;
+            } else {
+                self.unload_plugin(plugin_name)?;
+            }
+            Ok(())
+        })();
+        match restore {
+            Ok(()) => error,
+            Err(recovery) => Error::Validation(format!(
+                "ACTIVATION_INCONSISTENT: {error}; restoration failed: {recovery}"
+            )),
+        }
     }
 
     /// Validate a workspace, append evidence, and submit it for review.
@@ -385,10 +544,20 @@ impl PluginInfra {
     }
 
     /// Roll back to the previous immutable source and refresh registration.
-    pub fn rollback(&self, plugin_name: &str) -> Result<crate::InstalledPluginSource> {
-        let source = self.store.rollback(plugin_name)?;
-        self.reload_plugin(plugin_name)?;
-        Ok(source)
+    ///
+    /// A plugin with a development workspace rolls back through its lifecycle
+    /// record; a managed install through the install history.
+    pub fn rollback(&self, plugin_name: &str) -> Result<InstalledPluginSource> {
+        let _guard = self
+            .activation_lock
+            .lock()
+            .map_err(|_| Error::Validation("activation lock poisoned".into()))?;
+        if self.store.develop(plugin_name)?.is_some() {
+            let source = self.store.rollback(plugin_name)?;
+            self.reload_plugin(plugin_name)?;
+            return Ok(source);
+        }
+        self.rollback_managed(plugin_name)
     }
 
     /// Uninstall a plugin from the live registry and persistent runtime source.

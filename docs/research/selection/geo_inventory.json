@@ -1,0 +1,2212 @@
+{
+ "rows": [
+  {
+   "disease": "atherosclerosis",
+   "human_gse": 554,
+   "sc_gse": 91,
+   "sc_samples_total": 2108,
+   "sc_largest": 204
+  },
+  {
+   "disease": "cad_mi",
+   "human_gse": 437,
+   "sc_gse": 50,
+   "sc_samples_total": 1832,
+   "sc_largest": 253
+  },
+  {
+   "disease": "aaa",
+   "human_gse": 46,
+   "sc_gse": 8,
+   "sc_samples_total": 71,
+   "sc_largest": 21
+  },
+  {
+   "disease": "taad",
+   "human_gse": 126,
+   "sc_gse": 19,
+   "sc_samples_total": 145,
+   "sc_largest": 14
+  },
+  {
+   "disease": "hereditary_aortopathy",
+   "human_gse": 53,
+   "sc_gse": 6,
+   "sc_samples_total": 48,
+   "sc_largest": 16
+  },
+  {
+   "disease": "pad_cli",
+   "human_gse": 48,
+   "sc_gse": 12,
+   "sc_samples_total": 243,
+   "sc_largest": 79
+  },
+  {
+   "disease": "stroke",
+   "human_gse": 100,
+   "sc_gse": 6,
+   "sc_samples_total": 83,
+   "sc_largest": 48
+  },
+  {
+   "disease": "csvd",
+   "human_gse": 13,
+   "sc_gse": 1,
+   "sc_samples_total": 49,
+   "sc_largest": 49
+  },
+  {
+   "disease": "intracranial_aneurysm_avm",
+   "human_gse": 18,
+   "sc_gse": 1,
+   "sc_samples_total": 11,
+   "sc_largest": 11
+  },
+  {
+   "disease": "calcification",
+   "human_gse": 50,
+   "sc_gse": 6,
+   "sc_samples_total": 57,
+   "sc_largest": 17
+  },
+  {
+   "disease": "hypertension",
+   "human_gse": 215,
+   "sc_gse": 30,
+   "sc_samples_total": 686,
+   "sc_largest": 220
+  },
+  {
+   "disease": "pulmonary_vascular",
+   "human_gse": 158,
+   "sc_gse": 23,
+   "sc_samples_total": 768,
+   "sc_largest": 220
+  },
+  {
+   "disease": "venous",
+   "human_gse": 307,
+   "sc_gse": 18,
+   "sc_samples_total": 453,
+   "sc_largest": 253
+  },
+  {
+   "disease": "microvascular_angina",
+   "human_gse": 25,
+   "sc_gse": 1,
+   "sc_samples_total": 6,
+   "sc_largest": 6
+  },
+  {
+   "disease": "vasculitis",
+   "human_gse": 77,
+   "sc_gse": 19,
+   "sc_samples_total": 460,
+   "sc_largest": 108
+  },
+  {
+   "disease": "restenosis_graft",
+   "human_gse": 34,
+   "sc_gse": 3,
+   "sc_samples_total": 87,
+   "sc_largest": 60
+  },
+  {
+   "disease": "diabetic_vascular",
+   "human_gse": 117,
+   "sc_gse": 27,
+   "sc_samples_total": 720,
+   "sc_largest": 86
+  },
+  {
+   "disease": "kidney_vascular",
+   "human_gse": 10,
+   "sc_gse": 1,
+   "sc_samples_total": 23,
+   "sc_largest": 23
+  },
+  {
+   "disease": "radiation",
+   "human_gse": 46,
+   "sc_gse": 0,
+   "sc_samples_total": 0,
+   "sc_largest": 0
+  },
+  {
+   "disease": "portal_hepatic",
+   "human_gse": 91,
+   "sc_gse": 10,
+   "sc_samples_total": 341,
+   "sc_largest": 139
+  },
+  {
+   "disease": "scad_fmd",
+   "human_gse": 2,
+   "sc_gse": 0,
+   "sc_samples_total": 0,
+   "sc_largest": 0
+  },
+  {
+   "disease": "vascular_anomalies",
+   "human_gse": 31,
+   "sc_gse": 3,
+   "sc_samples_total": 46,
+   "sc_largest": 34
+  }
+ ],
+ "sc_series": {
+  "atherosclerosis": [
+   {
+    "accession": "GSE123088",
+    "n": 204,
+    "title": "A validated single-cell-based strategy to identify diagnostic and therapeutic targets in complex diseases",
+    "date": "2021/11/23"
+   },
+   {
+    "accession": "GSE162167",
+    "n": 191,
+    "title": "Primed smooth muscle cells acting as first responder cells in disease",
+    "date": "2022/08/25"
+   },
+   {
+    "accession": "GSE123086",
+    "n": 166,
+    "title": "A validated single-cell-based strategy to identify diagnostic and therapeutic targets in complex diseases [study of 13 diseases]",
+    "date": "2021/11/23"
+   },
+   {
+    "accession": "GSE284075",
+    "n": 122,
+    "title": "Divergent Evolution of Malignant Subclones: A Balance Between Induced Aggressiveness and Intrinsic Drug Resistance in cutaneous T-cell lymphoma",
+    "date": "2025/06/12"
+   },
+   {
+    "accession": "GSE165306",
+    "n": 82,
+    "title": "Transcriptional signature in microglia associated with Aβ plaque phagocytosis",
+    "date": "2021/01/31"
+   },
+   {
+    "accession": "GSE283015",
+    "n": 60,
+    "title": "Spatial immune landscape of large artery atherosclerotic and cardioembolic thrombus retrieved from mechanical thrombectomy",
+    "date": "2025/12/10"
+   },
+   {
+    "accession": "GSE314596",
+    "n": 58,
+    "title": "Targeting Modulated Vascular Smooth Muscle Cells in Atherosclerosis via FAP-Directed Immunotherapy [Human_CITEseq]",
+    "date": "2026/02/02"
+   },
+   {
+    "accession": "GSE277170",
+    "n": 56,
+    "title": "Utilizing combined spatial transcriptomics to elucidate localized immune responses within human coronary arteries throughout the progression of atherosclerosis",
+    "date": "2025/07/15"
+   },
+   {
+    "accession": "GSE217010",
+    "n": 56,
+    "title": "Identification of human exTregs as CD16+CD56+ cytotoxic CD4+ T cells.",
+    "date": "2023/07/25"
+   },
+   {
+    "accession": "GSE246269",
+    "n": 55,
+    "title": "Gene perturbation in human arterial smooth muscle cells under treatments promoting synthetic or contractile phenotype",
+    "date": "2024/04/11"
+   },
+   {
+    "accession": "GSE206859",
+    "n": 50,
+    "title": "LDL delivery of microbial small RNAs drives atherosclerosis through macrophage TLR8",
+    "date": "2022/06/25"
+   },
+   {
+    "accession": "GSE319710",
+    "n": 48,
+    "title": "Monocytes defined by platelet interactions and oxidative stress signaling underlie HIV-associated atherosclerosis [scRNA-seq]",
+    "date": "2026/02/20"
+   },
+   {
+    "accession": "GSE289422",
+    "n": 44,
+    "title": "Immunological risk identified by single-cell multi-omics is associated with cellular proliferation and poor outcomes in patients with cardiovascular disease ",
+    "date": "2026/10/20"
+   },
+   {
+    "accession": "GSE175621",
+    "n": 44,
+    "title": "Cell-specific chromatin landscape in human coronary artery resolves regulatory mechanisms of disease risk",
+    "date": "2021/12/14"
+   },
+   {
+    "accession": "GSE270496",
+    "n": 40,
+    "title": "Multi-omic Landscape of Extracellular Vesicles in Human Carotid Atherosclerotic Plaque Reveals Endothelial Communication Networks",
+    "date": "2025/07/02"
+   },
+   {
+    "accession": "GSE260461",
+    "n": 39,
+    "title": "Sex-dependent APOE4 Neutrophil-microglia interactions drive cognitive impairment in Alzheimer's Disease",
+    "date": "2024/06/04"
+   },
+   {
+    "accession": "GSE330825",
+    "n": 36,
+    "title": "Autoimmune-like T Cell Responses Drive Atherosclerotic Plaque Instability",
+    "date": "2026/11/02"
+   },
+   {
+    "accession": "GSE150768",
+    "n": 34,
+    "title": "The environment-sensing aryl-hydrocarbon receptor inhibits the chondrogenic fate of modulated smooth muscle cells in atherosclerotic lesions",
+    "date": "2020/07/01"
+   },
+   {
+    "accession": "GSE294466",
+    "n": 32,
+    "title": "Xenium spatial transcriptomics of human carotid artery plaques",
+    "date": "2025/11/04"
+   },
+   {
+    "accession": "GSE319215",
+    "n": 30,
+    "title": "Monocytes defined by platelet interactions and oxidative stress signaling underlie HIV-associated atherosclerosis",
+    "date": "2026/02/17"
+   },
+   {
+    "accession": "GSE227781",
+    "n": 30,
+    "title": "Interleukin-3 coordinates glial-peripheral immune crosstalk to incite multiple sclerosis",
+    "date": "2023/05/16"
+   },
+   {
+    "accession": "GSE173205",
+    "n": 27,
+    "title": "Single-cell RNA sequencing reveals markers of disease progression in primary cutaneous T-cell lymphoma",
+    "date": "2021/09/13"
+   },
+   {
+    "accession": "GSE342905",
+    "n": 25,
+    "title": "Twist1 promotes endothelial phenotypic transition and unstable plaque phenotype during atherosclerosis",
+    "date": "2026/09/10"
+   },
+   {
+    "accession": "GSE287081",
+    "n": 24,
+    "title": "Modulation of predicted key driver genes of an atherosclerosis-associated gene regulatory network in human endothelial cells",
+    "date": "2025/01/16"
+   },
+   {
+    "accession": "GSE272294",
+    "n": 24,
+    "title": "Decoding the immune checkpoint signatures in human atherosclerosis: implications of type 2 diabetes and lipid-lowering intervention [human PBMC scRNA-Seq]",
+    "date": "2024/12/18"
+   },
+   {
+    "accession": "GSE253904",
+    "n": 24,
+    "title": "High-Dimensional Single-Cell Multimodal Landscape of Human Carotid Atherosclerosis",
+    "date": "2024/04/12"
+   },
+   {
+    "accession": "GSE315246",
+    "n": 17,
+    "title": "Targeting Modulated Vascular Smooth Muscle Cells in Atherosclerosis via FAP-Directed Immunotherapy [Xenium in situ]",
+    "date": "2026/02/02"
+   },
+   {
+    "accession": "GSE155514",
+    "n": 17,
+    "title": "Single-cell genomics reveals a novel cell state during smooth muscle cell phenotypic switching and potential therapeutic targets for atherosclerosis in mouse and human",
+    "date": "2020/10/06"
+   },
+   {
+    "accession": "GSE338055",
+    "n": 16,
+    "title": "Sexually Dimorphic Transdifferentiation of Endothelial Cells in Atherosclerosis II",
+    "date": "2026/10/05"
+   },
+   {
+    "accession": "GSE337336",
+    "n": 16,
+    "title": "Genomic and spatial transcriptomics identify fibroblast-associated microenvironment in early mycosis fungoides progression",
+    "date": "2026/07/07"
+   },
+   {
+    "accession": "GSE314851",
+    "n": 16,
+    "title": "Targeting Modulated Vascular Smooth Muscle Cells in Atherosclerosis via FAP-Directed Immunotherapy [Visium]",
+    "date": "2026/02/02"
+   },
+   {
+    "accession": "GSE260657",
+    "n": 15,
+    "title": "A smooth muscle cell gene-regulatory network critical for the development of advanced-stage and symptomatic atherosclerosis [human]",
+    "date": "2024/03/05"
+   },
+   {
+    "accession": "GSE196943",
+    "n": 15,
+    "title": "Human coronary plaque T cells are clonally expanded and display cross-reacting viral/self-antigen specificities",
+    "date": "2022/05/15"
+   },
+   {
+    "accession": "GSE333711",
+    "n": 14,
+    "title": "Spatial transcriptomics identifies shared and unique pathomechanisms across different subsets of localized scleroderma",
+    "date": "2026/11/11"
+   },
+   {
+    "accession": "GSE276150",
+    "n": 14,
+    "title": "Aryl-hydrocarbon receptor in smooth muscle cells protect against dioxin induced adverse remodeling of atherosclerosis [RNA-seq]",
+    "date": "2026/01/01"
+   },
+   {
+    "accession": "GSE309462",
+    "n": 14,
+    "title": "Endothelial BMP6 Drives Hemodynamic-Dependent VSMCs Calcification in Carotid Atherosclerosis",
+    "date": "2025/10/03"
+   },
+   {
+    "accession": "GSE228428",
+    "n": 14,
+    "title": "Multiomic profiling of in vitro models of endothelial-to-mesenchymal transition reveals endothelial cell subtype is a major determinant of fidelity to observed states in atherosclerosis",
+    "date": "2023/05/03"
+   },
+   {
+    "accession": "GSE252243",
+    "n": 13,
+    "title": "IMMUNE-RESPONSIVE GENE 1 REGULATES ATHEROSCLEROTIC PLAQUE INFLAMMATION",
+    "date": "2024/03/18"
+   },
+   {
+    "accession": "GSE335832",
+    "n": 12,
+    "title": "Single-Cell RNA Sequencing Reveals Distinct Immune Cell Profiles in Lower Extremity Artery Disease Plaques",
+    "date": "2026/10/01"
+   },
+   {
+    "accession": "GSE330202",
+    "n": 12,
+    "title": "Accelerated RNA polymerase II elongation drives endothelial transition and plaque vulnerability: pharmacological targeting of the super elongation complex [4sU-seq]",
+    "date": "2026/08/01"
+   },
+   {
+    "accession": "GSE246315",
+    "n": 12,
+    "title": "Decoding the immune checkpoint signatures in human atherosclerosis: implications of type 2 diabetes and lipid-lowering intervention [human_carotid_plaque]",
+    "date": "2024/12/18"
+   },
+   {
+    "accession": "GSE253903",
+    "n": 12,
+    "title": "High-Dimensional Single-Cell Multimodal Landscape of Human Carotid Atherosclerosis [scRNA-seq]",
+    "date": "2024/04/12"
+   },
+   {
+    "accession": "GSE253902",
+    "n": 12,
+    "title": "High-Dimensional Single-Cell Multimodal Landscape of Human Carotid Atherosclerosis [CITE-seq]",
+    "date": "2024/04/12"
+   },
+   {
+    "accession": "GSE134048",
+    "n": 12,
+    "title": "HEK293 TFAM Knockout Expression Study",
+    "date": "2019/07/10"
+   },
+   {
+    "accession": "GSE325203",
+    "n": 11,
+    "title": "Engineering epicardium-integrated human iPSC-derived heart tissue for modelling Hutchinson-Gilford Progeria Syndrome",
+    "date": "2026/08/17"
+   },
+   {
+    "accession": "GSE245373",
+    "n": 11,
+    "title": "Mice are not men: scRNA-sequencing of the human atherosclerotic plaque identifies species-specific immune cell phenotypes that associate with clinical disease",
+    "date": "2024/08/06"
+   },
+   {
+    "accession": "GSE233870",
+    "n": 10,
+    "title": "Single-cell RNA sequencing of coronary perivascular adipose tissue",
+    "date": "2023/09/15"
+   },
+   {
+    "accession": "GSE275308",
+    "n": 9,
+    "title": "Single cell RNA sequencing (scRNA-seq) of embryonic zebrafish and human aortic endothelial cells following flow modulation",
+    "date": "2026/04/20"
+   },
+   {
+    "accession": "GSE287300",
+    "n": 9,
+    "title": "Single cell compendium of the muscle microenvironment in peripheral artery disease reveals capillary endothelial heterogeneity and activation of resident macrophages",
+    "date": "2025/04/08"
+   },
+   {
+    "accession": "GSE224273",
+    "n": 9,
+    "title": "Single-cell immune landscape of human atherosclerotic plaques",
+    "date": "2023/02/01"
+   },
+   {
+    "accession": "GSE325317",
+    "n": 8,
+    "title": "Engineering epicardium-integrated human iPSC-derived heart tissue for modelling Hutchinson-Gilford Progeria Syndrome [Infinium Methylation EPIC]",
+    "date": "2026/08/17"
+   },
+   {
+    "accession": "GSE337648",
+    "n": 8,
+    "title": "Sexually Dimorphic Transdifferentiation of Endothelial Cells in Atherosclerosis I",
+    "date": "2026/07/30"
+   },
+   {
+    "accession": "GSE335789",
+    "n": 8,
+    "title": "scRNA-seq of biophysically separated immune cells in atherosclerosis",
+    "date": "2026/07/27"
+   },
+   {
+    "accession": "GSE304497",
+    "n": 8,
+    "title": "Multi-region spatial transcriptomics reveals region specific differences in response to amyloid beta (Aβ) plaque induced changes in Alzheimer’s Disease (AD)",
+    "date": "2026/01/14"
+   },
+   {
+    "accession": "GSE311725",
+    "n": 8,
+    "title": "Functional characterization of GWAS findings highlights a role for REST in endothelial plasticity and atherosclerosis [RNA-seq]",
+    "date": "2025/12/22"
+   },
+   {
+    "accession": "GSE224587",
+    "n": 8,
+    "title": "Atherosclerotic process regulates arterial damage, abdominal aortic aneurysm (AAA) formation and rupture",
+    "date": "2024/09/01"
+   },
+   {
+    "accession": "GSE198339",
+    "n": 8,
+    "title": "Single-cell RNA sequencing of peripheral blood mononuclear cells reveals immune signaling dysregulations in people living with HIV and atherosclerosis",
+    "date": "2022/09/06"
+   },
+   {
+    "accession": "GSE131778",
+    "n": 8,
+    "title": "Single cell analysis of smooth muscle cell phenotypic modulation in vivo during disease in mice and humans [human scRNA-seq]",
+    "date": "2019/07/29"
+   },
+   {
+    "accession": "GSE335388",
+    "n": 6,
+    "title": "Endothelial Matrin-3 Limits Cellular Senescence and Lipid Dysregulation to Protect Against Murine Atherosclerosis [RNA-Seq HCAEC]",
+    "date": "2026/10/21"
+   },
+   {
+    "accession": "GSE316714",
+    "n": 6,
+    "title": "Vascular smooth muscle cell state trajectories mediate molecular mechanisms of coronary disease risk [RNA-seq]",
+    "date": "2026/02/25"
+   },
+   {
+    "accession": "GSE276152",
+    "n": 6,
+    "title": "Aryl-hydrocarbon receptor in smooth muscle cells protect against dioxin induced adverse remodeling of atherosclerosis",
+    "date": "2026/01/01"
+   },
+   {
+    "accession": "GSE278348",
+    "n": 6,
+    "title": "CEBPB drives endothelial pathological phenotype and promotes atherosclerosis by directly upregulating TGFBR1 expression [CUT&Tag-Seq]",
+    "date": "2025/12/10"
+   },
+   {
+    "accession": "GSE278347",
+    "n": 6,
+    "title": "CEBPB drives endothelial pathological phenotype and promotes atherosclerosis by directly upregulating TGFBR1 expression [RNA-seq]",
+    "date": "2025/12/10"
+   },
+   {
+    "accession": "GSE274572",
+    "n": 6,
+    "title": "Delineation of a thrombin receptor-stimulated vascular smooth muscle cell transition to a plaque-stabilising fibrous cap-associated state",
+    "date": "2025/06/26"
+   },
+   {
+    "accession": "GSE274393",
+    "n": 6,
+    "title": "Delineation of a thrombin receptor-stimulated vascular smooth muscle cell transition to a plaque-stabilising fibrous cap-associated state [bulkRNA]",
+    "date": "2025/06/26"
+   },
+   {
+    "accession": "GSE283269",
+    "n": 6,
+    "title": "Spatial Gene Expression of Human Coronary Arteries Revealed the Molecular Features of Diffuse Intimal Thickening in Explanted Hearts",
+    "date": "2025/02/11"
+   },
+   {
+    "accession": "GSE246317",
+    "n": 6,
+    "title": "Decoding the immune checkpoint signatures in human atherosclerosis: implications of type 2 diabetes and lipid-lowering intervention [human_PBMC_CITEseq]",
+    "date": "2024/12/18"
+   },
+   {
+    "accession": "GSE176155",
+    "n": 6,
+    "title": "Landscape of microenvironment in Randall's plaque by single-cell sequencing",
+    "date": "2024/06/04"
+   },
+   {
+    "accession": "GSE210152",
+    "n": 6,
+    "title": "Single cell immune landscape of human atherosclerosis reveals the transcriptional signature of PLIN2hi/TREM1hi inflammatory lipid-associated macrophages and its association with cerebrovascular complications.",
+    "date": "2023/05/22"
+   },
+   {
+    "accession": "GSE159677",
+    "n": 6,
+    "title": "Decoding the transcriptome of calcified atherosclerotic plaque at single-cell resolution",
+    "date": "2020/10/21"
+   },
+   {
+    "accession": "GSE133994",
+    "n": 6,
+    "title": "HEK293 TFAM Knockout Methylation Study",
+    "date": "2019/07/09"
+   },
+   {
+    "accession": "GSE288602",
+    "n": 5,
+    "title": "Atherosclerosis licenses for an exceeding immune response in COVID-19 disease by interferon priming in circulating myeloid cells",
+    "date": "2025/12/19"
+   },
+   {
+    "accession": "GSE325520",
+    "n": 4,
+    "title": "Sphingomyelin d18:1/14:0 drives TLR4-dependent metaflammation [SM14]",
+    "date": "2026/09/09"
+   },
+   {
+    "accession": "GSE330210",
+    "n": 4,
+    "title": "Accelerated RNA polymerase II elongation drives endothelial transition and plaque vulnerability: pharmacological targeting of the super elongation complex [ChIP-seq]",
+    "date": "2026/08/01"
+   },
+   {
+    "accession": "GSE314595",
+    "n": 4,
+    "title": "Targeting Modulated Vascular Smooth Muscle Cells in Atherosclerosis via FAP-Directed Immunotherapy [Foam_Cell]",
+    "date": "2026/02/02"
+   },
+   {
+    "accession": "GSE285775",
+    "n": 4,
+    "title": "IMMUNE-RESPONSIVE GENE 1 REGULATES ATHEROSCLEROTIC PLAQUE INFLAMMATION IIII",
+    "date": "2025/01/03"
+   },
+   {
+    "accession": "GSE235436",
+    "n": 4,
+    "title": "SARS-CoV-2 infection triggers pro-atherogenic inflammatory responses in human coronary [scRNA-seq]",
+    "date": "2023/08/18"
+   },
+   {
+    "accession": "GSE189179",
+    "n": 4,
+    "title": "Single-Cell RNA Sequencing reveals matrix stiffness induction of endothelial phenotypic modulation and its association with atherosclerosis",
+    "date": "2022/11/17"
+   },
+   {
+    "accession": "GSE316713",
+    "n": 3,
+    "title": "Vascular smooth muscle cell state trajectories mediate molecular mechanisms of coronary disease risk [ChIP-seq]",
+    "date": "2026/02/25"
+   },
+   {
+    "accession": "GSE277441",
+    "n": 3,
+    "title": "Utilizing combined spatial transcriptomics to elucidate localized immune responses within human coronary arteries throughout the progression of atherosclerosis [CosMx]",
+    "date": "2025/07/15"
+   },
+   {
+    "accession": "GSE264666",
+    "n": 3,
+    "title": "Decoding the immune checkpoint signatures in human atherosclerosis: implications of type 2 diabetes and lipid-lowering intervention [Human_coronary_plaque_scRNA]",
+    "date": "2024/12/23"
+   },
+   {
+    "accession": "GSE155512",
+    "n": 3,
+    "title": "Single-cell genomics reveals a novel cell state during smooth muscle cell phenotypic switching and potential therapeutic targets for atherosclerosis in mouse and human [human]",
+    "date": "2020/10/06"
+   },
+   {
+    "accession": "GSE276145",
+    "n": 2,
+    "title": "Aryl-hydrocarbon receptor in smooth muscle cells protect against dioxin induced adverse remodeling of atherosclerosis [ATAC-seq]",
+    "date": "2026/01/01"
+   },
+   {
+    "accession": "GSE311662",
+    "n": 2,
+    "title": "Functional characterization of GWAS findings highlights a role for REST in endothelial plasticity and atherosclerosis [CUT&TAG]",
+    "date": "2025/12/22"
+   },
+   {
+    "accession": "GSE253320",
+    "n": 2,
+    "title": "Stem Cell-Derived Vessels-on-Chip for Cardiovascular Disease Modeling",
+    "date": "2025/01/16"
+   },
+   {
+    "accession": "GSE241346",
+    "n": 2,
+    "title": "A Proteomic Atlas of Atherosclerosis: The Contribution of Proteoglycans to Sex Differences, Plaque Phenotypes and Outcomes",
+    "date": "2023/08/29"
+   },
+   {
+    "accession": "GSE314600",
+    "n": 1,
+    "title": "Targeting Modulated Vascular Smooth Muscle Cells in Atherosclerosis via FAP-Directed Immunotherapy [SMC_Foam_Cell",
+    "date": "2026/02/02"
+   },
+   {
+    "accession": "GSE240820",
+    "n": 1,
+    "title": "Single-cell time-resolved multi-omics reveal apoptotic and ferroptotic heterogeneity during foam cell formation",
+    "date": "2024/08/10"
+   },
+   {
+    "accession": "GSE263090",
+    "n": 1,
+    "title": "Hyperoxia impairs iPSC derived endothelial cells and drives an atherosclerosis-like transcriptional phenotype",
+    "date": "2024/04/05"
+   },
+   {
+    "accession": "GSE131779",
+    "n": 1,
+    "title": "Single cell analysis of smooth muscle cell phenotypic modulation in vivo during disease in mice and humans [pooled TCF21 ChIPseq]",
+    "date": "2019/07/29"
+   },
+   {
+    "accession": "GSE280608",
+    "n": 0,
+    "title": "Expression profiling of circular RNAs in cells from human carotid plaque biopsies by single-cell RNA sequencing",
+    "date": "2025/04/01"
+   }
+  ],
+  "cad_mi": [
+   {
+    "accession": "GSE186458",
+    "n": 253,
+    "title": "A human DNA methylation atlas reveals principles of cell type-specific methylation and identifies thousands of cell type-specific regulatory elements",
+    "date": "2022/03/02"
+   },
+   {
+    "accession": "GSE132146",
+    "n": 202,
+    "title": "Single cell RNA-seq analysis reveals the crucial role of Collagen triple helix repeat containing 1 (Cthrc1) cardiac fibroblasts for ventricular remodeling after myocardial infarction",
+    "date": "2020/09/29"
+   },
+   {
+    "accession": "GSE132143",
+    "n": 185,
+    "title": "Single cell RNA-seq analysis reveals the crucial role of Collagen triple helix repeat containing 1 (Cthrc1) cardiac fibroblasts for ventricular remodeling after myocardial infarction [RNA-seq]",
+    "date": "2020/09/29"
+   },
+   {
+    "accession": "GSE347395",
+    "n": 123,
+    "title": "Single cell variant to enhancer to gene map for coronary artery disease",
+    "date": "2026/09/15"
+   },
+   {
+    "accession": "GSE218392",
+    "n": 120,
+    "title": "Targeting Immune-Fibroblast Crosstalk in Myocardial Infarction and Cardiac Fibrosis",
+    "date": "2024/07/01"
+   },
+   {
+    "accession": "GSE328800",
+    "n": 94,
+    "title": "Single cell variant to enhancer to gene map in coronary artery disease",
+    "date": "2026/09/13"
+   },
+   {
+    "accession": "GSE160308",
+    "n": 79,
+    "title": "In-depth transcriptomic analyses investigating molecular mechanisms underlying diabetic retinopathy (smallRNA)",
+    "date": "2021/04/19"
+   },
+   {
+    "accession": "GSE160306",
+    "n": 79,
+    "title": "In-depth transcriptomic analyses investigating molecular mechanisms underlying diabetic retinopathy (totalRNA)",
+    "date": "2021/04/19"
+   },
+   {
+    "accession": "GSE314596",
+    "n": 58,
+    "title": "Targeting Modulated Vascular Smooth Muscle Cells in Atherosclerosis via FAP-Directed Immunotherapy [Human_CITEseq]",
+    "date": "2026/02/02"
+   },
+   {
+    "accession": "GSE210522",
+    "n": 52,
+    "title": "High-content CRISPR screens link coronary artery disease genes to endothelial cell programs [RNAseq]",
+    "date": "2022/11/01"
+   },
+   {
+    "accession": "GSE270788",
+    "n": 46,
+    "title": "Targeting Immune-Fibroblast Crosstalk in Myocardial Infarction and Cardiac Fibrosis III",
+    "date": "2024/07/01"
+   },
+   {
+    "accession": "GSE289422",
+    "n": 44,
+    "title": "Immunological risk identified by single-cell multi-omics is associated with cellular proliferation and poor outcomes in patients with cardiovascular disease ",
+    "date": "2026/10/20"
+   },
+   {
+    "accession": "GSE175621",
+    "n": 44,
+    "title": "Cell-specific chromatin landscape in human coronary artery resolves regulatory mechanisms of disease risk",
+    "date": "2021/12/14"
+   },
+   {
+    "accession": "GSE210681",
+    "n": 40,
+    "title": "High-content CRISPR screens link coronary artery disease genes to endothelial cell programs [scRNAseq]",
+    "date": "2022/11/01"
+   },
+   {
+    "accession": "GSE150768",
+    "n": 34,
+    "title": "The environment-sensing aryl-hydrocarbon receptor inhibits the chondrogenic fate of modulated smooth muscle cells in atherosclerotic lesions",
+    "date": "2020/07/01"
+   },
+   {
+    "accession": "GSE214611",
+    "n": 32,
+    "title": "Single Cell Spatial Transcriptomics Redefines the Borderzone induced by Myocardial Infarction and Mechanical Injury",
+    "date": "2022/10/03"
+   },
+   {
+    "accession": "GSE210489",
+    "n": 30,
+    "title": "High-content CRISPR screens link coronary artery disease genes to endothelial cell programs [ATACseq]",
+    "date": "2022/11/01"
+   },
+   {
+    "accession": "GSE159812",
+    "n": 30,
+    "title": "Dysregulation of brain and choroid plexus cell types in severe COVID-19",
+    "date": "2020/10/22"
+   },
+   {
+    "accession": "GSE232400",
+    "n": 24,
+    "title": "High-content CRISPR screens link coronary artery disease genes to endothelial cell programs [Bulk RNA-seq]",
+    "date": "2023/11/14"
+   },
+   {
+    "accession": "GSE210491",
+    "n": 24,
+    "title": "High-content CRISPR screens link coronary artery disease genes to endothelial cell programs [ChIPseq]",
+    "date": "2022/11/01"
+   },
+   {
+    "accession": "GSE119515",
+    "n": 18,
+    "title": "Single cell RNA sequencing reveals a cardioprotective role for resident macrophages following myocardial infarction (microarray)",
+    "date": "2018/11/29"
+   },
+   {
+    "accession": "GSE315246",
+    "n": 17,
+    "title": "Targeting Modulated Vascular Smooth Muscle Cells in Atherosclerosis via FAP-Directed Immunotherapy [Xenium in situ]",
+    "date": "2026/02/02"
+   },
+   {
+    "accession": "GSE314851",
+    "n": 16,
+    "title": "Targeting Modulated Vascular Smooth Muscle Cells in Atherosclerosis via FAP-Directed Immunotherapy [Visium]",
+    "date": "2026/02/02"
+   },
+   {
+    "accession": "GSE328970",
+    "n": 15,
+    "title": "Single cell variant to enhancer to gene map in coronary artery disease [Hi-C]",
+    "date": "2026/10/05"
+   },
+   {
+    "accession": "GSE260657",
+    "n": 15,
+    "title": "A smooth muscle cell gene-regulatory network critical for the development of advanced-stage and symptomatic atherosclerosis [human]",
+    "date": "2024/03/05"
+   },
+   {
+    "accession": "GSE212396",
+    "n": 15,
+    "title": "High-content CRISPR screens link coronary artery disease genes to endothelial cell programs [Pilot scRNA-seq]",
+    "date": "2022/11/01"
+   },
+   {
+    "accession": "GSE196943",
+    "n": 15,
+    "title": "Human coronary plaque T cells are clonally expanded and display cross-reacting viral/self-antigen specificities",
+    "date": "2022/05/15"
+   },
+   {
+    "accession": "GSE317680",
+    "n": 13,
+    "title": "Single Cell and Spatial Transcriptomics Identify Novel Immune-Stromal Interactions in Cardiac Allograft Vasculopathy",
+    "date": "2026/03/06"
+   },
+   {
+    "accession": "GSE278420",
+    "n": 12,
+    "title": "Senolytic and anti-inflammatory efficacy of quercetin in men and women undergoing coronary artery by-pass surgery",
+    "date": "2025/07/02"
+   },
+   {
+    "accession": "GSE316390",
+    "n": 10,
+    "title": "Single Cell and Spatial Transcriptomics Identify Novel Immune-Stromal Interactions in Cardiac Allograft Vasculopathy",
+    "date": "2026/03/06"
+   },
+   {
+    "accession": "GSE269269",
+    "n": 10,
+    "title": "Single-Cell RNA Sequencing of Peripheral Blood Mononuclear Cells From Acute Myocardial Infarction",
+    "date": "2024/06/12"
+   },
+   {
+    "accession": "GSE347104",
+    "n": 8,
+    "title": "Single cell variant to enhancer to gene map in coronary artery disease [Perturb-seq]",
+    "date": "2026/10/05"
+   },
+   {
+    "accession": "GSE311725",
+    "n": 8,
+    "title": "Functional characterization of GWAS findings highlights a role for REST in endothelial plasticity and atherosclerosis [RNA-seq]",
+    "date": "2025/12/22"
+   },
+   {
+    "accession": "GSE288136",
+    "n": 8,
+    "title": "The 9p21.3 coronary artery disease risk locus drives vascular smooth muscle cells to an osteochondrogenic state",
+    "date": "2025/04/30"
+   },
+   {
+    "accession": "GSE190570",
+    "n": 8,
+    "title": "Single cell multi-omic sequencing (CITEseq) of human peripheral blood mononuclear cells (PBMCs)",
+    "date": "2022/02/02"
+   },
+   {
+    "accession": "GSE131778",
+    "n": 8,
+    "title": "Single cell analysis of smooth muscle cell phenotypic modulation in vivo during disease in mice and humans [human scRNA-seq]",
+    "date": "2019/07/29"
+   },
+   {
+    "accession": "GSE329169",
+    "n": 6,
+    "title": "Single cell variant to enhancer to gene map for coronary artery disease [HCASMC Bulk RNAseq]",
+    "date": "2026/09/09"
+   },
+   {
+    "accession": "GSE316714",
+    "n": 6,
+    "title": "Vascular smooth muscle cell state trajectories mediate molecular mechanisms of coronary disease risk [RNA-seq]",
+    "date": "2026/02/25"
+   },
+   {
+    "accession": "GSE282556",
+    "n": 5,
+    "title": "Single cell variant to enhancer to gene map for coronary artery disease [ChIP-seq]",
+    "date": "2026/04/21"
+   },
+   {
+    "accession": "GSE288602",
+    "n": 5,
+    "title": "Atherosclerosis licenses for an exceeding immune response in COVID-19 disease by interferon priming in circulating myeloid cells",
+    "date": "2025/12/19"
+   },
+   {
+    "accession": "GSE314595",
+    "n": 4,
+    "title": "Targeting Modulated Vascular Smooth Muscle Cells in Atherosclerosis via FAP-Directed Immunotherapy [Foam_Cell]",
+    "date": "2026/02/02"
+   },
+   {
+    "accession": "GSE316713",
+    "n": 3,
+    "title": "Vascular smooth muscle cell state trajectories mediate molecular mechanisms of coronary disease risk [ChIP-seq]",
+    "date": "2026/02/25"
+   },
+   {
+    "accession": "GSE344969",
+    "n": 2,
+    "title": "Spatial transcriptomic profiling of calcified human coronary artery lesions",
+    "date": "2026/09/01"
+   },
+   {
+    "accession": "GSE319778",
+    "n": 2,
+    "title": "Single cell variant to enhancer to gene map for coronary artery disease",
+    "date": "2026/08/28"
+   },
+   {
+    "accession": "GSE218166",
+    "n": 2,
+    "title": "scRNA-seq of human coronary artery",
+    "date": "2026/05/09"
+   },
+   {
+    "accession": "GSE282557",
+    "n": 2,
+    "title": "Single cell variant to enhancer to gene map for coronary artery disease [HI-ChIP]",
+    "date": "2026/01/26"
+   },
+   {
+    "accession": "GSE311662",
+    "n": 2,
+    "title": "Functional characterization of GWAS findings highlights a role for REST in endothelial plasticity and atherosclerosis [CUT&TAG]",
+    "date": "2025/12/22"
+   },
+   {
+    "accession": "GSE184073",
+    "n": 2,
+    "title": "Single Cell RNA Seq Reveals a Distinct Immune Landscape in Vulnerable Coronary Plaques.",
+    "date": "2022/02/20"
+   },
+   {
+    "accession": "GSE314600",
+    "n": 1,
+    "title": "Targeting Modulated Vascular Smooth Muscle Cells in Atherosclerosis via FAP-Directed Immunotherapy [SMC_Foam_Cell",
+    "date": "2026/02/02"
+   },
+   {
+    "accession": "GSE131779",
+    "n": 1,
+    "title": "Single cell analysis of smooth muscle cell phenotypic modulation in vivo during disease in mice and humans [pooled TCF21 ChIPseq]",
+    "date": "2019/07/29"
+   }
+  ],
+  "aaa": [
+   {
+    "accession": "GSE345220",
+    "n": 21,
+    "title": "Aortic aneurysms",
+    "date": "2026/08/27"
+   },
+   {
+    "accession": "GSE226492",
+    "n": 10,
+    "title": "Gene expression profile at single cell level of the whole aorta from human.",
+    "date": "2025/03/24"
+   },
+   {
+    "accession": "GSE329070",
+    "n": 8,
+    "title": "TCF7L2 Promotes Abdominal Aortic Aneurysm through Smooth Muscle Cell-Mediated Extracellular Matrix Remodeling [RNA-seq]",
+    "date": "2026/04/25"
+   },
+   {
+    "accession": "GSE224587",
+    "n": 8,
+    "title": "Atherosclerotic process regulates arterial damage, abdominal aortic aneurysm (AAA) formation and rupture",
+    "date": "2024/09/01"
+   },
+   {
+    "accession": "GSE237230",
+    "n": 8,
+    "title": "Single cell transcriptomics of human abdominal aortic aneurysm [scRNA-seq]",
+    "date": "2023/08/30"
+   },
+   {
+    "accession": "GSE329072",
+    "n": 6,
+    "title": "TCF7L2 Promotes Abdominal Aortic Aneurysm through Smooth Muscle Cell-Mediated Extracellular Matrix Remodeling [ChIP-Seq]",
+    "date": "2026/04/25"
+   },
+   {
+    "accession": "GSE166676",
+    "n": 6,
+    "title": "Single Cell Profiling Identifies the Histone Demethylase, JMJD3, Modulates Macrophage Phenotype in Abdominal Aortic Aneurysm Formation",
+    "date": "2021/02/13"
+   },
+   {
+    "accession": "GSE288785",
+    "n": 4,
+    "title": "Exploration of conserved human adipose subpopulations using targeted single cell nuclei RNAseq datasets",
+    "date": "2025/03/25"
+   }
+  ],
+  "taad": [
+   {
+    "accession": "GSE222318",
+    "n": 14,
+    "title": "Temporal-specific single-cell atlas of human type A aortic dissection",
+    "date": "2023/12/15"
+   },
+   {
+    "accession": "GSE207784",
+    "n": 13,
+    "title": "Aortic Cellular Diversity and Quantitative GWAS Trait Prioritization through Single Nuclear RNA Sequencing (snRNA-Seq) of the Aneurysmal Human Aorta",
+    "date": "2022/10/03"
+   },
+   {
+    "accession": "GSE155468",
+    "n": 11,
+    "title": "Single-cell Transcriptome Analysis Reveals Dynamic Cell Populations and Differential Gene Expression Patterns in Control and Aneurysmal Human Aortic Tissue",
+    "date": "2020/10/01"
+   },
+   {
+    "accession": "GSE226492",
+    "n": 10,
+    "title": "Gene expression profile at single cell level of the whole aorta from human.",
+    "date": "2025/03/24"
+   },
+   {
+    "accession": "GSE189795",
+    "n": 9,
+    "title": "Single-Cell Transcriptomic Analysis Reveals Differential Cell Subpopulations and Distinct Phenotype Transition in Normal and Acute Dissected Ascending Aorta",
+    "date": "2024/11/26"
+   },
+   {
+    "accession": "GSE213740",
+    "n": 9,
+    "title": "Single-Cell RNA-Seq Analysis Reveals Macrophage Involved in Pathogenesis of Human sporadic type A aortic dissection",
+    "date": "2022/09/23"
+   },
+   {
+    "accession": "GSE329070",
+    "n": 8,
+    "title": "TCF7L2 Promotes Abdominal Aortic Aneurysm through Smooth Muscle Cell-Mediated Extracellular Matrix Remodeling [RNA-seq]",
+    "date": "2026/04/25"
+   },
+   {
+    "accession": "GSE224587",
+    "n": 8,
+    "title": "Atherosclerotic process regulates arterial damage, abdominal aortic aneurysm (AAA) formation and rupture",
+    "date": "2024/09/01"
+   },
+   {
+    "accession": "GSE237230",
+    "n": 8,
+    "title": "Single cell transcriptomics of human abdominal aortic aneurysm [scRNA-seq]",
+    "date": "2023/08/30"
+   },
+   {
+    "accession": "GSE343724",
+    "n": 6,
+    "title": "ZFP36L2 Promotes Aortic Dissection by Targeting KCNJ15 mRNA Degradation to Suppress AKT2/3 Signaling in Smooth Muscle Cells",
+    "date": "2026/08/18"
+   },
+   {
+    "accession": "GSE329072",
+    "n": 6,
+    "title": "TCF7L2 Promotes Abdominal Aortic Aneurysm through Smooth Muscle Cell-Mediated Extracellular Matrix Remodeling [ChIP-Seq]",
+    "date": "2026/04/25"
+   },
+   {
+    "accession": "GSE254132",
+    "n": 6,
+    "title": "Integrated Multi-Omics Profiling Reveals Neutrophil Extracellular Traps Promote Aortic Dissection",
+    "date": "2024/11/01"
+   },
+   {
+    "accession": "GSE224559",
+    "n": 6,
+    "title": "Single Cell RNA Sequence Reveals a Distinct Immune Landscape in Acute Aortic Dissection.",
+    "date": "2024/03/01"
+   },
+   {
+    "accession": "GSE143921",
+    "n": 6,
+    "title": "Vascular smooth muscle cell senescence instigates thoracic aortic aneurysm",
+    "date": "2023/12/01"
+   },
+   {
+    "accession": "GSE216860",
+    "n": 6,
+    "title": "Single -Cell RNA Sequencing of the Normal Human Ascending Aortic Tissues from Donors of Different Ages Reveals Significant Age-dependent Changes in the Cellular Composition, Cellular Phenotypes, and Cell-Cell Communication",
+    "date": "2022/11/01"
+   },
+   {
+    "accession": "GSE166676",
+    "n": 6,
+    "title": "Single Cell Profiling Identifies the Histone Demethylase, JMJD3, Modulates Macrophage Phenotype in Abdominal Aortic Aneurysm Formation",
+    "date": "2021/02/13"
+   },
+   {
+    "accession": "GSE165824",
+    "n": 6,
+    "title": "Deep learning enables genetic analysis of the human thoracic aorta",
+    "date": "2021/01/30"
+   },
+   {
+    "accession": "GSE201091",
+    "n": 4,
+    "title": "Aortic single-cell RNA sequencing in ACTA2 R179 variants",
+    "date": "2023/01/01"
+   },
+   {
+    "accession": "GSE352356",
+    "n": 3,
+    "title": "Single-cell Analysis of Aneurysmal Aortic Tissue in Patients With Marfan Syndrome Reveals Dysfunctional TGF-β Signaling",
+    "date": "2026/11/01"
+   }
+  ],
+  "hereditary_aortopathy": [
+   {
+    "accession": "GSE235678",
+    "n": 16,
+    "title": "Chemokine Ligand 2 Expressing Fibroblast Recruitment of Macrophages Enhanced in Loeys-Dietz Syndrome Aortic Root Aneurysm Formation [human]",
+    "date": "2025/04/23"
+   },
+   {
+    "accession": "GSE226492",
+    "n": 10,
+    "title": "Gene expression profile at single cell level of the whole aorta from human.",
+    "date": "2025/03/24"
+   },
+   {
+    "accession": "GSE153534",
+    "n": 8,
+    "title": "Aortic smooth muscle cell phenotype modulation during Marfan syndrome aneurysm formation",
+    "date": "2020/06/30"
+   },
+   {
+    "accession": "GSE175647",
+    "n": 7,
+    "title": "Single-cell RNA sequencing data from hiPSC disease modeling of Loeys-Dietz Syndrome (LDS)",
+    "date": "2021/08/04"
+   },
+   {
+    "accession": "GSE216992",
+    "n": 4,
+    "title": "Spatial transcriptomic profiling of Patient and Patient-corrected bioengineered vascular grafts.",
+    "date": "2024/05/08"
+   },
+   {
+    "accession": "GSE352356",
+    "n": 3,
+    "title": "Single-cell Analysis of Aneurysmal Aortic Tissue in Patients With Marfan Syndrome Reveals Dysfunctional TGF-β Signaling",
+    "date": "2026/11/01"
+   }
+  ],
+  "pad_cli": [
+   {
+    "accession": "GSE160308",
+    "n": 79,
+    "title": "In-depth transcriptomic analyses investigating molecular mechanisms underlying diabetic retinopathy (smallRNA)",
+    "date": "2021/04/19"
+   },
+   {
+    "accession": "GSE160306",
+    "n": 79,
+    "title": "In-depth transcriptomic analyses investigating molecular mechanisms underlying diabetic retinopathy (totalRNA)",
+    "date": "2021/04/19"
+   },
+   {
+    "accession": "GSE293428",
+    "n": 18,
+    "title": "Mapping Endothelial-Macrophage Interactions in Diabetic Vasculature: Role of TREM2 in Vascular Inflammation and Ischemic Response [scRNA-Seq]",
+    "date": "2026/03/20"
+   },
+   {
+    "accession": "GSE235143",
+    "n": 13,
+    "title": "Gene expression profile at single cell level of mononuclear cells from skeletal muscle (gastrocnemius) of non-PAD controls and PAD patients",
+    "date": "2023/10/05"
+   },
+   {
+    "accession": "GSE293427",
+    "n": 11,
+    "title": "Mapping Endothelial-Macrophage Interactions in Diabetic Vasculature: Role of TREM2 in Vascular Inflammation and Ischemic Response [Spatial Transcriptomics]",
+    "date": "2026/03/20"
+   },
+   {
+    "accession": "GSE287300",
+    "n": 9,
+    "title": "Single cell compendium of the muscle microenvironment in peripheral artery disease reveals capillary endothelial heterogeneity and activation of resident macrophages",
+    "date": "2025/04/08"
+   },
+   {
+    "accession": "GSE317209",
+    "n": 6,
+    "title": "Mapping Endothelial-Macrophage Interactions in Diabetic Vasculature: Role of TREM2 in Vascular Inflammation and Ischemic Response [bulk RNA-Seq]",
+    "date": "2026/03/20"
+   },
+   {
+    "accession": "GSE248609",
+    "n": 6,
+    "title": "Spatial Multiomics Reveals Metabolic Reprogramming and Calcification Characteristics of Diabetic Macroangiopathy [scRNA-Seq]",
+    "date": "2024/10/16"
+   },
+   {
+    "accession": "GSE248608",
+    "n": 6,
+    "title": "Spatial Multiomics Reveals Metabolic Reprogramming and Calcification Characteristics of Diabetic Macroangiopathy [Spatial Transcriptomics]",
+    "date": "2024/10/16"
+   },
+   {
+    "accession": "GSE215922",
+    "n": 6,
+    "title": "CD34+ Cell-derived Fibroblast–Macrophage Crosstalk Drives Limb Ischemia Recovery through the OSM–ANGPTL Signaling Axis",
+    "date": "2023/09/05"
+   },
+   {
+    "accession": "GSE284482",
+    "n": 5,
+    "title": "Multiomic Analysis of Calf Muscle in Peripheral Artery Disease and Chronic Kidney Disease",
+    "date": "2025/02/26"
+   },
+   {
+    "accession": "GSE233882",
+    "n": 5,
+    "title": "Single Nuclei RNA Sequencing of the Gastrocnemius Muscle Reveals Unique Transcriptomic Signatures of Peripheral Artery Disease",
+    "date": "2023/10/10"
+   }
+  ],
+  "stroke": [
+   {
+    "accession": "GSE344480",
+    "n": 48,
+    "title": "Heatstroke induces immunosuppression through expansion of myeloid-derived suppressor cells and IL-10-mediated impairment of T cell cytotoxicity",
+    "date": "2026/10/15"
+   },
+   {
+    "accession": "GSE267023",
+    "n": 16,
+    "title": "scRNA-seq analysis of PBMCs from ischemic stroke patients",
+    "date": "2026/10/01"
+   },
+   {
+    "accession": "GSE331114",
+    "n": 8,
+    "title": "A skull bone marrow-glymphatic-brain axis mediates CD8 T cell trafficking and involvement in post-ischemic stroke injury 01",
+    "date": "2026/05/20"
+   },
+   {
+    "accession": "GSE345406",
+    "n": 6,
+    "title": "Heatstroke induces immunosuppression through expansion of myeloid-derived suppressor cells and IL-10-mediated impairment of T cell cytotoxicity [scRNA-Seq]",
+    "date": "2026/10/15"
+   },
+   {
+    "accession": "GSE212704",
+    "n": 4,
+    "title": "Humanized Mouse Model Reveals T-Cell ANXA2 as a Potential Therapeutic Target in Ischemic Stroke",
+    "date": "2025/03/18"
+   },
+   {
+    "accession": "GSE259430",
+    "n": 1,
+    "title": "Human iPSC-derived cell grafts promote functional recovery by molecular interaction with stroke-injured brain",
+    "date": "2025/08/06"
+   }
+  ],
+  "csvd": [
+   {
+    "accession": "GSE264648",
+    "n": 49,
+    "title": "Characterization of premature cell senescence in Alzheimer’s disease using single nuclear transcriptomics",
+    "date": "2024/04/26"
+   }
+  ],
+  "intracranial_aneurysm_avm": [
+   {
+    "accession": "GSE242274",
+    "n": 11,
+    "title": "Single-cell sequencing reveal transcriptional cell lineage heterogeneity in extracranial arteriovenous malformation",
+    "date": "2026/01/07"
+   }
+  ],
+  "calcification": [
+   {
+    "accession": "GSE306288",
+    "n": 17,
+    "title": "Spatial transcriptomic profiling of the human aortic valve reveals cellular sex differences near sites of calcification",
+    "date": "2026/06/03"
+   },
+   {
+    "accession": "GSE309462",
+    "n": 14,
+    "title": "Endothelial BMP6 Drives Hemodynamic-Dependent VSMCs Calcification in Carotid Atherosclerosis",
+    "date": "2025/10/03"
+   },
+   {
+    "accession": "GSE248610",
+    "n": 12,
+    "title": "Spatial Multiomics Reveals Metabolic Reprogramming and Calcification Characteristics of Diabetic Macroangiopathy",
+    "date": "2024/10/16"
+   },
+   {
+    "accession": "GSE248609",
+    "n": 6,
+    "title": "Spatial Multiomics Reveals Metabolic Reprogramming and Calcification Characteristics of Diabetic Macroangiopathy [scRNA-Seq]",
+    "date": "2024/10/16"
+   },
+   {
+    "accession": "GSE248608",
+    "n": 6,
+    "title": "Spatial Multiomics Reveals Metabolic Reprogramming and Calcification Characteristics of Diabetic Macroangiopathy [Spatial Transcriptomics]",
+    "date": "2024/10/16"
+   },
+   {
+    "accession": "GSE344969",
+    "n": 2,
+    "title": "Spatial transcriptomic profiling of calcified human coronary artery lesions",
+    "date": "2026/09/01"
+   }
+  ],
+  "hypertension": [
+   {
+    "accession": "GSE256539",
+    "n": 220,
+    "title": "Digital Spatial Profiling identifies distinct molecular signatures of vascular lesions in Pulmonary Arterial Hypertension",
+    "date": "2024/04/04"
+   },
+   {
+    "accession": "GSE254617",
+    "n": 148,
+    "title": "Integrative Multiomics in the Lung Reveals a Protective Role of Asporin in Pulmonary Arterial Hypertension.",
+    "date": "2024/05/22"
+   },
+   {
+    "accession": "GSE243193",
+    "n": 55,
+    "title": "Transcriptional Profiles of Pulmonary Artery Endothelial Cells in Pulmonary Hypertension",
+    "date": "2023/12/27"
+   },
+   {
+    "accession": "GSE56327",
+    "n": 46,
+    "title": "A PBMC Transcriptional Module Related to Vascular Function",
+    "date": "2014/07/21"
+   },
+   {
+    "accession": "GSE163005",
+    "n": 38,
+    "title": "Characterizing cerebrospinal fluid immunity in neurological manifestations of COVID-19",
+    "date": "2020/12/11"
+   },
+   {
+    "accession": "GSE244781",
+    "n": 33,
+    "title": "Molecular changes implicate angiogenesis and arterial remodeling in systemic sclerosis-associated and idiopathic pulmonary hypertension",
+    "date": "2024/06/07"
+   },
+   {
+    "accession": "GSE228644",
+    "n": 13,
+    "title": "Gene expression profile at single cell level of human pulmonary arteries (PA) of healthy and Pulmonary hypertension affected lungs",
+    "date": "2023/03/31"
+   },
+   {
+    "accession": "GSE233189",
+    "n": 12,
+    "title": "Single Cell RNA sequencing of the Monocytes from controls and pulmonary arterial hypertension (PAH) patients",
+    "date": "2023/06/01"
+   },
+   {
+    "accession": "GSE169471",
+    "n": 11,
+    "title": "Transcriptional profiling of lung cell populations in idiopathic pulmonary arterial hypertension",
+    "date": "2021/03/24"
+   },
+   {
+    "accession": "GSE282618",
+    "n": 10,
+    "title": "Multiomics Investigation of the Hypertensive Human Heart",
+    "date": "2025/11/11"
+   },
+   {
+    "accession": "GSE270483",
+    "n": 8,
+    "title": "Macrophage Involvement in the Pathology of Chronic Thromboembolic Pulmonary Hypertension: Lessons from Single-Cell and Single-Nucleus RNA Sequencing",
+    "date": "2025/12/01"
+   },
+   {
+    "accession": "GSE210248",
+    "n": 8,
+    "title": "Gene expression profile at single cell level of human pulmonary arteries (PA) of healthy and Pulmonary hypertension affected lungs and murine PA exposed to normoxia and hypoxia",
+    "date": "2022/11/11"
+   },
+   {
+    "accession": "GSE275938",
+    "n": 7,
+    "title": "Bronchopulmonary Dysplasia with Pulmonary Hypertension Associates with Loss of Semaphorin Signaling and Functional Decrease in FOXF1 Expression",
+    "date": "2025/04/14"
+   },
+   {
+    "accession": "GSE164493",
+    "n": 7,
+    "title": "Single Cell RNA sequencing of the Dendritic Cells from controls and pulmonary arterial hypertension (PAH) patients",
+    "date": "2022/06/01"
+   },
+   {
+    "accession": "GSE335228",
+    "n": 6,
+    "title": "PUS7-Mediated Pseudouridylation of TGFBI Drives Vascular Remodeling in Pulmonary Hypertension II",
+    "date": "2026/07/07"
+   },
+   {
+    "accession": "GSE314466",
+    "n": 6,
+    "title": "Global knockout of melanoma differentiation-associated protein 5 protects mice from chronic hypoxia/SU5416-induced pulmonary hypertension",
+    "date": "2026/04/24"
+   },
+   {
+    "accession": "GSE285199",
+    "n": 6,
+    "title": "Cholesterol Homeostasis Disruption and Monocyte Recruitment Drive Atrial Fibrillation in Hypertension",
+    "date": "2025/12/31"
+   },
+   {
+    "accession": "GSE247468",
+    "n": 6,
+    "title": "Single-cell RNA sequencing for heart failure with a history of coronary heart disease and hypertension",
+    "date": "2024/08/17"
+   },
+   {
+    "accession": "GSE274381",
+    "n": 6,
+    "title": "The significance of CD16+ monocytes in the occurrence and development of Chronic Thromboembolic Pulmonary Hypertension: insights from single-cell RNA sequencing",
+    "date": "2024/08/10"
+   },
+   {
+    "accession": "GSE185479",
+    "n": 6,
+    "title": "Single-cell mRNAseq human pulmonary arterial endothelial cells in healthy and pulmonary arterial hypertension",
+    "date": "2021/10/08"
+   },
+   {
+    "accession": "GSE271435",
+    "n": 5,
+    "title": "Gene expression profile at single cell level of pulmonary endarterectomy surgical specimens from chronic thromboembolic pulmonary hypertension (CTEPH)",
+    "date": "2025/07/02"
+   },
+   {
+    "accession": "GSE296823",
+    "n": 5,
+    "title": "T cell phenotypes are determinants of outcome in pulmonary arterial hypertension and their alteration by parenteral prostacyclins improves outcomes",
+    "date": "2025/06/01"
+   },
+   {
+    "accession": "GSE228643",
+    "n": 5,
+    "title": "Gene expression profile at single cell level of human pulmonary arteries (PA) of 2 healthy and 3 pulmonary hypertension associated with pulmonary fibrosis (PFPH) affected lungs",
+    "date": "2024/07/11"
+   },
+   {
+    "accession": "GSE292037",
+    "n": 4,
+    "title": "Epigenetic Alteration of Smooth Muscle Cells Regulates Endothelin-Dependent Blood Pressure and Hypertensive Arterial Remodeling [km_human_mouse]",
+    "date": "2025/03/21"
+   },
+   {
+    "accession": "GSE253415",
+    "n": 4,
+    "title": "GLI1+ cells contribute to vascular remodeling in hypoxia- and cigarette smokeinduced pulmonary hypertension",
+    "date": "2024/05/14"
+   },
+   {
+    "accession": "GSE210898",
+    "n": 3,
+    "title": "Single-cell RNA transcriptomics of hypertensive nephropathy patients",
+    "date": "2023/08/31"
+   },
+   {
+    "accession": "GSE174219",
+    "n": 3,
+    "title": "Single-cell RNA Sequencing Reveals Transcriptional Signatures and Cell-cell crosstalk in Patients with Hypertensive Nephropathy",
+    "date": "2022/05/04"
+   },
+   {
+    "accession": "GSE212953",
+    "n": 2,
+    "title": "Differences in PD-1+CD57- CD8+ T cells versus other CD8+ memory T cells and in control versus hypertensive individuals",
+    "date": "2023/05/02"
+   },
+   {
+    "accession": "GSE222144",
+    "n": 2,
+    "title": "Single-cell RNA sequencing for heart failure heart with the history of hypertension",
+    "date": "2023/01/08"
+   },
+   {
+    "accession": "GSE300477",
+    "n": 1,
+    "title": "A Single-Short Partial Reprogramming of the Endothelial Cells in vivo decreases Blood Pressure and Vascular Contractility Through the Attenuation of Endothelial-to-Mesenchymal Transition in Male Hypertensive Mice",
+    "date": "2025/08/26"
+   }
+  ],
+  "pulmonary_vascular": [
+   {
+    "accession": "GSE256539",
+    "n": 220,
+    "title": "Digital Spatial Profiling identifies distinct molecular signatures of vascular lesions in Pulmonary Arterial Hypertension",
+    "date": "2024/04/04"
+   },
+   {
+    "accession": "GSE254617",
+    "n": 148,
+    "title": "Integrative Multiomics in the Lung Reveals a Protective Role of Asporin in Pulmonary Arterial Hypertension.",
+    "date": "2024/05/22"
+   },
+   {
+    "accession": "GSE160308",
+    "n": 79,
+    "title": "In-depth transcriptomic analyses investigating molecular mechanisms underlying diabetic retinopathy (smallRNA)",
+    "date": "2021/04/19"
+   },
+   {
+    "accession": "GSE160306",
+    "n": 79,
+    "title": "In-depth transcriptomic analyses investigating molecular mechanisms underlying diabetic retinopathy (totalRNA)",
+    "date": "2021/04/19"
+   },
+   {
+    "accession": "GSE243193",
+    "n": 55,
+    "title": "Transcriptional Profiles of Pulmonary Artery Endothelial Cells in Pulmonary Hypertension",
+    "date": "2023/12/27"
+   },
+   {
+    "accession": "GSE260461",
+    "n": 39,
+    "title": "Sex-dependent APOE4 Neutrophil-microglia interactions drive cognitive impairment in Alzheimer's Disease",
+    "date": "2024/06/04"
+   },
+   {
+    "accession": "GSE244781",
+    "n": 33,
+    "title": "Molecular changes implicate angiogenesis and arterial remodeling in systemic sclerosis-associated and idiopathic pulmonary hypertension",
+    "date": "2024/06/07"
+   },
+   {
+    "accession": "GSE228644",
+    "n": 13,
+    "title": "Gene expression profile at single cell level of human pulmonary arteries (PA) of healthy and Pulmonary hypertension affected lungs",
+    "date": "2023/03/31"
+   },
+   {
+    "accession": "GSE233189",
+    "n": 12,
+    "title": "Single Cell RNA sequencing of the Monocytes from controls and pulmonary arterial hypertension (PAH) patients",
+    "date": "2023/06/01"
+   },
+   {
+    "accession": "GSE169471",
+    "n": 11,
+    "title": "Transcriptional profiling of lung cell populations in idiopathic pulmonary arterial hypertension",
+    "date": "2021/03/24"
+   },
+   {
+    "accession": "GSE270483",
+    "n": 8,
+    "title": "Macrophage Involvement in the Pathology of Chronic Thromboembolic Pulmonary Hypertension: Lessons from Single-Cell and Single-Nucleus RNA Sequencing",
+    "date": "2025/12/01"
+   },
+   {
+    "accession": "GSE210248",
+    "n": 8,
+    "title": "Gene expression profile at single cell level of human pulmonary arteries (PA) of healthy and Pulmonary hypertension affected lungs and murine PA exposed to normoxia and hypoxia",
+    "date": "2022/11/11"
+   },
+   {
+    "accession": "GSE275938",
+    "n": 7,
+    "title": "Bronchopulmonary Dysplasia with Pulmonary Hypertension Associates with Loss of Semaphorin Signaling and Functional Decrease in FOXF1 Expression",
+    "date": "2025/04/14"
+   },
+   {
+    "accession": "GSE164493",
+    "n": 7,
+    "title": "Single Cell RNA sequencing of the Dendritic Cells from controls and pulmonary arterial hypertension (PAH) patients",
+    "date": "2022/06/01"
+   },
+   {
+    "accession": "GSE335228",
+    "n": 6,
+    "title": "PUS7-Mediated Pseudouridylation of TGFBI Drives Vascular Remodeling in Pulmonary Hypertension II",
+    "date": "2026/07/07"
+   },
+   {
+    "accession": "GSE314466",
+    "n": 6,
+    "title": "Global knockout of melanoma differentiation-associated protein 5 protects mice from chronic hypoxia/SU5416-induced pulmonary hypertension",
+    "date": "2026/04/24"
+   },
+   {
+    "accession": "GSE274381",
+    "n": 6,
+    "title": "The significance of CD16+ monocytes in the occurrence and development of Chronic Thromboembolic Pulmonary Hypertension: insights from single-cell RNA sequencing",
+    "date": "2024/08/10"
+   },
+   {
+    "accession": "GSE215978",
+    "n": 6,
+    "title": "Patient-specific and Gene-corrected Induced Pluripotent Stem Cell-derived Endothelial Cells Elucidate Single-cell Phenotype of Pulmonary Veno-occlusive Disease",
+    "date": "2022/10/21"
+   },
+   {
+    "accession": "GSE185479",
+    "n": 6,
+    "title": "Single-cell mRNAseq human pulmonary arterial endothelial cells in healthy and pulmonary arterial hypertension",
+    "date": "2021/10/08"
+   },
+   {
+    "accession": "GSE271435",
+    "n": 5,
+    "title": "Gene expression profile at single cell level of pulmonary endarterectomy surgical specimens from chronic thromboembolic pulmonary hypertension (CTEPH)",
+    "date": "2025/07/02"
+   },
+   {
+    "accession": "GSE296823",
+    "n": 5,
+    "title": "T cell phenotypes are determinants of outcome in pulmonary arterial hypertension and their alteration by parenteral prostacyclins improves outcomes",
+    "date": "2025/06/01"
+   },
+   {
+    "accession": "GSE228643",
+    "n": 5,
+    "title": "Gene expression profile at single cell level of human pulmonary arteries (PA) of 2 healthy and 3 pulmonary hypertension associated with pulmonary fibrosis (PFPH) affected lungs",
+    "date": "2024/07/11"
+   },
+   {
+    "accession": "GSE253415",
+    "n": 4,
+    "title": "GLI1+ cells contribute to vascular remodeling in hypoxia- and cigarette smokeinduced pulmonary hypertension",
+    "date": "2024/05/14"
+   }
+  ],
+  "venous": [
+   {
+    "accession": "GSE186458",
+    "n": 253,
+    "title": "A human DNA methylation atlas reveals principles of cell type-specific methylation and identifies thousands of cell type-specific regulatory elements",
+    "date": "2022/03/02"
+   },
+   {
+    "accession": "GSE94877",
+    "n": 77,
+    "title": "Early and extensive venous arterialization during mammalian embryogenesis",
+    "date": "2022/01/26"
+   },
+   {
+    "accession": "GSE305423",
+    "n": 21,
+    "title": "The single cell landscape of the human vein after arteriovenous fistula creation and implications for maturation failure.",
+    "date": "2025/12/08"
+   },
+   {
+    "accession": "GSE211658",
+    "n": 21,
+    "title": "Endothelial Cell Cycle State Determines Propensity for Arterial-Venous Fate",
+    "date": "2022/08/22"
+   },
+   {
+    "accession": "GSE218539",
+    "n": 12,
+    "title": "Spatial Transcriptomics in the Human Left Atrial Appendage and Pulmonary Vein Sleeve",
+    "date": "2026/01/05"
+   },
+   {
+    "accession": "GSE266684",
+    "n": 10,
+    "title": "Single-cell analyses offer insights into the different remodeling programs of arteries and veins",
+    "date": "2024/06/05"
+   },
+   {
+    "accession": "GSE211958",
+    "n": 8,
+    "title": "Endothelial Cell Cycle State Determines Propensity for Arterial-Venous Fates (ATAC-Seq)",
+    "date": "2022/08/28"
+   },
+   {
+    "accession": "GSE266681",
+    "n": 7,
+    "title": "Single-cell analyses offer insights into the different remodeling programs of arteries and veins (bulk RNA-Seq)",
+    "date": "2024/06/05"
+   },
+   {
+    "accession": "GSE293304",
+    "n": 6,
+    "title": "Regulation of endothelial cell chromatin availability and transcription factor activity in arterial-venous specification - HUVEC FUCCI RNAseq",
+    "date": "2026/05/12"
+   },
+   {
+    "accession": "GSE310351",
+    "n": 6,
+    "title": "Spatial transcriptomic profiling of human saphenous vein grafts reveals molecular remodeling and smooth muscle cell phenotypic transition during early neointima proliferation",
+    "date": "2026/03/11"
+   },
+   {
+    "accession": "GSE199071",
+    "n": 6,
+    "title": "Cellular scRNA-seq of human umbilical cord mesenchymal stem cell (HUCMSC) and human umbilical vein endothelial cells (HUVEC)",
+    "date": "2022/05/04"
+   },
+   {
+    "accession": "GSE272610",
+    "n": 5,
+    "title": "Comparative single-cell transcriptomic profiling of patient-derived renal carcinoma cells in cellular and animal models of kidney cancer",
+    "date": "2025/04/22"
+   },
+   {
+    "accession": "GSE250469",
+    "n": 5,
+    "title": "The intricate cellular ecosystem of human peripheral veins as revealed by single-cell transcriptomic analysis",
+    "date": "2023/12/23"
+   },
+   {
+    "accession": "GSE220468",
+    "n": 5,
+    "title": "Single cell RNA-seq of fresh human cord blood mononuclear cells (CBMNCs) and umbilical vein endothelial cells (HUVECs)",
+    "date": "2022/12/10"
+   },
+   {
+    "accession": "GSE293305",
+    "n": 3,
+    "title": "Regulation of endothelial cell chromatin availability and transcription factor activity in arterial-venous specification - HUVEC FUCCI SOX17 CUT&RUN",
+    "date": "2026/05/12"
+   },
+   {
+    "accession": "GSE241052",
+    "n": 3,
+    "title": "snRNA-seq analysis of apical-out endometrial organoids including endometrial stromal cells and human umbilical vein endothelial cells",
+    "date": "2023/11/11"
+   },
+   {
+    "accession": "GSE236620",
+    "n": 3,
+    "title": "MicroRNA expression profile of human umbilical vein endothelial cells in response to Coxsackievirus A10 infection",
+    "date": "2023/07/26"
+   },
+   {
+    "accession": "GSE282418",
+    "n": 2,
+    "title": "PTEN, a master driver of nonhealing phenotype in venous leg ulcers, suppresses immune response, angiogenesis and lymphangiogenesis [scRNA]",
+    "date": "2026/06/09"
+   }
+  ],
+  "microvascular_angina": [
+   {
+    "accession": "GSE124314",
+    "n": 6,
+    "title": "Patterned human microvascular grafts enable rapid vascularization and increase perfusion in infarcted hearts",
+    "date": "2018/12/24"
+   }
+  ],
+  "vasculitis": [
+   {
+    "accession": "GSE299070",
+    "n": 108,
+    "title": "Spatial profiling of temporal artery biopsies from patients with giant cell arteritis using NanoString GeoMx Whole Transcriptome Atlas",
+    "date": "2025/10/20"
+   },
+   {
+    "accession": "GSE208337",
+    "n": 105,
+    "title": "Elevated Myl9 reflects the Myl9-containing microthrombi in SARS-CoV-2-induced exudative vasculitis and predicts COVID-19 severity",
+    "date": "2022/07/21"
+   },
+   {
+    "accession": "GSE267740",
+    "n": 56,
+    "title": "Targeting T cell plasticity by pooled single cell CRISPR-screening in preclinical models of kidney and gut inflammation",
+    "date": "2024/06/14"
+   },
+   {
+    "accession": "GSE253633",
+    "n": 28,
+    "title": "Immune profiling-based targeting of pathogenic T cells with ustekinumab in ANCA-associated glomerulonephritis",
+    "date": "2024/07/01"
+   },
+   {
+    "accession": "GSE250138",
+    "n": 23,
+    "title": "Immune profiling-based targeting of pathogenic T cells with ustekinumab in ANCA-associated glomerulonephritis",
+    "date": "2024/06/28"
+   },
+   {
+    "accession": "GSE243002",
+    "n": 21,
+    "title": "Comprehensive Profiling of Peripheral Blood Mononuclear Cells Reveals Monocyte-CD8+ T cell-B cell Communication as Central Cell-cell Interaction and pathogenesis in IgA Vasculitis",
+    "date": "2024/09/05"
+   },
+   {
+    "accession": "GSE198533",
+    "n": 19,
+    "title": "mRNA expression profiling of PBMCs from Behcet’s disease",
+    "date": "2022/03/18"
+   },
+   {
+    "accession": "GSE198616",
+    "n": 16,
+    "title": "Single-cell transcriptomics  highlights the proinflammatory contribution of C1q-high monocytes to Behçet’s disease",
+    "date": "2022/03/15"
+   },
+   {
+    "accession": "GSE264636",
+    "n": 15,
+    "title": "Lymphomatoid papulosis vs. advanced-stage cutaneous T-cell lymphomas: Single-cell profiling reveals markers of self-limited vs. aggressive disease behavior",
+    "date": "2026/04/07"
+   },
+   {
+    "accession": "GSE303481",
+    "n": 15,
+    "title": "Spatio-temporal interaction of immune and renal cells determines glomerular crescent formation in autoimmune kidney disease",
+    "date": "2025/08/19"
+   },
+   {
+    "accession": "GSE168163",
+    "n": 15,
+    "title": "Single-cell profiling of T lymphocytes in deficiency of adenosine deaminase 2",
+    "date": "2021/11/22"
+   },
+   {
+    "accession": "GSE294965",
+    "n": 9,
+    "title": "Spatio-temporal interaction of immune and renal cells determines glomerular crescent formation in autoimmune kidney disease",
+    "date": "2025/05/30"
+   },
+   {
+    "accession": "GSE282344",
+    "n": 8,
+    "title": "Flow-cytometric quantification of urine kidney epithelial cells specifically reflects tubular damage in acute kidney diseases",
+    "date": "2025/02/18"
+   },
+   {
+    "accession": "GSE198891",
+    "n": 6,
+    "title": "Single-cell RNA sequencing on peripheral blood cells of patients with giant cell arteritis",
+    "date": "2022/03/22"
+   },
+   {
+    "accession": "GSE350826",
+    "n": 5,
+    "title": "Single-Nuclei Mapping of Immune and Glial Diversity in Pediatric Neuroinflammatory Diseases: Primary Central Nervous System Vasculitis and Rasmussen Encephalitis",
+    "date": "2026/11/01"
+   },
+   {
+    "accession": "GSE207438",
+    "n": 4,
+    "title": "Immune Profiling-Based Treatment for ANCA-Associated Glomerulonephritis with Ustekinumab",
+    "date": "2025/10/01"
+   },
+   {
+    "accession": "GSE302677",
+    "n": 3,
+    "title": "Spatial transcriptomics reveals injury-responsive compartments and coordinated immune–fibrotic signaling  in ANCA-associated renal vasculitis",
+    "date": "2026/07/31"
+   },
+   {
+    "accession": "GSE233214",
+    "n": 3,
+    "title": "Spatial transcriptome landscape of systemic vasculitis",
+    "date": "2025/08/06"
+   },
+   {
+    "accession": "GSE269333",
+    "n": 1,
+    "title": "Self-reactive B cells traverse a perfect storm of somatic mutagenesis to cause a virus-induced autoimmune disease",
+    "date": "2025/01/05"
+   }
+  ],
+  "restenosis_graft": [
+   {
+    "accession": "GSE283461",
+    "n": 60,
+    "title": "AP-1 Dominated Coronary Inflammation as the Pivotal Culprit Causing Recurrent in-stent Restenosis",
+    "date": "2026/10/14"
+   },
+   {
+    "accession": "GSE305423",
+    "n": 21,
+    "title": "The single cell landscape of the human vein after arteriovenous fistula creation and implications for maturation failure.",
+    "date": "2025/12/08"
+   },
+   {
+    "accession": "GSE310351",
+    "n": 6,
+    "title": "Spatial transcriptomic profiling of human saphenous vein grafts reveals molecular remodeling and smooth muscle cell phenotypic transition during early neointima proliferation",
+    "date": "2026/03/11"
+   }
+  ],
+  "diabetic_vascular": [
+   {
+    "accession": "GSE328849",
+    "n": 86,
+    "title": "Spatial transcriptomics identifies IL-32 as a lipid droplet-associated cytokine linked to tubular injury in human diabetic kidney disease [GeoMx]",
+    "date": "2026/04/23"
+   },
+   {
+    "accession": "GSE262793",
+    "n": 80,
+    "title": "Integrative transcriptome and proteome profiling of insulin-resistant kidney cell models and patient biopsies reveals common and cell-type-specific mechanisms underpinning Diabetic Kidney Disease",
+    "date": "2024/04/02"
+   },
+   {
+    "accession": "GSE160308",
+    "n": 79,
+    "title": "In-depth transcriptomic analyses investigating molecular mechanisms underlying diabetic retinopathy (smallRNA)",
+    "date": "2021/04/19"
+   },
+   {
+    "accession": "GSE160306",
+    "n": 79,
+    "title": "In-depth transcriptomic analyses investigating molecular mechanisms underlying diabetic retinopathy (totalRNA)",
+    "date": "2021/04/19"
+   },
+   {
+    "accession": "GSE205853",
+    "n": 75,
+    "title": "Type 1 diabetes risk genes mediate pancreatic beta cell survival in response to proinflammatory cytokines",
+    "date": "2022/10/31"
+   },
+   {
+    "accession": "GSE221156",
+    "n": 54,
+    "title": "Dissecting cell-type specific pathophysiological changes in human type-2 diabetic pancreatic islets using single-cell transcriptomic data",
+    "date": "2023/03/30"
+   },
+   {
+    "accession": "GSE317257",
+    "n": 35,
+    "title": "Mapping Endothelial-Macrophage Interactions in Diabetic Vasculature: Role of TREM2 in Vascular Inflammation and Ischemic Respons",
+    "date": "2026/03/19"
+   },
+   {
+    "accession": "GSE158626",
+    "n": 28,
+    "title": "Targeting Set7 in an experimental model of diabetic nephropathy",
+    "date": "2024/04/17"
+   },
+   {
+    "accession": "GSE316742",
+    "n": 27,
+    "title": "SGLT2 inhibition reverses metabolic and inflammatory kidney signatures in youth with type 1 diabetes",
+    "date": "2026/03/12"
+   },
+   {
+    "accession": "GSE179568",
+    "n": 24,
+    "title": "In-depth molecular characterization of neovascular membranes suggests a role for hyalocytes-to-myofibroblasts transdifferentiation in proliferative diabetic retinopathy",
+    "date": "2021/10/31"
+   },
+   {
+    "accession": "GSE166120",
+    "n": 23,
+    "title": "Spatial transcriptomics of healing and non-healing diabetic foot ulcers",
+    "date": "2021/10/28"
+   },
+   {
+    "accession": "GSE293428",
+    "n": 18,
+    "title": "Mapping Endothelial-Macrophage Interactions in Diabetic Vasculature: Role of TREM2 in Vascular Inflammation and Ischemic Response [scRNA-Seq]",
+    "date": "2026/03/20"
+   },
+   {
+    "accession": "GSE204880",
+    "n": 18,
+    "title": "Cellular and Molecular Linkage between Diabetic Nephropathy and Diabetic Retinopathy",
+    "date": "2023/08/15"
+   },
+   {
+    "accession": "GSE307817",
+    "n": 12,
+    "title": "A MEF2C transcription factor network regulates proliferation of glomerular endothelial cells in diabetic kidney disease",
+    "date": "2026/05/21"
+   },
+   {
+    "accession": "GSE248610",
+    "n": 12,
+    "title": "Spatial Multiomics Reveals Metabolic Reprogramming and Calcification Characteristics of Diabetic Macroangiopathy",
+    "date": "2024/10/16"
+   },
+   {
+    "accession": "GSE293427",
+    "n": 11,
+    "title": "Mapping Endothelial-Macrophage Interactions in Diabetic Vasculature: Role of TREM2 in Vascular Inflammation and Ischemic Response [Spatial Transcriptomics]",
+    "date": "2026/03/20"
+   },
+   {
+    "accession": "GSE268834",
+    "n": 8,
+    "title": "Tissue nanotransfection-based endothelial PLCγ2-targeted epigenetic gene editing in vivo rescues diabetic ischemic wound healing",
+    "date": "2025/02/25"
+   },
+   {
+    "accession": "GSE167406",
+    "n": 7,
+    "title": "Enhancing wound inducible adaptive fibroblast reprogramming overcomes diabetic healing impairment",
+    "date": "2022/12/27"
+   },
+   {
+    "accession": "GSE182208",
+    "n": 7,
+    "title": "Endothelial Phospholipase C gamma2 Improves Outcomes of Diabetic Ischemic Limb Rescue Following VEGF Therapy",
+    "date": "2022/05/04"
+   },
+   {
+    "accession": "GSE317209",
+    "n": 6,
+    "title": "Mapping Endothelial-Macrophage Interactions in Diabetic Vasculature: Role of TREM2 in Vascular Inflammation and Ischemic Response [bulk RNA-Seq]",
+    "date": "2026/03/20"
+   },
+   {
+    "accession": "GSE209781",
+    "n": 6,
+    "title": "A single-cell transcriptomic atlas characterizes the kidney in the diabetic kidney disease",
+    "date": "2025/01/07"
+   },
+   {
+    "accession": "GSE248609",
+    "n": 6,
+    "title": "Spatial Multiomics Reveals Metabolic Reprogramming and Calcification Characteristics of Diabetic Macroangiopathy [scRNA-Seq]",
+    "date": "2024/10/16"
+   },
+   {
+    "accession": "GSE248608",
+    "n": 6,
+    "title": "Spatial Multiomics Reveals Metabolic Reprogramming and Calcification Characteristics of Diabetic Macroangiopathy [Spatial Transcriptomics]",
+    "date": "2024/10/16"
+   },
+   {
+    "accession": "GSE278526",
+    "n": 4,
+    "title": "A Transcriptional and Cellular Exploration of Obesity and Type-II Diabetes in Human Adipose Tissues [scRNA-seq]",
+    "date": "2026/06/26"
+   },
+   {
+    "accession": "GSE245561",
+    "n": 4,
+    "title": "Single cell transcriptomic analysis of proliferative diabetic retinopathy fibrovascular membranes reveals AEBP1 as fibrogenesis modulator.",
+    "date": "2023/11/02"
+   },
+   {
+    "accession": "GSE264666",
+    "n": 3,
+    "title": "Decoding the immune checkpoint signatures in human atherosclerosis: implications of type 2 diabetes and lipid-lowering intervention [Human_coronary_plaque_scRNA]",
+    "date": "2024/12/23"
+   },
+   {
+    "accession": "GSE248247",
+    "n": 2,
+    "title": "Characterization of Diabetic and Non-Diabetic Foot Ulcers Using Single-Cell RNA-Sequencing",
+    "date": "2023/11/25"
+   }
+  ],
+  "kidney_vascular": [
+   {
+    "accession": "GSE176465",
+    "n": 23,
+    "title": "Urine single cell RNA-sequencing in focal segmental glomerulosclerosis reveals inflammatory signatures in immune cells and podocytes",
+    "date": "2021/12/07"
+   }
+  ],
+  "radiation": [],
+  "portal_hepatic": [
+   {
+    "accession": "GSE171741",
+    "n": 139,
+    "title": "Albumin treatment transcriptionally reprograms circulating immune cells in patients with acutely decompensated cirrhosis",
+    "date": "2025/04/08"
+   },
+   {
+    "accession": "GSE168933",
+    "n": 95,
+    "title": "Liver Stromal Cells Restrict Macrophage Maturation and Stromal IL-6 Limits the Differentiation of Cirrhosis-linked Macrophages",
+    "date": "2022/01/31"
+   },
+   {
+    "accession": "GSE256398",
+    "n": 30,
+    "title": "Hepatic stellate cells control liver zonation and function via R-spondin 3",
+    "date": "2025/03/03"
+   },
+   {
+    "accession": "GSE136103",
+    "n": 26,
+    "title": "Resolving the fibrotic niche of human liver cirrhosis using single-cell transcriptomics",
+    "date": "2019/09/12"
+   },
+   {
+    "accession": "GSE248688",
+    "n": 20,
+    "title": "Interpretable Inflammation Landscape of Circulating Immune cells",
+    "date": "2025/10/13"
+   },
+   {
+    "accession": "GSE263100",
+    "n": 15,
+    "title": "Distinct circulating monocytes up-regulate CD52 and sustain innate immune function in patients with cirrhosis unless acute decompensation emerges",
+    "date": "2025/01/15"
+   },
+   {
+    "accession": "GSE348509",
+    "n": 6,
+    "title": "Single-cell regulatory genomics reveals coordinated myeloid and T-cell reprogramming in liver cirrhosis",
+    "date": "2026/10/31"
+   },
+   {
+    "accession": "GSE248693",
+    "n": 4,
+    "title": "Interpretable Inflammation Landscape of Circulating Immune cells (ILCIC_cirrhosis)",
+    "date": "2025/10/13"
+   },
+   {
+    "accession": "GSE179548",
+    "n": 4,
+    "title": "Activation of FXR by bile acids in hepatic stellate cells plays a critical role in liver cirrhosis",
+    "date": "2023/07/03"
+   },
+   {
+    "accession": "GSE312804",
+    "n": 2,
+    "title": "scRNAseq analysis of hepatocytes from liver cirrhosis patient",
+    "date": "2026/03/02"
+   }
+  ],
+  "scad_fmd": [],
+  "vascular_anomalies": [
+   {
+    "accession": "GSE34989",
+    "n": 34,
+    "title": "A high-throughput screen to study the role of stem cells in hemangioma tumor formation",
+    "date": "2014/05/31"
+   },
+   {
+    "accession": "GSE242274",
+    "n": 11,
+    "title": "Single-cell sequencing reveal transcriptional cell lineage heterogeneity in extracranial arteriovenous malformation",
+    "date": "2026/01/07"
+   },
+   {
+    "accession": "GSE188515",
+    "n": 1,
+    "title": "Single-cell transcriptome analysis reveals mesenchymal stem cells in cavernous hemangioma",
+    "date": "2021/11/17"
+   }
+  ]
+ }
+}

@@ -32,10 +32,13 @@ base64 = "0.23"
 # 附件 blob 的生产后端(vfs 挂载存储);datafusion 较重,optional。
 vfs = { path = "../vfs", optional = true }
 schemars.workspace = true
+# 可选:为走 HTTP 的 wire 类型派生 `utoipa::ToSchema`(api-server 启 `schema`)。
+utoipa = { version = "5", optional = true }
 
 [features]
 default = []
 vfs = ["dep:vfs"]
+schema = ["dep:utoipa"]
 
 [dev-dependencies]
 tempfile = "3"

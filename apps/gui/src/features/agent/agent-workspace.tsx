@@ -30,6 +30,7 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
+  CommandDialog,
 } from "@/components/ui/command";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -799,100 +800,94 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
       </div>
 
       {agentPickerOpen && (
-        <div className="shrink-0 border-b bg-muted/40">
-          <Command
-            className="rounded-none! bg-transparent p-0"
-            loop
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                setAgentPickerOpen(false);
-              }
-            }}
+          <CommandDialog
+            open
+            onOpenChange={setAgentPickerOpen}
+            title={t("picker.searchAgents")}
+            description={t("picker.placeholder")}
+            className="sm:max-w-xl"
           >
-            <div className="flex h-10 items-center gap-1 px-1.5">
-              <div className="min-w-0 flex-1 [&>div]:p-0">
-                <CommandInput
-                  autoFocus
-                  placeholder={t("picker.placeholder")}
-                  onValueChange={(value) => searchStoredDebounced(value)}
-                />
-              </div>
-            </div>
-            <CommandList className="max-h-64 rounded-none! border-t">
-              <CommandEmpty>{t("picker.empty")}</CommandEmpty>
-              <CommandGroup heading={t("picker.newGroup")}>
-                <CommandItem
-                  key="new-agent"
-                  value="新建 agent new spawn create"
-                  onSelect={() => {
-                    setAgentPickerOpen(false);
-                    props.onSpawn();
-                  }}
-                >
-                  <Plus className="size-3.5" />
-                  <span>{t("picker.newAgent")}</span>
-                </CommandItem>
-              </CommandGroup>
-              <CommandGroup heading={t("picker.openGroup")}>
-                {props.openTabs.map((path) => {
-                  return (
+            <Command loop>
+              <CommandInput
+                autoFocus
+                placeholder={t("picker.placeholder")}
+                onValueChange={(value) => searchStoredDebounced(value)}
+              />
+              <CommandList className="max-h-[min(20rem,50vh)]">
+                <CommandEmpty>{t("picker.empty")}</CommandEmpty>
+                <CommandGroup heading={t("picker.newGroup")}>
+                  <CommandItem
+                    key="new-agent"
+                    value="新建 agent new spawn create"
+                    onSelect={() => {
+                      setAgentPickerOpen(false);
+                      props.onSpawn();
+                    }}
+                  >
+                    <Plus className="size-3.5" />
+                    <span>{t("picker.newAgent")}</span>
+                  </CommandItem>
+                </CommandGroup>
+                <CommandGroup heading={t("picker.openGroup")}>
+                  {props.openTabs.map((path) => {
+                    return (
+                      <CommandItem
+                        key={path}
+                        value={`打开 ${leafName(path)} ${path}`}
+                        data-checked={path === activeAgent ? "true" : undefined}
+                        onSelect={() => {
+                          props.onSelectAgent(path);
+                          setAgentPickerOpen(false);
+                        }}
+                      >
+                        <AgentStatusIcon status={statuses[path] ?? "idle"} />
+                        <span className="truncate">{leafName(path)}</span>
+                        <span title={path} className="min-w-0 truncate pl-2 text-xs text-muted-foreground">
+                          {path}
+                        </span>
+                      </CommandItem>
+                    );
+                  })}
+                </CommandGroup>
+                <CommandGroup heading={t("picker.runningGroup")}>
+                  {liveUnopened.map((agent) => (
                     <CommandItem
-                      key={path}
-                      value={`打开 ${leafName(path)} ${path}`}
-                      data-checked={path === activeAgent ? "true" : undefined}
+                      key={agent.path}
+                      value={`打开 ${leafName(agent.path)} ${agent.path}`}
                       onSelect={() => {
-                        props.onSelectAgent(path);
+                        props.onSelectAgent(agent.path);
                         setAgentPickerOpen(false);
                       }}
                     >
-                      <AgentStatusIcon status={statuses[path] ?? "idle"} />
-                      <span className="truncate">{leafName(path)}</span>
-                      <span title={path} className="min-w-0 truncate pl-2 text-xs text-muted-foreground">
-                        {path}
+                      <AgentStatusIcon status={statuses[agent.path]} />
+                      <span className="truncate">{leafName(agent.path)}</span>
+                      <span title={agent.path} className="min-w-0 truncate pl-2 text-xs text-muted-foreground">
+                        {agent.path}
                       </span>
                     </CommandItem>
-                  );
-                })}
-              </CommandGroup>
-              <CommandGroup heading={t("picker.runningGroup")}>
-                {liveUnopened.map((agent) => (
-                  <CommandItem
-                    key={agent.path}
-                    value={`打开 ${leafName(agent.path)} ${agent.path}`}
-                    onSelect={() => {
-                      props.onSelectAgent(agent.path);
-                      setAgentPickerOpen(false);
-                    }}
-                  >
-                    <AgentStatusIcon status={statuses[agent.path]} />
-                    <span className="truncate">{leafName(agent.path)}</span>
-                    <span title={agent.path} className="min-w-0 truncate pl-2 text-xs text-muted-foreground">
-                      {agent.path}
-                    </span>
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-              <CommandGroup heading={t("picker.storedGroup")}>
-                {storedOnly.map((stored) => (
-                  <CommandItem
-                    key={stored.id}
-                    value={`恢复 ${stored.name}`}
-                    onSelect={() => {
-                      setAgentPickerOpen(false);
-                      void props.onResumeAgent(stored);
-                    }}
-                  >
-                    <CircleDashed className="size-3 shrink-0 text-muted-foreground" />
-                    <span className="truncate">{leafName(stored.name)}</span>
-                    <span title={stored.name} className="min-w-0 truncate pl-2 text-xs text-muted-foreground">
-                      {stored.name}
-                    </span>
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            </CommandList>
-          </Command>
-        </div>
+                  ))}
+                </CommandGroup>
+                <CommandGroup heading={t("picker.storedGroup")}>
+                  {storedOnly.map((stored) => (
+                    <CommandItem
+                      key={stored.id}
+                      value={`恢复 ${stored.name}`}
+                      onSelect={() => {
+                        setAgentPickerOpen(false);
+                        void props.onResumeAgent(stored);
+                      }}
+                    >
+                      <CircleDashed className="size-3 shrink-0 text-muted-foreground" />
+                      <span className="truncate">{leafName(stored.name)}</span>
+                      <span title={stored.name} className="min-w-0 truncate pl-2 text-xs text-muted-foreground">
+                        {stored.name}
+                      </span>
+                    </CommandItem>
+                  ))}
+                </CommandGroup>
+              </CommandList>
+            </Command>
+          </CommandDialog>
       )}
 
       {activeAgent ? (

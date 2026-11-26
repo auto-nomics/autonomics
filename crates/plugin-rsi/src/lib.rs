@@ -33,9 +33,9 @@ pub use crate::plugin::source_registry::{
     write_git_plugin_source, write_local_plugin_source,
 };
 pub use crate::plugin::store::{
-    GitPluginSourceFetcher, PLUGIN_DEVELOPMENT_VFS_ROOT, PluginCacheActiveSource,
-    PluginCacheReport, PluginOperator, PluginProjectEntry, PluginScriptCache, PluginSourceFetcher,
-    PluginStore,
+    GitPluginSourceFetcher, ManagedAdmission, ManagedPluginSource, PLUGIN_DEVELOPMENT_VFS_ROOT,
+    PluginCacheActiveSource, PluginCacheReport, PluginOperator, PluginProjectEntry,
+    PluginScriptCache, PluginSourceFetcher, PluginStore,
 };
 pub use crate::plugin::validation::workspace_validator::validate_workspace;
 pub use ::plugin::manifest::PluginStatus;
@@ -74,7 +74,8 @@ pub use runtime::dev_session::{
     DEV_SESSION_MEMORY, DEV_SESSION_PIDS_LIMIT, DevSessionManager, DevSessionView,
 };
 pub use runtime::infra::{
-    PluginInfra, PluginRegistryControl, SharedPluginPublisher, SharedPullRequestPublisher,
+    ManagedInstallOutcome, PluginInfra, PluginRegistryControl, SharedPluginPublisher,
+    SharedPullRequestPublisher,
 };
 pub use runtime::layout::{PluginLayoutVersion, PluginStateLayout};
 pub use runtime::node_test_run::{

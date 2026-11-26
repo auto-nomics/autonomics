@@ -28,12 +28,12 @@ panel 不同，应拆分插件。
 `/mnt/projects/node-plugins/clusterprofiler`：
 
 ```bash
-cd /path/to/autonomics
-cargo run -p plugin --bin nodedev -- \
-  init --name clusterprofiler --dir /mnt/projects/node-plugins
+mkdir -p /mnt/projects/node-plugins/clusterprofiler
 ```
 
-`nodedev init` 只会生成带占位镜像的最小 manifest。其余布局需要自己补齐：
+插件开发由 agent 完成：让 agent 创建或 fork 一个插件工作区（`plugin_create` / `plugin_fork`），
+由它生成骨架并校验。用户侧没有编辑器或脚手架命令；手工建目录时从空的 `manifest.toml`
+和下面的布局开始：
 
 ```text
 clusterprofiler/

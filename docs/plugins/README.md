@@ -59,18 +59,19 @@ image.
 - Git installation sources require a commit SHA. Tags and branches are
   mutable and are rejected.
 
-## Development Sources
+## Installing and Managing Plugins
 
-For local iteration, use a `path` source in `~/.autonomics/plugins.toml`:
+Users manage plugins; agents develop them. The GUI Plugins view (and
+`POST /api/v1/plugins/{name}/install`) installs a finished plugin from either
+a Git remote pinned to a full commit SHA or a host directory, which is frozen
+into an immutable snapshot. Installing replaces the plugin's current source
+and records the replaced one, so `POST .../rollback` restores it and
+`POST .../uninstall` removes the plugin. Creating, editing, validating and
+test-running a plugin is the agent development loop (`plugin_create`,
+`plugin_fork`, `plugin_install`), not a user workflow.
 
-```toml
-[[plugin]]
-name = "clusterprofiler"
-path = "/mnt/projects/node-plugins/clusterprofiler"
-```
-
-Restart `autonomics serve` after changing manifest data or script files. The
-published form must use a Git URL and immutable revision:
+`~/.autonomics/plugins.toml` can also be edited by hand. The published form
+must use a Git URL and immutable revision:
 
 ```toml
 [[plugin]]

@@ -1,11 +1,10 @@
 import i18n from "@/i18n";
 import { useTranslation } from "react-i18next";
-import { Activity, Bell, Terminal } from "lucide-react";
+import { Activity, Bell } from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Badge } from "@/components/ui/badge";
 import { useWorkbenchRuntime } from "./runtime-context";
 import { registerWorkbenchView } from "./view-registry";
-import { TerminalView } from "./parts/terminal-view";
 
 function EventsView() {
   const { t } = useTranslation("workbench");
@@ -27,7 +26,6 @@ function NoticesView() {
 function registerPanelViewTitles(): void {
 registerWorkbenchView({ id: "events", title: i18n.t("workbench:views.events"), icon: Activity, defaultLocation: "panel", body: EventsView });
 registerWorkbenchView({ id: "notices", title: i18n.t("workbench:views.notices"), icon: Bell, defaultLocation: "panel", body: NoticesView });
-registerWorkbenchView({ id: "terminal", title: i18n.t("workbench:views.terminal"), icon: Terminal, defaultLocation: "panel", body: () => <TerminalView visible /> });
 }
 
 registerPanelViewTitles();

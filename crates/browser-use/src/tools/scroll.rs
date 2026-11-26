@@ -21,8 +21,7 @@ pub struct ScrollInput {
     pub x: i32,
     #[desc = "Vertical pixels to scroll (negative = up)."]
     pub y: i32,
-    #[desc = "Zero-based tab index; defaults to the active tab."]
-    #[default = 0]
+    #[desc = "Zero-based tab index. Omit to use the active tab."]
     pub tab_index: Option<usize>,
 }
 

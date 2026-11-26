@@ -5,6 +5,12 @@
 //! is the daemon-owned state marker. This avoids separate development-repository
 //! copies in the direct-development path.
 
+//! Management-only installs live in the child module.
+
+mod management;
+
+pub use management::{ManagedAdmission, ManagedPluginSource};
+
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -219,26 +225,26 @@ impl PluginStore {
     ///
     /// The development workspace and immutable snapshots remain on disk. Only
     /// the persistent registry declaration and its current runtime
-    /// materialization are removed.
+    /// materialization are removed. A managed install has no development
+    /// workspace; in that case only the registry is touched.
     pub fn uninstall(&self, plugin_name: &str) -> Result<InstalledPluginSource> {
         crate::validate_plugin_name(plugin_name)?;
         let source = self.installed_source(plugin_name)?;
-        let mut operator = self
-            .develop(plugin_name)?
-            .ok_or_else(|| Error::Validation(format!("unknown plugin `{plugin_name}`")))?;
-        let repository = operator.repository();
-        if !repository.is_clean()? {
-            return Err(Error::Validation(format!(
-                "plugin `{plugin_name}` has uncommitted development changes; \
-                 commit or discard them before uninstalling"
-            )));
-        }
+        if let Some(mut operator) = self.develop(plugin_name)? {
+            let repository = operator.repository();
+            if !repository.is_clean()? {
+                return Err(Error::Validation(format!(
+                    "plugin `{plugin_name}` has uncommitted development changes; \
+                     commit or discard them before uninstalling"
+                )));
+            }
 
-        operator.mutate_manifest(|manifest| {
-            manifest.installation = Default::default();
-            manifest.lifecycle.publication_pending = false;
-        })?;
-        operator.snapshot("plugin: uninstall runtime source")?;
+            operator.mutate_manifest(|manifest| {
+                manifest.installation = Default::default();
+                manifest.lifecycle.publication_pending = false;
+            })?;
+            operator.snapshot("plugin: uninstall runtime source")?;
+        }
 
         let runtime_path = self.runtime_root.join(plugin_name);
         match std::fs::symlink_metadata(&runtime_path) {
@@ -256,6 +262,7 @@ impl PluginStore {
         }
 
         self.materialize_registry()?;
+        self.clear_history(plugin_name)?;
         Ok(source)
     }
 
@@ -375,10 +382,9 @@ impl PluginStore {
     pub fn inspect_plugin_cache(&self, plugin_name: &str) -> Result<PluginCacheReport> {
         crate::validate_plugin_name(plugin_name)?;
         let source = self.installed_source(plugin_name)?;
-        let active_path = match &source {
-            InstalledPluginSource::Git(_) => self.runtime_root.join(plugin_name),
-            InstalledPluginSource::Local(source) => source.path.clone(),
-        };
+        let active_path = self.active_path(plugin_name).ok_or_else(|| {
+            Error::Validation(format!("plugin `{plugin_name}` has no runtime source"))
+        })?;
         let development_path = self.layout.workspace_path(plugin_name)?;
         let active_workspace = PluginWorkspace::new(&active_path);
         let development_workspace = PluginWorkspace::new(&development_path);
@@ -477,9 +483,13 @@ impl PluginStore {
     /// Roll an updated plugin back to the immutable revision it replaced.
     pub fn rollback(&self, plugin_name: &str) -> Result<InstalledPluginSource> {
         let current = self.installed_source(plugin_name)?;
-        let mut operator = self
-            .develop(plugin_name)?
-            .ok_or_else(|| Error::Validation(format!("plugin `{plugin_name}` is not present")))?;
+        let Some(mut operator) = self.develop(plugin_name)? else {
+            // No development workspace: the plugin was installed by the
+            // user, so its rollback base is the recorded history.
+            return self.pop_replaced_source(plugin_name)?.ok_or_else(|| {
+                Error::Validation(format!("plugin `{plugin_name}` has no rollback base"))
+            });
+        };
         let lifecycle = &operator.manifest().lifecycle;
         let Some(base_commit) = lifecycle.base_commit.clone() else {
             return Err(Error::Validation(format!(
@@ -774,11 +784,15 @@ impl PluginStore {
     /// orphaned development workspace is skipped instead of blocking every
     /// plugin operation. Explicit workspace operations still fail when opened.
     pub fn list(&self) -> Result<Vec<PluginManifest>> {
-        let entries = match std::fs::read_dir(self.root()) {
-            Ok(entries) => entries,
-            Err(source) if source.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(source) => return Err(source.into()),
-        };
+        let entries: Box<dyn Iterator<Item = std::io::Result<std::fs::DirEntry>>> =
+            match std::fs::read_dir(self.root()) {
+                Ok(entries) => Box::new(entries),
+                // No development root yet: managed installs can still exist.
+                Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
+                    Box::new(std::iter::empty())
+                }
+                Err(source) => return Err(source.into()),
+            };
         let mut manifests = Vec::new();
         for entry in entries.flatten() {
             if !entry.file_type().is_ok_and(|file_type| file_type.is_dir()) {
@@ -808,6 +822,26 @@ impl PluginStore {
                 continue;
             }
             manifests.push(manifest);
+        }
+        // A managed install has no development workspace; its runtime
+        // materialization is still an installed plugin and must be listed.
+        if let Ok(sources) = self.registry_sources() {
+            for name in sources.keys() {
+                if manifests
+                    .iter()
+                    .any(|manifest| &manifest.plugin_name == name)
+                {
+                    continue;
+                }
+                if let Some(manifest) = self
+                    .active_path(name)
+                    .and_then(|path| load_manifest(&PluginWorkspace::new(&path)).ok())
+                {
+                    if manifest.plugin_name == *name {
+                        manifests.push(manifest);
+                    }
+                }
+            }
         }
         let sources = self.registry_sources()?;
         for manifest in &mut manifests {
@@ -931,6 +965,14 @@ impl PluginStore {
 
     fn plugin_path(&self, plugin_name: &str) -> PathBuf {
         self.workspace_root.join(plugin_name)
+    }
+
+    /// The directory the DAG loads this installed plugin from, when declared.
+    pub(crate) fn active_path(&self, plugin_name: &str) -> Option<PathBuf> {
+        match self.installed_source(plugin_name).ok()? {
+            InstalledPluginSource::Git(_) => Some(self.runtime_root.join(plugin_name)),
+            InstalledPluginSource::Local(source) => Some(source.path),
+        }
     }
 }
 

@@ -26,17 +26,13 @@ dag-core = { path = "../dag-core" }
 plugin = { path = "../plugin" }
 container-runtime = { path = "../container-runtime" }
 axum = { version = "0.8", features = ["macros", "ws"] }
-hyper = { version = "1", features = ["client", "http1"] }
-hyper-util = { version = "0.1", features = ["tokio"] }
 tokio.workspace = true
 tokio-stream = "0.1"
 tokio-util = { version = "0.7", features = ["rt"] }
 futures.workspace = true
 libc = "0.2"
 serde.workspace = true
-toml.workspace = true
 serde_json.workspace = true
-json5 = "0.4"
 thiserror = { workspace = true }
 tracing.workspace = true
 uuid = { version = "1.23", features = ["v4", "serde"] }
@@ -50,7 +46,6 @@ eventsource-stream = "0.2"
 percent-encoding = "2"
 tempfile = "3"
 tracing-subscriber = { version = "0.3", features = ["env-filter"], optional = true }
-portable-pty = "0.9.0"
 rmcp = { version = "3.11", features = ["transport-streamable-http-server"] }
 
 [features]

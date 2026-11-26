@@ -18,8 +18,7 @@ use crate::tools::tool_err;
 pub struct NavigateInput {
     #[desc = "URL to navigate to. `https://` is prepended if the scheme is missing."]
     pub url: String,
-    #[desc = "Zero-based index of the tab to use; defaults to the active tab."]
-    #[default = 0]
+    #[desc = "Zero-based tab index. Omit to use the active tab."]
     pub tab_index: Option<usize>,
 }
 

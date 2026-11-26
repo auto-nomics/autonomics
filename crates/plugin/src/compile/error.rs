@@ -7,7 +7,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// Compile-time failures of the manifest → `ContainerCommandSpec` pipeline.
 ///
 /// Every variant carries the node kind and the offending parameter so the
-/// loader and `nodedev validate` can point at the exact manifest spot —
+/// loader and the plugin lifecycle can point at the exact manifest spot —
 /// a compile failure must name what to fix, not just that it failed.
 #[derive(Debug, Error)]
 pub enum Error {

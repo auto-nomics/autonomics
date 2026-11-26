@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 /// 由 [`WikiIndexStorage`] 的邻接表派生;`tags` 落在独立标签表,读回时
 /// 按字典序返回。
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct KnowledgeEntryData {
     pub id: String,
     pub title: String,
@@ -21,6 +22,7 @@ pub struct KnowledgeEntryData {
 
 /// 回收站条目:软删除的词条与删除时刻(unix 秒)。
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct RecycleItem {
     pub entry: KnowledgeEntryData,
     pub deleted_at: i64,
@@ -28,6 +30,7 @@ pub struct RecycleItem {
 
 /// 版本快照的元信息(不含正文)。
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct EntryVersionSummary {
     pub version: i64,
     pub created_at: i64,
@@ -46,6 +49,7 @@ pub struct SearchFilter {
 
 /// 一次检索命中:词条 id 与 BM25 得分。
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct SearchHit {
     pub entry_id: String,
     pub score: f64,
@@ -53,6 +57,7 @@ pub struct SearchHit {
 
 /// 浏览清单里的词条摘要:除正文外的全部字段(标签按字典序)。
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct ListEntrySummary {
     pub id: String,
     pub title: String,

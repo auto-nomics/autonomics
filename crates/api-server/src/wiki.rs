@@ -20,19 +20,28 @@ use wiki::storage::types::{ListFilter, SearchFilter};
 
 const MAX_UPLOAD_BYTES: usize = wiki::attachments::MAX_IMAGE_BYTES;
 
-#[derive(Deserialize, Default)]
-struct ListQuery {
+#[derive(Deserialize, Default, utoipa::IntoParams)]
+pub(crate) struct ListQuery {
+    /// Exact title lookup. Returns that one full entry instead of a summary page.
     title: Option<String>,
+    /// Comma-separated tags; an entry must carry all of them.
     tags: Option<String>,
+    /// Only entries modified at or after this unix time (seconds).
     since: Option<i64>,
+    /// Only entries modified at or before this unix time (seconds).
     until: Option<i64>,
+    /// Page size, 1-200 (default 50).
+    #[param(minimum = 1, maximum = 200)]
     limit: Option<usize>,
+    /// Page offset (default 0).
     offset: Option<usize>,
 }
 
-#[derive(Deserialize)]
-struct CreateEntryBody {
+#[derive(Deserialize, utoipa::ToSchema)]
+pub(crate) struct CreateEntryBody {
+    /// Unique title; trimmed, and a duplicate (including recycled entries) is a 409.
     title: String,
+    /// Markdown body.
     content: String,
     #[serde(default)]
     alias: Option<Vec<String>>,
@@ -40,8 +49,9 @@ struct CreateEntryBody {
     tags: Option<Vec<String>>,
 }
 
-#[derive(Deserialize, Default)]
-struct UpdateEntryBody {
+#[derive(Deserialize, Default, utoipa::ToSchema)]
+pub(crate) struct UpdateEntryBody {
+    /// Rename the entry; `[[old title]]` links in other entries are rewritten.
     new_title: Option<String>,
     alias: Option<Vec<String>>,
     tags: Option<Vec<String>>,
@@ -50,22 +60,30 @@ struct UpdateEntryBody {
     expected_mtime: Option<i64>,
 }
 
-#[derive(Deserialize, Default)]
-struct SearchQuery {
+#[derive(Deserialize, Default, utoipa::IntoParams)]
+pub(crate) struct SearchQuery {
+    /// Query text.
     q: Option<String>,
+    /// Maximum number of hits (default 10).
     limit: Option<usize>,
+    /// Comma-separated tags; an entry must carry all of them.
     tags: Option<String>,
 }
 
-#[derive(Deserialize)]
-struct SearchBody {
+#[derive(Deserialize, utoipa::ToSchema)]
+pub(crate) struct SearchBody {
+    /// Query text.
     query: String,
+    /// Maximum number of hits, clamped to 1-50 (default 10).
     #[serde(default = "default_search_limit")]
     limit: usize,
+    /// An entry must carry all of these tags.
     #[serde(default)]
     tags: Vec<String>,
+    /// Only entries modified at or after this unix time (seconds).
     #[serde(default)]
     since: Option<i64>,
+    /// Only entries modified at or before this unix time (seconds).
     #[serde(default)]
     until: Option<i64>,
 }
@@ -74,8 +92,9 @@ fn default_search_limit() -> usize {
     10
 }
 
-#[derive(serde::Serialize)]
-struct ApiError {
+#[derive(serde::Serialize, utoipa::ToSchema)]
+#[schema(as = WikiError)]
+pub(crate) struct ApiError {
     error: String,
 }
 
@@ -198,12 +217,23 @@ pub fn router(handle: Arc<WikiHandle>) -> Router {
         .with_state(handle)
 }
 
+#[utoipa::path(method(get), path = "/api/v1/wiki/health", tag = "wiki",
+    operation_id = "wiki_health",
+    summary = "Health",
+    responses((status = 200, description = "Health", body = crate::wiki_openapi::HealthResponse, content_type = "application/json")),
+)]
 async fn health() -> impl IntoResponse {
     Json(json!({ "status": "ok" }))
 }
 
 // ─────────────────────── entries ───────────────────────
 
+#[utoipa::path(method(get), path = "/api/v1/wiki/entries", tag = "wiki-entries",
+    operation_id = "wiki_list_entries",
+    summary = "List entries, or look one up by exact title",
+    params(ListQuery),
+    responses((status = 200, description = "Entry list", body = crate::wiki_openapi::EntryListResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found"), (status = 503, description = "Wiki worker unavailable")),
+)]
 async fn list_entries(
     State(handle): State<Arc<WikiHandle>>,
     Query(query): Query<ListQuery>,
@@ -236,6 +266,12 @@ async fn list_entries(
     Ok(Json(json!({ "count": count, "entries": entries })))
 }
 
+#[utoipa::path(method(post), path = "/api/v1/wiki/entries", tag = "wiki-entries",
+    operation_id = "wiki_create_entry",
+    summary = "Create entry",
+    request_body(content = crate::wiki::CreateEntryBody, content_type = "application/json"),
+    responses((status = 201, description = "Created entry", body = crate::wiki_openapi::CreateEntryResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 409, description = "Duplicate title, stale expected_mtime, or attachment still referenced"), (status = 503, description = "Wiki worker unavailable")),
+)]
 async fn create_entry(
     State(handle): State<Arc<WikiHandle>>,
     Json(body): Json<CreateEntryBody>,
@@ -257,12 +293,25 @@ async fn create_entry(
     Ok(Json(json!({ "id": entry.id, "title": entry.title })))
 }
 
+#[utoipa::path(method(get), path = "/api/v1/wiki/entries/{id}", tag = "wiki-entries",
+    operation_id = "wiki_get_entry",
+    summary = "Get entry",
+    params(("id" = String, Path, /* Entry UUID */)),
+    responses((status = 200, description = "Entry", body = wiki::storage::types::KnowledgeEntryData, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found"), (status = 503, description = "Wiki worker unavailable")),
+)]
 async fn get_entry(State(handle): State<Arc<WikiHandle>>, Path(id): Path<String>) -> ApiResult {
     let id = parse_uuid(&id, "entry")?;
     let entry = handle.get_entry(id).await.map_err(api_err)?;
     Ok(Json(json!(entry)))
 }
 
+#[utoipa::path(method(put), path = "/api/v1/wiki/entries/{id}", tag = "wiki-entries",
+    operation_id = "wiki_update_entry",
+    summary = "Update entry metadata (title, aliases, tags); renaming rewrites [[links]] in referencing entries",
+    params(("id" = String, Path, /* Entry UUID */)),
+    request_body(content = crate::wiki::UpdateEntryBody, content_type = "application/json"),
+    responses((status = 200, description = "Updated entry", body = crate::wiki_openapi::UpdateEntryResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found"), (status = 409, description = "Duplicate title, stale expected_mtime, or attachment still referenced"), (status = 503, description = "Wiki worker unavailable")),
+)]
 async fn update_entry(
     State(handle): State<Arc<WikiHandle>>,
     Path(id): Path<String>,
@@ -301,8 +350,9 @@ async fn update_entry(
     })))
 }
 
-#[derive(Deserialize)]
-struct PutContentBody {
+#[derive(Deserialize, utoipa::ToSchema)]
+pub(crate) struct PutContentBody {
+    /// New Markdown body, replacing the whole document.
     content: String,
     /// 乐观并发,语义同 [`UpdateEntryBody::expected_mtime`]。
     #[serde(default)]
@@ -310,7 +360,10 @@ struct PutContentBody {
 }
 
 /// `expected_mtime` 与词条当前 `mtime` 不符 → 409。
-fn check_mtime(expected: Option<i64>, entry: &wiki::storage::types::KnowledgeEntryData) -> Result<(), ApiErr> {
+fn check_mtime(
+    expected: Option<i64>,
+    entry: &wiki::storage::types::KnowledgeEntryData,
+) -> Result<(), ApiErr> {
     match expected {
         Some(expected) if expected != entry.mtime => Err(error(
             StatusCode::CONFLICT,
@@ -325,6 +378,13 @@ fn check_mtime(expected: Option<i64>, entry: &wiki::storage::types::KnowledgeEnt
 
 /// 整篇替换正文(存储层同事务重建倒排/链接/版本快照)。元数据更新走
 /// `PUT /entries/{id}`。
+#[utoipa::path(method(put), path = "/api/v1/wiki/entries/{id}/content", tag = "wiki-entries",
+    operation_id = "wiki_put_entry_content",
+    summary = "Replace entry content (whole document)",
+    params(("id" = String, Path, /* Entry UUID */)),
+    request_body(content = crate::wiki::PutContentBody, content_type = "application/json"),
+    responses((status = 200, description = "Saved content", body = crate::wiki_openapi::PutContentResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found"), (status = 409, description = "Duplicate title, stale expected_mtime, or attachment still referenced"), (status = 503, description = "Wiki worker unavailable")),
+)]
 async fn put_entry_content(
     State(handle): State<Arc<WikiHandle>>,
     Path(id): Path<String>,
@@ -348,24 +408,47 @@ async fn put_entry_content(
     })))
 }
 
+#[utoipa::path(method(delete), path = "/api/v1/wiki/entries/{id}", tag = "wiki-entries",
+    operation_id = "wiki_delete_entry",
+    summary = "Move entry to the recycle bin",
+    params(("id" = String, Path, /* Entry UUID */)),
+    responses((status = 200, description = "Deleted", body = crate::wiki_openapi::DeleteResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found"), (status = 503, description = "Wiki worker unavailable")),
+)]
 async fn delete_entry(State(handle): State<Arc<WikiHandle>>, Path(id): Path<String>) -> ApiResult {
     let id = parse_uuid(&id, "entry")?;
     handle.delete_entry(id).await.map_err(api_err)?;
     Ok(Json(json!({ "deleted": true, "id": id })))
 }
 
+#[utoipa::path(method(post), path = "/api/v1/wiki/entries/{id}/restore", tag = "wiki-entries",
+    operation_id = "wiki_restore_entry",
+    summary = "Restore entry from the recycle bin",
+    params(("id" = String, Path, /* Entry UUID */)),
+    responses((status = 200, description = "Restored", body = crate::wiki_openapi::RestoreResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found"), (status = 409, description = "Duplicate title, stale expected_mtime, or attachment still referenced"), (status = 503, description = "Wiki worker unavailable")),
+)]
 async fn restore_entry(State(handle): State<Arc<WikiHandle>>, Path(id): Path<String>) -> ApiResult {
     let id = parse_uuid(&id, "entry")?;
     handle.restore_entry(id).await.map_err(api_err)?;
     Ok(Json(json!({ "restored": true, "id": id })))
 }
 
+#[utoipa::path(method(delete), path = "/api/v1/wiki/entries/{id}/purge", tag = "wiki-entries",
+    operation_id = "wiki_purge_entry",
+    summary = "Permanently delete a recycled entry",
+    params(("id" = String, Path, /* Entry UUID */)),
+    responses((status = 200, description = "Purged", body = crate::wiki_openapi::PurgeResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found"), (status = 409, description = "Duplicate title, stale expected_mtime, or attachment still referenced"), (status = 503, description = "Wiki worker unavailable")),
+)]
 async fn purge_entry(State(handle): State<Arc<WikiHandle>>, Path(id): Path<String>) -> ApiResult {
     let id = parse_uuid(&id, "entry")?;
     handle.purge_entry(id).await.map_err(api_err)?;
     Ok(Json(json!({ "purged": true, "id": id })))
 }
 
+#[utoipa::path(method(get), path = "/api/v1/wiki/recycle", tag = "wiki-entries",
+    operation_id = "wiki_recycle",
+    summary = "List recycled entries",
+    responses((status = 200, description = "Recycle bin", body = crate::wiki_openapi::RecycleResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found"), (status = 503, description = "Wiki worker unavailable")),
+)]
 async fn recycle(State(handle): State<Arc<WikiHandle>>) -> ApiResult {
     let items = handle.list_deleted().await.map_err(api_err)?;
     let count = items.len();
@@ -374,6 +457,12 @@ async fn recycle(State(handle): State<Arc<WikiHandle>>) -> ApiResult {
 
 // ─────────────────────── versions ───────────────────────
 
+#[utoipa::path(method(get), path = "/api/v1/wiki/entries/{id}/versions", tag = "wiki-versions",
+    operation_id = "wiki_list_versions",
+    summary = "List version snapshots",
+    params(("id" = String, Path, /* Entry UUID */)),
+    responses((status = 200, description = "Versions", body = crate::wiki_openapi::VersionListResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found"), (status = 503, description = "Wiki worker unavailable")),
+)]
 async fn list_versions(State(handle): State<Arc<WikiHandle>>, Path(id): Path<String>) -> ApiResult {
     let id = parse_uuid(&id, "entry")?;
     let versions = handle.list_versions(id).await.map_err(api_err)?;
@@ -381,6 +470,12 @@ async fn list_versions(State(handle): State<Arc<WikiHandle>>, Path(id): Path<Str
     Ok(Json(json!({ "count": count, "versions": versions })))
 }
 
+#[utoipa::path(method(get), path = "/api/v1/wiki/entries/{id}/versions/{version}", tag = "wiki-versions",
+    operation_id = "wiki_get_version",
+    summary = "Get a version snapshot",
+    params(("id" = String, Path, /* Entry UUID */), ("version" = i64, Path, /* Version number */)),
+    responses((status = 200, description = "Snapshot", body = crate::wiki_openapi::VersionResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found"), (status = 503, description = "Wiki worker unavailable")),
+)]
 async fn get_version(
     State(handle): State<Arc<WikiHandle>>,
     Path((id, version)): Path<(String, i64)>,
@@ -390,6 +485,12 @@ async fn get_version(
     Ok(Json(json!({ "version": version, "entry": entry })))
 }
 
+#[utoipa::path(method(post), path = "/api/v1/wiki/entries/{id}/versions/{version}/restore", tag = "wiki-versions",
+    operation_id = "wiki_restore_version",
+    summary = "Roll back to a version (appends a new version; history is kept)",
+    params(("id" = String, Path, /* Entry UUID */), ("version" = i64, Path, /* Version number */)),
+    responses((status = 200, description = "Rolled back", body = crate::wiki_openapi::RollbackResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found"), (status = 409, description = "Duplicate title, stale expected_mtime, or attachment still referenced"), (status = 503, description = "Wiki worker unavailable")),
+)]
 async fn restore_version(
     State(handle): State<Arc<WikiHandle>>,
     Path((id, version)): Path<(String, i64)>,
@@ -401,6 +502,12 @@ async fn restore_version(
 
 // ─────────────────────── search / graph ───────────────────────
 
+#[utoipa::path(method(get), path = "/api/v1/wiki/search", tag = "wiki-search",
+    operation_id = "wiki_search_get",
+    summary = "Search entries (BM25)",
+    params(SearchQuery),
+    responses((status = 200, description = "Search hits", body = crate::wiki_openapi::SearchResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 503, description = "Wiki worker unavailable")),
+)]
 async fn search_get(
     State(handle): State<Arc<WikiHandle>>,
     Query(query): Query<SearchQuery>,
@@ -424,6 +531,12 @@ async fn search_get(
     Ok(Json(json!({ "results": hits.map_err(api_err)? })))
 }
 
+#[utoipa::path(method(post), path = "/api/v1/wiki/search", tag = "wiki-search",
+    operation_id = "wiki_search_post",
+    summary = "Search entries with tag and mtime filters",
+    request_body(content = crate::wiki::SearchBody, content_type = "application/json"),
+    responses((status = 200, description = "Search hits", body = crate::wiki_openapi::SearchResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 503, description = "Wiki worker unavailable")),
+)]
 async fn search_post(
     State(handle): State<Arc<WikiHandle>>,
     Json(body): Json<SearchBody>,
@@ -444,6 +557,12 @@ async fn search_post(
 }
 
 /// Pages through live entries and their outgoing edges in one batch per page.
+#[utoipa::path(method(get), path = "/api/v1/wiki/graph", tag = "wiki-links",
+    operation_id = "wiki_graph",
+    summary = "Page through entries and their outgoing edges",
+    params(("limit" = Option<usize>, Query, /* Page size, 1-200 (default 200) */), ("offset" = Option<usize>, Query, /* Page offset (default 0) */)),
+    responses((status = 200, description = "Graph page", body = crate::wiki_openapi::GraphResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 503, description = "Wiki worker unavailable")),
+)]
 async fn graph(State(handle): State<Arc<WikiHandle>>, Query(query): Query<ListQuery>) -> ApiResult {
     let limit = query.limit.unwrap_or(200).clamp(1, 200);
     let offset = query.offset.unwrap_or(0);
@@ -476,6 +595,12 @@ async fn graph(State(handle): State<Arc<WikiHandle>>, Query(query): Query<ListQu
     ))
 }
 
+#[utoipa::path(method(get), path = "/api/v1/wiki/entries/{id}/links", tag = "wiki-links",
+    operation_id = "wiki_links",
+    summary = "Outgoing and incoming wiki links",
+    params(("id" = String, Path, /* Entry UUID */)),
+    responses((status = 200, description = "Links", body = crate::wiki_openapi::LinksResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found"), (status = 503, description = "Wiki worker unavailable")),
+)]
 async fn links(State(handle): State<Arc<WikiHandle>>, Path(id): Path<String>) -> ApiResult {
     let id = parse_uuid(&id, "entry")?;
     let entry = handle.get_entry(id).await.map_err(api_err)?;
@@ -511,6 +636,12 @@ async fn link_refs(handle: &WikiHandle, ids: Vec<String>) -> Vec<serde_json::Val
         .collect()
 }
 
+#[utoipa::path(method(get), path = "/api/v1/wiki/entries/{id}/mentions", tag = "wiki-links",
+    operation_id = "wiki_mentions",
+    summary = "Entries naming this one without a link",
+    params(("id" = String, Path, /* Entry UUID */)),
+    responses((status = 200, description = "Mentions", body = crate::wiki_openapi::MentionsResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found"), (status = 503, description = "Wiki worker unavailable")),
+)]
 async fn mentions(State(handle): State<Arc<WikiHandle>>, Path(id): Path<String>) -> ApiResult {
     let id = parse_uuid(&id, "entry")?;
     let entry = handle.get_entry(id).await.map_err(api_err)?;
@@ -524,6 +655,12 @@ async fn mentions(State(handle): State<Arc<WikiHandle>>, Path(id): Path<String>)
 
 // ─────────────────────── attachments ───────────────────────
 
+#[utoipa::path(method(get), path = "/api/v1/wiki/entries/{id}/attachments", tag = "wiki-attachments",
+    operation_id = "wiki_list_attachments",
+    summary = "List image attachments",
+    params(("id" = String, Path, /* Entry UUID */)),
+    responses((status = 200, description = "Attachments", body = crate::wiki_openapi::AttachmentListResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found"), (status = 503, description = "Wiki worker unavailable")),
+)]
 async fn list_attachments(
     State(handle): State<Arc<WikiHandle>>,
     Path(id): Path<String>,
@@ -537,6 +674,13 @@ async fn list_attachments(
     })))
 }
 
+#[utoipa::path(method(post), path = "/api/v1/wiki/entries/{id}/attachments", tag = "wiki-attachments",
+    operation_id = "wiki_upload_attachment",
+    summary = "Upload an image attachment (maximum 50 MiB)",
+    params(("id" = String, Path, /* Entry UUID */)),
+    request_body(content = crate::wiki_openapi::AttachmentUpload, content_type = "multipart/form-data"),
+    responses((status = 201, description = "Attachment metadata", body = crate::wiki_openapi::AttachmentResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found"), (status = 413, description = "Attachment exceeds 50 MiB"), (status = 503, description = "Wiki worker unavailable")),
+)]
 async fn upload_attachment(
     State(handle): State<Arc<WikiHandle>>,
     Path(id): Path<String>,
@@ -578,6 +722,12 @@ async fn upload_attachment(
     Ok(Json(meta_json(&meta)))
 }
 
+#[utoipa::path(method(get), path = "/api/v1/wiki/entries/{id}/attachments/{attachment_id}/raw", tag = "wiki-attachments",
+    operation_id = "wiki_download_attachment",
+    summary = "Download an image attachment; honours If-None-Match against the sha256 ETag",
+    params(("id" = String, Path, /* Entry UUID */), ("attachment_id" = String, Path, /* Attachment UUID */), ("If-None-Match" = Option<String>, Header, /* ETag from a previous download */)),
+    responses((status = 200, description = "Image bytes; Content-Type is the stored MIME type", body = String, content_type = "application/octet-stream"), (status = 304, description = "Not modified"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found"), (status = 503, description = "Wiki worker unavailable")),
+)]
 async fn download_attachment(
     State(handle): State<Arc<WikiHandle>>,
     Path((id, attachment_id)): Path<(String, String)>,
@@ -642,6 +792,12 @@ async fn download_attachment(
     Ok((response_headers, data).into_response())
 }
 
+#[utoipa::path(method(delete), path = "/api/v1/wiki/entries/{id}/attachments/{attachment_id}", tag = "wiki-attachments",
+    operation_id = "wiki_detach_attachment",
+    summary = "Detach an image attachment",
+    params(("id" = String, Path, /* Entry UUID */), ("attachment_id" = String, Path, /* Attachment UUID */)),
+    responses((status = 200, description = "Detached", body = crate::wiki_openapi::DetachResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found"), (status = 409, description = "Duplicate title, stale expected_mtime, or attachment still referenced"), (status = 503, description = "Wiki worker unavailable")),
+)]
 async fn detach_attachment(
     State(handle): State<Arc<WikiHandle>>,
     Path((id, attachment_id)): Path<(String, String)>,

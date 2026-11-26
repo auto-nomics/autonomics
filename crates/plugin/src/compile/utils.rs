@@ -12,7 +12,7 @@ use crate::node_definition::{ParamSpec, ParamType};
 /// # Arguments
 ///
 /// * `kind` — node kind, copied verbatim into the error so failures
-///   surfacing through the loader or `nodedev validate` name the node.
+///   surfacing through the loader or plugin validation name the node.
 /// * `name` — param name, carried into the error alongside `kind`.
 /// * `spec` — the declaration being checked against; supplies `r#type`.
 /// * `value` — the resolved value (user-submitted or default). Borrowed:

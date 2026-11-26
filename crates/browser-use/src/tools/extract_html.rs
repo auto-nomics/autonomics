@@ -16,8 +16,7 @@ use crate::tools::tool_err;
                   does not expose (attributes, hidden nodes, ARIA roles, etc.)."
 )]
 pub struct ExtractHtmlInput {
-    #[desc = "Zero-based tab index; defaults to the active tab."]
-    #[default = 0]
+    #[desc = "Zero-based tab index. Omit to use the active tab."]
     pub tab_index: Option<usize>,
 }
 

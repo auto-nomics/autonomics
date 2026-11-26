@@ -1,0 +1,16 @@
+mode=B strict=False
+records=2010 dropped_no_year=0 pre(<= 2022)=502 post=1508
+cells=540 occupied at freeze=348 empty=192
+empty cells filled 2023+ : 137/192 (71%)
+empty cells never filled : 55
+low   n= 64 e<=0.14 primary=23% secondary=45% two_papers=8%
+high  n= 64 e<=2.79 primary=88% secondary=88% two_papers=75%
+e cuts: low<=0.14 high>0.39
+filled_primary    diff=+64.1pp boot95=[+42.3, +75.6] -> PASS
+filled_secondary  diff=+42.2pp boot95=[+32.5, +64.1] -> PASS
+filled2           diff=+67.2pp boot95=[+38.5, +74.1] -> PASS
+cumulative fill of empty cells by year:
+  2023: low 0%  high 38%
+  2024: low 8%  high 61%
+  2025: low 23%  high 88%
+  2026: low 45%  high 88%

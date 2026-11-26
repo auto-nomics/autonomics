@@ -21,8 +21,7 @@ use crate::tools::tool_err;
 pub struct WaitForSelectorInput {
     #[desc = "CSS selector to wait for."]
     pub selector: String,
-    #[desc = "Zero-based tab index; defaults to the active tab."]
-    #[default = 0]
+    #[desc = "Zero-based tab index. Omit to use the active tab."]
     pub tab_index: Option<usize>,
     #[desc = "Maximum wait time in milliseconds."]
     #[default = 10000]

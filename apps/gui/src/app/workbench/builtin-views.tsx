@@ -5,7 +5,6 @@ import { CanvasSidebar } from "@/features/canvas/canvas-sidebar";
 import { PencilRuler } from "lucide-react";
 import { Compass, Library, FileText, Rss, type LucideIcon } from "lucide-react";
 import type { BibliographyWorkspace } from "@/features/bibliography";
-import { setProjectSidebarSlot } from "@/features/projects/sidebar-slot";
 import { setBibliographySidebarSlot } from "@/features/bibliography/sidebar-slot";
 import { WikiSidebarView } from "@/features/wiki/wiki-sidebar-view";
 import { VfsSidebar } from "@/features/vfs";
@@ -55,9 +54,10 @@ function BibliographyView({ mobile }: WorkbenchViewProps) {
 function ProjectsView() {
   const { t } = useTranslation("workbench");
   const { editor: active } = useActiveEditorContext();
-
-    return <><div ref={setProjectSidebarSlot} className="flex min-h-0 flex-1 flex-col" />{active?.kind !== "plugin-projects" && <Button variant="ghost" onClick={() => openEditor({ kind: "plugin-projects" })}>{t("sidebar.plugins")}</Button>}</>;
-
+  return <div className="flex min-h-0 flex-1 flex-col">
+    <p className="px-3 py-2 text-xs text-muted-foreground">{t("sidebar.pluginsHint")}</p>
+    {active?.kind !== "plugin-projects" && <Button variant="ghost" onClick={() => openEditor({ kind: "plugin-projects" })}>{t("sidebar.plugins")}</Button>}
+  </div>;
 }
 
 function WikiView() {

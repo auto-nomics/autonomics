@@ -50,17 +50,16 @@ daemon 启动时，Autonomics 读取 plugin root 旁的声明文件（通常是
   catalog 解析并校验 checksum。
 - Git 安装源必须使用 commit SHA；tag 和 branch 可变，会被拒绝。
 
-## 本地开发
+## 安装与管理
 
-本地迭代可在 `~/.autonomics/plugins.toml` 使用 `path` 源：
+用户管理插件，agent 开发插件。GUI 的「插件」视图（以及
+`POST /api/v1/plugins/{name}/install`）从两种来源安装现成插件：固定到完整
+commit SHA 的 Git 远端，或宿主目录（冻结为不可变快照）。安装会替换该插件的
+当前来源并记录被替换者，因此 `POST .../rollback` 可以恢复，
+`POST .../uninstall` 可以卸载。创建、编辑、校验、试运行插件属于 agent 的开发
+回路（`plugin_create`、`plugin_fork`、`plugin_install`），不是用户工作流。
 
-```toml
-[[plugin]]
-name = "clusterprofiler"
-path = "/mnt/projects/node-plugins/clusterprofiler"
-```
-
-修改 manifest 或脚本后重启 `autonomics serve`。发布形态必须使用 Git URL
+`~/.autonomics/plugins.toml` 也可以手工编辑。发布形态必须使用 Git URL
 和不可变 revision：
 
 ```toml

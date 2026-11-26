@@ -22,8 +22,7 @@ use crate::tools::tool_err;
 pub struct EvaluateInput {
     #[desc = "JavaScript expression to evaluate. The return value is serialized to JSON."]
     pub expression: String,
-    #[desc = "Zero-based tab index; defaults to the active tab."]
-    #[default = 0]
+    #[desc = "Zero-based tab index. Omit to use the active tab."]
     pub tab_index: Option<usize>,
 }
 

@@ -1,0 +1,6836 @@
+{
+ "n_base": 1239,
+ "cells": [
+  {
+   "row": "spatial",
+   "col": "atherosclerosis",
+   "e": 2.2389023405972557,
+   "pre": 1,
+   "s_new": 18,
+   "l_new": 93,
+   "first_new": 2024
+  },
+  {
+   "row": "spatial",
+   "col": "cad_mi",
+   "e": 0.4907183212267958,
+   "pre": 0,
+   "s_new": 2,
+   "l_new": 76,
+   "first_new": 2024
+  },
+  {
+   "row": "spatial",
+   "col": "aaa",
+   "e": 0.36803874092009686,
+   "pre": 0,
+   "s_new": 3,
+   "l_new": 13,
+   "first_new": 2024
+  },
+  {
+   "row": "spatial",
+   "col": "taad",
+   "e": 0.8587570621468926,
+   "pre": 2,
+   "s_new": 8,
+   "l_new": 35,
+   "first_new": 2024
+  },
+  {
+   "row": "spatial",
+   "col": "hereditary_aortopathy",
+   "e": 0.1993543179983858,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 12,
+   "first_new": null
+  },
+  {
+   "row": "spatial",
+   "col": "pad_cli",
+   "e": 0.10734463276836158,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 13,
+   "first_new": 2026
+  },
+  {
+   "row": "spatial",
+   "col": "stroke",
+   "e": 0.8587570621468926,
+   "pre": 0,
+   "s_new": 7,
+   "l_new": 81,
+   "first_new": 2025
+  },
+  {
+   "row": "spatial",
+   "col": "csvd",
+   "e": 0.04600484261501211,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 10,
+   "first_new": 2026
+  },
+  {
+   "row": "spatial",
+   "col": "intracranial_aneurysm_avm",
+   "e": 0.18401937046004843,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 9,
+   "first_new": 2025
+  },
+  {
+   "row": "spatial",
+   "col": "calcification",
+   "e": 0.27602905569007263,
+   "pre": 1,
+   "s_new": 5,
+   "l_new": 14,
+   "first_new": 2025
+  },
+  {
+   "row": "spatial",
+   "col": "hypertension",
+   "e": 0.5213882163034705,
+   "pre": 0,
+   "s_new": 4,
+   "l_new": 26,
+   "first_new": 2024
+  },
+  {
+   "row": "spatial",
+   "col": "pulmonary_vascular",
+   "e": 0.3987086359967716,
+   "pre": 0,
+   "s_new": 4,
+   "l_new": 24,
+   "first_new": 2024
+  },
+  {
+   "row": "spatial",
+   "col": "venous",
+   "e": 0.26069410815173527,
+   "pre": 0,
+   "s_new": 5,
+   "l_new": 43,
+   "first_new": 2024
+  },
+  {
+   "row": "spatial",
+   "col": "microvascular_angina",
+   "e": 0.2453591606133979,
+   "pre": 0,
+   "s_new": 4,
+   "l_new": 37,
+   "first_new": 2024
+  },
+  {
+   "row": "spatial",
+   "col": "vasculitis",
+   "e": 0.13801452784503632,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 4,
+   "first_new": null
+  },
+  {
+   "row": "spatial",
+   "col": "restenosis_graft",
+   "e": 0.3220338983050847,
+   "pre": 0,
+   "s_new": 4,
+   "l_new": 91,
+   "first_new": 2024
+  },
+  {
+   "row": "spatial",
+   "col": "diabetic_vascular",
+   "e": 0.2453591606133979,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 21,
+   "first_new": 2024
+  },
+  {
+   "row": "spatial",
+   "col": "retina_eye",
+   "e": 0.3527037933817595,
+   "pre": 0,
+   "s_new": 2,
+   "l_new": 8,
+   "first_new": 2024
+  },
+  {
+   "row": "spatial",
+   "col": "kidney_vascular",
+   "e": 0.4447134786117837,
+   "pre": 1,
+   "s_new": 2,
+   "l_new": 32,
+   "first_new": 2024
+  },
+  {
+   "row": "spatial",
+   "col": "placental",
+   "e": 0.09200968523002422,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 5,
+   "first_new": 2026
+  },
+  {
+   "row": "spatial",
+   "col": "radiation",
+   "e": 0.07667473769168684,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 3,
+   "first_new": null
+  },
+  {
+   "row": "spatial",
+   "col": "portal_hepatic",
+   "e": 0.09200968523002422,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 10,
+   "first_new": null
+  },
+  {
+   "row": "spatial",
+   "col": "scad_fmd",
+   "e": 0.0,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "spatial",
+   "col": "vascular_anomalies",
+   "e": 0.15334947538337368,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 10,
+   "first_new": 2025
+  },
+  {
+   "row": "spatial",
+   "col": "sepsis_covid",
+   "e": 0.27602905569007263,
+   "pre": 2,
+   "s_new": 1,
+   "l_new": 4,
+   "first_new": 2024
+  },
+  {
+   "row": "spatial",
+   "col": "vas_aging",
+   "e": 0.8127522195318806,
+   "pre": 1,
+   "s_new": 4,
+   "l_new": 138,
+   "first_new": 2024
+  },
+  {
+   "row": "spatial",
+   "col": "tumor_endothelium",
+   "e": 1.2114608555286521,
+   "pre": 1,
+   "s_new": 26,
+   "l_new": 129,
+   "first_new": 2024
+  },
+  {
+   "row": "spatial",
+   "col": "lymphatic",
+   "e": 0.4293785310734463,
+   "pre": 0,
+   "s_new": 2,
+   "l_new": 21,
+   "first_new": 2025
+  },
+  {
+   "row": "spatial",
+   "col": "inflammation",
+   "e": 0.751412429378531,
+   "pre": 0,
+   "s_new": 7,
+   "l_new": 227,
+   "first_new": 2024
+  },
+  {
+   "row": "spatial",
+   "col": "thrombosis",
+   "e": 0.10734463276836158,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 40,
+   "first_new": 2025
+  },
+  {
+   "row": "spatial",
+   "col": "endmt",
+   "e": 0.18401937046004843,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 24,
+   "first_new": 2026
+  },
+  {
+   "row": "spatial",
+   "col": "vsmc",
+   "e": 1.3034705407586764,
+   "pre": 1,
+   "s_new": 3,
+   "l_new": 117,
+   "first_new": 2026
+  },
+  {
+   "row": "spatial",
+   "col": "angiogenesis",
+   "e": 0.705407586763519,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 95,
+   "first_new": 2026
+  },
+  {
+   "row": "epigenome",
+   "col": "atherosclerosis",
+   "e": 2.003228410008071,
+   "pre": 2,
+   "s_new": 5,
+   "l_new": 60,
+   "first_new": 2025
+  },
+  {
+   "row": "epigenome",
+   "col": "cad_mi",
+   "e": 0.4390637610976594,
+   "pre": 1,
+   "s_new": 2,
+   "l_new": 39,
+   "first_new": 2024
+  },
+  {
+   "row": "epigenome",
+   "col": "aaa",
+   "e": 0.32929782082324455,
+   "pre": 2,
+   "s_new": 0,
+   "l_new": 5,
+   "first_new": null
+  },
+  {
+   "row": "epigenome",
+   "col": "taad",
+   "e": 0.768361581920904,
+   "pre": 2,
+   "s_new": 2,
+   "l_new": 18,
+   "first_new": 2024
+  },
+  {
+   "row": "epigenome",
+   "col": "hereditary_aortopathy",
+   "e": 0.17836965294592413,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 4,
+   "first_new": 2024
+  },
+  {
+   "row": "epigenome",
+   "col": "pad_cli",
+   "e": 0.096045197740113,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 3,
+   "first_new": null
+  },
+  {
+   "row": "epigenome",
+   "col": "stroke",
+   "e": 0.768361581920904,
+   "pre": 0,
+   "s_new": 2,
+   "l_new": 25,
+   "first_new": 2025
+  },
+  {
+   "row": "epigenome",
+   "col": "csvd",
+   "e": 0.04116222760290557,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 2,
+   "first_new": 2026
+  },
+  {
+   "row": "epigenome",
+   "col": "intracranial_aneurysm_avm",
+   "e": 0.16464891041162227,
+   "pre": 0,
+   "s_new": 3,
+   "l_new": 9,
+   "first_new": 2025
+  },
+  {
+   "row": "epigenome",
+   "col": "calcification",
+   "e": 0.2469733656174334,
+   "pre": 0,
+   "s_new": 3,
+   "l_new": 11,
+   "first_new": 2024
+  },
+  {
+   "row": "epigenome",
+   "col": "hypertension",
+   "e": 0.4665052461662631,
+   "pre": 1,
+   "s_new": 1,
+   "l_new": 19,
+   "first_new": 2026
+  },
+  {
+   "row": "epigenome",
+   "col": "pulmonary_vascular",
+   "e": 0.35673930589184827,
+   "pre": 0,
+   "s_new": 2,
+   "l_new": 11,
+   "first_new": 2026
+  },
+  {
+   "row": "epigenome",
+   "col": "venous",
+   "e": 0.23325262308313155,
+   "pre": 0,
+   "s_new": 2,
+   "l_new": 14,
+   "first_new": 2026
+  },
+  {
+   "row": "epigenome",
+   "col": "microvascular_angina",
+   "e": 0.2195318805488297,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 14,
+   "first_new": 2025
+  },
+  {
+   "row": "epigenome",
+   "col": "vasculitis",
+   "e": 0.1234866828087167,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 2,
+   "first_new": null
+  },
+  {
+   "row": "epigenome",
+   "col": "restenosis_graft",
+   "e": 0.288135593220339,
+   "pre": 1,
+   "s_new": 0,
+   "l_new": 32,
+   "first_new": null
+  },
+  {
+   "row": "epigenome",
+   "col": "diabetic_vascular",
+   "e": 0.2195318805488297,
+   "pre": 0,
+   "s_new": 3,
+   "l_new": 15,
+   "first_new": 2025
+  },
+  {
+   "row": "epigenome",
+   "col": "retina_eye",
+   "e": 0.3155770782889427,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 5,
+   "first_new": 2025
+  },
+  {
+   "row": "epigenome",
+   "col": "kidney_vascular",
+   "e": 0.3979015334947538,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 12,
+   "first_new": null
+  },
+  {
+   "row": "epigenome",
+   "col": "placental",
+   "e": 0.08232445520581114,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "epigenome",
+   "col": "radiation",
+   "e": 0.06860371267150928,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 3,
+   "first_new": null
+  },
+  {
+   "row": "epigenome",
+   "col": "portal_hepatic",
+   "e": 0.08232445520581114,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 5,
+   "first_new": null
+  },
+  {
+   "row": "epigenome",
+   "col": "scad_fmd",
+   "e": 0.0,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "epigenome",
+   "col": "vascular_anomalies",
+   "e": 0.13720742534301855,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 5,
+   "first_new": 2026
+  },
+  {
+   "row": "epigenome",
+   "col": "sepsis_covid",
+   "e": 0.2469733656174334,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 6,
+   "first_new": null
+  },
+  {
+   "row": "epigenome",
+   "col": "vas_aging",
+   "e": 0.7271993543179984,
+   "pre": 1,
+   "s_new": 0,
+   "l_new": 32,
+   "first_new": null
+  },
+  {
+   "row": "epigenome",
+   "col": "tumor_endothelium",
+   "e": 1.0839386602098466,
+   "pre": 1,
+   "s_new": 2,
+   "l_new": 20,
+   "first_new": 2026
+  },
+  {
+   "row": "epigenome",
+   "col": "lymphatic",
+   "e": 0.384180790960452,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 3,
+   "first_new": null
+  },
+  {
+   "row": "epigenome",
+   "col": "inflammation",
+   "e": 0.672316384180791,
+   "pre": 1,
+   "s_new": 2,
+   "l_new": 79,
+   "first_new": 2025
+  },
+  {
+   "row": "epigenome",
+   "col": "thrombosis",
+   "e": 0.096045197740113,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 13,
+   "first_new": null
+  },
+  {
+   "row": "epigenome",
+   "col": "endmt",
+   "e": 0.16464891041162227,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 14,
+   "first_new": 2026
+  },
+  {
+   "row": "epigenome",
+   "col": "vsmc",
+   "e": 1.1662631154156577,
+   "pre": 1,
+   "s_new": 3,
+   "l_new": 56,
+   "first_new": 2025
+  },
+  {
+   "row": "epigenome",
+   "col": "angiogenesis",
+   "e": 0.6311541565778854,
+   "pre": 1,
+   "s_new": 1,
+   "l_new": 32,
+   "first_new": 2024
+  },
+  {
+   "row": "multiome",
+   "col": "atherosclerosis",
+   "e": 1.0605326876513317,
+   "pre": 0,
+   "s_new": 33,
+   "l_new": 94,
+   "first_new": 2024
+  },
+  {
+   "row": "multiome",
+   "col": "cad_mi",
+   "e": 0.2324455205811138,
+   "pre": 0,
+   "s_new": 5,
+   "l_new": 53,
+   "first_new": 2025
+  },
+  {
+   "row": "multiome",
+   "col": "aaa",
+   "e": 0.17433414043583534,
+   "pre": 0,
+   "s_new": 4,
+   "l_new": 11,
+   "first_new": 2024
+  },
+  {
+   "row": "multiome",
+   "col": "taad",
+   "e": 0.4067796610169492,
+   "pre": 0,
+   "s_new": 12,
+   "l_new": 27,
+   "first_new": 2024
+  },
+  {
+   "row": "multiome",
+   "col": "hereditary_aortopathy",
+   "e": 0.09443099273607748,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 4,
+   "first_new": null
+  },
+  {
+   "row": "multiome",
+   "col": "pad_cli",
+   "e": 0.05084745762711865,
+   "pre": 0,
+   "s_new": 6,
+   "l_new": 13,
+   "first_new": 2025
+  },
+  {
+   "row": "multiome",
+   "col": "stroke",
+   "e": 0.4067796610169492,
+   "pre": 1,
+   "s_new": 25,
+   "l_new": 75,
+   "first_new": 2025
+  },
+  {
+   "row": "multiome",
+   "col": "csvd",
+   "e": 0.021791767554479417,
+   "pre": 0,
+   "s_new": 6,
+   "l_new": 7,
+   "first_new": 2025
+  },
+  {
+   "row": "multiome",
+   "col": "intracranial_aneurysm_avm",
+   "e": 0.08716707021791767,
+   "pre": 1,
+   "s_new": 8,
+   "l_new": 12,
+   "first_new": 2024
+  },
+  {
+   "row": "multiome",
+   "col": "calcification",
+   "e": 0.13075060532687652,
+   "pre": 0,
+   "s_new": 4,
+   "l_new": 12,
+   "first_new": 2025
+  },
+  {
+   "row": "multiome",
+   "col": "hypertension",
+   "e": 0.2469733656174334,
+   "pre": 1,
+   "s_new": 8,
+   "l_new": 23,
+   "first_new": 2024
+  },
+  {
+   "row": "multiome",
+   "col": "pulmonary_vascular",
+   "e": 0.18886198547215496,
+   "pre": 1,
+   "s_new": 8,
+   "l_new": 18,
+   "first_new": 2024
+  },
+  {
+   "row": "multiome",
+   "col": "venous",
+   "e": 0.1234866828087167,
+   "pre": 1,
+   "s_new": 4,
+   "l_new": 19,
+   "first_new": 2026
+  },
+  {
+   "row": "multiome",
+   "col": "microvascular_angina",
+   "e": 0.1162227602905569,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 14,
+   "first_new": null
+  },
+  {
+   "row": "multiome",
+   "col": "vasculitis",
+   "e": 0.06537530266343826,
+   "pre": 0,
+   "s_new": 4,
+   "l_new": 5,
+   "first_new": 2024
+  },
+  {
+   "row": "multiome",
+   "col": "restenosis_graft",
+   "e": 0.15254237288135594,
+   "pre": 1,
+   "s_new": 1,
+   "l_new": 63,
+   "first_new": 2026
+  },
+  {
+   "row": "multiome",
+   "col": "diabetic_vascular",
+   "e": 0.1162227602905569,
+   "pre": 0,
+   "s_new": 3,
+   "l_new": 14,
+   "first_new": 2025
+  },
+  {
+   "row": "multiome",
+   "col": "retina_eye",
+   "e": 0.16707021791767554,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 3,
+   "first_new": 2026
+  },
+  {
+   "row": "multiome",
+   "col": "kidney_vascular",
+   "e": 0.2106537530266344,
+   "pre": 0,
+   "s_new": 2,
+   "l_new": 20,
+   "first_new": 2025
+  },
+  {
+   "row": "multiome",
+   "col": "placental",
+   "e": 0.043583535108958835,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "multiome",
+   "col": "radiation",
+   "e": 0.03631961259079903,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 2,
+   "first_new": null
+  },
+  {
+   "row": "multiome",
+   "col": "portal_hepatic",
+   "e": 0.043583535108958835,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 3,
+   "first_new": 2026
+  },
+  {
+   "row": "multiome",
+   "col": "scad_fmd",
+   "e": 0.0,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 2,
+   "first_new": null
+  },
+  {
+   "row": "multiome",
+   "col": "vascular_anomalies",
+   "e": 0.07263922518159806,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 3,
+   "first_new": 2026
+  },
+  {
+   "row": "multiome",
+   "col": "sepsis_covid",
+   "e": 0.13075060532687652,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 6,
+   "first_new": 2026
+  },
+  {
+   "row": "multiome",
+   "col": "vas_aging",
+   "e": 0.38498789346246975,
+   "pre": 1,
+   "s_new": 4,
+   "l_new": 68,
+   "first_new": 2024
+  },
+  {
+   "row": "multiome",
+   "col": "tumor_endothelium",
+   "e": 0.5738498789346247,
+   "pre": 1,
+   "s_new": 10,
+   "l_new": 54,
+   "first_new": 2024
+  },
+  {
+   "row": "multiome",
+   "col": "lymphatic",
+   "e": 0.2033898305084746,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 4,
+   "first_new": 2026
+  },
+  {
+   "row": "multiome",
+   "col": "inflammation",
+   "e": 0.3559322033898305,
+   "pre": 0,
+   "s_new": 7,
+   "l_new": 167,
+   "first_new": 2025
+  },
+  {
+   "row": "multiome",
+   "col": "thrombosis",
+   "e": 0.05084745762711865,
+   "pre": 0,
+   "s_new": 4,
+   "l_new": 26,
+   "first_new": 2026
+  },
+  {
+   "row": "multiome",
+   "col": "endmt",
+   "e": 0.08716707021791767,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 9,
+   "first_new": 2025
+  },
+  {
+   "row": "multiome",
+   "col": "vsmc",
+   "e": 0.6174334140435835,
+   "pre": 0,
+   "s_new": 7,
+   "l_new": 66,
+   "first_new": 2024
+  },
+  {
+   "row": "multiome",
+   "col": "angiogenesis",
+   "e": 0.3341404358353511,
+   "pre": 0,
+   "s_new": 3,
+   "l_new": 36,
+   "first_new": 2025
+  },
+  {
+   "row": "immune_repertoire",
+   "col": "atherosclerosis",
+   "e": 0.7070217917675545,
+   "pre": 3,
+   "s_new": 0,
+   "l_new": 8,
+   "first_new": null
+  },
+  {
+   "row": "immune_repertoire",
+   "col": "cad_mi",
+   "e": 0.1549636803874092,
+   "pre": 1,
+   "s_new": 0,
+   "l_new": 8,
+   "first_new": null
+  },
+  {
+   "row": "immune_repertoire",
+   "col": "aaa",
+   "e": 0.1162227602905569,
+   "pre": 1,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "immune_repertoire",
+   "col": "taad",
+   "e": 0.2711864406779661,
+   "pre": 1,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "immune_repertoire",
+   "col": "hereditary_aortopathy",
+   "e": 0.06295399515738499,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "immune_repertoire",
+   "col": "pad_cli",
+   "e": 0.03389830508474576,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "immune_repertoire",
+   "col": "stroke",
+   "e": 0.2711864406779661,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 4,
+   "first_new": null
+  },
+  {
+   "row": "immune_repertoire",
+   "col": "csvd",
+   "e": 0.014527845036319613,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "immune_repertoire",
+   "col": "intracranial_aneurysm_avm",
+   "e": 0.05811138014527845,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "immune_repertoire",
+   "col": "calcification",
+   "e": 0.08716707021791767,
+   "pre": 1,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "immune_repertoire",
+   "col": "hypertension",
+   "e": 0.16464891041162227,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 2,
+   "first_new": null
+  },
+  {
+   "row": "immune_repertoire",
+   "col": "pulmonary_vascular",
+   "e": 0.12590799031476999,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "immune_repertoire",
+   "col": "venous",
+   "e": 0.08232445520581114,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "immune_repertoire",
+   "col": "microvascular_angina",
+   "e": 0.0774818401937046,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "immune_repertoire",
+   "col": "vasculitis",
+   "e": 0.043583535108958835,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 3,
+   "first_new": null
+  },
+  {
+   "row": "immune_repertoire",
+   "col": "restenosis_graft",
+   "e": 0.1016949152542373,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 4,
+   "first_new": null
+  },
+  {
+   "row": "immune_repertoire",
+   "col": "diabetic_vascular",
+   "e": 0.0774818401937046,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "immune_repertoire",
+   "col": "retina_eye",
+   "e": 0.11138014527845036,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "immune_repertoire",
+   "col": "kidney_vascular",
+   "e": 0.14043583535108958,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 2,
+   "first_new": null
+  },
+  {
+   "row": "immune_repertoire",
+   "col": "placental",
+   "e": 0.029055690072639227,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "immune_repertoire",
+   "col": "radiation",
+   "e": 0.024213075060532687,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "immune_repertoire",
+   "col": "portal_hepatic",
+   "e": 0.029055690072639227,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "immune_repertoire",
+   "col": "scad_fmd",
+   "e": 0.0,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "immune_repertoire",
+   "col": "vascular_anomalies",
+   "e": 0.048426150121065374,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "immune_repertoire",
+   "col": "sepsis_covid",
+   "e": 0.08716707021791767,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "immune_repertoire",
+   "col": "vas_aging",
+   "e": 0.2566585956416465,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 8,
+   "first_new": null
+  },
+  {
+   "row": "immune_repertoire",
+   "col": "tumor_endothelium",
+   "e": 0.38256658595641646,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 3,
+   "first_new": null
+  },
+  {
+   "row": "immune_repertoire",
+   "col": "lymphatic",
+   "e": 0.13559322033898305,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "immune_repertoire",
+   "col": "inflammation",
+   "e": 0.23728813559322035,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 13,
+   "first_new": null
+  },
+  {
+   "row": "immune_repertoire",
+   "col": "thrombosis",
+   "e": 0.03389830508474576,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "immune_repertoire",
+   "col": "endmt",
+   "e": 0.05811138014527845,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "immune_repertoire",
+   "col": "vsmc",
+   "e": 0.4116222760290557,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 4,
+   "first_new": null
+  },
+  {
+   "row": "immune_repertoire",
+   "col": "angiogenesis",
+   "e": 0.22276029055690072,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 2,
+   "first_new": null
+  },
+  {
+   "row": "proteomics_cell",
+   "col": "atherosclerosis",
+   "e": 1.7675544794188862,
+   "pre": 3,
+   "s_new": 1,
+   "l_new": 40,
+   "first_new": 2024
+  },
+  {
+   "row": "proteomics_cell",
+   "col": "cad_mi",
+   "e": 0.387409200968523,
+   "pre": 1,
+   "s_new": 0,
+   "l_new": 27,
+   "first_new": null
+  },
+  {
+   "row": "proteomics_cell",
+   "col": "aaa",
+   "e": 0.29055690072639223,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 9,
+   "first_new": null
+  },
+  {
+   "row": "proteomics_cell",
+   "col": "taad",
+   "e": 0.6779661016949152,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 13,
+   "first_new": null
+  },
+  {
+   "row": "proteomics_cell",
+   "col": "hereditary_aortopathy",
+   "e": 0.15738498789346247,
+   "pre": 0,
+   "s_new": 2,
+   "l_new": 3,
+   "first_new": 2026
+  },
+  {
+   "row": "proteomics_cell",
+   "col": "pad_cli",
+   "e": 0.0847457627118644,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 5,
+   "first_new": null
+  },
+  {
+   "row": "proteomics_cell",
+   "col": "stroke",
+   "e": 0.6779661016949152,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 28,
+   "first_new": 2026
+  },
+  {
+   "row": "proteomics_cell",
+   "col": "csvd",
+   "e": 0.03631961259079903,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 3,
+   "first_new": null
+  },
+  {
+   "row": "proteomics_cell",
+   "col": "intracranial_aneurysm_avm",
+   "e": 0.14527845036319612,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 3,
+   "first_new": 2024
+  },
+  {
+   "row": "proteomics_cell",
+   "col": "calcification",
+   "e": 0.2179176755447942,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 4,
+   "first_new": null
+  },
+  {
+   "row": "proteomics_cell",
+   "col": "hypertension",
+   "e": 0.4116222760290557,
+   "pre": 1,
+   "s_new": 0,
+   "l_new": 11,
+   "first_new": null
+  },
+  {
+   "row": "proteomics_cell",
+   "col": "pulmonary_vascular",
+   "e": 0.31476997578692495,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 6,
+   "first_new": null
+  },
+  {
+   "row": "proteomics_cell",
+   "col": "venous",
+   "e": 0.20581113801452786,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 9,
+   "first_new": null
+  },
+  {
+   "row": "proteomics_cell",
+   "col": "microvascular_angina",
+   "e": 0.1937046004842615,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 10,
+   "first_new": null
+  },
+  {
+   "row": "proteomics_cell",
+   "col": "vasculitis",
+   "e": 0.1089588377723971,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 3,
+   "first_new": null
+  },
+  {
+   "row": "proteomics_cell",
+   "col": "restenosis_graft",
+   "e": 0.2542372881355932,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 20,
+   "first_new": null
+  },
+  {
+   "row": "proteomics_cell",
+   "col": "diabetic_vascular",
+   "e": 0.1937046004842615,
+   "pre": 1,
+   "s_new": 0,
+   "l_new": 6,
+   "first_new": null
+  },
+  {
+   "row": "proteomics_cell",
+   "col": "retina_eye",
+   "e": 0.2784503631961259,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 6,
+   "first_new": null
+  },
+  {
+   "row": "proteomics_cell",
+   "col": "kidney_vascular",
+   "e": 0.35108958837772397,
+   "pre": 1,
+   "s_new": 0,
+   "l_new": 5,
+   "first_new": null
+  },
+  {
+   "row": "proteomics_cell",
+   "col": "placental",
+   "e": 0.07263922518159806,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 2,
+   "first_new": null
+  },
+  {
+   "row": "proteomics_cell",
+   "col": "radiation",
+   "e": 0.06053268765133172,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 4,
+   "first_new": null
+  },
+  {
+   "row": "proteomics_cell",
+   "col": "portal_hepatic",
+   "e": 0.07263922518159806,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 3,
+   "first_new": null
+  },
+  {
+   "row": "proteomics_cell",
+   "col": "scad_fmd",
+   "e": 0.0,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "proteomics_cell",
+   "col": "vascular_anomalies",
+   "e": 0.12106537530266344,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "proteomics_cell",
+   "col": "sepsis_covid",
+   "e": 0.2179176755447942,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 3,
+   "first_new": null
+  },
+  {
+   "row": "proteomics_cell",
+   "col": "vas_aging",
+   "e": 0.6416464891041163,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 46,
+   "first_new": 2025
+  },
+  {
+   "row": "proteomics_cell",
+   "col": "tumor_endothelium",
+   "e": 0.9564164648910412,
+   "pre": 2,
+   "s_new": 0,
+   "l_new": 30,
+   "first_new": null
+  },
+  {
+   "row": "proteomics_cell",
+   "col": "lymphatic",
+   "e": 0.3389830508474576,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 8,
+   "first_new": null
+  },
+  {
+   "row": "proteomics_cell",
+   "col": "inflammation",
+   "e": 0.5932203389830508,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 88,
+   "first_new": 2026
+  },
+  {
+   "row": "proteomics_cell",
+   "col": "thrombosis",
+   "e": 0.0847457627118644,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 8,
+   "first_new": null
+  },
+  {
+   "row": "proteomics_cell",
+   "col": "endmt",
+   "e": 0.14527845036319612,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 7,
+   "first_new": null
+  },
+  {
+   "row": "proteomics_cell",
+   "col": "vsmc",
+   "e": 1.0290556900726393,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 21,
+   "first_new": null
+  },
+  {
+   "row": "proteomics_cell",
+   "col": "angiogenesis",
+   "e": 0.5569007263922519,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 21,
+   "first_new": null
+  },
+  {
+   "row": "metabolomics",
+   "col": "atherosclerosis",
+   "e": 3.0637610976594027,
+   "pre": 1,
+   "s_new": 2,
+   "l_new": 46,
+   "first_new": 2024
+  },
+  {
+   "row": "metabolomics",
+   "col": "cad_mi",
+   "e": 0.6715092816787732,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 32,
+   "first_new": null
+  },
+  {
+   "row": "metabolomics",
+   "col": "aaa",
+   "e": 0.5036319612590799,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 4,
+   "first_new": 2026
+  },
+  {
+   "row": "metabolomics",
+   "col": "taad",
+   "e": 1.1751412429378532,
+   "pre": 0,
+   "s_new": 3,
+   "l_new": 11,
+   "first_new": 2025
+  },
+  {
+   "row": "metabolomics",
+   "col": "hereditary_aortopathy",
+   "e": 0.27280064568200163,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 2,
+   "first_new": null
+  },
+  {
+   "row": "metabolomics",
+   "col": "pad_cli",
+   "e": 0.14689265536723164,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 7,
+   "first_new": null
+  },
+  {
+   "row": "metabolomics",
+   "col": "stroke",
+   "e": 1.1751412429378532,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 29,
+   "first_new": null
+  },
+  {
+   "row": "metabolomics",
+   "col": "csvd",
+   "e": 0.06295399515738499,
+   "pre": 0,
+   "s_new": 2,
+   "l_new": 4,
+   "first_new": 2026
+  },
+  {
+   "row": "metabolomics",
+   "col": "intracranial_aneurysm_avm",
+   "e": 0.25181598062953997,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "metabolomics",
+   "col": "calcification",
+   "e": 0.37772397094430993,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 4,
+   "first_new": null
+  },
+  {
+   "row": "metabolomics",
+   "col": "hypertension",
+   "e": 0.7134786117836965,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 2,
+   "first_new": null
+  },
+  {
+   "row": "metabolomics",
+   "col": "pulmonary_vascular",
+   "e": 0.5456012913640033,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 4,
+   "first_new": null
+  },
+  {
+   "row": "metabolomics",
+   "col": "venous",
+   "e": 0.35673930589184827,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 3,
+   "first_new": null
+  },
+  {
+   "row": "metabolomics",
+   "col": "microvascular_angina",
+   "e": 0.3357546408393866,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 10,
+   "first_new": null
+  },
+  {
+   "row": "metabolomics",
+   "col": "vasculitis",
+   "e": 0.18886198547215496,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "metabolomics",
+   "col": "restenosis_graft",
+   "e": 0.4406779661016949,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 34,
+   "first_new": null
+  },
+  {
+   "row": "metabolomics",
+   "col": "diabetic_vascular",
+   "e": 0.3357546408393866,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 9,
+   "first_new": null
+  },
+  {
+   "row": "metabolomics",
+   "col": "retina_eye",
+   "e": 0.4826472962066182,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 4,
+   "first_new": null
+  },
+  {
+   "row": "metabolomics",
+   "col": "kidney_vascular",
+   "e": 0.6085552865213882,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 13,
+   "first_new": null
+  },
+  {
+   "row": "metabolomics",
+   "col": "placental",
+   "e": 0.12590799031476999,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "metabolomics",
+   "col": "radiation",
+   "e": 0.10492332526230831,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "metabolomics",
+   "col": "portal_hepatic",
+   "e": 0.12590799031476999,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "metabolomics",
+   "col": "scad_fmd",
+   "e": 0.0,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "metabolomics",
+   "col": "vascular_anomalies",
+   "e": 0.20984665052461662,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "metabolomics",
+   "col": "sepsis_covid",
+   "e": 0.37772397094430993,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 4,
+   "first_new": null
+  },
+  {
+   "row": "metabolomics",
+   "col": "vas_aging",
+   "e": 1.1121872477804682,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 36,
+   "first_new": null
+  },
+  {
+   "row": "metabolomics",
+   "col": "tumor_endothelium",
+   "e": 1.6577885391444713,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 15,
+   "first_new": null
+  },
+  {
+   "row": "metabolomics",
+   "col": "lymphatic",
+   "e": 0.5875706214689266,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 2,
+   "first_new": null
+  },
+  {
+   "row": "metabolomics",
+   "col": "inflammation",
+   "e": 1.0282485875706215,
+   "pre": 1,
+   "s_new": 2,
+   "l_new": 82,
+   "first_new": 2024
+  },
+  {
+   "row": "metabolomics",
+   "col": "thrombosis",
+   "e": 0.14689265536723164,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 15,
+   "first_new": null
+  },
+  {
+   "row": "metabolomics",
+   "col": "endmt",
+   "e": 0.25181598062953997,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 2,
+   "first_new": null
+  },
+  {
+   "row": "metabolomics",
+   "col": "vsmc",
+   "e": 1.7836965294592413,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 26,
+   "first_new": null
+  },
+  {
+   "row": "metabolomics",
+   "col": "angiogenesis",
+   "e": 0.9652945924132365,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 25,
+   "first_new": null
+  },
+  {
+   "row": "lineage_dynamics",
+   "col": "atherosclerosis",
+   "e": 4.713478611783697,
+   "pre": 6,
+   "s_new": 6,
+   "l_new": 161,
+   "first_new": 2025
+  },
+  {
+   "row": "lineage_dynamics",
+   "col": "cad_mi",
+   "e": 1.033091202582728,
+   "pre": 1,
+   "s_new": 3,
+   "l_new": 71,
+   "first_new": 2024
+  },
+  {
+   "row": "lineage_dynamics",
+   "col": "aaa",
+   "e": 0.774818401937046,
+   "pre": 1,
+   "s_new": 1,
+   "l_new": 20,
+   "first_new": 2025
+  },
+  {
+   "row": "lineage_dynamics",
+   "col": "taad",
+   "e": 1.807909604519774,
+   "pre": 1,
+   "s_new": 2,
+   "l_new": 50,
+   "first_new": 2025
+  },
+  {
+   "row": "lineage_dynamics",
+   "col": "hereditary_aortopathy",
+   "e": 0.41969330104923325,
+   "pre": 1,
+   "s_new": 2,
+   "l_new": 4,
+   "first_new": 2025
+  },
+  {
+   "row": "lineage_dynamics",
+   "col": "pad_cli",
+   "e": 0.22598870056497175,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 9,
+   "first_new": null
+  },
+  {
+   "row": "lineage_dynamics",
+   "col": "stroke",
+   "e": 1.807909604519774,
+   "pre": 0,
+   "s_new": 2,
+   "l_new": 99,
+   "first_new": 2025
+  },
+  {
+   "row": "lineage_dynamics",
+   "col": "csvd",
+   "e": 0.09685230024213075,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 14,
+   "first_new": null
+  },
+  {
+   "row": "lineage_dynamics",
+   "col": "intracranial_aneurysm_avm",
+   "e": 0.387409200968523,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 13,
+   "first_new": 2025
+  },
+  {
+   "row": "lineage_dynamics",
+   "col": "calcification",
+   "e": 0.5811138014527845,
+   "pre": 1,
+   "s_new": 0,
+   "l_new": 24,
+   "first_new": null
+  },
+  {
+   "row": "lineage_dynamics",
+   "col": "hypertension",
+   "e": 1.0976594027441484,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 38,
+   "first_new": 2026
+  },
+  {
+   "row": "lineage_dynamics",
+   "col": "pulmonary_vascular",
+   "e": 0.8393866020984665,
+   "pre": 1,
+   "s_new": 0,
+   "l_new": 36,
+   "first_new": null
+  },
+  {
+   "row": "lineage_dynamics",
+   "col": "venous",
+   "e": 0.5488297013720742,
+   "pre": 2,
+   "s_new": 3,
+   "l_new": 55,
+   "first_new": 2025
+  },
+  {
+   "row": "lineage_dynamics",
+   "col": "microvascular_angina",
+   "e": 0.516545601291364,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 50,
+   "first_new": null
+  },
+  {
+   "row": "lineage_dynamics",
+   "col": "vasculitis",
+   "e": 0.29055690072639223,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 6,
+   "first_new": null
+  },
+  {
+   "row": "lineage_dynamics",
+   "col": "restenosis_graft",
+   "e": 0.6779661016949152,
+   "pre": 3,
+   "s_new": 0,
+   "l_new": 119,
+   "first_new": null
+  },
+  {
+   "row": "lineage_dynamics",
+   "col": "diabetic_vascular",
+   "e": 0.516545601291364,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 27,
+   "first_new": null
+  },
+  {
+   "row": "lineage_dynamics",
+   "col": "retina_eye",
+   "e": 0.7425343018563357,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 17,
+   "first_new": null
+  },
+  {
+   "row": "lineage_dynamics",
+   "col": "kidney_vascular",
+   "e": 0.9362389023405973,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 29,
+   "first_new": 2026
+  },
+  {
+   "row": "lineage_dynamics",
+   "col": "placental",
+   "e": 0.1937046004842615,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 6,
+   "first_new": null
+  },
+  {
+   "row": "lineage_dynamics",
+   "col": "radiation",
+   "e": 0.16142050040355124,
+   "pre": 0,
+   "s_new": 4,
+   "l_new": 9,
+   "first_new": 2024
+  },
+  {
+   "row": "lineage_dynamics",
+   "col": "portal_hepatic",
+   "e": 0.1937046004842615,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 9,
+   "first_new": null
+  },
+  {
+   "row": "lineage_dynamics",
+   "col": "scad_fmd",
+   "e": 0.0,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 2,
+   "first_new": null
+  },
+  {
+   "row": "lineage_dynamics",
+   "col": "vascular_anomalies",
+   "e": 0.3228410008071025,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 10,
+   "first_new": 2025
+  },
+  {
+   "row": "lineage_dynamics",
+   "col": "sepsis_covid",
+   "e": 0.5811138014527845,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 8,
+   "first_new": null
+  },
+  {
+   "row": "lineage_dynamics",
+   "col": "vas_aging",
+   "e": 1.7110573042776434,
+   "pre": 0,
+   "s_new": 5,
+   "l_new": 140,
+   "first_new": 2025
+  },
+  {
+   "row": "lineage_dynamics",
+   "col": "tumor_endothelium",
+   "e": 2.5504439063761097,
+   "pre": 4,
+   "s_new": 8,
+   "l_new": 122,
+   "first_new": 2024
+  },
+  {
+   "row": "lineage_dynamics",
+   "col": "lymphatic",
+   "e": 0.903954802259887,
+   "pre": 4,
+   "s_new": 1,
+   "l_new": 31,
+   "first_new": 2025
+  },
+  {
+   "row": "lineage_dynamics",
+   "col": "inflammation",
+   "e": 1.5819209039548023,
+   "pre": 2,
+   "s_new": 3,
+   "l_new": 296,
+   "first_new": 2025
+  },
+  {
+   "row": "lineage_dynamics",
+   "col": "thrombosis",
+   "e": 0.22598870056497175,
+   "pre": 0,
+   "s_new": 4,
+   "l_new": 39,
+   "first_new": 2024
+  },
+  {
+   "row": "lineage_dynamics",
+   "col": "endmt",
+   "e": 0.387409200968523,
+   "pre": 1,
+   "s_new": 0,
+   "l_new": 48,
+   "first_new": null
+  },
+  {
+   "row": "lineage_dynamics",
+   "col": "vsmc",
+   "e": 2.7441485068603715,
+   "pre": 6,
+   "s_new": 6,
+   "l_new": 194,
+   "first_new": 2025
+  },
+  {
+   "row": "lineage_dynamics",
+   "col": "angiogenesis",
+   "e": 1.4850686037126715,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 147,
+   "first_new": 2025
+  },
+  {
+   "row": "genetics_causal",
+   "col": "atherosclerosis",
+   "e": 1.0605326876513317,
+   "pre": 5,
+   "s_new": 11,
+   "l_new": 71,
+   "first_new": 2025
+  },
+  {
+   "row": "genetics_causal",
+   "col": "cad_mi",
+   "e": 0.2324455205811138,
+   "pre": 0,
+   "s_new": 6,
+   "l_new": 57,
+   "first_new": 2024
+  },
+  {
+   "row": "genetics_causal",
+   "col": "aaa",
+   "e": 0.17433414043583534,
+   "pre": 0,
+   "s_new": 2,
+   "l_new": 16,
+   "first_new": 2025
+  },
+  {
+   "row": "genetics_causal",
+   "col": "taad",
+   "e": 0.4067796610169492,
+   "pre": 0,
+   "s_new": 11,
+   "l_new": 45,
+   "first_new": 2024
+  },
+  {
+   "row": "genetics_causal",
+   "col": "hereditary_aortopathy",
+   "e": 0.09443099273607748,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 8,
+   "first_new": null
+  },
+  {
+   "row": "genetics_causal",
+   "col": "pad_cli",
+   "e": 0.05084745762711865,
+   "pre": 0,
+   "s_new": 2,
+   "l_new": 9,
+   "first_new": 2026
+  },
+  {
+   "row": "genetics_causal",
+   "col": "stroke",
+   "e": 0.4067796610169492,
+   "pre": 0,
+   "s_new": 7,
+   "l_new": 61,
+   "first_new": 2024
+  },
+  {
+   "row": "genetics_causal",
+   "col": "csvd",
+   "e": 0.021791767554479417,
+   "pre": 0,
+   "s_new": 4,
+   "l_new": 14,
+   "first_new": 2025
+  },
+  {
+   "row": "genetics_causal",
+   "col": "intracranial_aneurysm_avm",
+   "e": 0.08716707021791767,
+   "pre": 0,
+   "s_new": 3,
+   "l_new": 12,
+   "first_new": 2024
+  },
+  {
+   "row": "genetics_causal",
+   "col": "calcification",
+   "e": 0.13075060532687652,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 12,
+   "first_new": null
+  },
+  {
+   "row": "genetics_causal",
+   "col": "hypertension",
+   "e": 0.2469733656174334,
+   "pre": 0,
+   "s_new": 3,
+   "l_new": 19,
+   "first_new": 2025
+  },
+  {
+   "row": "genetics_causal",
+   "col": "pulmonary_vascular",
+   "e": 0.18886198547215496,
+   "pre": 0,
+   "s_new": 3,
+   "l_new": 11,
+   "first_new": 2025
+  },
+  {
+   "row": "genetics_causal",
+   "col": "venous",
+   "e": 0.1234866828087167,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 12,
+   "first_new": 2024
+  },
+  {
+   "row": "genetics_causal",
+   "col": "microvascular_angina",
+   "e": 0.1162227602905569,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 7,
+   "first_new": null
+  },
+  {
+   "row": "genetics_causal",
+   "col": "vasculitis",
+   "e": 0.06537530266343826,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 4,
+   "first_new": 2026
+  },
+  {
+   "row": "genetics_causal",
+   "col": "restenosis_graft",
+   "e": 0.15254237288135594,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 49,
+   "first_new": 2024
+  },
+  {
+   "row": "genetics_causal",
+   "col": "diabetic_vascular",
+   "e": 0.1162227602905569,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 7,
+   "first_new": 2026
+  },
+  {
+   "row": "genetics_causal",
+   "col": "retina_eye",
+   "e": 0.16707021791767554,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 5,
+   "first_new": 2026
+  },
+  {
+   "row": "genetics_causal",
+   "col": "kidney_vascular",
+   "e": 0.2106537530266344,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 8,
+   "first_new": null
+  },
+  {
+   "row": "genetics_causal",
+   "col": "placental",
+   "e": 0.043583535108958835,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "genetics_causal",
+   "col": "radiation",
+   "e": 0.03631961259079903,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "genetics_causal",
+   "col": "portal_hepatic",
+   "e": 0.043583535108958835,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 3,
+   "first_new": null
+  },
+  {
+   "row": "genetics_causal",
+   "col": "scad_fmd",
+   "e": 0.0,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "genetics_causal",
+   "col": "vascular_anomalies",
+   "e": 0.07263922518159806,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 6,
+   "first_new": null
+  },
+  {
+   "row": "genetics_causal",
+   "col": "sepsis_covid",
+   "e": 0.13075060532687652,
+   "pre": 1,
+   "s_new": 1,
+   "l_new": 3,
+   "first_new": 2024
+  },
+  {
+   "row": "genetics_causal",
+   "col": "vas_aging",
+   "e": 0.38498789346246975,
+   "pre": 0,
+   "s_new": 2,
+   "l_new": 54,
+   "first_new": 2026
+  },
+  {
+   "row": "genetics_causal",
+   "col": "tumor_endothelium",
+   "e": 0.5738498789346247,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 27,
+   "first_new": null
+  },
+  {
+   "row": "genetics_causal",
+   "col": "lymphatic",
+   "e": 0.2033898305084746,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 2,
+   "first_new": 2026
+  },
+  {
+   "row": "genetics_causal",
+   "col": "inflammation",
+   "e": 0.3559322033898305,
+   "pre": 0,
+   "s_new": 4,
+   "l_new": 115,
+   "first_new": 2025
+  },
+  {
+   "row": "genetics_causal",
+   "col": "thrombosis",
+   "e": 0.05084745762711865,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 17,
+   "first_new": 2024
+  },
+  {
+   "row": "genetics_causal",
+   "col": "endmt",
+   "e": 0.08716707021791767,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 8,
+   "first_new": null
+  },
+  {
+   "row": "genetics_causal",
+   "col": "vsmc",
+   "e": 0.6174334140435835,
+   "pre": 1,
+   "s_new": 3,
+   "l_new": 63,
+   "first_new": 2024
+  },
+  {
+   "row": "genetics_causal",
+   "col": "angiogenesis",
+   "e": 0.3341404358353511,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 25,
+   "first_new": null
+  },
+  {
+   "row": "singlecell_genomics",
+   "col": "atherosclerosis",
+   "e": 0.23567393058918482,
+   "pre": 0,
+   "s_new": 3,
+   "l_new": 13,
+   "first_new": 2024
+  },
+  {
+   "row": "singlecell_genomics",
+   "col": "cad_mi",
+   "e": 0.0516545601291364,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 7,
+   "first_new": null
+  },
+  {
+   "row": "singlecell_genomics",
+   "col": "aaa",
+   "e": 0.0387409200968523,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "singlecell_genomics",
+   "col": "taad",
+   "e": 0.0903954802259887,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 4,
+   "first_new": null
+  },
+  {
+   "row": "singlecell_genomics",
+   "col": "hereditary_aortopathy",
+   "e": 0.020984665052461663,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 4,
+   "first_new": null
+  },
+  {
+   "row": "singlecell_genomics",
+   "col": "pad_cli",
+   "e": 0.011299435028248588,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 2,
+   "first_new": null
+  },
+  {
+   "row": "singlecell_genomics",
+   "col": "stroke",
+   "e": 0.0903954802259887,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 7,
+   "first_new": null
+  },
+  {
+   "row": "singlecell_genomics",
+   "col": "csvd",
+   "e": 0.004842615012106538,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "singlecell_genomics",
+   "col": "intracranial_aneurysm_avm",
+   "e": 0.01937046004842615,
+   "pre": 1,
+   "s_new": 0,
+   "l_new": 6,
+   "first_new": null
+  },
+  {
+   "row": "singlecell_genomics",
+   "col": "calcification",
+   "e": 0.029055690072639227,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 4,
+   "first_new": 2026
+  },
+  {
+   "row": "singlecell_genomics",
+   "col": "hypertension",
+   "e": 0.05488297013720742,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "singlecell_genomics",
+   "col": "pulmonary_vascular",
+   "e": 0.041969330104923326,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 3,
+   "first_new": null
+  },
+  {
+   "row": "singlecell_genomics",
+   "col": "venous",
+   "e": 0.02744148506860371,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 6,
+   "first_new": null
+  },
+  {
+   "row": "singlecell_genomics",
+   "col": "microvascular_angina",
+   "e": 0.0258272800645682,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 3,
+   "first_new": null
+  },
+  {
+   "row": "singlecell_genomics",
+   "col": "vasculitis",
+   "e": 0.014527845036319613,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "singlecell_genomics",
+   "col": "restenosis_graft",
+   "e": 0.03389830508474576,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 7,
+   "first_new": null
+  },
+  {
+   "row": "singlecell_genomics",
+   "col": "diabetic_vascular",
+   "e": 0.0258272800645682,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 2,
+   "first_new": null
+  },
+  {
+   "row": "singlecell_genomics",
+   "col": "retina_eye",
+   "e": 0.03712671509281679,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 4,
+   "first_new": null
+  },
+  {
+   "row": "singlecell_genomics",
+   "col": "kidney_vascular",
+   "e": 0.046811945117029866,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "singlecell_genomics",
+   "col": "placental",
+   "e": 0.009685230024213076,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "singlecell_genomics",
+   "col": "radiation",
+   "e": 0.008071025020177562,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 1,
+   "first_new": 2026
+  },
+  {
+   "row": "singlecell_genomics",
+   "col": "portal_hepatic",
+   "e": 0.009685230024213076,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "singlecell_genomics",
+   "col": "scad_fmd",
+   "e": 0.0,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "singlecell_genomics",
+   "col": "vascular_anomalies",
+   "e": 0.016142050040355124,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 7,
+   "first_new": null
+  },
+  {
+   "row": "singlecell_genomics",
+   "col": "sepsis_covid",
+   "e": 0.029055690072639227,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "singlecell_genomics",
+   "col": "vas_aging",
+   "e": 0.08555286521388217,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 14,
+   "first_new": null
+  },
+  {
+   "row": "singlecell_genomics",
+   "col": "tumor_endothelium",
+   "e": 0.1275221953188055,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 11,
+   "first_new": null
+  },
+  {
+   "row": "singlecell_genomics",
+   "col": "lymphatic",
+   "e": 0.04519774011299435,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "singlecell_genomics",
+   "col": "inflammation",
+   "e": 0.07909604519774012,
+   "pre": 1,
+   "s_new": 1,
+   "l_new": 29,
+   "first_new": 2024
+  },
+  {
+   "row": "singlecell_genomics",
+   "col": "thrombosis",
+   "e": 0.011299435028248588,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 3,
+   "first_new": null
+  },
+  {
+   "row": "singlecell_genomics",
+   "col": "endmt",
+   "e": 0.01937046004842615,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 3,
+   "first_new": null
+  },
+  {
+   "row": "singlecell_genomics",
+   "col": "vsmc",
+   "e": 0.13720742534301855,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 15,
+   "first_new": null
+  },
+  {
+   "row": "singlecell_genomics",
+   "col": "angiogenesis",
+   "e": 0.07425343018563357,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 12,
+   "first_new": null
+  },
+  {
+   "row": "ipsc_organoid",
+   "col": "atherosclerosis",
+   "e": 2.003228410008071,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 6,
+   "first_new": 2024
+  },
+  {
+   "row": "ipsc_organoid",
+   "col": "cad_mi",
+   "e": 0.4390637610976594,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 9,
+   "first_new": null
+  },
+  {
+   "row": "ipsc_organoid",
+   "col": "aaa",
+   "e": 0.32929782082324455,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "ipsc_organoid",
+   "col": "taad",
+   "e": 0.768361581920904,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 4,
+   "first_new": null
+  },
+  {
+   "row": "ipsc_organoid",
+   "col": "hereditary_aortopathy",
+   "e": 0.17836965294592413,
+   "pre": 2,
+   "s_new": 0,
+   "l_new": 3,
+   "first_new": null
+  },
+  {
+   "row": "ipsc_organoid",
+   "col": "pad_cli",
+   "e": 0.096045197740113,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 4,
+   "first_new": null
+  },
+  {
+   "row": "ipsc_organoid",
+   "col": "stroke",
+   "e": 0.768361581920904,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 8,
+   "first_new": null
+  },
+  {
+   "row": "ipsc_organoid",
+   "col": "csvd",
+   "e": 0.04116222760290557,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 3,
+   "first_new": null
+  },
+  {
+   "row": "ipsc_organoid",
+   "col": "intracranial_aneurysm_avm",
+   "e": 0.16464891041162227,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 1,
+   "first_new": 2025
+  },
+  {
+   "row": "ipsc_organoid",
+   "col": "calcification",
+   "e": 0.2469733656174334,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 2,
+   "first_new": null
+  },
+  {
+   "row": "ipsc_organoid",
+   "col": "hypertension",
+   "e": 0.4665052461662631,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 4,
+   "first_new": null
+  },
+  {
+   "row": "ipsc_organoid",
+   "col": "pulmonary_vascular",
+   "e": 0.35673930589184827,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 5,
+   "first_new": null
+  },
+  {
+   "row": "ipsc_organoid",
+   "col": "venous",
+   "e": 0.23325262308313155,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 10,
+   "first_new": null
+  },
+  {
+   "row": "ipsc_organoid",
+   "col": "microvascular_angina",
+   "e": 0.2195318805488297,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 8,
+   "first_new": 2025
+  },
+  {
+   "row": "ipsc_organoid",
+   "col": "vasculitis",
+   "e": 0.1234866828087167,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "ipsc_organoid",
+   "col": "restenosis_graft",
+   "e": 0.288135593220339,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 16,
+   "first_new": null
+  },
+  {
+   "row": "ipsc_organoid",
+   "col": "diabetic_vascular",
+   "e": 0.2195318805488297,
+   "pre": 0,
+   "s_new": 2,
+   "l_new": 8,
+   "first_new": 2024
+  },
+  {
+   "row": "ipsc_organoid",
+   "col": "retina_eye",
+   "e": 0.3155770782889427,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 2,
+   "first_new": null
+  },
+  {
+   "row": "ipsc_organoid",
+   "col": "kidney_vascular",
+   "e": 0.3979015334947538,
+   "pre": 2,
+   "s_new": 3,
+   "l_new": 6,
+   "first_new": 2025
+  },
+  {
+   "row": "ipsc_organoid",
+   "col": "placental",
+   "e": 0.08232445520581114,
+   "pre": 1,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "ipsc_organoid",
+   "col": "radiation",
+   "e": 0.06860371267150928,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "ipsc_organoid",
+   "col": "portal_hepatic",
+   "e": 0.08232445520581114,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "ipsc_organoid",
+   "col": "scad_fmd",
+   "e": 0.0,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "ipsc_organoid",
+   "col": "vascular_anomalies",
+   "e": 0.13720742534301855,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 2,
+   "first_new": 2025
+  },
+  {
+   "row": "ipsc_organoid",
+   "col": "sepsis_covid",
+   "e": 0.2469733656174334,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 5,
+   "first_new": null
+  },
+  {
+   "row": "ipsc_organoid",
+   "col": "vas_aging",
+   "e": 0.7271993543179984,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 18,
+   "first_new": 2026
+  },
+  {
+   "row": "ipsc_organoid",
+   "col": "tumor_endothelium",
+   "e": 1.0839386602098466,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 14,
+   "first_new": null
+  },
+  {
+   "row": "ipsc_organoid",
+   "col": "lymphatic",
+   "e": 0.384180790960452,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 3,
+   "first_new": 2026
+  },
+  {
+   "row": "ipsc_organoid",
+   "col": "inflammation",
+   "e": 0.672316384180791,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 22,
+   "first_new": null
+  },
+  {
+   "row": "ipsc_organoid",
+   "col": "thrombosis",
+   "e": 0.096045197740113,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 3,
+   "first_new": null
+  },
+  {
+   "row": "ipsc_organoid",
+   "col": "endmt",
+   "e": 0.16464891041162227,
+   "pre": 1,
+   "s_new": 0,
+   "l_new": 8,
+   "first_new": null
+  },
+  {
+   "row": "ipsc_organoid",
+   "col": "vsmc",
+   "e": 1.1662631154156577,
+   "pre": 1,
+   "s_new": 0,
+   "l_new": 18,
+   "first_new": null
+  },
+  {
+   "row": "ipsc_organoid",
+   "col": "angiogenesis",
+   "e": 0.6311541565778854,
+   "pre": 1,
+   "s_new": 1,
+   "l_new": 29,
+   "first_new": 2024
+  },
+  {
+   "row": "perturbation",
+   "col": "atherosclerosis",
+   "e": 0.47134786117836963,
+   "pre": 0,
+   "s_new": 9,
+   "l_new": 211,
+   "first_new": 2024
+  },
+  {
+   "row": "perturbation",
+   "col": "cad_mi",
+   "e": 0.1033091202582728,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 113,
+   "first_new": null
+  },
+  {
+   "row": "perturbation",
+   "col": "aaa",
+   "e": 0.0774818401937046,
+   "pre": 0,
+   "s_new": 2,
+   "l_new": 34,
+   "first_new": 2025
+  },
+  {
+   "row": "perturbation",
+   "col": "taad",
+   "e": 0.1807909604519774,
+   "pre": 0,
+   "s_new": 2,
+   "l_new": 86,
+   "first_new": 2025
+  },
+  {
+   "row": "perturbation",
+   "col": "hereditary_aortopathy",
+   "e": 0.041969330104923326,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 10,
+   "first_new": null
+  },
+  {
+   "row": "perturbation",
+   "col": "pad_cli",
+   "e": 0.022598870056497175,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 10,
+   "first_new": null
+  },
+  {
+   "row": "perturbation",
+   "col": "stroke",
+   "e": 0.1807909604519774,
+   "pre": 0,
+   "s_new": 2,
+   "l_new": 145,
+   "first_new": 2024
+  },
+  {
+   "row": "perturbation",
+   "col": "csvd",
+   "e": 0.009685230024213076,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 12,
+   "first_new": null
+  },
+  {
+   "row": "perturbation",
+   "col": "intracranial_aneurysm_avm",
+   "e": 0.0387409200968523,
+   "pre": 0,
+   "s_new": 3,
+   "l_new": 27,
+   "first_new": 2024
+  },
+  {
+   "row": "perturbation",
+   "col": "calcification",
+   "e": 0.05811138014527845,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 30,
+   "first_new": 2026
+  },
+  {
+   "row": "perturbation",
+   "col": "hypertension",
+   "e": 0.10976594027441484,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 69,
+   "first_new": 2025
+  },
+  {
+   "row": "perturbation",
+   "col": "pulmonary_vascular",
+   "e": 0.08393866020984665,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 60,
+   "first_new": 2025
+  },
+  {
+   "row": "perturbation",
+   "col": "venous",
+   "e": 0.05488297013720742,
+   "pre": 0,
+   "s_new": 4,
+   "l_new": 66,
+   "first_new": 2024
+  },
+  {
+   "row": "perturbation",
+   "col": "microvascular_angina",
+   "e": 0.0516545601291364,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 73,
+   "first_new": 2025
+  },
+  {
+   "row": "perturbation",
+   "col": "vasculitis",
+   "e": 0.029055690072639227,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 6,
+   "first_new": null
+  },
+  {
+   "row": "perturbation",
+   "col": "restenosis_graft",
+   "e": 0.06779661016949153,
+   "pre": 1,
+   "s_new": 1,
+   "l_new": 179,
+   "first_new": 2026
+  },
+  {
+   "row": "perturbation",
+   "col": "diabetic_vascular",
+   "e": 0.0516545601291364,
+   "pre": 0,
+   "s_new": 2,
+   "l_new": 48,
+   "first_new": 2025
+  },
+  {
+   "row": "perturbation",
+   "col": "retina_eye",
+   "e": 0.07425343018563357,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 40,
+   "first_new": 2026
+  },
+  {
+   "row": "perturbation",
+   "col": "kidney_vascular",
+   "e": 0.09362389023405973,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 40,
+   "first_new": null
+  },
+  {
+   "row": "perturbation",
+   "col": "placental",
+   "e": 0.01937046004842615,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 7,
+   "first_new": 2024
+  },
+  {
+   "row": "perturbation",
+   "col": "radiation",
+   "e": 0.016142050040355124,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 5,
+   "first_new": null
+  },
+  {
+   "row": "perturbation",
+   "col": "portal_hepatic",
+   "e": 0.01937046004842615,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 17,
+   "first_new": null
+  },
+  {
+   "row": "perturbation",
+   "col": "scad_fmd",
+   "e": 0.0,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "perturbation",
+   "col": "vascular_anomalies",
+   "e": 0.03228410008071025,
+   "pre": 0,
+   "s_new": 3,
+   "l_new": 26,
+   "first_new": 2024
+  },
+  {
+   "row": "perturbation",
+   "col": "sepsis_covid",
+   "e": 0.05811138014527845,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 17,
+   "first_new": null
+  },
+  {
+   "row": "perturbation",
+   "col": "vas_aging",
+   "e": 0.17110573042776434,
+   "pre": 0,
+   "s_new": 3,
+   "l_new": 164,
+   "first_new": 2024
+  },
+  {
+   "row": "perturbation",
+   "col": "tumor_endothelium",
+   "e": 0.255044390637611,
+   "pre": 0,
+   "s_new": 4,
+   "l_new": 142,
+   "first_new": 2025
+  },
+  {
+   "row": "perturbation",
+   "col": "lymphatic",
+   "e": 0.0903954802259887,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 22,
+   "first_new": null
+  },
+  {
+   "row": "perturbation",
+   "col": "inflammation",
+   "e": 0.15819209039548024,
+   "pre": 1,
+   "s_new": 1,
+   "l_new": 392,
+   "first_new": 2025
+  },
+  {
+   "row": "perturbation",
+   "col": "thrombosis",
+   "e": 0.022598870056497175,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 55,
+   "first_new": null
+  },
+  {
+   "row": "perturbation",
+   "col": "endmt",
+   "e": 0.0387409200968523,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 50,
+   "first_new": 2025
+  },
+  {
+   "row": "perturbation",
+   "col": "vsmc",
+   "e": 0.2744148506860371,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 202,
+   "first_new": 2026
+  },
+  {
+   "row": "perturbation",
+   "col": "angiogenesis",
+   "e": 0.14850686037126715,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 157,
+   "first_new": 2026
+  },
+  {
+   "row": "animal_model",
+   "col": "atherosclerosis",
+   "e": 22.860371267150928,
+   "pre": 21,
+   "s_new": 35,
+   "l_new": 320,
+   "first_new": 2024
+  },
+  {
+   "row": "animal_model",
+   "col": "cad_mi",
+   "e": 5.010492332526231,
+   "pre": 2,
+   "s_new": 0,
+   "l_new": 183,
+   "first_new": null
+  },
+  {
+   "row": "animal_model",
+   "col": "aaa",
+   "e": 3.7578692493946733,
+   "pre": 3,
+   "s_new": 5,
+   "l_new": 73,
+   "first_new": 2024
+  },
+  {
+   "row": "animal_model",
+   "col": "taad",
+   "e": 8.768361581920903,
+   "pre": 6,
+   "s_new": 11,
+   "l_new": 161,
+   "first_new": 2024
+  },
+  {
+   "row": "animal_model",
+   "col": "hereditary_aortopathy",
+   "e": 2.035512510088781,
+   "pre": 3,
+   "s_new": 7,
+   "l_new": 17,
+   "first_new": 2024
+  },
+  {
+   "row": "animal_model",
+   "col": "pad_cli",
+   "e": 1.0960451977401129,
+   "pre": 1,
+   "s_new": 0,
+   "l_new": 29,
+   "first_new": null
+  },
+  {
+   "row": "animal_model",
+   "col": "stroke",
+   "e": 8.768361581920903,
+   "pre": 13,
+   "s_new": 21,
+   "l_new": 296,
+   "first_new": 2024
+  },
+  {
+   "row": "animal_model",
+   "col": "csvd",
+   "e": 0.46973365617433416,
+   "pre": 0,
+   "s_new": 4,
+   "l_new": 31,
+   "first_new": 2026
+  },
+  {
+   "row": "animal_model",
+   "col": "intracranial_aneurysm_avm",
+   "e": 1.8789346246973366,
+   "pre": 2,
+   "s_new": 4,
+   "l_new": 38,
+   "first_new": 2024
+  },
+  {
+   "row": "animal_model",
+   "col": "calcification",
+   "e": 2.818401937046005,
+   "pre": 1,
+   "s_new": 1,
+   "l_new": 45,
+   "first_new": 2024
+  },
+  {
+   "row": "animal_model",
+   "col": "hypertension",
+   "e": 5.32364810330912,
+   "pre": 7,
+   "s_new": 5,
+   "l_new": 114,
+   "first_new": 2024
+  },
+  {
+   "row": "animal_model",
+   "col": "pulmonary_vascular",
+   "e": 4.071025020177562,
+   "pre": 4,
+   "s_new": 2,
+   "l_new": 93,
+   "first_new": 2026
+  },
+  {
+   "row": "animal_model",
+   "col": "venous",
+   "e": 2.66182405165456,
+   "pre": 4,
+   "s_new": 8,
+   "l_new": 124,
+   "first_new": 2024
+  },
+  {
+   "row": "animal_model",
+   "col": "microvascular_angina",
+   "e": 2.5052461662631154,
+   "pre": 3,
+   "s_new": 3,
+   "l_new": 126,
+   "first_new": 2025
+  },
+  {
+   "row": "animal_model",
+   "col": "vasculitis",
+   "e": 1.4092009685230025,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 8,
+   "first_new": 2026
+  },
+  {
+   "row": "animal_model",
+   "col": "restenosis_graft",
+   "e": 3.288135593220339,
+   "pre": 7,
+   "s_new": 5,
+   "l_new": 313,
+   "first_new": 2025
+  },
+  {
+   "row": "animal_model",
+   "col": "diabetic_vascular",
+   "e": 2.5052461662631154,
+   "pre": 0,
+   "s_new": 7,
+   "l_new": 99,
+   "first_new": 2024
+  },
+  {
+   "row": "animal_model",
+   "col": "retina_eye",
+   "e": 3.6012913640032282,
+   "pre": 7,
+   "s_new": 9,
+   "l_new": 76,
+   "first_new": 2024
+  },
+  {
+   "row": "animal_model",
+   "col": "kidney_vascular",
+   "e": 4.540758676351897,
+   "pre": 5,
+   "s_new": 6,
+   "l_new": 103,
+   "first_new": 2024
+  },
+  {
+   "row": "animal_model",
+   "col": "placental",
+   "e": 0.9394673123486683,
+   "pre": 1,
+   "s_new": 0,
+   "l_new": 16,
+   "first_new": null
+  },
+  {
+   "row": "animal_model",
+   "col": "radiation",
+   "e": 0.7828894269572235,
+   "pre": 1,
+   "s_new": 1,
+   "l_new": 18,
+   "first_new": 2024
+  },
+  {
+   "row": "animal_model",
+   "col": "portal_hepatic",
+   "e": 0.9394673123486683,
+   "pre": 3,
+   "s_new": 1,
+   "l_new": 32,
+   "first_new": 2026
+  },
+  {
+   "row": "animal_model",
+   "col": "scad_fmd",
+   "e": 0.0,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "animal_model",
+   "col": "vascular_anomalies",
+   "e": 1.565778853914447,
+   "pre": 1,
+   "s_new": 1,
+   "l_new": 34,
+   "first_new": 2024
+  },
+  {
+   "row": "animal_model",
+   "col": "sepsis_covid",
+   "e": 2.818401937046005,
+   "pre": 1,
+   "s_new": 4,
+   "l_new": 33,
+   "first_new": 2024
+  },
+  {
+   "row": "animal_model",
+   "col": "vas_aging",
+   "e": 8.298627925746569,
+   "pre": 11,
+   "s_new": 19,
+   "l_new": 322,
+   "first_new": 2024
+  },
+  {
+   "row": "animal_model",
+   "col": "tumor_endothelium",
+   "e": 12.369652945924132,
+   "pre": 7,
+   "s_new": 2,
+   "l_new": 197,
+   "first_new": 2026
+  },
+  {
+   "row": "animal_model",
+   "col": "lymphatic",
+   "e": 4.3841807909604515,
+   "pre": 8,
+   "s_new": 7,
+   "l_new": 69,
+   "first_new": 2024
+  },
+  {
+   "row": "animal_model",
+   "col": "inflammation",
+   "e": 7.672316384180791,
+   "pre": 7,
+   "s_new": 21,
+   "l_new": 781,
+   "first_new": 2024
+  },
+  {
+   "row": "animal_model",
+   "col": "thrombosis",
+   "e": 1.0960451977401129,
+   "pre": 4,
+   "s_new": 7,
+   "l_new": 82,
+   "first_new": 2024
+  },
+  {
+   "row": "animal_model",
+   "col": "endmt",
+   "e": 1.8789346246973366,
+   "pre": 3,
+   "s_new": 2,
+   "l_new": 84,
+   "first_new": 2024
+  },
+  {
+   "row": "animal_model",
+   "col": "vsmc",
+   "e": 13.3091202582728,
+   "pre": 9,
+   "s_new": 11,
+   "l_new": 361,
+   "first_new": 2024
+  },
+  {
+   "row": "animal_model",
+   "col": "angiogenesis",
+   "e": 7.2025827280064565,
+   "pre": 3,
+   "s_new": 4,
+   "l_new": 292,
+   "first_new": 2025
+  },
+  {
+   "row": "histology_orthogonal",
+   "col": "atherosclerosis",
+   "e": 0.23567393058918482,
+   "pre": 0,
+   "s_new": 2,
+   "l_new": 142,
+   "first_new": 2025
+  },
+  {
+   "row": "histology_orthogonal",
+   "col": "cad_mi",
+   "e": 0.0516545601291364,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 80,
+   "first_new": null
+  },
+  {
+   "row": "histology_orthogonal",
+   "col": "aaa",
+   "e": 0.0387409200968523,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 33,
+   "first_new": null
+  },
+  {
+   "row": "histology_orthogonal",
+   "col": "taad",
+   "e": 0.0903954802259887,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 76,
+   "first_new": null
+  },
+  {
+   "row": "histology_orthogonal",
+   "col": "hereditary_aortopathy",
+   "e": 0.020984665052461663,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 6,
+   "first_new": null
+  },
+  {
+   "row": "histology_orthogonal",
+   "col": "pad_cli",
+   "e": 0.011299435028248588,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 15,
+   "first_new": null
+  },
+  {
+   "row": "histology_orthogonal",
+   "col": "stroke",
+   "e": 0.0903954802259887,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 116,
+   "first_new": null
+  },
+  {
+   "row": "histology_orthogonal",
+   "col": "csvd",
+   "e": 0.004842615012106538,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 11,
+   "first_new": null
+  },
+  {
+   "row": "histology_orthogonal",
+   "col": "intracranial_aneurysm_avm",
+   "e": 0.01937046004842615,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 18,
+   "first_new": null
+  },
+  {
+   "row": "histology_orthogonal",
+   "col": "calcification",
+   "e": 0.029055690072639227,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 22,
+   "first_new": null
+  },
+  {
+   "row": "histology_orthogonal",
+   "col": "hypertension",
+   "e": 0.05488297013720742,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 48,
+   "first_new": null
+  },
+  {
+   "row": "histology_orthogonal",
+   "col": "pulmonary_vascular",
+   "e": 0.041969330104923326,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 37,
+   "first_new": null
+  },
+  {
+   "row": "histology_orthogonal",
+   "col": "venous",
+   "e": 0.02744148506860371,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 60,
+   "first_new": null
+  },
+  {
+   "row": "histology_orthogonal",
+   "col": "microvascular_angina",
+   "e": 0.0258272800645682,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 44,
+   "first_new": null
+  },
+  {
+   "row": "histology_orthogonal",
+   "col": "vasculitis",
+   "e": 0.014527845036319613,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 7,
+   "first_new": null
+  },
+  {
+   "row": "histology_orthogonal",
+   "col": "restenosis_graft",
+   "e": 0.03389830508474576,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 147,
+   "first_new": null
+  },
+  {
+   "row": "histology_orthogonal",
+   "col": "diabetic_vascular",
+   "e": 0.0258272800645682,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 38,
+   "first_new": null
+  },
+  {
+   "row": "histology_orthogonal",
+   "col": "retina_eye",
+   "e": 0.03712671509281679,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 25,
+   "first_new": null
+  },
+  {
+   "row": "histology_orthogonal",
+   "col": "kidney_vascular",
+   "e": 0.046811945117029866,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 42,
+   "first_new": null
+  },
+  {
+   "row": "histology_orthogonal",
+   "col": "placental",
+   "e": 0.009685230024213076,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 2,
+   "first_new": null
+  },
+  {
+   "row": "histology_orthogonal",
+   "col": "radiation",
+   "e": 0.008071025020177562,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 8,
+   "first_new": null
+  },
+  {
+   "row": "histology_orthogonal",
+   "col": "portal_hepatic",
+   "e": 0.009685230024213076,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 17,
+   "first_new": null
+  },
+  {
+   "row": "histology_orthogonal",
+   "col": "scad_fmd",
+   "e": 0.0,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "histology_orthogonal",
+   "col": "vascular_anomalies",
+   "e": 0.016142050040355124,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 14,
+   "first_new": null
+  },
+  {
+   "row": "histology_orthogonal",
+   "col": "sepsis_covid",
+   "e": 0.029055690072639227,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 14,
+   "first_new": null
+  },
+  {
+   "row": "histology_orthogonal",
+   "col": "vas_aging",
+   "e": 0.08555286521388217,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 181,
+   "first_new": null
+  },
+  {
+   "row": "histology_orthogonal",
+   "col": "tumor_endothelium",
+   "e": 0.1275221953188055,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 136,
+   "first_new": 2026
+  },
+  {
+   "row": "histology_orthogonal",
+   "col": "lymphatic",
+   "e": 0.04519774011299435,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 23,
+   "first_new": null
+  },
+  {
+   "row": "histology_orthogonal",
+   "col": "inflammation",
+   "e": 0.07909604519774012,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 335,
+   "first_new": null
+  },
+  {
+   "row": "histology_orthogonal",
+   "col": "thrombosis",
+   "e": 0.011299435028248588,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 52,
+   "first_new": null
+  },
+  {
+   "row": "histology_orthogonal",
+   "col": "endmt",
+   "e": 0.01937046004842615,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 41,
+   "first_new": 2025
+  },
+  {
+   "row": "histology_orthogonal",
+   "col": "vsmc",
+   "e": 0.13720742534301855,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 160,
+   "first_new": null
+  },
+  {
+   "row": "histology_orthogonal",
+   "col": "angiogenesis",
+   "e": 0.07425343018563357,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 144,
+   "first_new": null
+  },
+  {
+   "row": "hemodynamics",
+   "col": "atherosclerosis",
+   "e": 2.3567393058918484,
+   "pre": 2,
+   "s_new": 8,
+   "l_new": 41,
+   "first_new": 2024
+  },
+  {
+   "row": "hemodynamics",
+   "col": "cad_mi",
+   "e": 0.516545601291364,
+   "pre": 1,
+   "s_new": 0,
+   "l_new": 27,
+   "first_new": null
+  },
+  {
+   "row": "hemodynamics",
+   "col": "aaa",
+   "e": 0.387409200968523,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 2,
+   "first_new": 2026
+  },
+  {
+   "row": "hemodynamics",
+   "col": "taad",
+   "e": 0.903954802259887,
+   "pre": 0,
+   "s_new": 3,
+   "l_new": 11,
+   "first_new": 2024
+  },
+  {
+   "row": "hemodynamics",
+   "col": "hereditary_aortopathy",
+   "e": 0.20984665052461662,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 2,
+   "first_new": null
+  },
+  {
+   "row": "hemodynamics",
+   "col": "pad_cli",
+   "e": 0.11299435028248588,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 4,
+   "first_new": null
+  },
+  {
+   "row": "hemodynamics",
+   "col": "stroke",
+   "e": 0.903954802259887,
+   "pre": 1,
+   "s_new": 1,
+   "l_new": 38,
+   "first_new": 2025
+  },
+  {
+   "row": "hemodynamics",
+   "col": "csvd",
+   "e": 0.048426150121065374,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 7,
+   "first_new": 2026
+  },
+  {
+   "row": "hemodynamics",
+   "col": "intracranial_aneurysm_avm",
+   "e": 0.1937046004842615,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 8,
+   "first_new": 2025
+  },
+  {
+   "row": "hemodynamics",
+   "col": "calcification",
+   "e": 0.29055690072639223,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 5,
+   "first_new": 2026
+  },
+  {
+   "row": "hemodynamics",
+   "col": "hypertension",
+   "e": 0.5488297013720742,
+   "pre": 1,
+   "s_new": 3,
+   "l_new": 26,
+   "first_new": 2025
+  },
+  {
+   "row": "hemodynamics",
+   "col": "pulmonary_vascular",
+   "e": 0.41969330104923325,
+   "pre": 1,
+   "s_new": 1,
+   "l_new": 20,
+   "first_new": 2026
+  },
+  {
+   "row": "hemodynamics",
+   "col": "venous",
+   "e": 0.2744148506860371,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 24,
+   "first_new": 2024
+  },
+  {
+   "row": "hemodynamics",
+   "col": "microvascular_angina",
+   "e": 0.258272800645682,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 28,
+   "first_new": null
+  },
+  {
+   "row": "hemodynamics",
+   "col": "vasculitis",
+   "e": 0.14527845036319612,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "hemodynamics",
+   "col": "restenosis_graft",
+   "e": 0.3389830508474576,
+   "pre": 0,
+   "s_new": 2,
+   "l_new": 39,
+   "first_new": 2024
+  },
+  {
+   "row": "hemodynamics",
+   "col": "diabetic_vascular",
+   "e": 0.258272800645682,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 7,
+   "first_new": 2026
+  },
+  {
+   "row": "hemodynamics",
+   "col": "retina_eye",
+   "e": 0.37126715092816787,
+   "pre": 1,
+   "s_new": 1,
+   "l_new": 6,
+   "first_new": 2026
+  },
+  {
+   "row": "hemodynamics",
+   "col": "kidney_vascular",
+   "e": 0.46811945117029863,
+   "pre": 0,
+   "s_new": 2,
+   "l_new": 9,
+   "first_new": 2025
+  },
+  {
+   "row": "hemodynamics",
+   "col": "placental",
+   "e": 0.09685230024213075,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "hemodynamics",
+   "col": "radiation",
+   "e": 0.08071025020177562,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "hemodynamics",
+   "col": "portal_hepatic",
+   "e": 0.09685230024213075,
+   "pre": 0,
+   "s_new": 2,
+   "l_new": 6,
+   "first_new": 2025
+  },
+  {
+   "row": "hemodynamics",
+   "col": "scad_fmd",
+   "e": 0.0,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "hemodynamics",
+   "col": "vascular_anomalies",
+   "e": 0.16142050040355124,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 7,
+   "first_new": null
+  },
+  {
+   "row": "hemodynamics",
+   "col": "sepsis_covid",
+   "e": 0.29055690072639223,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 2,
+   "first_new": null
+  },
+  {
+   "row": "hemodynamics",
+   "col": "vas_aging",
+   "e": 0.8555286521388217,
+   "pre": 1,
+   "s_new": 0,
+   "l_new": 50,
+   "first_new": null
+  },
+  {
+   "row": "hemodynamics",
+   "col": "tumor_endothelium",
+   "e": 1.2752219531880549,
+   "pre": 1,
+   "s_new": 0,
+   "l_new": 12,
+   "first_new": null
+  },
+  {
+   "row": "hemodynamics",
+   "col": "lymphatic",
+   "e": 0.4519774011299435,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 4,
+   "first_new": null
+  },
+  {
+   "row": "hemodynamics",
+   "col": "inflammation",
+   "e": 0.7909604519774012,
+   "pre": 1,
+   "s_new": 2,
+   "l_new": 81,
+   "first_new": 2025
+  },
+  {
+   "row": "hemodynamics",
+   "col": "thrombosis",
+   "e": 0.11299435028248588,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 15,
+   "first_new": null
+  },
+  {
+   "row": "hemodynamics",
+   "col": "endmt",
+   "e": 0.1937046004842615,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 10,
+   "first_new": 2026
+  },
+  {
+   "row": "hemodynamics",
+   "col": "vsmc",
+   "e": 1.3720742534301857,
+   "pre": 1,
+   "s_new": 1,
+   "l_new": 42,
+   "first_new": 2026
+  },
+  {
+   "row": "hemodynamics",
+   "col": "angiogenesis",
+   "e": 0.7425343018563357,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 32,
+   "first_new": null
+  },
+  {
+   "row": "clinical_cohort",
+   "col": "atherosclerosis",
+   "e": 7.188054882970137,
+   "pre": 11,
+   "s_new": 34,
+   "l_new": 324,
+   "first_new": 2024
+  },
+  {
+   "row": "clinical_cohort",
+   "col": "cad_mi",
+   "e": 1.5754640839386602,
+   "pre": 4,
+   "s_new": 13,
+   "l_new": 233,
+   "first_new": 2024
+  },
+  {
+   "row": "clinical_cohort",
+   "col": "aaa",
+   "e": 1.181598062953995,
+   "pre": 0,
+   "s_new": 6,
+   "l_new": 69,
+   "first_new": 2024
+  },
+  {
+   "row": "clinical_cohort",
+   "col": "taad",
+   "e": 2.7570621468926553,
+   "pre": 3,
+   "s_new": 16,
+   "l_new": 155,
+   "first_new": 2024
+  },
+  {
+   "row": "clinical_cohort",
+   "col": "hereditary_aortopathy",
+   "e": 0.6400322841000807,
+   "pre": 3,
+   "s_new": 2,
+   "l_new": 13,
+   "first_new": 2025
+  },
+  {
+   "row": "clinical_cohort",
+   "col": "pad_cli",
+   "e": 0.3446327683615819,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 39,
+   "first_new": 2025
+  },
+  {
+   "row": "clinical_cohort",
+   "col": "stroke",
+   "e": 2.7570621468926553,
+   "pre": 4,
+   "s_new": 22,
+   "l_new": 286,
+   "first_new": 2025
+  },
+  {
+   "row": "clinical_cohort",
+   "col": "csvd",
+   "e": 0.14769975786924938,
+   "pre": 0,
+   "s_new": 4,
+   "l_new": 34,
+   "first_new": 2025
+  },
+  {
+   "row": "clinical_cohort",
+   "col": "intracranial_aneurysm_avm",
+   "e": 0.5907990314769975,
+   "pre": 2,
+   "s_new": 6,
+   "l_new": 43,
+   "first_new": 2024
+  },
+  {
+   "row": "clinical_cohort",
+   "col": "calcification",
+   "e": 0.8861985472154964,
+   "pre": 2,
+   "s_new": 2,
+   "l_new": 48,
+   "first_new": 2025
+  },
+  {
+   "row": "clinical_cohort",
+   "col": "hypertension",
+   "e": 1.6739305891848264,
+   "pre": 5,
+   "s_new": 6,
+   "l_new": 113,
+   "first_new": 2025
+  },
+  {
+   "row": "clinical_cohort",
+   "col": "pulmonary_vascular",
+   "e": 1.2800645682001615,
+   "pre": 3,
+   "s_new": 6,
+   "l_new": 94,
+   "first_new": 2025
+  },
+  {
+   "row": "clinical_cohort",
+   "col": "venous",
+   "e": 0.8369652945924132,
+   "pre": 1,
+   "s_new": 7,
+   "l_new": 107,
+   "first_new": 2025
+  },
+  {
+   "row": "clinical_cohort",
+   "col": "microvascular_angina",
+   "e": 0.7877320419693301,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 84,
+   "first_new": null
+  },
+  {
+   "row": "clinical_cohort",
+   "col": "vasculitis",
+   "e": 0.4430992736077482,
+   "pre": 2,
+   "s_new": 5,
+   "l_new": 25,
+   "first_new": 2024
+  },
+  {
+   "row": "clinical_cohort",
+   "col": "restenosis_graft",
+   "e": 1.0338983050847457,
+   "pre": 1,
+   "s_new": 5,
+   "l_new": 306,
+   "first_new": 2024
+  },
+  {
+   "row": "clinical_cohort",
+   "col": "diabetic_vascular",
+   "e": 0.7877320419693301,
+   "pre": 2,
+   "s_new": 5,
+   "l_new": 80,
+   "first_new": 2025
+  },
+  {
+   "row": "clinical_cohort",
+   "col": "retina_eye",
+   "e": 1.132364810330912,
+   "pre": 1,
+   "s_new": 3,
+   "l_new": 27,
+   "first_new": 2024
+  },
+  {
+   "row": "clinical_cohort",
+   "col": "kidney_vascular",
+   "e": 1.4277643260694108,
+   "pre": 2,
+   "s_new": 1,
+   "l_new": 88,
+   "first_new": 2026
+  },
+  {
+   "row": "clinical_cohort",
+   "col": "placental",
+   "e": 0.29539951573849876,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 11,
+   "first_new": null
+  },
+  {
+   "row": "clinical_cohort",
+   "col": "radiation",
+   "e": 0.24616626311541565,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 12,
+   "first_new": 2026
+  },
+  {
+   "row": "clinical_cohort",
+   "col": "portal_hepatic",
+   "e": 0.29539951573849876,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 22,
+   "first_new": null
+  },
+  {
+   "row": "clinical_cohort",
+   "col": "scad_fmd",
+   "e": 0.0,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 2,
+   "first_new": null
+  },
+  {
+   "row": "clinical_cohort",
+   "col": "vascular_anomalies",
+   "e": 0.4923325262308313,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 28,
+   "first_new": 2026
+  },
+  {
+   "row": "clinical_cohort",
+   "col": "sepsis_covid",
+   "e": 0.8861985472154964,
+   "pre": 2,
+   "s_new": 2,
+   "l_new": 24,
+   "first_new": 2025
+  },
+  {
+   "row": "clinical_cohort",
+   "col": "vas_aging",
+   "e": 2.609362389023406,
+   "pre": 2,
+   "s_new": 9,
+   "l_new": 399,
+   "first_new": 2024
+  },
+  {
+   "row": "clinical_cohort",
+   "col": "tumor_endothelium",
+   "e": 3.8894269572235673,
+   "pre": 10,
+   "s_new": 42,
+   "l_new": 304,
+   "first_new": 2024
+  },
+  {
+   "row": "clinical_cohort",
+   "col": "lymphatic",
+   "e": 1.3785310734463276,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 40,
+   "first_new": null
+  },
+  {
+   "row": "clinical_cohort",
+   "col": "inflammation",
+   "e": 2.4124293785310735,
+   "pre": 4,
+   "s_new": 9,
+   "l_new": 731,
+   "first_new": 2024
+  },
+  {
+   "row": "clinical_cohort",
+   "col": "thrombosis",
+   "e": 0.3446327683615819,
+   "pre": 1,
+   "s_new": 5,
+   "l_new": 110,
+   "first_new": 2024
+  },
+  {
+   "row": "clinical_cohort",
+   "col": "endmt",
+   "e": 0.5907990314769975,
+   "pre": 0,
+   "s_new": 2,
+   "l_new": 70,
+   "first_new": 2024
+  },
+  {
+   "row": "clinical_cohort",
+   "col": "vsmc",
+   "e": 4.184826472962066,
+   "pre": 2,
+   "s_new": 3,
+   "l_new": 306,
+   "first_new": 2025
+  },
+  {
+   "row": "clinical_cohort",
+   "col": "angiogenesis",
+   "e": 2.264729620661824,
+   "pre": 0,
+   "s_new": 4,
+   "l_new": 248,
+   "first_new": 2024
+  },
+  {
+   "row": "imaging_clinical",
+   "col": "atherosclerosis",
+   "e": 1.0605326876513317,
+   "pre": 4,
+   "s_new": 4,
+   "l_new": 21,
+   "first_new": 2024
+  },
+  {
+   "row": "imaging_clinical",
+   "col": "cad_mi",
+   "e": 0.2324455205811138,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 11,
+   "first_new": null
+  },
+  {
+   "row": "imaging_clinical",
+   "col": "aaa",
+   "e": 0.17433414043583534,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 3,
+   "first_new": null
+  },
+  {
+   "row": "imaging_clinical",
+   "col": "taad",
+   "e": 0.4067796610169492,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 5,
+   "first_new": null
+  },
+  {
+   "row": "imaging_clinical",
+   "col": "hereditary_aortopathy",
+   "e": 0.09443099273607748,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "imaging_clinical",
+   "col": "pad_cli",
+   "e": 0.05084745762711865,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "imaging_clinical",
+   "col": "stroke",
+   "e": 0.4067796610169492,
+   "pre": 0,
+   "s_new": 2,
+   "l_new": 21,
+   "first_new": 2026
+  },
+  {
+   "row": "imaging_clinical",
+   "col": "csvd",
+   "e": 0.021791767554479417,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 5,
+   "first_new": null
+  },
+  {
+   "row": "imaging_clinical",
+   "col": "intracranial_aneurysm_avm",
+   "e": 0.08716707021791767,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 3,
+   "first_new": null
+  },
+  {
+   "row": "imaging_clinical",
+   "col": "calcification",
+   "e": 0.13075060532687652,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 7,
+   "first_new": null
+  },
+  {
+   "row": "imaging_clinical",
+   "col": "hypertension",
+   "e": 0.2469733656174334,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 3,
+   "first_new": null
+  },
+  {
+   "row": "imaging_clinical",
+   "col": "pulmonary_vascular",
+   "e": 0.18886198547215496,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 2,
+   "first_new": null
+  },
+  {
+   "row": "imaging_clinical",
+   "col": "venous",
+   "e": 0.1234866828087167,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 12,
+   "first_new": null
+  },
+  {
+   "row": "imaging_clinical",
+   "col": "microvascular_angina",
+   "e": 0.1162227602905569,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 6,
+   "first_new": null
+  },
+  {
+   "row": "imaging_clinical",
+   "col": "vasculitis",
+   "e": 0.06537530266343826,
+   "pre": 1,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "imaging_clinical",
+   "col": "restenosis_graft",
+   "e": 0.15254237288135594,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 13,
+   "first_new": null
+  },
+  {
+   "row": "imaging_clinical",
+   "col": "diabetic_vascular",
+   "e": 0.1162227602905569,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 3,
+   "first_new": null
+  },
+  {
+   "row": "imaging_clinical",
+   "col": "retina_eye",
+   "e": 0.16707021791767554,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 5,
+   "first_new": null
+  },
+  {
+   "row": "imaging_clinical",
+   "col": "kidney_vascular",
+   "e": 0.2106537530266344,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 4,
+   "first_new": null
+  },
+  {
+   "row": "imaging_clinical",
+   "col": "placental",
+   "e": 0.043583535108958835,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "imaging_clinical",
+   "col": "radiation",
+   "e": 0.03631961259079903,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "imaging_clinical",
+   "col": "portal_hepatic",
+   "e": 0.043583535108958835,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 2,
+   "first_new": null
+  },
+  {
+   "row": "imaging_clinical",
+   "col": "scad_fmd",
+   "e": 0.0,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "imaging_clinical",
+   "col": "vascular_anomalies",
+   "e": 0.07263922518159806,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 2,
+   "first_new": null
+  },
+  {
+   "row": "imaging_clinical",
+   "col": "sepsis_covid",
+   "e": 0.13075060532687652,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "imaging_clinical",
+   "col": "vas_aging",
+   "e": 0.38498789346246975,
+   "pre": 5,
+   "s_new": 1,
+   "l_new": 48,
+   "first_new": 2026
+  },
+  {
+   "row": "imaging_clinical",
+   "col": "tumor_endothelium",
+   "e": 0.5738498789346247,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 9,
+   "first_new": 2026
+  },
+  {
+   "row": "imaging_clinical",
+   "col": "lymphatic",
+   "e": 0.2033898305084746,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 3,
+   "first_new": null
+  },
+  {
+   "row": "imaging_clinical",
+   "col": "inflammation",
+   "e": 0.3559322033898305,
+   "pre": 1,
+   "s_new": 1,
+   "l_new": 35,
+   "first_new": 2026
+  },
+  {
+   "row": "imaging_clinical",
+   "col": "thrombosis",
+   "e": 0.05084745762711865,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 8,
+   "first_new": null
+  },
+  {
+   "row": "imaging_clinical",
+   "col": "endmt",
+   "e": 0.08716707021791767,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "imaging_clinical",
+   "col": "vsmc",
+   "e": 0.6174334140435835,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 19,
+   "first_new": null
+  },
+  {
+   "row": "imaging_clinical",
+   "col": "angiogenesis",
+   "e": 0.3341404358353511,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 19,
+   "first_new": null
+  },
+  {
+   "row": "liquid_biopsy",
+   "col": "atherosclerosis",
+   "e": 4.124293785310734,
+   "pre": 4,
+   "s_new": 15,
+   "l_new": 121,
+   "first_new": 2024
+  },
+  {
+   "row": "liquid_biopsy",
+   "col": "cad_mi",
+   "e": 0.903954802259887,
+   "pre": 3,
+   "s_new": 4,
+   "l_new": 101,
+   "first_new": 2024
+  },
+  {
+   "row": "liquid_biopsy",
+   "col": "aaa",
+   "e": 0.6779661016949152,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 20,
+   "first_new": 2026
+  },
+  {
+   "row": "liquid_biopsy",
+   "col": "taad",
+   "e": 1.5819209039548023,
+   "pre": 0,
+   "s_new": 3,
+   "l_new": 43,
+   "first_new": 2026
+  },
+  {
+   "row": "liquid_biopsy",
+   "col": "hereditary_aortopathy",
+   "e": 0.3672316384180791,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 3,
+   "first_new": null
+  },
+  {
+   "row": "liquid_biopsy",
+   "col": "pad_cli",
+   "e": 0.1977401129943503,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 13,
+   "first_new": 2025
+  },
+  {
+   "row": "liquid_biopsy",
+   "col": "stroke",
+   "e": 1.5819209039548023,
+   "pre": 2,
+   "s_new": 7,
+   "l_new": 94,
+   "first_new": 2024
+  },
+  {
+   "row": "liquid_biopsy",
+   "col": "csvd",
+   "e": 0.0847457627118644,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 9,
+   "first_new": 2024
+  },
+  {
+   "row": "liquid_biopsy",
+   "col": "intracranial_aneurysm_avm",
+   "e": 0.3389830508474576,
+   "pre": 0,
+   "s_new": 3,
+   "l_new": 13,
+   "first_new": 2024
+  },
+  {
+   "row": "liquid_biopsy",
+   "col": "calcification",
+   "e": 0.5084745762711864,
+   "pre": 1,
+   "s_new": 2,
+   "l_new": 19,
+   "first_new": 2024
+  },
+  {
+   "row": "liquid_biopsy",
+   "col": "hypertension",
+   "e": 0.96045197740113,
+   "pre": 2,
+   "s_new": 2,
+   "l_new": 38,
+   "first_new": 2025
+  },
+  {
+   "row": "liquid_biopsy",
+   "col": "pulmonary_vascular",
+   "e": 0.7344632768361582,
+   "pre": 2,
+   "s_new": 3,
+   "l_new": 34,
+   "first_new": 2025
+  },
+  {
+   "row": "liquid_biopsy",
+   "col": "venous",
+   "e": 0.480225988700565,
+   "pre": 3,
+   "s_new": 2,
+   "l_new": 36,
+   "first_new": 2025
+  },
+  {
+   "row": "liquid_biopsy",
+   "col": "microvascular_angina",
+   "e": 0.4519774011299435,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 29,
+   "first_new": null
+  },
+  {
+   "row": "liquid_biopsy",
+   "col": "vasculitis",
+   "e": 0.2542372881355932,
+   "pre": 1,
+   "s_new": 2,
+   "l_new": 18,
+   "first_new": 2024
+  },
+  {
+   "row": "liquid_biopsy",
+   "col": "restenosis_graft",
+   "e": 0.5932203389830508,
+   "pre": 1,
+   "s_new": 3,
+   "l_new": 93,
+   "first_new": 2025
+  },
+  {
+   "row": "liquid_biopsy",
+   "col": "diabetic_vascular",
+   "e": 0.4519774011299435,
+   "pre": 0,
+   "s_new": 3,
+   "l_new": 29,
+   "first_new": 2025
+  },
+  {
+   "row": "liquid_biopsy",
+   "col": "retina_eye",
+   "e": 0.6497175141242938,
+   "pre": 2,
+   "s_new": 2,
+   "l_new": 5,
+   "first_new": 2024
+  },
+  {
+   "row": "liquid_biopsy",
+   "col": "kidney_vascular",
+   "e": 0.8192090395480226,
+   "pre": 0,
+   "s_new": 2,
+   "l_new": 30,
+   "first_new": 2024
+  },
+  {
+   "row": "liquid_biopsy",
+   "col": "placental",
+   "e": 0.1694915254237288,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 7,
+   "first_new": 2024
+  },
+  {
+   "row": "liquid_biopsy",
+   "col": "radiation",
+   "e": 0.14124293785310735,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 4,
+   "first_new": null
+  },
+  {
+   "row": "liquid_biopsy",
+   "col": "portal_hepatic",
+   "e": 0.1694915254237288,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 7,
+   "first_new": null
+  },
+  {
+   "row": "liquid_biopsy",
+   "col": "scad_fmd",
+   "e": 0.0,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "liquid_biopsy",
+   "col": "vascular_anomalies",
+   "e": 0.2824858757062147,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 2,
+   "first_new": null
+  },
+  {
+   "row": "liquid_biopsy",
+   "col": "sepsis_covid",
+   "e": 0.5084745762711864,
+   "pre": 1,
+   "s_new": 3,
+   "l_new": 19,
+   "first_new": 2025
+  },
+  {
+   "row": "liquid_biopsy",
+   "col": "vas_aging",
+   "e": 1.497175141242938,
+   "pre": 2,
+   "s_new": 3,
+   "l_new": 127,
+   "first_new": 2025
+  },
+  {
+   "row": "liquid_biopsy",
+   "col": "tumor_endothelium",
+   "e": 2.231638418079096,
+   "pre": 4,
+   "s_new": 2,
+   "l_new": 63,
+   "first_new": 2026
+  },
+  {
+   "row": "liquid_biopsy",
+   "col": "lymphatic",
+   "e": 0.7909604519774012,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 4,
+   "first_new": null
+  },
+  {
+   "row": "liquid_biopsy",
+   "col": "inflammation",
+   "e": 1.384180790960452,
+   "pre": 0,
+   "s_new": 4,
+   "l_new": 273,
+   "first_new": 2024
+  },
+  {
+   "row": "liquid_biopsy",
+   "col": "thrombosis",
+   "e": 0.1977401129943503,
+   "pre": 1,
+   "s_new": 0,
+   "l_new": 51,
+   "first_new": null
+  },
+  {
+   "row": "liquid_biopsy",
+   "col": "endmt",
+   "e": 0.3389830508474576,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 15,
+   "first_new": null
+  },
+  {
+   "row": "liquid_biopsy",
+   "col": "vsmc",
+   "e": 2.401129943502825,
+   "pre": 0,
+   "s_new": 2,
+   "l_new": 86,
+   "first_new": 2025
+  },
+  {
+   "row": "liquid_biopsy",
+   "col": "angiogenesis",
+   "e": 1.2994350282485876,
+   "pre": 4,
+   "s_new": 4,
+   "l_new": 54,
+   "first_new": 2024
+  },
+  {
+   "row": "plasma_omics",
+   "col": "atherosclerosis",
+   "e": 1.7675544794188862,
+   "pre": 3,
+   "s_new": 8,
+   "l_new": 54,
+   "first_new": 2024
+  },
+  {
+   "row": "plasma_omics",
+   "col": "cad_mi",
+   "e": 0.387409200968523,
+   "pre": 1,
+   "s_new": 2,
+   "l_new": 37,
+   "first_new": 2024
+  },
+  {
+   "row": "plasma_omics",
+   "col": "aaa",
+   "e": 0.29055690072639223,
+   "pre": 0,
+   "s_new": 3,
+   "l_new": 7,
+   "first_new": 2025
+  },
+  {
+   "row": "plasma_omics",
+   "col": "taad",
+   "e": 0.6779661016949152,
+   "pre": 0,
+   "s_new": 6,
+   "l_new": 16,
+   "first_new": 2024
+  },
+  {
+   "row": "plasma_omics",
+   "col": "hereditary_aortopathy",
+   "e": 0.15738498789346247,
+   "pre": 0,
+   "s_new": 3,
+   "l_new": 3,
+   "first_new": 2025
+  },
+  {
+   "row": "plasma_omics",
+   "col": "pad_cli",
+   "e": 0.0847457627118644,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 5,
+   "first_new": null
+  },
+  {
+   "row": "plasma_omics",
+   "col": "stroke",
+   "e": 0.6779661016949152,
+   "pre": 0,
+   "s_new": 2,
+   "l_new": 35,
+   "first_new": 2025
+  },
+  {
+   "row": "plasma_omics",
+   "col": "csvd",
+   "e": 0.03631961259079903,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 6,
+   "first_new": 2025
+  },
+  {
+   "row": "plasma_omics",
+   "col": "intracranial_aneurysm_avm",
+   "e": 0.14527845036319612,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 4,
+   "first_new": 2024
+  },
+  {
+   "row": "plasma_omics",
+   "col": "calcification",
+   "e": 0.2179176755447942,
+   "pre": 1,
+   "s_new": 1,
+   "l_new": 12,
+   "first_new": 2026
+  },
+  {
+   "row": "plasma_omics",
+   "col": "hypertension",
+   "e": 0.4116222760290557,
+   "pre": 1,
+   "s_new": 1,
+   "l_new": 13,
+   "first_new": 2026
+  },
+  {
+   "row": "plasma_omics",
+   "col": "pulmonary_vascular",
+   "e": 0.31476997578692495,
+   "pre": 1,
+   "s_new": 1,
+   "l_new": 9,
+   "first_new": 2026
+  },
+  {
+   "row": "plasma_omics",
+   "col": "venous",
+   "e": 0.20581113801452786,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 12,
+   "first_new": 2026
+  },
+  {
+   "row": "plasma_omics",
+   "col": "microvascular_angina",
+   "e": 0.1937046004842615,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 12,
+   "first_new": null
+  },
+  {
+   "row": "plasma_omics",
+   "col": "vasculitis",
+   "e": 0.1089588377723971,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 2,
+   "first_new": null
+  },
+  {
+   "row": "plasma_omics",
+   "col": "restenosis_graft",
+   "e": 0.2542372881355932,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 38,
+   "first_new": 2026
+  },
+  {
+   "row": "plasma_omics",
+   "col": "diabetic_vascular",
+   "e": 0.1937046004842615,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 9,
+   "first_new": null
+  },
+  {
+   "row": "plasma_omics",
+   "col": "retina_eye",
+   "e": 0.2784503631961259,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 3,
+   "first_new": 2024
+  },
+  {
+   "row": "plasma_omics",
+   "col": "kidney_vascular",
+   "e": 0.35108958837772397,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 12,
+   "first_new": null
+  },
+  {
+   "row": "plasma_omics",
+   "col": "placental",
+   "e": 0.07263922518159806,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 2,
+   "first_new": null
+  },
+  {
+   "row": "plasma_omics",
+   "col": "radiation",
+   "e": 0.06053268765133172,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "plasma_omics",
+   "col": "portal_hepatic",
+   "e": 0.07263922518159806,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "plasma_omics",
+   "col": "scad_fmd",
+   "e": 0.0,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "plasma_omics",
+   "col": "vascular_anomalies",
+   "e": 0.12106537530266344,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 3,
+   "first_new": null
+  },
+  {
+   "row": "plasma_omics",
+   "col": "sepsis_covid",
+   "e": 0.2179176755447942,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 6,
+   "first_new": null
+  },
+  {
+   "row": "plasma_omics",
+   "col": "vas_aging",
+   "e": 0.6416464891041163,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 65,
+   "first_new": 2025
+  },
+  {
+   "row": "plasma_omics",
+   "col": "tumor_endothelium",
+   "e": 0.9564164648910412,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 31,
+   "first_new": null
+  },
+  {
+   "row": "plasma_omics",
+   "col": "lymphatic",
+   "e": 0.3389830508474576,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 5,
+   "first_new": null
+  },
+  {
+   "row": "plasma_omics",
+   "col": "inflammation",
+   "e": 0.5932203389830508,
+   "pre": 0,
+   "s_new": 2,
+   "l_new": 108,
+   "first_new": 2024
+  },
+  {
+   "row": "plasma_omics",
+   "col": "thrombosis",
+   "e": 0.0847457627118644,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 23,
+   "first_new": null
+  },
+  {
+   "row": "plasma_omics",
+   "col": "endmt",
+   "e": 0.14527845036319612,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 9,
+   "first_new": null
+  },
+  {
+   "row": "plasma_omics",
+   "col": "vsmc",
+   "e": 1.0290556900726393,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 43,
+   "first_new": null
+  },
+  {
+   "row": "plasma_omics",
+   "col": "angiogenesis",
+   "e": 0.5569007263922519,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 26,
+   "first_new": 2025
+  },
+  {
+   "row": "machine_learning",
+   "col": "atherosclerosis",
+   "e": 1.1783696529459242,
+   "pre": 1,
+   "s_new": 27,
+   "l_new": 108,
+   "first_new": 2024
+  },
+  {
+   "row": "machine_learning",
+   "col": "cad_mi",
+   "e": 0.258272800645682,
+   "pre": 0,
+   "s_new": 4,
+   "l_new": 38,
+   "first_new": 2025
+  },
+  {
+   "row": "machine_learning",
+   "col": "aaa",
+   "e": 0.1937046004842615,
+   "pre": 1,
+   "s_new": 7,
+   "l_new": 21,
+   "first_new": 2024
+  },
+  {
+   "row": "machine_learning",
+   "col": "taad",
+   "e": 0.4519774011299435,
+   "pre": 2,
+   "s_new": 10,
+   "l_new": 37,
+   "first_new": 2024
+  },
+  {
+   "row": "machine_learning",
+   "col": "hereditary_aortopathy",
+   "e": 0.10492332526230831,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "machine_learning",
+   "col": "pad_cli",
+   "e": 0.05649717514124294,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 12,
+   "first_new": 2026
+  },
+  {
+   "row": "machine_learning",
+   "col": "stroke",
+   "e": 0.4519774011299435,
+   "pre": 1,
+   "s_new": 22,
+   "l_new": 87,
+   "first_new": 2024
+  },
+  {
+   "row": "machine_learning",
+   "col": "csvd",
+   "e": 0.024213075060532687,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 9,
+   "first_new": 2025
+  },
+  {
+   "row": "machine_learning",
+   "col": "intracranial_aneurysm_avm",
+   "e": 0.09685230024213075,
+   "pre": 0,
+   "s_new": 4,
+   "l_new": 9,
+   "first_new": 2024
+  },
+  {
+   "row": "machine_learning",
+   "col": "calcification",
+   "e": 0.14527845036319612,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 12,
+   "first_new": 2026
+  },
+  {
+   "row": "machine_learning",
+   "col": "hypertension",
+   "e": 0.2744148506860371,
+   "pre": 0,
+   "s_new": 9,
+   "l_new": 24,
+   "first_new": 2024
+  },
+  {
+   "row": "machine_learning",
+   "col": "pulmonary_vascular",
+   "e": 0.20984665052461662,
+   "pre": 0,
+   "s_new": 9,
+   "l_new": 18,
+   "first_new": 2024
+  },
+  {
+   "row": "machine_learning",
+   "col": "venous",
+   "e": 0.13720742534301855,
+   "pre": 0,
+   "s_new": 3,
+   "l_new": 17,
+   "first_new": 2026
+  },
+  {
+   "row": "machine_learning",
+   "col": "microvascular_angina",
+   "e": 0.129136400322841,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 12,
+   "first_new": 2026
+  },
+  {
+   "row": "machine_learning",
+   "col": "vasculitis",
+   "e": 0.07263922518159806,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "machine_learning",
+   "col": "restenosis_graft",
+   "e": 0.1694915254237288,
+   "pre": 0,
+   "s_new": 3,
+   "l_new": 97,
+   "first_new": 2024
+  },
+  {
+   "row": "machine_learning",
+   "col": "diabetic_vascular",
+   "e": 0.129136400322841,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 15,
+   "first_new": 2025
+  },
+  {
+   "row": "machine_learning",
+   "col": "retina_eye",
+   "e": 0.18563357546408393,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 5,
+   "first_new": null
+  },
+  {
+   "row": "machine_learning",
+   "col": "kidney_vascular",
+   "e": 0.23405972558514931,
+   "pre": 1,
+   "s_new": 1,
+   "l_new": 28,
+   "first_new": 2026
+  },
+  {
+   "row": "machine_learning",
+   "col": "placental",
+   "e": 0.048426150121065374,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "machine_learning",
+   "col": "radiation",
+   "e": 0.04035512510088781,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 2,
+   "first_new": null
+  },
+  {
+   "row": "machine_learning",
+   "col": "portal_hepatic",
+   "e": 0.048426150121065374,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 2,
+   "first_new": null
+  },
+  {
+   "row": "machine_learning",
+   "col": "scad_fmd",
+   "e": 0.0,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 2,
+   "first_new": null
+  },
+  {
+   "row": "machine_learning",
+   "col": "vascular_anomalies",
+   "e": 0.08071025020177562,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 2,
+   "first_new": null
+  },
+  {
+   "row": "machine_learning",
+   "col": "sepsis_covid",
+   "e": 0.14527845036319612,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 4,
+   "first_new": 2026
+  },
+  {
+   "row": "machine_learning",
+   "col": "vas_aging",
+   "e": 0.42776432606941084,
+   "pre": 1,
+   "s_new": 6,
+   "l_new": 89,
+   "first_new": 2025
+  },
+  {
+   "row": "machine_learning",
+   "col": "tumor_endothelium",
+   "e": 0.6376109765940274,
+   "pre": 0,
+   "s_new": 11,
+   "l_new": 43,
+   "first_new": 2024
+  },
+  {
+   "row": "machine_learning",
+   "col": "lymphatic",
+   "e": 0.22598870056497175,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 10,
+   "first_new": null
+  },
+  {
+   "row": "machine_learning",
+   "col": "inflammation",
+   "e": 0.3954802259887006,
+   "pre": 2,
+   "s_new": 3,
+   "l_new": 173,
+   "first_new": 2025
+  },
+  {
+   "row": "machine_learning",
+   "col": "thrombosis",
+   "e": 0.05649717514124294,
+   "pre": 0,
+   "s_new": 3,
+   "l_new": 15,
+   "first_new": 2026
+  },
+  {
+   "row": "machine_learning",
+   "col": "endmt",
+   "e": 0.09685230024213075,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 10,
+   "first_new": 2026
+  },
+  {
+   "row": "machine_learning",
+   "col": "vsmc",
+   "e": 0.6860371267150929,
+   "pre": 0,
+   "s_new": 5,
+   "l_new": 53,
+   "first_new": 2024
+  },
+  {
+   "row": "machine_learning",
+   "col": "angiogenesis",
+   "e": 0.37126715092816787,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 59,
+   "first_new": null
+  },
+  {
+   "row": "organoid_onchip",
+   "col": "atherosclerosis",
+   "e": 2.2389023405972557,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 6,
+   "first_new": null
+  },
+  {
+   "row": "organoid_onchip",
+   "col": "cad_mi",
+   "e": 0.4907183212267958,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 2,
+   "first_new": null
+  },
+  {
+   "row": "organoid_onchip",
+   "col": "aaa",
+   "e": 0.36803874092009686,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "organoid_onchip",
+   "col": "taad",
+   "e": 0.8587570621468926,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "organoid_onchip",
+   "col": "hereditary_aortopathy",
+   "e": 0.1993543179983858,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "organoid_onchip",
+   "col": "pad_cli",
+   "e": 0.10734463276836158,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 3,
+   "first_new": null
+  },
+  {
+   "row": "organoid_onchip",
+   "col": "stroke",
+   "e": 0.8587570621468926,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 4,
+   "first_new": null
+  },
+  {
+   "row": "organoid_onchip",
+   "col": "csvd",
+   "e": 0.04600484261501211,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 2,
+   "first_new": null
+  },
+  {
+   "row": "organoid_onchip",
+   "col": "intracranial_aneurysm_avm",
+   "e": 0.18401937046004843,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 2,
+   "first_new": null
+  },
+  {
+   "row": "organoid_onchip",
+   "col": "calcification",
+   "e": 0.27602905569007263,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "organoid_onchip",
+   "col": "hypertension",
+   "e": 0.5213882163034705,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "organoid_onchip",
+   "col": "pulmonary_vascular",
+   "e": 0.3987086359967716,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "organoid_onchip",
+   "col": "venous",
+   "e": 0.26069410815173527,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 6,
+   "first_new": null
+  },
+  {
+   "row": "organoid_onchip",
+   "col": "microvascular_angina",
+   "e": 0.2453591606133979,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 9,
+   "first_new": null
+  },
+  {
+   "row": "organoid_onchip",
+   "col": "vasculitis",
+   "e": 0.13801452784503632,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "organoid_onchip",
+   "col": "restenosis_graft",
+   "e": 0.3220338983050847,
+   "pre": 1,
+   "s_new": 1,
+   "l_new": 11,
+   "first_new": 2025
+  },
+  {
+   "row": "organoid_onchip",
+   "col": "diabetic_vascular",
+   "e": 0.2453591606133979,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 6,
+   "first_new": 2024
+  },
+  {
+   "row": "organoid_onchip",
+   "col": "retina_eye",
+   "e": 0.3527037933817595,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "organoid_onchip",
+   "col": "kidney_vascular",
+   "e": 0.4447134786117837,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "organoid_onchip",
+   "col": "placental",
+   "e": 0.09200968523002422,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "organoid_onchip",
+   "col": "radiation",
+   "e": 0.07667473769168684,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "organoid_onchip",
+   "col": "portal_hepatic",
+   "e": 0.09200968523002422,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "organoid_onchip",
+   "col": "scad_fmd",
+   "e": 0.0,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "organoid_onchip",
+   "col": "vascular_anomalies",
+   "e": 0.15334947538337368,
+   "pre": 0,
+   "s_new": 3,
+   "l_new": 3,
+   "first_new": 2024
+  },
+  {
+   "row": "organoid_onchip",
+   "col": "sepsis_covid",
+   "e": 0.27602905569007263,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "organoid_onchip",
+   "col": "vas_aging",
+   "e": 0.8127522195318806,
+   "pre": 2,
+   "s_new": 1,
+   "l_new": 14,
+   "first_new": 2024
+  },
+  {
+   "row": "organoid_onchip",
+   "col": "tumor_endothelium",
+   "e": 1.2114608555286521,
+   "pre": 2,
+   "s_new": 1,
+   "l_new": 8,
+   "first_new": 2025
+  },
+  {
+   "row": "organoid_onchip",
+   "col": "lymphatic",
+   "e": 0.4293785310734463,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "organoid_onchip",
+   "col": "inflammation",
+   "e": 0.751412429378531,
+   "pre": 1,
+   "s_new": 0,
+   "l_new": 14,
+   "first_new": null
+  },
+  {
+   "row": "organoid_onchip",
+   "col": "thrombosis",
+   "e": 0.10734463276836158,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "organoid_onchip",
+   "col": "endmt",
+   "e": 0.18401937046004843,
+   "pre": 2,
+   "s_new": 0,
+   "l_new": 3,
+   "first_new": null
+  },
+  {
+   "row": "organoid_onchip",
+   "col": "vsmc",
+   "e": 1.3034705407586764,
+   "pre": 1,
+   "s_new": 0,
+   "l_new": 8,
+   "first_new": null
+  },
+  {
+   "row": "organoid_onchip",
+   "col": "angiogenesis",
+   "e": 0.705407586763519,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 16,
+   "first_new": null
+  },
+  {
+   "row": "functional_validation",
+   "col": "atherosclerosis",
+   "e": 2.1210653753026634,
+   "pre": 0,
+   "s_new": 3,
+   "l_new": 73,
+   "first_new": 2024
+  },
+  {
+   "row": "functional_validation",
+   "col": "cad_mi",
+   "e": 0.4648910411622276,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 65,
+   "first_new": 2025
+  },
+  {
+   "row": "functional_validation",
+   "col": "aaa",
+   "e": 0.3486682808716707,
+   "pre": 1,
+   "s_new": 0,
+   "l_new": 15,
+   "first_new": null
+  },
+  {
+   "row": "functional_validation",
+   "col": "taad",
+   "e": 0.8135593220338984,
+   "pre": 1,
+   "s_new": 0,
+   "l_new": 45,
+   "first_new": null
+  },
+  {
+   "row": "functional_validation",
+   "col": "hereditary_aortopathy",
+   "e": 0.18886198547215496,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "functional_validation",
+   "col": "pad_cli",
+   "e": 0.1016949152542373,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 10,
+   "first_new": null
+  },
+  {
+   "row": "functional_validation",
+   "col": "stroke",
+   "e": 0.8135593220338984,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 70,
+   "first_new": null
+  },
+  {
+   "row": "functional_validation",
+   "col": "csvd",
+   "e": 0.043583535108958835,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 9,
+   "first_new": null
+  },
+  {
+   "row": "functional_validation",
+   "col": "intracranial_aneurysm_avm",
+   "e": 0.17433414043583534,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 14,
+   "first_new": 2025
+  },
+  {
+   "row": "functional_validation",
+   "col": "calcification",
+   "e": 0.26150121065375304,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 13,
+   "first_new": null
+  },
+  {
+   "row": "functional_validation",
+   "col": "hypertension",
+   "e": 0.4939467312348668,
+   "pre": 1,
+   "s_new": 1,
+   "l_new": 41,
+   "first_new": 2026
+  },
+  {
+   "row": "functional_validation",
+   "col": "pulmonary_vascular",
+   "e": 0.37772397094430993,
+   "pre": 1,
+   "s_new": 1,
+   "l_new": 36,
+   "first_new": 2026
+  },
+  {
+   "row": "functional_validation",
+   "col": "venous",
+   "e": 0.2469733656174334,
+   "pre": 1,
+   "s_new": 0,
+   "l_new": 42,
+   "first_new": null
+  },
+  {
+   "row": "functional_validation",
+   "col": "microvascular_angina",
+   "e": 0.2324455205811138,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 61,
+   "first_new": null
+  },
+  {
+   "row": "functional_validation",
+   "col": "vasculitis",
+   "e": 0.13075060532687652,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 5,
+   "first_new": null
+  },
+  {
+   "row": "functional_validation",
+   "col": "restenosis_graft",
+   "e": 0.3050847457627119,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 96,
+   "first_new": null
+  },
+  {
+   "row": "functional_validation",
+   "col": "diabetic_vascular",
+   "e": 0.2324455205811138,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 37,
+   "first_new": 2025
+  },
+  {
+   "row": "functional_validation",
+   "col": "retina_eye",
+   "e": 0.3341404358353511,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 29,
+   "first_new": 2025
+  },
+  {
+   "row": "functional_validation",
+   "col": "kidney_vascular",
+   "e": 0.4213075060532688,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 28,
+   "first_new": null
+  },
+  {
+   "row": "functional_validation",
+   "col": "placental",
+   "e": 0.08716707021791767,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 2,
+   "first_new": null
+  },
+  {
+   "row": "functional_validation",
+   "col": "radiation",
+   "e": 0.07263922518159806,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 7,
+   "first_new": null
+  },
+  {
+   "row": "functional_validation",
+   "col": "portal_hepatic",
+   "e": 0.08716707021791767,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 9,
+   "first_new": null
+  },
+  {
+   "row": "functional_validation",
+   "col": "scad_fmd",
+   "e": 0.0,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "functional_validation",
+   "col": "vascular_anomalies",
+   "e": 0.14527845036319612,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 12,
+   "first_new": null
+  },
+  {
+   "row": "functional_validation",
+   "col": "sepsis_covid",
+   "e": 0.26150121065375304,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 17,
+   "first_new": null
+  },
+  {
+   "row": "functional_validation",
+   "col": "vas_aging",
+   "e": 0.7699757869249395,
+   "pre": 1,
+   "s_new": 2,
+   "l_new": 113,
+   "first_new": 2025
+  },
+  {
+   "row": "functional_validation",
+   "col": "tumor_endothelium",
+   "e": 1.1476997578692494,
+   "pre": 0,
+   "s_new": 5,
+   "l_new": 128,
+   "first_new": 2024
+  },
+  {
+   "row": "functional_validation",
+   "col": "lymphatic",
+   "e": 0.4067796610169492,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 26,
+   "first_new": 2025
+  },
+  {
+   "row": "functional_validation",
+   "col": "inflammation",
+   "e": 0.711864406779661,
+   "pre": 0,
+   "s_new": 2,
+   "l_new": 241,
+   "first_new": 2024
+  },
+  {
+   "row": "functional_validation",
+   "col": "thrombosis",
+   "e": 0.1016949152542373,
+   "pre": 0,
+   "s_new": 2,
+   "l_new": 48,
+   "first_new": 2025
+  },
+  {
+   "row": "functional_validation",
+   "col": "endmt",
+   "e": 0.17433414043583534,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 34,
+   "first_new": null
+  },
+  {
+   "row": "functional_validation",
+   "col": "vsmc",
+   "e": 1.234866828087167,
+   "pre": 1,
+   "s_new": 1,
+   "l_new": 102,
+   "first_new": 2025
+  },
+  {
+   "row": "functional_validation",
+   "col": "angiogenesis",
+   "e": 0.6682808716707022,
+   "pre": 0,
+   "s_new": 2,
+   "l_new": 157,
+   "first_new": 2024
+  },
+  {
+   "row": "development",
+   "col": "atherosclerosis",
+   "e": 8.602098466505247,
+   "pre": 4,
+   "s_new": 11,
+   "l_new": 149,
+   "first_new": 2024
+  },
+  {
+   "row": "development",
+   "col": "cad_mi",
+   "e": 1.8853914447134785,
+   "pre": 1,
+   "s_new": 0,
+   "l_new": 81,
+   "first_new": null
+  },
+  {
+   "row": "development",
+   "col": "aaa",
+   "e": 1.414043583535109,
+   "pre": 1,
+   "s_new": 6,
+   "l_new": 44,
+   "first_new": 2025
+  },
+  {
+   "row": "development",
+   "col": "taad",
+   "e": 3.2994350282485874,
+   "pre": 2,
+   "s_new": 7,
+   "l_new": 87,
+   "first_new": 2025
+  },
+  {
+   "row": "development",
+   "col": "hereditary_aortopathy",
+   "e": 0.7659402744148507,
+   "pre": 1,
+   "s_new": 0,
+   "l_new": 13,
+   "first_new": null
+  },
+  {
+   "row": "development",
+   "col": "pad_cli",
+   "e": 0.4124293785310734,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 11,
+   "first_new": null
+  },
+  {
+   "row": "development",
+   "col": "stroke",
+   "e": 3.2994350282485874,
+   "pre": 2,
+   "s_new": 3,
+   "l_new": 91,
+   "first_new": 2025
+  },
+  {
+   "row": "development",
+   "col": "csvd",
+   "e": 0.17675544794188863,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 13,
+   "first_new": null
+  },
+  {
+   "row": "development",
+   "col": "intracranial_aneurysm_avm",
+   "e": 0.7070217917675545,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 13,
+   "first_new": null
+  },
+  {
+   "row": "development",
+   "col": "calcification",
+   "e": 1.0605326876513317,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 18,
+   "first_new": null
+  },
+  {
+   "row": "development",
+   "col": "hypertension",
+   "e": 2.003228410008071,
+   "pre": 0,
+   "s_new": 2,
+   "l_new": 54,
+   "first_new": 2025
+  },
+  {
+   "row": "development",
+   "col": "pulmonary_vascular",
+   "e": 1.5318805488297014,
+   "pre": 0,
+   "s_new": 4,
+   "l_new": 42,
+   "first_new": 2025
+  },
+  {
+   "row": "development",
+   "col": "venous",
+   "e": 1.0016142050040355,
+   "pre": 2,
+   "s_new": 3,
+   "l_new": 63,
+   "first_new": 2025
+  },
+  {
+   "row": "development",
+   "col": "microvascular_angina",
+   "e": 0.9426957223567393,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 39,
+   "first_new": null
+  },
+  {
+   "row": "development",
+   "col": "vasculitis",
+   "e": 0.5302663438256658,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 8,
+   "first_new": 2025
+  },
+  {
+   "row": "development",
+   "col": "restenosis_graft",
+   "e": 1.2372881355932204,
+   "pre": 4,
+   "s_new": 1,
+   "l_new": 101,
+   "first_new": 2025
+  },
+  {
+   "row": "development",
+   "col": "diabetic_vascular",
+   "e": 0.9426957223567393,
+   "pre": 1,
+   "s_new": 0,
+   "l_new": 36,
+   "first_new": null
+  },
+  {
+   "row": "development",
+   "col": "retina_eye",
+   "e": 1.3551251008878127,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 27,
+   "first_new": 2026
+  },
+  {
+   "row": "development",
+   "col": "kidney_vascular",
+   "e": 1.70863599677159,
+   "pre": 2,
+   "s_new": 1,
+   "l_new": 29,
+   "first_new": 2025
+  },
+  {
+   "row": "development",
+   "col": "placental",
+   "e": 0.35351089588377727,
+   "pre": 2,
+   "s_new": 2,
+   "l_new": 19,
+   "first_new": 2024
+  },
+  {
+   "row": "development",
+   "col": "radiation",
+   "e": 0.29459241323648105,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 4,
+   "first_new": null
+  },
+  {
+   "row": "development",
+   "col": "portal_hepatic",
+   "e": 0.35351089588377727,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 8,
+   "first_new": null
+  },
+  {
+   "row": "development",
+   "col": "scad_fmd",
+   "e": 0.0,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 0,
+   "first_new": null
+  },
+  {
+   "row": "development",
+   "col": "vascular_anomalies",
+   "e": 0.5891848264729621,
+   "pre": 1,
+   "s_new": 1,
+   "l_new": 23,
+   "first_new": 2025
+  },
+  {
+   "row": "development",
+   "col": "sepsis_covid",
+   "e": 1.0605326876513317,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 9,
+   "first_new": null
+  },
+  {
+   "row": "development",
+   "col": "vas_aging",
+   "e": 3.122679580306699,
+   "pre": 1,
+   "s_new": 2,
+   "l_new": 156,
+   "first_new": 2025
+  },
+  {
+   "row": "development",
+   "col": "tumor_endothelium",
+   "e": 4.6545601291364,
+   "pre": 2,
+   "s_new": 4,
+   "l_new": 82,
+   "first_new": 2024
+  },
+  {
+   "row": "development",
+   "col": "lymphatic",
+   "e": 1.6497175141242937,
+   "pre": 2,
+   "s_new": 2,
+   "l_new": 20,
+   "first_new": 2025
+  },
+  {
+   "row": "development",
+   "col": "inflammation",
+   "e": 2.8870056497175143,
+   "pre": 0,
+   "s_new": 4,
+   "l_new": 259,
+   "first_new": 2024
+  },
+  {
+   "row": "development",
+   "col": "thrombosis",
+   "e": 0.4124293785310734,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 50,
+   "first_new": 2024
+  },
+  {
+   "row": "development",
+   "col": "endmt",
+   "e": 0.7070217917675545,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 36,
+   "first_new": 2025
+  },
+  {
+   "row": "development",
+   "col": "vsmc",
+   "e": 5.008071025020177,
+   "pre": 6,
+   "s_new": 5,
+   "l_new": 163,
+   "first_new": 2025
+  },
+  {
+   "row": "development",
+   "col": "angiogenesis",
+   "e": 2.7102502017756254,
+   "pre": 6,
+   "s_new": 2,
+   "l_new": 151,
+   "first_new": 2025
+  },
+  {
+   "row": "therapy_translation",
+   "col": "atherosclerosis",
+   "e": 3.6529459241323647,
+   "pre": 4,
+   "s_new": 22,
+   "l_new": 321,
+   "first_new": 2024
+  },
+  {
+   "row": "therapy_translation",
+   "col": "cad_mi",
+   "e": 0.8006456820016142,
+   "pre": 1,
+   "s_new": 2,
+   "l_new": 194,
+   "first_new": 2026
+  },
+  {
+   "row": "therapy_translation",
+   "col": "aaa",
+   "e": 0.6004842615012107,
+   "pre": 0,
+   "s_new": 9,
+   "l_new": 73,
+   "first_new": 2024
+  },
+  {
+   "row": "therapy_translation",
+   "col": "taad",
+   "e": 1.4011299435028248,
+   "pre": 0,
+   "s_new": 19,
+   "l_new": 148,
+   "first_new": 2024
+  },
+  {
+   "row": "therapy_translation",
+   "col": "hereditary_aortopathy",
+   "e": 0.3252623083131558,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 12,
+   "first_new": null
+  },
+  {
+   "row": "therapy_translation",
+   "col": "pad_cli",
+   "e": 0.1751412429378531,
+   "pre": 0,
+   "s_new": 2,
+   "l_new": 30,
+   "first_new": 2026
+  },
+  {
+   "row": "therapy_translation",
+   "col": "stroke",
+   "e": 1.4011299435028248,
+   "pre": 2,
+   "s_new": 18,
+   "l_new": 274,
+   "first_new": 2024
+  },
+  {
+   "row": "therapy_translation",
+   "col": "csvd",
+   "e": 0.07506053268765134,
+   "pre": 0,
+   "s_new": 7,
+   "l_new": 38,
+   "first_new": 2024
+  },
+  {
+   "row": "therapy_translation",
+   "col": "intracranial_aneurysm_avm",
+   "e": 0.30024213075060535,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 34,
+   "first_new": null
+  },
+  {
+   "row": "therapy_translation",
+   "col": "calcification",
+   "e": 0.45036319612590797,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 44,
+   "first_new": 2025
+  },
+  {
+   "row": "therapy_translation",
+   "col": "hypertension",
+   "e": 0.8506860371267151,
+   "pre": 3,
+   "s_new": 6,
+   "l_new": 99,
+   "first_new": 2025
+  },
+  {
+   "row": "therapy_translation",
+   "col": "pulmonary_vascular",
+   "e": 0.6505246166263116,
+   "pre": 0,
+   "s_new": 6,
+   "l_new": 78,
+   "first_new": 2025
+  },
+  {
+   "row": "therapy_translation",
+   "col": "venous",
+   "e": 0.42534301856335754,
+   "pre": 1,
+   "s_new": 3,
+   "l_new": 106,
+   "first_new": 2026
+  },
+  {
+   "row": "therapy_translation",
+   "col": "microvascular_angina",
+   "e": 0.4003228410008071,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 91,
+   "first_new": null
+  },
+  {
+   "row": "therapy_translation",
+   "col": "vasculitis",
+   "e": 0.22518159806295399,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 15,
+   "first_new": 2026
+  },
+  {
+   "row": "therapy_translation",
+   "col": "restenosis_graft",
+   "e": 0.5254237288135594,
+   "pre": 1,
+   "s_new": 1,
+   "l_new": 253,
+   "first_new": 2025
+  },
+  {
+   "row": "therapy_translation",
+   "col": "diabetic_vascular",
+   "e": 0.4003228410008071,
+   "pre": 1,
+   "s_new": 0,
+   "l_new": 77,
+   "first_new": null
+  },
+  {
+   "row": "therapy_translation",
+   "col": "retina_eye",
+   "e": 0.5754640839386602,
+   "pre": 0,
+   "s_new": 3,
+   "l_new": 52,
+   "first_new": 2024
+  },
+  {
+   "row": "therapy_translation",
+   "col": "kidney_vascular",
+   "e": 0.7255851493139629,
+   "pre": 1,
+   "s_new": 0,
+   "l_new": 77,
+   "first_new": null
+  },
+  {
+   "row": "therapy_translation",
+   "col": "placental",
+   "e": 0.15012106537530268,
+   "pre": 0,
+   "s_new": 1,
+   "l_new": 11,
+   "first_new": 2026
+  },
+  {
+   "row": "therapy_translation",
+   "col": "radiation",
+   "e": 0.12510088781275222,
+   "pre": 0,
+   "s_new": 2,
+   "l_new": 13,
+   "first_new": 2026
+  },
+  {
+   "row": "therapy_translation",
+   "col": "portal_hepatic",
+   "e": 0.15012106537530268,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 15,
+   "first_new": null
+  },
+  {
+   "row": "therapy_translation",
+   "col": "scad_fmd",
+   "e": 0.0,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 1,
+   "first_new": null
+  },
+  {
+   "row": "therapy_translation",
+   "col": "vascular_anomalies",
+   "e": 0.25020177562550444,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 27,
+   "first_new": null
+  },
+  {
+   "row": "therapy_translation",
+   "col": "sepsis_covid",
+   "e": 0.45036319612590797,
+   "pre": 1,
+   "s_new": 0,
+   "l_new": 22,
+   "first_new": null
+  },
+  {
+   "row": "therapy_translation",
+   "col": "vas_aging",
+   "e": 1.3260694108151736,
+   "pre": 1,
+   "s_new": 4,
+   "l_new": 304,
+   "first_new": 2025
+  },
+  {
+   "row": "therapy_translation",
+   "col": "tumor_endothelium",
+   "e": 1.976594027441485,
+   "pre": 3,
+   "s_new": 31,
+   "l_new": 294,
+   "first_new": 2024
+  },
+  {
+   "row": "therapy_translation",
+   "col": "lymphatic",
+   "e": 0.7005649717514124,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 36,
+   "first_new": null
+  },
+  {
+   "row": "therapy_translation",
+   "col": "inflammation",
+   "e": 1.2259887005649717,
+   "pre": 0,
+   "s_new": 8,
+   "l_new": 726,
+   "first_new": 2024
+  },
+  {
+   "row": "therapy_translation",
+   "col": "thrombosis",
+   "e": 0.1751412429378531,
+   "pre": 0,
+   "s_new": 7,
+   "l_new": 95,
+   "first_new": 2025
+  },
+  {
+   "row": "therapy_translation",
+   "col": "endmt",
+   "e": 0.30024213075060535,
+   "pre": 0,
+   "s_new": 0,
+   "l_new": 77,
+   "first_new": null
+  },
+  {
+   "row": "therapy_translation",
+   "col": "vsmc",
+   "e": 2.126715092816788,
+   "pre": 1,
+   "s_new": 2,
+   "l_new": 291,
+   "first_new": 2024
+  },
+  {
+   "row": "therapy_translation",
+   "col": "angiogenesis",
+   "e": 1.1509281678773204,
+   "pre": 0,
+   "s_new": 6,
+   "l_new": 281,
+   "first_new": 2024
+  }
+ ]
+}

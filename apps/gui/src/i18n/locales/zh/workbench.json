@@ -61,7 +61,6 @@
     "agents": "Agent",
     "events": "事件流",
     "notices": "通知",
-    "terminal": "终端",
     "view": "视图",
     "wikiGraph": "知识图谱"
   },
@@ -122,7 +121,8 @@
     "collapse": "折叠侧栏",
     "tagline": "科研工作台",
     "plugins": "插件管理",
-    "moveBack": "将视图移回侧边栏"
+    "moveBack": "将视图移回侧边栏",
+    "pluginsHint": "在此管理已安装的插件。插件的开发由 agent 完成。"
   },
   "editorTabs": {
     "tabsAria": "编辑器标签",
@@ -190,10 +190,6 @@
     "catalogFailed": "模型目录加载失败",
     "catalogEmpty": "模型目录为空，请在「设置 → 模型」中添加",
     "effortUnsupported": "当前模型不支持思考"
-  },
-  "terminal": {
-    "project": "终端项目",
-    "selectProject": "请选择插件项目。"
   },
   "windowControls": {
     "minimize": "最小化",

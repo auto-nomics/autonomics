@@ -17,8 +17,7 @@ use crate::tools::tool_err;
                   on the result, or query specific subtrees via `browser_evaluate`."
 )]
 pub struct ExtractTextInput {
-    #[desc = "Zero-based tab index; defaults to the active tab."]
-    #[default = 0]
+    #[desc = "Zero-based tab index. Omit to use the active tab."]
     pub tab_index: Option<usize>,
 }
 
