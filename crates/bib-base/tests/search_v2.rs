@@ -67,6 +67,33 @@ async fn fields_phrases_identifiers_and_years_preserve_query_intent() {
         let page = db.search_v2(request(term(value, field))).await.unwrap();
         assert_eq!(ids(&page), expected, "{field:?}: {value}");
     }
+    // Citation keys are indexed as identifiers: exact under `identifier:`,
+    // and token-searchable by unfielded words.
+    let key = db.get_article("a").await.unwrap().unwrap().citekey.unwrap();
+    let mut lower = key.clone();
+    lower.make_ascii_lowercase();
+    assert_eq!(
+        ids(&db.search_v2(request(term(&lower, SearchField::Identifier))).await.unwrap()),
+        vec!["a"],
+        "citekey matches the identifier field case-insensitively"
+    );
+    let (stem, _) = key.split_once('-').expect("citekey stem + suffix");
+    assert!(
+        ids(&db.search_v2(request(term(stem, SearchField::Identifier))).await.unwrap())
+            .is_empty(),
+        "identifier: stays exact for citekeys, like DOIs"
+    );
+    assert_eq!(
+        ids(&db
+            .search_v2(request(SearchExpr::Term {
+                value: key.clone(),
+                field: None,
+            }))
+            .await
+            .unwrap()),
+        vec!["a"],
+        "an unfielded citekey finds its article"
+    );
     let phrase = SearchExpr::Phrase {
         value: "gene editing".into(),
         field: Some(SearchField::Title),

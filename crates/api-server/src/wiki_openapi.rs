@@ -28,13 +28,23 @@ pub(crate) struct CreateEntryResponse {
     title: String,
 }
 
+/// A summary when listing, or a full entry for an exact-title lookup.
+#[derive(utoipa::ToSchema)]
+#[serde(untagged)]
+#[allow(dead_code)]
+pub(crate) enum EntryListItem {
+    Summary(wiki::storage::types::ListEntrySummary),
+    Full(wiki::storage::types::KnowledgeEntryData),
+}
+
+/// `GET /entries` answers with a page of summaries, or when `title` is
+/// given with the one full entry having that title.
 #[derive(utoipa::ToSchema)]
 #[allow(dead_code)]
 pub(crate) struct EntryListResponse {
-    /// Number of returned summaries. Absent for an exact-title lookup, where
-    /// `entries` holds the one full `KnowledgeEntryData` instead.
+    /// Number of returned summaries. Absent for an exact-title lookup.
     count: Option<usize>,
-    entries: Vec<wiki::storage::types::ListEntrySummary>,
+    entries: Vec<EntryListItem>,
 }
 
 #[derive(utoipa::ToSchema)]
@@ -65,11 +75,21 @@ pub(crate) struct IdResponse {
     id: String,
 }
 
-/// Several handlers answer `{ "<verb>": true, "id": ... }` where the verb
-/// names the operation (`deleted`, `restored`, `purged`).
-pub(crate) type DeleteResponse = IdResponse;
-pub(crate) type RestoreResponse = IdResponse;
-pub(crate) type PurgeResponse = IdResponse;
+/// The recycle-bin handlers answer `{ "<verb>": true, "id": ... }`.
+macro_rules! acknowledged {
+    ($name:ident, $verb:ident) => {
+        #[derive(utoipa::ToSchema)]
+        #[allow(dead_code)]
+        pub(crate) struct $name {
+            #[schema(example = true)]
+            $verb: bool,
+            id: String,
+        }
+    };
+}
+acknowledged!(DeleteResponse, deleted);
+acknowledged!(RestoreResponse, restored);
+acknowledged!(PurgeResponse, purged);
 
 #[derive(utoipa::ToSchema)]
 #[allow(dead_code)]
@@ -211,6 +231,8 @@ pub(crate) struct DetachResponse {
         wiki::storage::types::SearchHit,
         wiki::storage::types::EntryVersionSummary,
         wiki::storage::types::RecycleItem,
+        crate::wiki::ApiError,
+        EntryListItem,
         crate::wiki::CreateEntryBody,
         crate::wiki::UpdateEntryBody,
         crate::wiki::PutContentBody,
@@ -400,6 +422,26 @@ mod tests {
         for key in serialised.keys() {
             assert!(listed.contains(key), "schema lacks serialised field {key}");
         }
+
+        let items = schemas["EntryListItem"]["oneOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v["$ref"].as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            items,
+            [
+                "#/components/schemas/ListEntrySummary",
+                "#/components/schemas/KnowledgeEntryData"
+            ]
+        );
+        let errors = operation(&doc, "get", "/api/v1/wiki/entries/{id}")["responses"]["404"]["content"]
+            ["application/json"]["schema"]["$ref"]
+            .as_str();
+        assert_eq!(errors, Some("#/components/schemas/WikiError"));
+        let delete = &schemas["DeleteResponse"]["properties"];
+        assert!(delete["deleted"].is_object() && delete.get("applied").is_none());
 
         let upload = &doc["paths"]["/api/v1/wiki/entries/{id}/attachments"]["post"]["requestBody"]
             ["content"];

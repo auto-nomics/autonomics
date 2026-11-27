@@ -197,6 +197,8 @@ pub(crate) struct CollectionPatch {
         crate::rss::import_item,
         crate::rss::items,
     ),
+    // `ResultsQuery` inlines this enum as a `$ref`; it must be registered.
+    components(schemas(bib_types::discovery::DiscoveryResultOrder)),
     tags(
         (name = "bibliography", description = "Literature records and recycle bin"),
         (name = "bibliography-attachments", description = "Attachments, full text, extraction and downloads"),

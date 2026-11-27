@@ -198,7 +198,7 @@
     "apply": "Apply search",
     "fields": {
       "any": "Any field",
-      "identifier": "Identifier",
+      "identifier": "Identifier / citation key",
       "title": "Title",
       "creator": "Author",
       "abstract": "Abstract",
@@ -371,7 +371,7 @@
       "abstract": "Abstract",
       "creator": "Author",
       "publication": "Journal",
-      "identifier": "Identifier",
+      "identifier": "Identifier / citation key",
       "keyword": "Keyword",
       "tag": "Tag",
       "year_text": "Year",

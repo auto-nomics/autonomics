@@ -38,11 +38,11 @@ pub(crate) fn select(article_predicate: Option<&str>) -> String {
          a.title,COALESCE(a.abstract,'') AS abstract,'' AS metadata,{body} AS body, \
          COALESCE((SELECT GROUP_CONCAT(last_name || ' ' || COALESCE(fore_name,''),char(30)) FROM authors WHERE article_id=a.id),'') AS creatorText, \
          COALESCE(a.journal,'') AS publicationText, \
-         COALESCE((SELECT GROUP_CONCAT(kind || ' ' || value,char(30)) FROM identifiers WHERE article_id=a.id),'') AS identifierText, \
+         COALESCE((SELECT GROUP_CONCAT(kind || ' ' || value,char(30)) FROM identifiers WHERE article_id=a.id),'') || \n         CASE WHEN COALESCE(a.citekey,'')='' THEN '' ELSE char(30) || 'citekey ' || a.citekey END AS identifierText, \
          COALESCE(a.keywords,'[]') AS keywordText, \
          COALESCE((SELECT GROUP_CONCAT(t.name,char(30)) FROM itemTags it JOIN tags t ON t.tagID=it.tagID WHERE it.itemID=m.itemID),'') AS tagText, \
          COALESCE(CAST(a.year AS TEXT),'') AS yearText, \
-         COALESCE((SELECT json_group_array(value) FROM identifiers WHERE article_id=a.id),'[]') AS identifierExact "
+         CASE WHEN COALESCE(a.citekey,'')='' THEN COALESCE((SELECT json_group_array(value) FROM identifiers WHERE article_id=a.id),'[]') \n         ELSE json_insert(COALESCE((SELECT json_group_array(value) FROM identifiers WHERE article_id=a.id),'[]'),'$[#]',a.citekey) END AS identifierExact "
         )
     };
     let parent = format!(

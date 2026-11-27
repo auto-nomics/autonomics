@@ -29,7 +29,7 @@ pub(crate) async fn api_index() -> Json<serde_json::Value> {
     Json(json!({
         "name": "autonomics-gateway",
         "version": 1,
-        "modules": ["gateway", "agents", "sessions", "storage", "model-config", "bib"],
+        "modules": ["gateway", "agents", "sessions", "storage", "model-config", "bib", "wiki"],
         "swagger_url": "/swagger-ui",
         "openapi_url": "/api/v1/api-docs/openapi.json",
     }))

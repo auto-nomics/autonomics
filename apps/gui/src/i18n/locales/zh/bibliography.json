@@ -198,7 +198,7 @@
     "apply": "应用检索",
     "fields": {
       "any": "任意字段",
-      "identifier": "标识符",
+      "identifier": "标识符 / 引用键",
       "title": "标题",
       "creator": "作者",
       "abstract": "摘要",
@@ -371,7 +371,7 @@
       "abstract": "摘要",
       "creator": "作者",
       "publication": "期刊",
-      "identifier": "标识符",
+      "identifier": "标识符 / 引用键",
       "keyword": "关键词",
       "tag": "标签",
       "year_text": "年份",

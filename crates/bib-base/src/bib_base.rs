@@ -506,14 +506,14 @@ impl BibCore {
             .transpose()?
             .is_some_and(|token| uuid::Uuid::parse_str(&token).is_ok());
         drop(rows);
-        if version != "12" || !token_valid {
+        if version != "13" || !token_valid {
             let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate).await?;
             let result = async {
                 crate::search_projection::ensure(&tx,true).await?;
                 tx.execute("INSERT INTO bib_meta(key,value) VALUES ('search_revision','1') ON CONFLICT(key) DO UPDATE SET value=CAST(bib_meta.value AS INTEGER)+1",()).await?;
                 tx.execute("INSERT INTO bib_meta(key,value) VALUES ('search_revision_token',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",turso::params![uuid::Uuid::new_v4().to_string()]).await?;
                 tx.execute("INSERT INTO searchOutbox(articleID,revision) SELECT id,(SELECT CAST(value AS INTEGER) FROM bib_meta WHERE key='search_revision') FROM articles WHERE 1=1 ON CONFLICT(articleID) DO UPDATE SET revision=excluded.revision",()).await?;
-                tx.execute("INSERT INTO bib_meta(key,value) VALUES ('search_index_version','12') ON CONFLICT(key) DO UPDATE SET value=excluded.value",()).await?;
+                tx.execute("INSERT INTO bib_meta(key,value) VALUES ('search_index_version','13') ON CONFLICT(key) DO UPDATE SET value=excluded.value",()).await?;
                 Ok::<_,Error>(())
             }.await;
             if let Err(error) = result {
