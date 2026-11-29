@@ -10,7 +10,7 @@ import { useEffect, useRef, useState } from "react";
 import { createHtmlRenderer } from "@comark/html";
 import DOMPurify from "dompurify";
 import { comarkBasePlugins, comarkBaseComponents } from "@/lib/comark-markdown";
-import { SANITIZE } from "@/lib/markdown";
+import { RESOURCE_LINK_URI_REGEXP, SANITIZE } from "@/lib/markdown";
 
 const renderer = createHtmlRenderer({
   plugins: comarkBasePlugins,
@@ -28,7 +28,7 @@ export function sanitizeAgentHtml(html: string): string {
   return DOMPurify.sanitize(html, {
     ...SANITIZE,
     // DOMPurify default safe URI rules, extended only for internal resources.
-    ALLOWED_URI_REGEXP: /^(?:(?:wiki|bib):\/\/|(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix):|[^a-z]|[a-z+.-]+(?:[^a-z+.-:]|$))/i,
+    ALLOWED_URI_REGEXP: RESOURCE_LINK_URI_REGEXP,
   });
 }
 

@@ -1,0 +1,197 @@
+/**
+ * "Send selection to agent" for a rendered wiki entry.
+ *
+ * When the reader selects text inside the entry body, a small floating
+ * action appears under the selection. Activating it adds the passage to
+ * the context basket, which attaches it to the agent's next message.
+ *
+ * The passage keeps the entry's references: citation marks and wikilink
+ * chips are rendered as their source syntax (`[@citekey]`, `[[target]]`)
+ * so the agent receives keys it can resolve, not superscript numbers.
+ */
+import { toast } from "sonner";
+import { useContextBasket } from "@/features/context/context-basket";
+import type { WikiEntry } from "./wiki-types";
+
+/** Longer passages are cut; the source pointer lets the agent read the rest. */
+const MAX_CHARS = 12000;
+
+const BLOCK = new Set([
+  "ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DETAILS", "DIV", "DL", "DD", "DT", "FIELDSET", "FIGCAPTION", "FIGURE",
+  "FOOTER", "FORM", "H1", "H2", "H3", "H4", "H5", "H6", "HEADER", "HR", "LI", "MAIN", "NAV", "OL", "P", "PRE",
+  "SECTION", "TABLE", "TBODY", "THEAD", "TR", "UL", "IMG",
+]);
+const SKIP = new Set(["BUTTON", "SCRIPT", "STYLE"]);
+
+/** Plain text for a cloned selection, with line breaks at block boundaries. */
+export function selectionText(fragment: Node): string {
+  let out = "";
+  const walk = (node: Node) => {
+    if (node instanceof Text) {
+      out += node.data;
+      return;
+    }
+    if (!(node instanceof HTMLElement)) return;
+    const tag = node.tagName;
+    if (SKIP.has(tag)) return;
+    if (node.classList.contains("md-citation")) {
+      // Comark splits a group's label across nodes; the keys live on the mark.
+      const keys = node.dataset.citekeys ?? node.dataset.citekey ?? "";
+      if (keys) out += `[@${keys.trim().split(/\s+/).join("; @")}]`;
+      return;
+    }
+    if (node.hasAttribute("data-wikilink")) {
+      const target = node.dataset.wikilink ?? "";
+      const label = node.textContent?.trim() ?? "";
+      out += label && label !== target ? `[[${target}|${label}]]` : `[[${target}]]`;
+      return;
+    }
+    if (tag === "BR") { out += "\n"; return; }
+    const block = BLOCK.has(tag);
+    if (block) out += "\n";
+    if (tag === "TD" || tag === "TH") out += "\t";
+    if (tag === "IMG") out += node.getAttribute("alt") ? `[图片：${node.getAttribute("alt")}]` : "[图片]";
+    for (const child of node.childNodes) walk(child);
+    if (tag === "PRE") out += "\n";
+    if (block) out += "\n";
+  };
+  for (const child of fragment.childNodes) walk(child);
+  return out.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+type Passage = { text: string; rect: DOMRect };
+
+function readSelection(container: HTMLElement): Passage | null {
+  const selection = window.getSelection();
+  if (!selection?.rangeCount || selection.isCollapsed) return null;
+  const range = selection.getRangeAt(0);
+  const root = range.commonAncestorContainer;
+  if (!(root instanceof Node && container.contains(root)) && root !== container) return null;
+  // A selection that reaches outside the entry (e.g. into the page chrome)
+  // is a page selection, not a passage of this entry.
+  if (!container.contains(range.startContainer) || !container.contains(range.endContainer)) return null;
+  const text = selectionText(range.cloneContents());
+  if (!text) return null;
+  const rect = range.getBoundingClientRect();
+  if (!rect.width && !rect.height) return null;
+  return { text, rect };
+}
+
+export function attachSelectionSend(
+  container: HTMLElement,
+  entry: Pick<WikiEntry, "id" | "title" | "mtime">,
+  basket: ReturnType<typeof useContextBasket>,
+): () => void {
+  // The action is a single button outside the selectable body, so clicking it
+  // does not disturb the selection it refers to.
+  const popup = document.createElement("div");
+  popup.className = "wiki-selection-send";
+  popup.setAttribute("role", "toolbar");
+  popup.setAttribute("aria-label", "选中内容操作");
+  popup.hidden = true;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "wiki-selection-send-action";
+  button.textContent = "发送到 Agent";
+  button.title = "把选中内容作为参考资料发给当前 Agent 会话";
+  popup.append(button);
+  document.body.append(popup);
+
+  let passage: Passage | null = null;
+  let pointerDown = false;
+  let frame = 0;
+
+  const hide = () => {
+    cancelAnimationFrame(frame);
+    passage = null;
+    popup.hidden = true;
+  };
+  const show = () => {
+    const next = readSelection(container);
+    if (!next) { hide(); return; }
+    passage = next;
+    // Measure before placing: the button's width decides the clamping.
+    popup.hidden = false;
+    const { left, bottom, right } = next.rect;
+    const { offsetWidth, offsetHeight } = popup;
+    const margin = 8;
+    const maxLeft = window.innerWidth - offsetWidth - margin;
+    const overflows = bottom + offsetHeight + 6 > window.innerHeight - margin;
+    popup.style.left = `${Math.max(margin, Math.min(left, maxLeft))}px`;
+    // Centred on the selection when it fits, else pinned to the left edge.
+    if (offsetWidth <= right - left + 24) {
+      popup.style.left = `${Math.max(margin, Math.min((left + right - offsetWidth) / 2, maxLeft))}px`;
+    }
+    popup.style.top = `${overflows ? Math.max(margin, next.rect.top - offsetHeight - 6) : bottom + 6}px`;
+  };
+  const refresh = () => {
+    if (pointerDown) return; // still dragging: wait for the release
+    cancelAnimationFrame(frame);
+    // Let the browser finish updating the selection after the gesture.
+    frame = requestAnimationFrame(show);
+  };
+
+  const send = () => {
+    if (!passage) return;
+    if (!basket?.available) {
+      toast.info("请先选择 Agent 会话");
+      return;
+    }
+    const text = passage.text.length > MAX_CHARS ? `${passage.text.slice(0, MAX_CHARS)}…` : passage.text;
+    basket.add({
+      kind: "knowledge",
+      // Same entry + same passage = same resource: re-adding refreshes it
+      // instead of stacking a duplicate in the basket.
+      id: JSON.stringify([entry.id, text]),
+      // The chip shows the opening words, so two passages of one entry
+      // stay distinguishable in the basket strip.
+      title: `${entry.title} · ${text.replace(/\s+/g, " ").slice(0, 14)}${text.length > 14 ? "…" : ""}`,
+      scope: "知识词条中被选中的片段（非全文）",
+      source: `wiki:${entry.id}`,
+      revision: entry.mtime ? String(entry.mtime) : undefined,
+      content: text,
+    });
+    toast.success(`已加入当前会话引用 · ${basket.contextLabel}`);
+    window.getSelection()?.removeAllRanges();
+    hide();
+  };
+  button.addEventListener("click", send);
+
+  const onPointerDown = (event: PointerEvent) => {
+    if (event.button !== 0) return;
+    pointerDown = true;
+    hide();
+  };
+  const onPointerUp = (event: PointerEvent) => {
+    if (event.button !== 0) return;
+    pointerDown = false;
+    refresh();
+  };
+  const onScroll = (event: Event) => {
+    if (event.target instanceof Node && popup.contains(event.target)) return;
+    hide();
+  };
+  const onKey = (event: KeyboardEvent) => {
+    if (event.key === "Escape") hide();
+  };
+  container.addEventListener("pointerdown", onPointerDown);
+  // The release often lands outside the entry when a drag overshoots.
+  document.addEventListener("pointerup", onPointerUp);
+  document.addEventListener("pointercancel", onPointerUp);
+  document.addEventListener("selectionchange", refresh);
+  document.addEventListener("keydown", onKey);
+  window.addEventListener("resize", hide);
+  window.addEventListener("scroll", onScroll, true);
+  return () => {
+    cancelAnimationFrame(frame);
+    container.removeEventListener("pointerdown", onPointerDown);
+    document.removeEventListener("pointerup", onPointerUp);
+    document.removeEventListener("pointercancel", onPointerUp);
+    document.removeEventListener("selectionchange", refresh);
+    document.removeEventListener("keydown", onKey);
+    window.removeEventListener("resize", hide);
+    window.removeEventListener("scroll", onScroll, true);
+    button.removeEventListener("click", send);
+    popup.remove();
+  };
+}

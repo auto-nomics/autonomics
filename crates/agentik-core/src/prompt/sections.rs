@@ -40,6 +40,12 @@ const PROMPT_WIKI_READ: &str = concat!("\n", include_str!("system_prompt/section
 
 const PROMPT_WIKI_WRITE: &str = concat!("\n", include_str!("system_prompt/sections/wiki_write.md"));
 
+/// Standalone entry rules (title, content, citation, structure). Shipped to
+/// every wiki-reading agent: the curator writes under them, everyone else
+/// drafts handoff text under them.
+const PROMPT_WIKI_ENTRY_RULES: &str =
+    concat!("\n", include_str!("system_prompt/sections/wiki_entry_rules.md"));
+
 const PROMPT_RESOURCE_DOWNLOADS: &str = concat!(
     "\n",
     include_str!("system_prompt/sections/resource_downloads.md")
@@ -131,6 +137,9 @@ pub fn build_system_prompt<C: PromptCapabilities>(caps: &C) -> String {
     }
     if caps.enable_wiki_write() {
         s.push_str(PROMPT_WIKI_WRITE);
+    }
+    if caps.enable_wiki_read() {
+        s.push_str(PROMPT_WIKI_ENTRY_RULES);
     }
     if caps.enable_hpc() {
         s.push_str(PROMPT_HPC);
@@ -238,35 +247,73 @@ mod filesystem_prompt_tests {
 mod wiki_entry_content_tests {
     use crate::profile::AgentKind;
 
-    /// The curator is the only role that writes entries, so it is the only
-    /// one that gets the entry-content rules.
+    const RULES: [&str; 10] = [
+        "### Entry rules",
+        "Titles name the concept",
+        "Facts and pointers, not a work log",
+        "No first person",
+        "One entry, one topic",
+        "Link where the entity is mentioned",
+        "Correct in place",
+        "Every knowledge claim requires stored, cited evidence",
+        "Structure carries the hierarchy",
+        "Skills are ordinary entries",
+    ];
+
+    /// Every agent reads the wiki and may draft entry text for the
+    /// curator, so the entry rules — including the concept-named-title
+    /// rule — ship once, to every kind.
     #[test]
-    fn curator_gets_entry_content_rules() {
-        let prompt = super::build_system_prompt(&AgentKind::Curator);
-        assert!(prompt.contains("### Entry content rules"), "{prompt}");
-        assert!(
-            prompt.contains("Facts and pointers, not a work log"),
-            "{prompt}"
-        );
-        assert!(prompt.contains("No first person"), "{prompt}");
-        assert!(
-            prompt.contains("Structure carries the hierarchy"),
-            "{prompt}"
-        );
+    fn entry_rules_reach_every_kind_exactly_once() {
+        for kind in AgentKind::ALL {
+            let prompt = super::build_system_prompt(&kind);
+            for rule in RULES {
+                assert_eq!(
+                    prompt.matches(rule).count(),
+                    1,
+                    "{kind:?}: rule {rule:?} must appear exactly once\n{prompt}"
+                );
+            }
+        }
     }
 
-    /// Non-curators propose entry text to the curator, so they must not be
-    /// handed the write-path rules (they have no write tools).
+    /// A title must not carry an occasion marker, and a newer state must
+    /// not become a second entry.
     #[test]
-    fn non_curator_kinds_do_not_get_entry_content_rules() {
+    fn title_rule_excludes_years_and_versions() {
+        let prompt = super::build_system_prompt(&AgentKind::Curator);
+        let rule = prompt
+            .find("Titles name the concept")
+            .map(|at| prompt[at..].split("\n- **").next().unwrap())
+            .expect("title rule");
+        assert!(rule.contains("no year, date, version, edition, or release marker"));
+        assert!(rule.contains("never a reason to create a second entry"));
+        assert!(rule.contains("as aliases"));
+    }
+
+    /// Links belong on the mention, never in a trailing block.
+    #[test]
+    fn link_rule_forbids_trailing_link_piles() {
+        let prompt = super::build_system_prompt(&AgentKind::Curator);
+        let rule = prompt
+            .find("Link where the entity is mentioned")
+            .map(|at| prompt[at..].split("\n- **").next().unwrap())
+            .expect("link rule");
+        assert!(rule.contains("inside the sentence or bullet"));
+        assert!(rule.contains("Never pile links at the end of an entry"));
+        assert!(rule.contains("See also"));
+    }
+
+    /// Non-writers propose entry text but hold no write tools, so they get
+    /// the rules without the write-path tool section.
+    #[test]
+    fn only_writers_get_write_tools() {
         for kind in AgentKind::ALL {
-            if kind.enable_wiki_write() {
-                continue;
-            }
             let prompt = super::build_system_prompt(&kind);
-            assert!(
-                !prompt.contains("### Entry content rules"),
-                "{kind:?} must not receive write-path rules"
+            assert_eq!(
+                prompt.contains("### Knowledge Base (Curation)"),
+                kind.enable_wiki_write(),
+                "{kind:?}"
             );
         }
     }

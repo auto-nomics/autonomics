@@ -5,6 +5,8 @@ import { findEntryByTitle } from "./wiki-api";
 import { openWikiEntry } from "./wiki-state";
 import { attachCitationHoverCards } from "./citation-hover-card";
 import { CITATION_AT_START, CITATION_GROUP, citationParts, createCitationNumbering } from "./citations";
+import { openResourceLink } from "@/features/agent/resource-links";
+import { resourceLinkHref } from "./external-links";
 
 const excluded = 'a, code, kbd, script, style, textarea, [data-type="code-block"], [data-type="math-block"], [data-type="inline-math"], [data-type="a"], .vditor-ir__marker, .vditor-ir__preview, .katex, [data-wiki-link-source]';
 
@@ -63,6 +65,14 @@ export function observeWikiEditorLinks(editor: Vditor) {
           return node instanceof Text ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
         },
       });
+      // Resource links (`[title](bib://ID)`) stay Vditor's own link nodes;
+      // only hint that they open in-app. Lute never receives this markup.
+      for (const link of body.querySelectorAll<HTMLElement>('[data-type="a"]')) {
+        const href = resourceLinkHref(link.querySelector(".vditor-ir__marker--link")?.textContent ?? "");
+        link.classList.toggle("md-resourcelink-source", href !== null);
+        if (href !== null) link.title = `${/^bib:/i.test(href) ? "打开文献" : "打开词条"} · Ctrl/Cmd+点击打开`;
+        else link.removeAttribute("title");
+      }
       // Snapshot before editing the tree so newly created marks are never
       // taken for source. A group always contributes all its original keys.
       const nodes: (HTMLElement | Text)[] = [];
@@ -133,6 +143,18 @@ export function observeWikiEditorLinks(editor: Vditor) {
     if (event.target.closest(".md-citation")) {
       event.preventDefault();
       event.stopPropagation();
+      return;
+    }
+    // A resource link in the instant-render editor is a source node, not
+    // an anchor: Ctrl/Cmd+click opens it, a plain click keeps editing it.
+    const sourceLink = event.target.closest<HTMLElement>('[data-type="a"]');
+    if (sourceLink) {
+      if (!event.ctrlKey && !event.metaKey) return;
+      const href = resourceLinkHref(sourceLink.querySelector(".vditor-ir__marker--link")?.textContent ?? "");
+      if (href === null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      openResourceLink(href, sourceLink.querySelector(".vditor-ir__link")?.textContent?.trim() ?? "");
       return;
     }
     const link = event.target.closest<HTMLElement>(".md-wikilink[data-wiki-link-source]");

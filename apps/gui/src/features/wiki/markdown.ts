@@ -28,7 +28,7 @@ import { renderHtml } from "@comark/html";
 import { defineComarkPlugin, type ElementNode, type MarkdownExitPlugin } from "comark";
 import DOMPurify from "dompurify";
 import { comarkBasePlugins, comarkBaseComponents } from "@/lib/comark-markdown";
-import { escapeHtml, SANITIZE, wikiLexer } from "@/lib/markdown";
+import { escapeHtml, RESOURCE_LINK_URI_REGEXP, SANITIZE, wikiLexer } from "@/lib/markdown";
 import { CITATION_AT_START, citationParts, createCitationNumbering } from "./citations";
 import { wikiAttachmentRef, wikiAttachmentUrl } from "@/lib/wiki-attachment-ref";
 type MarkdownExit = Parameters<MarkdownExitPlugin>[0];
@@ -153,7 +153,30 @@ export async function renderWikiMarkdown(text: string, entryId?: string): Promis
     plugins: wikiPlugins(),
     components: wikiComponents(entryId),
   });
-  return DOMPurify.sanitize(html, SANITIZE);
+  const clean = DOMPurify.sanitize(html, {
+    ...SANITIZE,
+    // Internal resource links (`bib://ARTICLE_ID`, `wiki://ENTRY_ID`) keep
+    // their href; the delegated click handler routes them in-app.
+    ALLOWED_URI_REGEXP: RESOURCE_LINK_URI_REGEXP,
+  });
+  return tagResourceLinks(clean);
+}
+
+// ── resource links ────────────────────────────────────────────────────
+
+const RESOURCE_LINK_RE = /<a ([^>]*?)href="((?:wiki|bib):\/\/[^"]*)"/gi;
+
+/**
+ * Marks internal resource links emitted as ordinary markdown links
+ * (`[title](bib://ARTICLE_ID)`) so they get the in-app link style and a
+ * tooltip naming the destination. Runs on sanitized HTML, where attribute
+ * values are entity-escaped, so the quoted href cannot contain a quote.
+ */
+export function tagResourceLinks(html: string): string {
+  return html.replace(RESOURCE_LINK_RE, (_match, before: string, href: string) => {
+    const bib = /^bib:/i.test(href);
+    return `<a ${before}class="${bib ? "md-resourcelink md-resourcelink--bib" : "md-resourcelink md-resourcelink--wiki"}" href="${href}" title="${bib ? "打开文献" : "打开词条"}"`;
+  });
 }
 
 /**

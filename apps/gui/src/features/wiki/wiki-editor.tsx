@@ -285,7 +285,9 @@ function LinksTab({
         const id = ids[next++];
         try {
           const source = await getEntry(id);
-          if (!cancelled) setContexts(previous => ({ ...previous, [id]: findMentionContext(source.content, entry) }));
+          // A deleted or unreadable ref resolves to an empty body: the row
+          // stays listed without a context snippet.
+          if (!cancelled) setContexts(previous => ({ ...previous, [id]: source?.content ? findMentionContext(source.content, entry) : null }));
         } catch {
           if (!cancelled) setContexts(previous => ({ ...previous, [id]: null }));
         }

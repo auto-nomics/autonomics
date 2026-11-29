@@ -268,3 +268,9 @@ export function wikiLexer(content: string): Tokens.Generic[] {
 
 /** Shared DOMPurify profile (html + mathMl) for the Comark pipelines. */
 export { SANITIZE };
+
+/** DOMPurify's default safe URI rules, extended only for the app's internal
+ *  resource links (`wiki://ENTRY_ID`, `bib://ARTICLE_ID`). Routed in-app by
+ *  `openResourceLink`; without this the sanitizer drops the href. */
+export const RESOURCE_LINK_URI_REGEXP =
+  /^(?:(?:wiki|bib):\/\/|(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix):|[^a-z]|[a-z+.-]+(?:[^a-z+.-:]|$))/i;

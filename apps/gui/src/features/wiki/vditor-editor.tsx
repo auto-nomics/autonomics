@@ -12,6 +12,7 @@ import { prepareVditor, setVditorCodeTheme } from "./vditor-runtime";
 import { observeWikiEditorImages } from "./vditor-images";
 import { attachWikiDocumentLayout } from "./vditor-layout";
 import { observeWikiEditorLinks } from "./vditor-wikilinks";
+import { openContentLink } from "./external-links";
 import { wikiMarkdownForVditor } from "./vditor-markdown";
 
 type ImageUpload = { token: string; file: File; error?: string };
@@ -275,6 +276,10 @@ export function VditorEditor({ entryId, initialContent, onChange, onUploadsChang
     root.addEventListener("paste", paste, true);
     root.addEventListener("click", afterCommand, true);
     root.addEventListener("keydown", keydown, true);
+    // 捕获阶段:先于 Vditor 的链接处理把 bib:// / wiki:// 资源链接送进
+    // 应用内,http(s) 外链送到新标签页。
+    root.addEventListener("click", openContentLink, true);
+    root.addEventListener("auxclick", openContentLink, true);
     const unsubscribeTheme = subscribeTheme(() => {
       if (initialized && !disposed) {
         const dark = getResolvedTheme() === "dark";
@@ -291,6 +296,8 @@ export function VditorEditor({ entryId, initialContent, onChange, onUploadsChang
       root.removeEventListener("paste", paste, true);
       root.removeEventListener("click", afterCommand, true);
       root.removeEventListener("keydown", keydown, true);
+      root.removeEventListener("click", openContentLink, true);
+      root.removeEventListener("auxclick", openContentLink, true);
       releaseImages?.();
       releaseLinks?.();
       documentLayout?.release();
