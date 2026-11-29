@@ -361,6 +361,60 @@ body {
 .md-wikilink--missing:hover {
   color: var(--foreground);
 }
+/* ── wiki selection action ("发送到 Agent" under a selected passage) ── */
+.wiki-selection-send {
+  position: fixed;
+  z-index: 180;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--popover);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+.wiki-selection-send[hidden] {
+  display: none;
+}
+.wiki-selection-send-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--foreground);
+  font-size: 12px;
+  line-height: 20px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.wiki-selection-send-action:hover,
+.wiki-selection-send-action:focus-visible {
+  background: var(--accent);
+  color: var(--primary);
+  outline: none;
+}
+
+/* ── wiki resource links (`[title](bib://ID)` / `[title](wiki://ID)`) ── */
+:is(.md, .wiki-vditor .vditor-reset) a.md-resourcelink,
+:is(.md, .wiki-vditor .vditor-reset) a[href^="bib://"],
+:is(.md, .wiki-vditor .vditor-reset) a[href^="wiki://"] {
+  color: var(--primary);
+  text-decoration: none;
+  /* Solid underline: an internal record, unlike the dashed wikilink chip. */
+  border-bottom: 1px solid color-mix(in oklab, var(--primary) 60%, transparent);
+  border-radius: 2px;
+  padding: 0 0.08em;
+  margin: 0 -0.08em;
+}
+/* Instant-render editor: the link is shown as its source, not an anchor. */
+.wiki-vditor .vditor-reset .vditor-ir__node.md-resourcelink-source .vditor-ir__link {
+  color: var(--primary);
+  font-weight: 500;
+}
+:is(.md, .wiki-vditor .vditor-reset) a.md-resourcelink:hover {
+  background: color-mix(in oklab, var(--primary) 12%, transparent);
+}
 .md-citation-group {
   white-space: nowrap;
   font-size: 0.75em;

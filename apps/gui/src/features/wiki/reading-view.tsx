@@ -14,6 +14,9 @@ import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { extractWikiTargets, useWikiMarkdown } from "./markdown";
 import { attachCitationHoverCards } from "./citation-hover-card";
+import { attachSelectionSend } from "./selection-send";
+import { useContextBasket } from "@/features/context/context-basket";
+import { openContentLink } from "./external-links";
 import { findEntryByTitle, formatTime } from "./wiki-api";
 import type { WikiEntry } from "./wiki-types";
 
@@ -79,6 +82,7 @@ export function ReadingView({
   const html = useWikiMarkdown(entry.content, entry.id);
   const imagePreview = useWikiImages(containerRef, html, true);
   const [linkExists, setLinkExists] = useState<Record<string, boolean>>({});
+  const basket = useContextBasket();
 
   // Resolve every wikilink target once per content revision; the DOM pass
   // below paints missing ones as create prompts (SiYuan's broken-link look).
@@ -147,11 +151,17 @@ export function ReadingView({
         }
         return;
       }
+      openContentLink(event);
       open(hit, event);
     };
     // 中键触发 auxclick(浏览器的"在新标签页打开")。
     const onAuxClick = (event: MouseEvent) => {
       if (event.button !== 1) return;
+      // bib:// / wiki:// 链接中键同样在应用内打开(浏览器自身无法导航)。
+      if (!(event.target instanceof Element) || !event.target.closest("[data-wikilink]")) {
+        openContentLink(event);
+        return;
+      }
       event.preventDefault();
       const hit = event.target instanceof HTMLElement ? event.target : null;
       open(hit, event);
@@ -169,6 +179,14 @@ export function ReadingView({
     if (!container) return;
     return attachCitationHoverCards(container);
   }, [html]);
+
+  // Selecting a passage offers "发送到 Agent": it joins the context basket
+  // and is attached to the active agent's next message.
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    return attachSelectionSend(container, entry, basket);
+  }, [html, entry.id, entry.title, entry.mtime, basket]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
