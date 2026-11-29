@@ -1318,23 +1318,24 @@ async fn permanently_delete_article(
     ))
 }
 
+/// Accepts the path segment as the internal article id OR a stable citekey
+/// (agent / wiki links navigate by citekey) and returns the canonical id,
+/// so the attachment, fulltext and annotation routes below resolve the
+/// same record `get_article` does.
 async fn require_active_article(
     shared: &BibShared,
     id: &str,
-) -> Result<(), (StatusCode, Json<ApiError>)> {
-    if shared
-        .bib
-        .get_article(id)
-        .await
-        .map_err(internal)?
-        .is_none()
-    {
-        return Err(error(
+) -> Result<String, (StatusCode, Json<ApiError>)> {
+    let article = match shared.bib.get_article(id).await.map_err(internal)? {
+        Some(article) => Some(article),
+        None => shared.bib.find_by_citekey(id).await.map_err(internal)?,
+    };
+    article.map(|article| article.id).ok_or_else(|| {
+        error(
             StatusCode::NOT_FOUND,
             "Article is missing or in trash; restore it before accessing attachments.",
-        ));
-    }
-    Ok(())
+        )
+    })
 }
 
 async fn structure_response(
@@ -1343,7 +1344,7 @@ async fn structure_response(
     key: Option<&str>,
     generate: bool,
 ) -> ApiResult {
-    require_active_article(shared, id).await?;
+    let id = &require_active_article(shared, id).await?;
     let fulltext = match key {
         Some(key) => shared.bib.get_attachment_fulltext(id, key).await,
         None => shared.bib.get_fulltext(id).await,
@@ -1432,7 +1433,7 @@ async fn get_fulltext(
     Path(id): Path<String>,
     Query(page_query): Query<FulltextPageQuery>,
 ) -> ApiResult {
-    require_active_article(&shared, &id).await?;
+    let id = require_active_article(&shared, &id).await?;
     let (offset, limit) = page_query.normalized();
     let page = shared
         .bib
@@ -1467,7 +1468,7 @@ async fn list_attachments(
     State(shared): State<Arc<BibShared>>,
     Path(id): Path<String>,
 ) -> ApiResult {
-    require_active_article(&shared, &id).await?;
+    let id = require_active_article(&shared, &id).await?;
     let attachments = shared.bib.zotero_attachments(&id).await.map_err(internal)?;
     Ok(Json(json!({ "attachments": attachments })))
 }
@@ -1694,7 +1695,7 @@ async fn get_attachment(
     State(shared): State<Arc<BibShared>>,
     Path((id, key)): Path<(String, String)>,
 ) -> ApiResult {
-    require_active_article(&shared, &id).await?;
+    let id = require_active_article(&shared, &id).await?;
     let attachment = shared
         .bib
         .zotero_attachment_by_key(&id, &key)
@@ -1719,7 +1720,7 @@ async fn download_attachment(
     Path((id, key)): Path<(String, String)>,
     Query(query): Query<AttachmentDownloadQuery>,
 ) -> Result<Response, (StatusCode, Json<ApiError>)> {
-    require_active_article(&shared, &id).await?;
+    let id = require_active_article(&shared, &id).await?;
     if let Some(ft) = shared
         .bib
         .get_attachment_fulltext(&id, &key)
@@ -1808,7 +1809,7 @@ async fn set_preferred_attachment(
     State(shared): State<Arc<BibShared>>,
     Path((id, key)): Path<(String, String)>,
 ) -> ApiResult {
-    require_active_article(&shared, &id).await?;
+    let id = require_active_article(&shared, &id).await?;
     let attachment = shared
         .bib
         .zotero_attachment_by_key(&id, &key)
@@ -1879,7 +1880,7 @@ async fn delete_attachment_by_key(
     State(shared): State<Arc<BibShared>>,
     Path((id, key)): Path<(String, String)>,
 ) -> ApiResult {
-    require_active_article(&shared, &id).await?;
+    let id = require_active_article(&shared, &id).await?;
     let existing_fulltext = shared
         .bib
         .get_attachment_fulltext(&id, &key)
@@ -1934,7 +1935,7 @@ async fn get_attachment_fulltext(
     Path((id, key)): Path<(String, String)>,
     Query(page_query): Query<FulltextPageQuery>,
 ) -> ApiResult {
-    require_active_article(&shared, &id).await?;
+    let id = require_active_article(&shared, &id).await?;
     let (offset, limit) = page_query.normalized();
     let fulltext = shared
         .bib
@@ -1976,7 +1977,7 @@ async fn reextract_attachment_fulltext(
     State(shared): State<Arc<BibShared>>,
     Path((id, key)): Path<(String, String)>,
 ) -> ApiResult {
-    require_active_article(&shared, &id).await?;
+    let id = require_active_article(&shared, &id).await?;
     let attachment = shared
         .bib
         .zotero_attachment_by_key(&id, &key)
@@ -2164,7 +2165,7 @@ async fn reextract_fulltext(
     State(shared): State<Arc<BibShared>>,
     Path(id): Path<String>,
 ) -> ApiResult {
-    require_active_article(&shared, &id).await?;
+    let id = require_active_article(&shared, &id).await?;
     let existing = shared
         .bib
         .get_fulltext(&id)
@@ -2224,7 +2225,7 @@ async fn download_fulltext(
     method: Method,
     headers: HeaderMap,
 ) -> Result<Response, (StatusCode, Json<ApiError>)> {
-    require_active_article(&shared, &id).await?;
+    let id = require_active_article(&shared, &id).await?;
     let fulltext = shared
         .bib
         .get_fulltext(&id)
@@ -2356,7 +2357,7 @@ async fn download_figure(
     State(shared): State<Arc<BibShared>>,
     Path((id, name)): Path<(String, String)>,
 ) -> Result<Response, (StatusCode, Json<ApiError>)> {
-    require_active_article(&shared, &id).await?;
+    let id = require_active_article(&shared, &id).await?;
     let fulltext = shared.bib.get_fulltext(&id).await.map_err(internal)?;
     if fulltext.is_none() {
         return Err(error(
@@ -2452,7 +2453,7 @@ async fn delete_fulltext(
     State(shared): State<Arc<BibShared>>,
     Path(id): Path<String>,
 ) -> ApiResult {
-    require_active_article(&shared, &id).await?;
+    let id = require_active_article(&shared, &id).await?;
     let existing = shared.bib.get_fulltext(&id).await.map_err(internal)?;
     shared.bib.delete_fulltext(&id).await.map_err(internal)?;
     if let Some(existing) = existing {
@@ -2480,7 +2481,7 @@ async fn list_annotations(
     State(shared): State<Arc<BibShared>>,
     Path(id): Path<String>,
 ) -> ApiResult {
-    require_active_article(&shared, &id).await?;
+    let id = require_active_article(&shared, &id).await?;
     let annotations = shared
         .bib
         .list_annotations(&id, None)
@@ -2511,7 +2512,7 @@ async fn add_annotation(
     Path(id): Path<String>,
     Json(input): Json<AddAnnotationRequest>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<ApiError>)> {
-    require_active_article(&shared, &id).await?;
+    let id = require_active_article(&shared, &id).await?;
     if input.content.trim().is_empty() {
         return Err(error(StatusCode::BAD_REQUEST, "content is required"));
     }
@@ -2618,7 +2619,7 @@ async fn list_attachment_annotations(
     State(shared): State<Arc<BibShared>>,
     Path((id, key)): Path<(String, String)>,
 ) -> ApiResult {
-    require_active_article(&shared, &id).await?;
+    let id = require_active_article(&shared, &id).await?;
     shared
         .bib
         .zotero_attachment_by_key(&id, &key)
@@ -2645,7 +2646,7 @@ async fn add_attachment_annotation(
     Path((id, key)): Path<(String, String)>,
     Json(input): Json<AddAnnotationRequest>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<ApiError>)> {
-    require_active_article(&shared, &id).await?;
+    let id = require_active_article(&shared, &id).await?;
     shared
         .bib
         .zotero_attachment_by_key(&id, &key)

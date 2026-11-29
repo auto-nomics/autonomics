@@ -1549,6 +1549,116 @@ async fn bib_supports_multiple_zotero_attachments() {
     assert_eq!(body["attachments"][0]["key"], first_key);
 }
 
+#[tokio::test]
+async fn bib_attachment_routes_resolve_a_citekey_like_the_article_route() {
+    let (app, _shared, _directory) = build_app_with_vfs().await;
+    let create = app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/api/v1/bib/articles",
+            Some(r#"{ "title": "Citekey reader", "doi": "10.1000/citekey-reader" }"#.to_owned()),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(create.status(), StatusCode::CREATED);
+    let created: serde_json::Value =
+        serde_json::from_slice(&create.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    // Imported / saved records carry a stable citekey that differs from the id.
+    let path_id = "doi%3A10.1000%2Fcitekey-reader";
+    let current = app
+        .clone()
+        .oneshot(request(
+            "GET",
+            &format!("/api/v1/bib/articles/{path_id}"),
+            None,
+        ))
+        .await
+        .unwrap();
+    let current: serde_json::Value =
+        serde_json::from_slice(&current.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let id = current["article"]["id"].as_str().unwrap();
+    let citekey = current["article"]["citekey"].as_str().unwrap().to_owned();
+    assert!(!citekey.is_empty());
+    assert_ne!(id, citekey);
+
+    let upload = Request::builder()
+        .method("POST")
+        .uri(format!("/api/v1/bib/articles/{citekey}/attachments"))
+        .header("content-type", "multipart/form-data; boundary=boundary")
+        .body(Body::from(
+            "--boundary\r\ncontent-disposition: form-data; name=\"file\"; filename=\"paper.txt\"\r\ncontent-type: text/plain\r\n\r\ncitekey attachment\r\n--boundary--\r\n".to_owned(),
+        ))
+        .unwrap();
+    // Uploads still address the internal id; the reader only reads by citekey.
+    assert_eq!(
+        app.clone().oneshot(upload).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    let upload = Request::builder()
+        .method("POST")
+        .uri(format!("/api/v1/bib/articles/{path_id}/attachments"))
+        .header("content-type", "multipart/form-data; boundary=boundary")
+        .body(Body::from(
+            "--boundary\r\ncontent-disposition: form-data; name=\"file\"; filename=\"paper.txt\"\r\ncontent-type: text/plain\r\n\r\ncitekey attachment\r\n--boundary--\r\n".to_owned(),
+        ))
+        .unwrap();
+    let upload = app.clone().oneshot(upload).await.unwrap();
+    assert_eq!(upload.status(), StatusCode::CREATED);
+    let upload: serde_json::Value =
+        serde_json::from_slice(&upload.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let key = upload["attachment"]["key"].as_str().unwrap();
+
+    async fn get(app: &axum::Router, uri: &str) -> (StatusCode, serde_json::Value) {
+        let response = app
+            .clone()
+            .oneshot(request("GET", uri, None))
+            .await
+            .unwrap();
+        let status = response.status();
+        let body =
+            serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        (status, body)
+    }
+    let base = format!("/api/v1/bib/articles/{citekey}");
+    let (status, body) = get(&app, &format!("{base}/attachments")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["attachments"][0]["key"], key);
+    let (status, body) = get(&app, &format!("{base}/attachments/{key}")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let fulltext_uri = format!("{base}/attachments/{key}/fulltext");
+    let fulltext = wait_for_extraction(&app, &fulltext_uri).await;
+    assert_eq!(fulltext["fulltext"]["text_content"], "citekey attachment");
+    assert_eq!(fulltext["fulltext"]["attachment_key"], key);
+    let (status, body) = get(&app, &format!("{base}/attachments/{key}/annotations")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = get(&app, &format!("{base}/fulltext")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["fulltext"]["text_content"], "citekey attachment");
+    let response = app
+        .clone()
+        .oneshot(request(
+            "GET",
+            &format!("{base}/attachments/{key}/raw"),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.into_body().collect().await.unwrap().to_bytes(),
+        "citekey attachment"
+    );
+    // An unknown segment keeps the attachment-route 404 instead of hitting storage.
+    let (status, _) = get(
+        &app,
+        "/api/v1/bib/articles/no-such-citekey/attachments/KEY/raw",
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
 async fn build_app_with_vfs() -> (axum::Router, BibShared, tempfile::TempDir) {
     let directory = tempfile::tempdir().unwrap();
     let manifest = VfsManifest {

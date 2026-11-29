@@ -16,15 +16,19 @@ use uuid::Uuid;
 use super::error::Result;
 use crate::service::ProtocolEvent;
 
+/// A run whose request is committed but whose terminal outcome is not.
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct PendingDispatch {
+    pub protocol_id: Uuid,
+    pub run_id: Uuid,
+    pub version_id: Uuid,
+}
+
 /// Identity of the principal submitting an event. Agent IDs use the runtime UUID.
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub enum Actor {
-    Agent {
-        agent_id: Uuid,
-    },
-    User {
-        user_id: String,
-    },
+    Agent { agent_id: Uuid },
+    User { user_id: String },
     System,
 }
 
@@ -67,4 +71,15 @@ pub trait StorageInterface: Send + Sync {
         after_revision: u64,
         limit: NonZeroU32,
     ) -> Result<Vec<StoredEvent>>;
+
+    /// Atomically append a run request and queue its dispatch. A retry of an
+    /// already stored command does not queue a second dispatch.
+    async fn enqueue(&self, protocol_id: Uuid, command: AppendCommand) -> Result<StoredEvent>;
+
+    /// Dispatches still awaiting a recorded terminal outcome, so a restarted
+    /// process finds them without replaying every protocol stream.
+    async fn pending_dispatches(&self) -> Result<Vec<PendingDispatch>>;
+
+    /// Drop the dispatch queue entry of a run whose outcome is recorded.
+    async fn release_dispatch(&self, run_id: Uuid) -> Result<()>;
 }

@@ -1,7 +1,8 @@
 use super::{
-    AppendCommand, StorageInterface, StoredEvent,
+    AppendCommand, PendingDispatch, StorageInterface, StoredEvent,
     error::{Error, Result},
 };
+use crate::service::ProtocolEvent;
 use async_trait::async_trait;
 use sqlx::{
     Row, SqlitePool,
@@ -13,6 +14,63 @@ use std::{
     time::{Duration, SystemTime},
 };
 use uuid::Uuid;
+
+/// Insert one event unless its command was already stored. The caller owns
+/// the transaction, so appends and queue changes commit together.
+async fn append_in(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    protocol_id: Uuid,
+    command: &AppendCommand,
+) -> Result<StoredEvent> {
+    let protocol = protocol_id.to_string();
+    let command_json = serde_json::to_string(command)?;
+    if let Some((stored_json, event_json)) = stored(tx, protocol_id, command.command_id).await? {
+        if stored_json != command_json {
+            return Err(Error::CommandConflict {
+                command_id: command.command_id,
+            });
+        }
+        return Ok(serde_json::from_str(&event_json)?);
+    }
+    let actual: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(revision), 0) FROM protocol_events WHERE protocol_id = ?",
+    )
+    .bind(&protocol)
+    .fetch_one(&mut **tx)
+    .await?;
+    if actual as u64 != command.expected_revision {
+        return Err(Error::RevisionConflict {
+            expected: command.expected_revision,
+            actual: actual as u64,
+        });
+    }
+    let revision = actual
+        .checked_add(1)
+        .ok_or_else(|| Error::Unknown("revision exhausted".into()))?;
+    let event = StoredEvent {
+        revision: revision as u64,
+        command_id: command.command_id,
+        recorded_at: SystemTime::now(),
+        actor: command.actor.clone(),
+        event: command.event.clone(),
+    };
+    sqlx::query("INSERT INTO protocol_events (protocol_id, revision, command_id, command_json, event_json) VALUES (?, ?, ?, ?, ?)")
+        .bind(protocol).bind(revision).bind(event.command_id.to_string())
+        .bind(command_json).bind(serde_json::to_string(&event)?).execute(&mut **tx).await?;
+    Ok(event)
+}
+
+/// The stored command and event of an earlier attempt, when there is one.
+async fn stored(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    protocol_id: Uuid,
+    command_id: Uuid,
+) -> Result<Option<(String, String)>> {
+    let row = sqlx::query("SELECT command_json, event_json FROM protocol_events WHERE protocol_id = ? AND command_id = ?")
+        .bind(protocol_id.to_string()).bind(command_id.to_string()).fetch_optional(&mut **tx).await?;
+    row.map(|row| Ok((row.try_get("command_json")?, row.try_get("event_json")?)))
+        .transpose()
+}
 
 pub struct SqliteStorage {
     pool: SqlitePool,
@@ -46,46 +104,62 @@ impl SqliteStorage {
 #[async_trait]
 impl StorageInterface for SqliteStorage {
     async fn append(&self, protocol_id: Uuid, command: AppendCommand) -> Result<StoredEvent> {
-        let protocol = protocol_id.to_string();
-        let command_json = serde_json::to_string(&command)?;
-        // Reserve the SQLite writer before reading, including across instances.
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        if let Some(row) = sqlx::query("SELECT command_json, event_json FROM protocol_events WHERE protocol_id = ? AND command_id = ?")
-            .bind(&protocol).bind(command.command_id.to_string()).fetch_optional(&mut *tx).await? {
-            if row.try_get::<String, _>("command_json")? != command_json {
-                return Err(Error::CommandConflict { command_id: command.command_id });
-            }
-            let event = serde_json::from_str(&row.try_get::<String, _>("event_json")?)?;
-            tx.commit().await?;
-            return Ok(event);
-        }
-        let actual: i64 = sqlx::query_scalar(
-            "SELECT COALESCE(MAX(revision), 0) FROM protocol_events WHERE protocol_id = ?",
-        )
-        .bind(&protocol)
-        .fetch_one(&mut *tx)
-        .await?;
-        if actual as u64 != command.expected_revision {
-            return Err(Error::RevisionConflict {
-                expected: command.expected_revision,
-                actual: actual as u64,
-            });
-        }
-        let revision = actual
-            .checked_add(1)
-            .ok_or_else(|| Error::Unknown("revision exhausted".into()))?;
-        let event = StoredEvent {
-            revision: revision as u64,
-            command_id: command.command_id,
-            recorded_at: SystemTime::now(),
-            actor: command.actor,
-            event: command.event,
-        };
-        sqlx::query("INSERT INTO protocol_events (protocol_id, revision, command_id, command_json, event_json) VALUES (?, ?, ?, ?, ?)")
-            .bind(protocol).bind(revision).bind(event.command_id.to_string())
-            .bind(command_json).bind(serde_json::to_string(&event)?).execute(&mut *tx).await?;
+        let event = append_in(&mut tx, protocol_id, &command).await?;
         tx.commit().await?;
         Ok(event)
+    }
+
+    async fn enqueue(&self, protocol_id: Uuid, command: AppendCommand) -> Result<StoredEvent> {
+        let (run_id, version_id) = match &command.event {
+            ProtocolEvent::RunRequested { run_id, version_id } => (run_id, version_id),
+            _ => return Err(Error::Unknown("only run requests can be dispatched".into())),
+        };
+        // Reserve the SQLite writer before reading, including across instances.
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let is_new = stored(&mut tx, protocol_id, command.command_id)
+            .await?
+            .is_none();
+        if is_new {
+            sqlx::query(
+                "INSERT INTO dispatches (run_id, protocol_id, version_id) VALUES (?, ?, ?)",
+            )
+            .bind(run_id.to_string())
+            .bind(protocol_id.to_string())
+            .bind(version_id.to_string())
+            .execute(&mut *tx)
+            .await?;
+        }
+        let event = append_in(&mut tx, protocol_id, &command).await?;
+        tx.commit().await?;
+        Ok(event)
+    }
+
+    async fn pending_dispatches(&self) -> Result<Vec<PendingDispatch>> {
+        let rows = sqlx::query("SELECT run_id, protocol_id, version_id FROM dispatches")
+            .fetch_all(&self.pool)
+            .await?;
+        rows.into_iter()
+            .map(|row| {
+                let id = |column: &str| {
+                    Uuid::parse_str(&row.try_get::<String, _>(column)?)
+                        .map_err(|error| Error::Unknown(error.to_string()))
+                };
+                Ok(PendingDispatch {
+                    run_id: id("run_id")?,
+                    protocol_id: id("protocol_id")?,
+                    version_id: id("version_id")?,
+                })
+            })
+            .collect()
+    }
+
+    async fn release_dispatch(&self, run_id: Uuid) -> Result<()> {
+        sqlx::query("DELETE FROM dispatches WHERE run_id = ?")
+            .bind(run_id.to_string())
+            .execute(&self.pool)
+            .await?;
+        Ok(())
     }
 
     async fn read(
@@ -108,7 +182,6 @@ impl StorageInterface for SqliteStorage {
             .collect()
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
