@@ -6,10 +6,14 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+serde.workspace = true
+serde_json.workspace = true
+uuid = { workspace = true, features = ["serde"] }
+async-trait.workspace = true
 thiserror.workspace = true
-uuid.workspace = true
 tokio.workspace = true
 sqlx.workspace = true
+petgraph.workspace = true
 
 [lints]
 workspace = true
