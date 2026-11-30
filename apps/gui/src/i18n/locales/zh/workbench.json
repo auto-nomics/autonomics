@@ -189,7 +189,10 @@
     "openAgent": "打开 Agent {{path}}（{{status}}）",
     "catalogFailed": "模型目录加载失败",
     "catalogEmpty": "模型目录为空，请在「设置 → 模型」中添加",
-    "effortUnsupported": "当前模型不支持思考"
+    "effortUnsupported": "当前模型不支持思考",
+    "group": "策略组: ",
+    "switchReason": "成员切换: ",
+    "groupShortcut": "策略组 · {{count}}"
   },
   "windowControls": {
     "minimize": "最小化",

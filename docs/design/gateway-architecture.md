@@ -75,7 +75,7 @@ apps/tui 不再直接依赖 runtime/api-server(gateway 重导出所需的少数�
 | `GET /storage/agents`、`DELETE/PATCH /storage/agents/{uuid}` | 恢复选择器(resume picker)的 list/delete/rename |
 | `GET /agents/{agent_id}/sessions/{session_id}/history` | 合并转写(transcript + 压缩摘要 + 未归档 live 行)——旧 TUI 进程内拼接逻辑的服务化 |
 | `GET /agents/{agent_id}/plan` | 持久化计划 |
-| `GET /model-config` | providers + models + active_model + openai token 状态 |
+| `GET /model-config` | providers + models + groups + active_model（`provider:model` 或 `group:<id>`）+ openai token 状态 |
 | `GET /settings` | display 开关 |
 
 带 `/` 的 agent 路径(如 `/root/researcher/worker`)按 `%2F` 百分号编码过路由,单个
@@ -87,7 +87,7 @@ path segment 携带完整路径。
 `POST .../cancel|compact|shutdown`、`PUT /agents/{name}/model`(热切换+持久化)、
 `GET /agents/{name}/sessions`(请求 SessionList——每 agent 至多一条上下文;会话内
 create/switch/fork/close 已随单上下文模型移除,独立工作走新建 agent)、
-`PUT /model-config/provider|active-model`、`POST /model-config/chatgpt/login|refresh`、
+`PUT /model-config/provider|active-model`、`POST /model-config/groups`、`PUT|DELETE /model-config/groups/{id}`、`POST /model-config/chatgpt/login|refresh`、
 `POST /model-config/providers/{name}/catalog`、`PUT /settings`、
 `POST /gateway/shutdown`(优雅停机)。
 

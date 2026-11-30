@@ -35,6 +35,14 @@ pub(crate) struct AgentCore {
     pub path: agentik_types::AgentPath,
     pub config_json: serde_json::Value,
     pub model: Arc<ArcSwapOption<Model>>,
+    /// Optional strategy-group router. When installed, each turn picks
+    /// one group member and the tool loop inside the turn stays on it;
+    /// see [`crate::model_router`]. Hot-swappable like `model`.
+    pub router: Arc<crate::model_router::RouterSlot>,
+    /// The member the current (or most recent) turn runs on, written by
+    /// the agent loop whenever routing changes the member. Read by the
+    /// embedder to show "group → actual model" and the switch reason.
+    pub route: Arc<crate::model_router::RouteCell>,
     pub config: AgentConfig,
     pub storage: Option<Arc<dyn AgentStorage>>,
     pub context_provider: Option<Arc<dyn ContextProvider>>,
@@ -90,6 +98,8 @@ impl AgentCore {
             path: agentik_types::AgentPath::root(),
             config_json: serde_json::json!({}),
             model: Arc::new(ArcSwapOption::empty()),
+            router: Arc::new(ArcSwapOption::empty()),
+            route: Arc::new(ArcSwapOption::empty()),
             config: AgentConfig::default(),
             storage: None,
             context_provider: None,

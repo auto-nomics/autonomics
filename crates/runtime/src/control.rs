@@ -9,6 +9,8 @@
 //! `oneshot` reply channel; the tool `await`s it.
 
 use agentik_core::tools::ProgressBuffer;
+
+use crate::model_actor::ModelBinding;
 use agentik_core::{AgentRuntimeConfig, AgentRuntimeOverrides};
 use agentik_sdk::model::Model;
 use agentik_types::AgentPath;
@@ -285,18 +287,23 @@ impl HostControl {
     // ── Model management ──
 
     pub fn set_agent_model(&self, name: &str, model: Model) {
+        self.set_agent_binding(name, ModelBinding::Model(model));
+    }
+
+    /// Point a named agent at a selection — a single model or a strategy
+    /// group. Applies on the agent's next model request.
+    pub fn set_agent_binding(&self, name: &str, binding: ModelBinding) {
         self.fire(HostCommand::SetAgentModel {
             name: name.into(),
-            model,
+            binding,
         });
     }
 
-    /// The agent's current model as a provider-precise `provider:model`
-    /// spec, its context length, and the effective reasoning effort.
-    pub async fn agent_model_info(
-        &self,
-        name: &str,
-    ) -> Option<(String, u64, Option<agentik_types::ReasoningEffort>)> {
+    /// The agent's model as a provider-precise `provider:model` spec, its
+    /// context length, and the effective reasoning effort — plus, for an
+    /// agent on a strategy group, the group and the member its current
+    /// turn runs on.
+    pub async fn agent_model_info(&self, name: &str) -> Option<AgentModelInfo> {
         self.ask(|tx| HostCommand::GetAgentModel {
             name: name.into(),
             reply_tx: tx,
@@ -355,14 +362,16 @@ impl HostControl {
         .unwrap_or(Err("host command channel closed".into()))
     }
 
-    /// Spawn and register an agent from a full per-agent config + optional
-    /// model override. Used by the TUI, gateway, and restore flows.
+    /// Spawn and register an agent from a full per-agent config + an
+    /// optional model selection (`provider:model` or `group:<id>`). Used
+    /// by the gateway and restore flows; the TUI's convenience wrapper
+    /// passes a concrete model.
     pub async fn spawn_with_config(
         &self,
         name: &str,
         caller_path: &agentik_types::AgentPath,
         config: agentik_core::AgentProfileConfig,
-        model_override: Option<Model>,
+        model_override: Option<ModelBinding>,
     ) -> Result<String, String> {
         self.ask(|tx| HostCommand::Spawn {
             name: name.into(),
@@ -444,7 +453,7 @@ pub enum HostCommand {
         name: String,
         caller_path: agentik_types::AgentPath,
         config: Box<agentik_core::AgentProfileConfig>,
-        model_override: Option<Model>,
+        model_override: Option<ModelBinding>,
         operator: bool,
         reply_tx: oneshot::Sender<Result<String, String>>,
     },
@@ -556,8 +565,11 @@ pub enum HostCommand {
     ListContexts { name: String },
 
     // ── Model management ──
-    /// Hot-swap the model of a named agent.
-    SetAgentModel { name: String, model: Model },
+    /// Hot-swap the model (or strategy group) of a named agent.
+    SetAgentModel {
+        name: String,
+        binding: crate::model_actor::ModelBinding,
+    },
 
     /// Set per-agent runtime overrides. Reply: effective config or error.
     SetAgentRuntimeConfig {
@@ -570,8 +582,21 @@ pub enum HostCommand {
     /// effort) for a named agent.
     GetAgentModel {
         name: String,
-        reply_tx: oneshot::Sender<Option<(String, u64, Option<agentik_types::ReasoningEffort>)>>,
+        reply_tx: oneshot::Sender<Option<AgentModelInfo>>,
     },
+}
+
+/// What a live agent runs on, as the model endpoints report it.
+#[derive(Debug, Clone)]
+pub struct AgentModelInfo {
+    /// Provider-precise `provider:model` of the model serving requests.
+    pub spec: String,
+    pub context_length: u64,
+    pub reasoning_effort: Option<agentik_types::ReasoningEffort>,
+    /// Name of the strategy group the agent is configured with, if any.
+    pub group: Option<String>,
+    /// Why the group's current member replaced the previous one.
+    pub switch_reason: Option<String>,
 }
 
 /// Read-only snapshot of host + topology state, returned by GetStatus.

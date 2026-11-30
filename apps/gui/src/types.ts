@@ -59,6 +59,16 @@ export type AgentInfo = {
   context_length?: number | null;
 };
 
+/** `GET /agents/{name}/model`: the model serving requests plus, for an
+ *  agent on a strategy group, the group and why its member changed. */
+export type AgentModelInfo = {
+  model: string;
+  context_length: number;
+  reasoning_effort?: string | null;
+  group?: string | null;
+  switch_reason?: string | null;
+};
+
 export type ContextInfo = {
   id: string;
   title?: string | null;
@@ -114,6 +124,30 @@ export type ModelRow = {
   custom: boolean;
 };
 
+/** One model in a strategy group. */
+export type ModelGroupMember = {
+  /** Zero-based; the failover order. */
+  position: number;
+  provider_name: string;
+  model_name: string;
+  /** Relative weight for the `weighted` strategy. */
+  weight: number;
+  /** False once a catalogue refresh or deletion removed the model; the
+   *  runtime skips such members. */
+  resolvable: boolean;
+  reason?: string;
+};
+
+/** A named set of models routed as one selection (`group:<id>`). */
+export type ModelGroup = {
+  id: string;
+  name: string;
+  strategy: "failover" | "weighted";
+  members: ModelGroupMember[];
+  created_at: number;
+  updated_at: number;
+};
+
 export type OpenaiTokenState = {
   present: boolean;
   expired: boolean;
@@ -159,6 +193,7 @@ export type StateSnapshot = {
     models: ModelRow[];
     active_model: string | null;
     openai_token?: OpenaiTokenState | null;
+    groups?: ModelGroup[];
   };
 };
 

@@ -52,13 +52,14 @@ pub(crate) async fn spawn_agent(
             format!("unknown agent kind `{}`; expected {roles}", req.profile),
         )
     })?;
-    // Model override: unresolvable specs degrade to the daemon default,
+    // Model override: a `provider:model` spec or a `group:<id>`
+    // selection. Unresolvable specs degrade to the daemon default,
     // matching the TUI's spawn behavior today.
     let model_override = match req.model_spec.as_deref() {
         Some(spec) => Some(
             state
                 .models
-                .resolve(spec)
+                .bind(spec)
                 .await
                 .map_err(GatewayError::Message)?,
         ),
@@ -161,6 +162,9 @@ pub(crate) async fn get_agent_model(
     let info = if let Some(info) = state.control.agent_model_info(&name).await {
         info
     } else {
+        // Not live: report what the stored selection would run on. A
+        // group has no current member before its first turn, so only the
+        // group's name is known and the stand-in model fills the rest.
         let record = state
             .infra
             .storage
@@ -171,19 +175,30 @@ pub(crate) async fn get_agent_model(
                 GatewayError::Status(StatusCode::NOT_FOUND, format!("agent `{name}` not found"))
             })?;
         let config = agentik_core::AgentProfileConfig::from_json(&record.config_json);
-        let model = if let Some(spec) = config.preferred_model.as_deref() {
-            state
-                .models
-                .resolve(spec)
-                .await
-                .map_err(GatewayError::Message)?
-        } else {
-            state
-                .model_slot
-                .load_full()
-                .ok_or_else(|| GatewayError::Message("No model configured on host.".into()))?
-                .as_ref()
-                .clone()
+        let (model, group) = match config.preferred_model.as_deref() {
+            Some(spec) => {
+                let binding = state
+                    .models
+                    .bind(spec)
+                    .await
+                    .map_err(GatewayError::Message)?;
+                let group = match &binding {
+                    runtime::model_actor::ModelBinding::Group { group_name, .. } => {
+                        Some(group_name.clone())
+                    }
+                    runtime::model_actor::ModelBinding::Model(_) => None,
+                };
+                (binding.placeholder(), group)
+            }
+            None => (
+                state
+                    .model_slot
+                    .load_full()
+                    .ok_or_else(|| GatewayError::Message("No model configured on host.".into()))?
+                    .as_ref()
+                    .clone(),
+                None,
+            ),
         };
         let info = &model.model_info;
         let effort = if info.supports_thinking {
@@ -203,13 +218,20 @@ pub(crate) async fn get_agent_model(
         } else {
             None
         };
-        (model.model_spec(), info.context_length, effort)
+        runtime::control::AgentModelInfo {
+            spec: model.model_spec(),
+            context_length: info.context_length,
+            reasoning_effort: effort,
+            group,
+            switch_reason: None,
+        }
     };
-    let (model, context_length, reasoning_effort) = info;
     Ok(Json(AgentModelInfoView {
-        model,
-        context_length,
-        reasoning_effort: reasoning_effort.map(|e| e.as_str().to_string()),
+        model: info.spec,
+        context_length: info.context_length,
+        reasoning_effort: info.reasoning_effort.map(|e| e.as_str().to_string()),
+        group: info.group,
+        switch_reason: info.switch_reason,
     }))
 }
 
@@ -221,11 +243,12 @@ pub(crate) async fn set_agent_model(
     Path(name): Path<String>,
     Json(req): Json<SetAgentModelRequest>,
 ) -> GatewayResult<StatusCode> {
-    // The resolved model carries the token-rotation callback; the actor
-    // persists refreshed tokens when it fires.
-    let model = state
+    // The binding's models carry the token-rotation callback; the actor
+    // persists refreshed tokens when it fires. `spec` is `provider:model`
+    // or `group:<id>`.
+    let binding = state
         .models
-        .resolve(&req.spec)
+        .bind(&req.spec)
         .await
         .map_err(GatewayError::Message)?;
     let storage = &state.infra.storage;
@@ -244,7 +267,7 @@ pub(crate) async fn set_agent_model(
         .upsert_agent(record)
         .await
         .map_err(|e| e.to_string())?;
-    state.control.set_agent_model(&name, model);
+    state.control.set_agent_binding(&name, binding);
     Ok(StatusCode::ACCEPTED)
 }
 

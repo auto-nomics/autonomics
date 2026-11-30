@@ -47,6 +47,9 @@ use crate::proto::*;
         agents::shutdown_agent,
         agents::get_agent_model,
         agents::set_agent_model,
+        model_config::create_group,
+        model_config::replace_group,
+        model_config::delete_group,
         agents::get_agent_config,
         agents::set_agent_config,
         agents::get_agent_dag,
@@ -106,6 +109,10 @@ use crate::proto::*;
         RenameAgentRequest,
         SaveProviderRequest,
         SaveModelRequest,
+        SaveModelGroupRequest,
+        SaveModelGroupMember,
+        ModelGroupView,
+        ModelGroupMemberView,
         DeleteModelRequest,
         SetActiveModelRequest,
         FetchCatalogRequest,
@@ -295,7 +302,14 @@ mod tests {
             .collect();
         assert_eq!(
             tags,
-            ["wiki", "wiki-entries", "wiki-versions", "wiki-search", "wiki-links", "wiki-attachments"]
+            [
+                "wiki",
+                "wiki-entries",
+                "wiki-versions",
+                "wiki-search",
+                "wiki-links",
+                "wiki-attachments"
+            ]
         );
     }
 

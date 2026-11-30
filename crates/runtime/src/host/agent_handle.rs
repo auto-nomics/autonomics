@@ -27,6 +27,13 @@ pub struct AgentHandle {
         tokio::task::JoinHandle<std::result::Result<(), agentik_core::supervise::TaskPanic>>,
     pub(super) cancel_token: CancellationToken,
     pub(super) model: Arc<ArcSwapOption<Model>>,
+    /// The agent's strategy-group router slot (empty for a plain model).
+    pub(super) router: Arc<agentik_core::model_router::RouterSlot>,
+    /// Where the agent loop publishes the member its turn runs on.
+    pub(super) route: Arc<agentik_core::model_router::RouteCell>,
+    /// Name of the strategy group the agent was spawned on, if any. Known
+    /// before the first turn, unlike the route.
+    pub group: Option<String>,
     pub(super) memory: Arc<MemoryBackend>,
 }
 
@@ -133,10 +140,28 @@ impl AgentHandle {
         &self.model
     }
 
+    /// The agent's strategy-group router slot.
+    pub fn router_handle(&self) -> &Arc<agentik_core::model_router::RouterSlot> {
+        &self.router
+    }
+
+    /// The member the agent's current (or most recent) turn runs on.
+    pub fn route_info(&self) -> Option<agentik_core::model_router::RouteInfo> {
+        self.route.load_full().as_deref().cloned()
+    }
+
     /// Hot-swap the model for this specific agent. The agent's run loop
     /// picks up the new model on its next LLM request.
     pub fn set_model(&self, model: Model) {
         self.model.store(Some(Arc::new(model)));
+    }
+
+    /// Point the agent at a selection: a single model clears any group
+    /// router; a group installs its router, with its first member as the
+    /// slot's stand-in. Applies on the agent's next model request.
+    pub fn set_binding(&self, binding: crate::model_actor::ModelBinding) {
+        self.set_model(binding.placeholder());
+        agentik_core::model_router::set_router(&self.router, binding.router());
     }
 
     /// Update this agent's runtime settings in place.

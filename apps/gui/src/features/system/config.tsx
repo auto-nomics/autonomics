@@ -20,6 +20,8 @@ import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { ComputeEditorView } from "@/features/hpc";
+import { GroupDraft, ModelGroupsEditor } from "./model-groups";
+import { selectedGroup } from "./selection";
 
 type Catalog = StateSnapshot["model_catalog"];
 type DisplaySettings = StateSnapshot["display_settings"];
@@ -78,7 +80,8 @@ function supportsRemoteCatalog(providerType: string) {
 
 export function ConfigView({ activeAgent, initialTab = "models" }: { activeAgent: string; initialTab?: string }) {
   const { t } = useTranslation("system");
-  const [catalog, setCatalog] = useState<Catalog>({ providers: [], models: [], active_model: null });
+  const [catalog, setCatalog] = useState<Catalog>({ providers: [], models: [], groups: [], active_model: null });
+  const [groupDraft, setGroupDraft] = useState<GroupDraft | null>(null);
   const [display, setDisplay] = useState<DisplaySettings>({
     collapse_thinking: false,
     collapse_tool_calls: false,
@@ -217,10 +220,11 @@ export function ConfigView({ activeAgent, initialTab = "models" }: { activeAgent
     }
   };
 
+  // `spec` is a model (`provider:model`) or a strategy group (`group:id`).
   const setActiveModel = async (spec: string) => {
     try {
       await gatewayRequest("PUT", "/model-config/active-model", { spec });
-      setCatalog((current) => ({ ...current, active_model: spec }));
+      await refreshCatalog();
     } catch (cause) {
       setStatus({ kind: "error", text: String(cause) });
     }
@@ -300,6 +304,8 @@ export function ConfigView({ activeAgent, initialTab = "models" }: { activeAgent
     }
   };
 
+  const activeGroup = selectedGroup(catalog.active_model, catalog.groups ?? []);
+
   const runtimeOption = (key: keyof Pick<AgentRuntimeOverrides, "use_memory" | "generate_memory">, option: "inherit" | "on" | "off") => {
     const value = runtime[key];
     const active = option === "inherit" ? value == null : option === "on" ? value === true : value === false;
@@ -348,7 +354,11 @@ export function ConfigView({ activeAgent, initialTab = "models" }: { activeAgent
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0 space-y-1">
                   <h2 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{t("config.activeModel")}</h2>
-                  <p className="break-all text-base font-medium">{catalog.active_model ?? t("config.noModelSelected")}</p>
+                  <p className="break-all text-base font-medium" data-active-model>
+                    {activeGroup
+                      ? <><span className="mr-1.5 rounded bg-secondary px-1.5 py-0.5 text-xs font-normal text-secondary-foreground">{t("config.groups")}</span>{activeGroup.name}</>
+                      : catalog.active_model ?? t("config.noModelSelected")}
+                  </p>
                   <p className="text-xs text-muted-foreground">{t("config.chooseModelBelow")}</p>
                 </div>
                 <Button size="sm" variant="outline" onClick={() => void refreshCatalog().then(() => setStatus({ kind: "ok", text: t("config.catalogRefreshed") })).catch((cause) => setStatus({ kind: "error", text: String(cause) }))}>
@@ -356,6 +366,18 @@ export function ConfigView({ activeAgent, initialTab = "models" }: { activeAgent
                 </Button>
               </div>
             </Card>
+
+            <ModelGroupsEditor
+              providers={catalog.providers}
+              models={catalog.models}
+              groups={catalog.groups ?? []}
+              activeModel={catalog.active_model}
+              draft={groupDraft}
+              onDraftChange={setGroupDraft}
+              onSaved={refreshCatalog}
+              onSetActive={setActiveModel}
+              setStatus={setStatus}
+            />
 
             <div className="space-y-1 px-1">
               <h2 className="text-sm font-semibold">{t("config.providers")}</h2>

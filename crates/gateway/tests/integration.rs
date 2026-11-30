@@ -575,6 +575,8 @@ async fn swagger_docs_expose_the_gateway_api() {
         "/api/v1/model-config/provider",
         "/api/v1/model-config/model",
         "/api/v1/model-config/active-model",
+        "/api/v1/model-config/groups",
+        "/api/v1/model-config/groups/{id}",
         "/api/v1/model-config/chatgpt/login",
         "/api/v1/model-config/chatgpt/refresh",
         "/api/v1/model-config/providers/{name}/catalog",
@@ -730,6 +732,267 @@ async fn model_config_catalog_serves_builtin_presets() {
     assert_eq!(keys, sorted, "grouped by provider then model name");
 
     gateway_daemon.stop().await;
+}
+
+/// Strategy groups over the wire: validation, rename, the default slot,
+/// and the delete conflict that names what still selects the group. The
+/// members include the same model name on two providers — they must stay
+/// two distinct members. (Custom rows reject colons; a colon-carrying
+/// preset name is covered where members resolve, by pair rather than by
+/// splitting a spec.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn model_groups_round_trip_and_refuse_deletion_while_selected() {
+    use gateway::client::ClientError;
+    use gateway::proto::{
+        SaveModelGroupMember as Member, SaveModelGroupRequest as Group, SaveModelRequest,
+        SaveProviderRequest,
+    };
+
+    fn api_error<T>(
+        result: Result<T, gateway::client::ClientError>,
+    ) -> gateway::client::ClientError {
+        match result {
+            Err(error) => error,
+            Ok(_) => panic!("the request must be refused"),
+        }
+    }
+
+    let daemon = start_mock_gateway("unused").await;
+    let client = daemon.client();
+
+    let provider = |name: &str, kind: &str, key: &str| SaveProviderRequest {
+        name: name.to_string(),
+        provider_type: kind.to_string(),
+        base_url: "http://127.0.0.1:1".to_string(),
+        api_key: key.to_string(),
+    };
+    client
+        .save_provider(&provider("ollama", "ollama", ""))
+        .await
+        .unwrap();
+    client
+        .save_provider(&provider("deepseek", "deepseek", "k"))
+        .await
+        .unwrap();
+    let model = |provider: &str, name: &str| SaveModelRequest {
+        provider_name: provider.to_string(),
+        original_model_name: None,
+        model_name: name.to_string(),
+        context_length: 32_768,
+        max_output_tokens: 4_096,
+        vision_ability: true,
+        supports_function_calling: true,
+        supports_streaming: true,
+        supports_thinking: false,
+        thinking_enabled: false,
+        input_token_price: 0.0,
+        output_token_price: 0.0,
+    };
+    for (provider, name) in [
+        ("ollama", "local-small"),
+        ("deepseek", "local-small"),
+        ("deepseek", "gpt-x"),
+    ] {
+        client.save_model(&model(provider, name)).await.unwrap();
+    }
+
+    let group = |name: &str, strategy: &str, members: Vec<Member>| Group {
+        name: name.to_string(),
+        strategy: strategy.to_string(),
+        members,
+    };
+    let member = |provider: &str, name: &str, weight: u32| Member {
+        provider_name: provider.to_string(),
+        model_name: name.to_string(),
+        weight,
+    };
+
+    // ── validation ────────────────────────────────────────────────
+    let duplicate = client
+        .create_model_group(&group(
+            "dup",
+            "failover",
+            vec![
+                member("ollama", "local-small", 1),
+                member("ollama", "local-small", 1),
+            ],
+        ))
+        .await;
+    assert!(
+        matches!(api_error(duplicate), ClientError::Api { status: 400, ref message } if message.contains("more than once"))
+    );
+
+    let missing = client
+        .create_model_group(&group("missing", "failover", vec![member("ghost", "x", 1)]))
+        .await;
+    assert!(
+        matches!(api_error(missing), ClientError::Api { status: 400, ref message } if message.contains("member `ghost:x`"))
+    );
+
+    let empty = client
+        .create_model_group(&group("empty", "failover", vec![]))
+        .await;
+    assert!(
+        matches!(api_error(empty), ClientError::Api { status: 400, ref message } if message.contains("at least one member"))
+    );
+
+    let zero = client
+        .create_model_group(&group(
+            "zero",
+            "weighted",
+            vec![member("ollama", "local-small", 0)],
+        ))
+        .await;
+    assert!(
+        matches!(api_error(zero), ClientError::Api { status: 400, ref message } if message.contains("positive weight"))
+    );
+
+    let unknown_strategy = client
+        .create_model_group(&group(
+            "odd",
+            "round-robin",
+            vec![member("ollama", "local-small", 1)],
+        ))
+        .await;
+    assert!(
+        matches!(api_error(unknown_strategy), ClientError::Api { status: 400, ref message } if message.contains("unknown strategy"))
+    );
+    assert!(
+        client.model_catalog().await.unwrap().groups.is_empty(),
+        "refused groups are not stored"
+    );
+
+    // ── create: three members, two of them the same model name ─────
+    let created = client
+        .create_model_group(&group(
+            "本地优先",
+            "weighted",
+            vec![
+                member("ollama", "local-small", 3),
+                member("deepseek", "local-small", 1),
+                member("deepseek", "gpt-x", 2),
+            ],
+        ))
+        .await
+        .unwrap();
+    let id = created.id.clone();
+    assert!(!id.is_empty(), "the daemon assigns the stable id");
+    let specs: Vec<String> = created.members.iter().map(|member| member.spec()).collect();
+    assert_eq!(
+        specs,
+        vec![
+            "ollama:local-small",
+            "deepseek:local-small",
+            "deepseek:gpt-x"
+        ],
+        "members are identified by provider and model"
+    );
+    assert!(created.members.iter().all(|member| member.resolvable));
+    assert_eq!(created.members[0].weight, 3);
+
+    // ── rename and reshape keep the id every selection references ───
+    let renamed = client
+        .replace_model_group(
+            &id,
+            &group(
+                "renamed",
+                "failover",
+                vec![
+                    member("deepseek", "gpt-x", 1),
+                    member("ollama", "local-small", 1),
+                ],
+            ),
+        )
+        .await
+        .unwrap();
+    assert_eq!(renamed.id, id);
+    assert_eq!(renamed.name, "renamed");
+    assert_eq!(renamed.strategy, "failover");
+    assert_eq!(
+        renamed.members.len(),
+        2,
+        "replacing drops the removed member"
+    );
+
+    let clash = client
+        .create_model_group(&group(
+            "renamed",
+            "failover",
+            vec![member("ollama", "local-small", 1)],
+        ))
+        .await;
+    assert!(
+        matches!(api_error(clash), ClientError::Api { status: 409, .. }),
+        "group names are unique"
+    );
+
+    let unknown = client
+        .replace_model_group(
+            "no-such-group",
+            &group("x", "failover", vec![member("ollama", "local-small", 1)]),
+        )
+        .await;
+    assert!(matches!(
+        api_error(unknown),
+        ClientError::Api { status: 404, .. }
+    ));
+
+    // ── the group can be the daemon default ─────────────────────────
+    let selection = format!("group:{id}");
+    client.set_active_model(&selection).await.unwrap();
+    let catalog = client.model_catalog().await.unwrap();
+    assert_eq!(catalog.active_model.as_deref(), Some(selection.as_str()));
+    assert_eq!(catalog.groups.len(), 1);
+    assert_eq!(
+        catalog.groups[0].id, id,
+        "the catalogue serves the renamed group under the same id"
+    );
+
+    // ── … which is exactly why it cannot be deleted yet ─────────────
+    let refused = client.delete_model_group(&id).await;
+    assert!(
+        matches!(api_error(refused), ClientError::Api { status: 409, ref message } if message.contains("global default model"))
+    );
+
+    // ── an agent on the group blocks deletion the same way ─────────
+    client.set_active_model("ollama:local-small").await.unwrap();
+    let path = client
+        .spawn_agent("pooled", "/root", "researcher", None, Some(&selection))
+        .await
+        .unwrap();
+    let info = client.agent_model_info(&path).await.unwrap();
+    assert_eq!(
+        info.group.as_deref(),
+        Some("renamed"),
+        "the agent reports its group before its first turn"
+    );
+    assert_eq!(
+        info.model, "deepseek:gpt-x",
+        "…with the group's first member as the stand-in"
+    );
+    assert_eq!(info.switch_reason, None, "nothing has switched yet");
+
+    let refused = client.delete_model_group(&id).await;
+    match api_error(refused) {
+        ClientError::Api {
+            status: 409,
+            message,
+        } if message.contains("pooled") => {}
+        other => panic!("an agent's group must be protected: {other:?}"),
+    }
+
+    // ── re-pointed, the group can go ───────────────────────────────
+    client
+        .set_agent_model(&path, "deepseek:gpt-x")
+        .await
+        .unwrap();
+    let info = client.agent_model_info(&path).await.unwrap();
+    assert_eq!(info.model, "deepseek:gpt-x");
+    assert_eq!(info.group, None, "a plain model selection reports no group");
+    client.delete_model_group(&id).await.unwrap();
+    assert!(client.model_catalog().await.unwrap().groups.is_empty());
+
+    daemon.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -77,7 +77,8 @@ use agentik_core::agent::{Agent, AgentConfig};
 use agentik_core::context::InMemoryAgentContext;
 use agentik_core::tools::{ToolFunction, ToolResult, ToolRegistration, error::ToolError};
 use agentik_core::toolset::Toolset;
-use agentik_sdk::model::model_pool::ModelPool;
+use agentik_sdk::model::Model;
+use arc_swap::ArcSwapOption;
 use agentik_sdk::provider::mimo::{MimoProvider, MODEL_MIMO_V2_5};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -106,13 +107,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let provider = MimoProvider::new(None, std::env::var("MIMO_API_KEY")?);
     let model = provider.get_model(MODEL_MIMO_V2_5)?;
 
-    let mut pool = ModelPool::new();
-    pool.add_model(model);
+    // An agent runs on one model slot; `with_router` (below) is how a
+    // group of models takes over the choice.
+    let slot: Arc<ArcSwapOption<Model>> = Arc::new(ArcSwapOption::from_pointee(Some(model)));
 
     let ctx = Arc::new(InMemoryAgentContext::new());
 
     let mut agent = Agent::builder()
-        .with_model_pool(Arc::new(pool))
+        .with_model(slot)
         .with_context(ctx)
         .with_system_prompt_identity("You are a minimal demo agent.")
         .with_config(AgentConfig::default())
@@ -124,6 +126,64 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+## Strategy groups
+
+Several models can be offered as one selection — an ordered primary/backup
+list, or a weighted traffic split. The SDK still hands the agent a single
+`Model`; the routing lives behind a small seam, `agentik_core::model_router`:
+
+```rust
+use std::sync::Arc;
+use agentik_core::model_router::{
+    ModelRouter, RouteDecision, RouteFailure, RouteRequest, RouteUnavailable, set_router,
+};
+use agentik_sdk::model::Model;
+use arc_swap::ArcSwapOption;
+
+struct Ordered { primary: Model, backup: Model }
+
+#[async_trait::async_trait]
+impl ModelRouter for Ordered {
+    async fn select(&self, request: RouteRequest<'_>)
+        -> Result<RouteDecision, RouteUnavailable>
+    {
+        // `request.sticky` / `request.tried` name members this inference
+        // must not reuse; `request.needs` says what the request requires.
+        let model = if request.tried.is_empty() { &self.primary } else { &self.backup };
+        Ok(RouteDecision {
+            model: model.clone(),
+            group_id: "local-first".into(),
+            group_name: "Local first".into(),
+            member: model.model_spec(),
+        })
+    }
+
+    async fn report_failure(&self, _failure: &RouteFailure) {}
+}
+
+let router = Arc::new(ArcSwapOption::empty());
+set_router(&router, Some(Arc::new(Ordered { primary, backup })));
+
+let mut agent = Agent::builder()
+    .with_model(slot) // the group's first member stands in for non-turn uses
+    .with_router(router)
+    .build()
+    .await?;
+```
+
+The agent loop owns the policy and the router only the mechanics:
+
+- one selection per user turn; the tool loop inside the turn stays on that
+  member, re-checked only when new input raises the requirements;
+- a recoverable failure moves the same inference to a member not yet tried,
+  and every upstream attempt draws from the existing `max_retries` budget;
+- once an inference has published text, reasoning or tool-call fragments, a
+  broken stream ends the request instead of retrying.
+
+The daemon's runtime implements groups you can name and edit — stored as
+`group:<id>` selections, served under `/api/v1/model-config/groups`. See
+[模型策略组](design/model-strategy-groups.md).
 
 ## Multi-agent orchestration
 

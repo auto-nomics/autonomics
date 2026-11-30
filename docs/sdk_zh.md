@@ -35,7 +35,10 @@ LLM API 客户端与多服务商抽象层。
     拉取公开 `GET /v1/models` 端点的实时模型目录）
   - OpenAI（ChatGPT 订阅 OAuth 登录——见
     [通过 ChatGPT 订阅使用 OpenAI](#通过-chatgpt-订阅使用-openai)）
-- **模型池** —— 跨服务商轮询选择模型，支持按名称粘性选择
+- **策略组** —— 多个模型编成一个可命名选项，按「顺序主备」或「加权分流」路由；
+  每个用户轮次选一次成员，轮内工具循环沿用，可恢复故障在同一推理内切换成员。
+  SDK 本身只提供单个 `Model`；路由策略在 `agentik_core::model_router`，编组与
+  持久化在运行时。见 [模型策略组](design/model-strategy-groups.md)
 - **灵活认证** —— Anthropic `x-api-key`、Bearer token，或面向第三方网关的自定义 header
 - **Mock 支持** —— 通过 `mockall` 的 `MockApiClient`，用于测试
 

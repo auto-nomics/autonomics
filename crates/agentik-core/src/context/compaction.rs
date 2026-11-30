@@ -823,6 +823,8 @@ mod tests {
             path: AgentPath::root(),
             config_json: serde_json::json!({}),
             model: Arc::new(arc_swap::ArcSwapOption::from_pointee(Some(model))),
+            router: Arc::new(arc_swap::ArcSwapOption::empty()),
+            route: Arc::new(arc_swap::ArcSwapOption::empty()),
             config: crate::agent::AgentConfig::default(),
             storage: None,
             context_provider: None,

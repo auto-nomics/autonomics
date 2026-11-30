@@ -140,6 +140,22 @@ impl MessageStream {
     /// the accumulated final message through the oneshot completion channel.
     #[cfg(any(test, feature = "test-util"))]
     pub fn from_events(events: Vec<MessageStreamEvent>, final_message: Message) -> Self {
+        Self::from_outcome(events, Ok(final_message))
+    }
+
+    /// Like [`from_events`](Self::from_events), but the stream terminates
+    /// with `error` after the events: the shape of a connection that
+    /// drops (or stalls out) mid-response.
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn from_events_then_error(
+        events: Vec<MessageStreamEvent>,
+        error: crate::types::AnthropicError,
+    ) -> Self {
+        Self::from_outcome(events, Err(error))
+    }
+
+    #[cfg(any(test, feature = "test-util"))]
+    fn from_outcome(events: Vec<MessageStreamEvent>, final_result: Result<Message>) -> Self {
         let (event_sender, event_receiver) = broadcast::channel(events.len().max(1));
         let (completion_sender, completion_receiver) = oneshot::channel();
 
@@ -161,7 +177,7 @@ impl MessageStream {
             // `running_final` mirrors `final_message` through the
             // accumulator so the value sent on the oneshot reflects any
             // MessageDelta / ContentBlockStop updates from the event list.
-            let mut running_final = Some(final_message);
+            let mut running_final = final_result.as_ref().ok().cloned();
             for event in &events {
                 MessageStream::accumulate_event(event, &cm, &mut running_final);
                 MessageStream::dispatch_event(event, &handlers, &cm);
@@ -170,9 +186,14 @@ impl MessageStream {
             // Drop the sender before signalling completion so that
             // BroadcastStream consumers see Ready(None) immediately.
             drop(tx);
-            let _ = completion_sender.send(running_final.ok_or_else(|| {
-                AnthropicError::StreamError("Stream ended without message".to_string())
-            }));
+            // The accumulated message (it carries the MessageDelta /
+            // ContentBlockStop updates), or the error that broke the stream.
+            let _ = completion_sender.send(match final_result {
+                Ok(_) => running_final.ok_or_else(|| {
+                    AnthropicError::StreamError("Stream ended without message".to_string())
+                }),
+                Err(error) => Err(error),
+            });
             end.store(true, Ordering::Release);
             let _ = ended_watch_tx.send(true);
         });

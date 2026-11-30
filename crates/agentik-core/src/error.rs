@@ -83,6 +83,15 @@ pub enum AgentError {
     #[error("missing required config: {0}")]
     MissingConfig(String),
 
+    /// The model stream broke after this inference had already published
+    /// text, reasoning or tool-call fragments. The request ends instead of
+    /// retrying: a second attempt would splice another answer after the
+    /// partial one every observer already saw.
+    #[error(
+        "model stream interrupted after output was published ({reason}); the partial output is kept and nothing was retried"
+    )]
+    StreamInterrupted { reason: String },
+
     /// The agent loop was interrupted by an external cancellation signal.
     #[error("agent cancelled by user")]
     Cancelled,

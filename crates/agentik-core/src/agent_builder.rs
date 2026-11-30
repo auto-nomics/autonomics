@@ -18,6 +18,8 @@ use agentik_sdk::types::messages::Message;
 
 pub struct AgentBuilder {
     model: Arc<ArcSwapOption<Model>>,
+    /// Shared strategy-group router slot (see [`crate::model_router`]).
+    router: Arc<crate::model_router::RouterSlot>,
     context_provider: Option<Arc<dyn ContextProvider>>,
     config: AgentConfig,
     storage: Option<Arc<dyn AgentStorage>>,
@@ -39,6 +41,7 @@ impl Clone for AgentBuilder {
     fn clone(&self) -> Self {
         Self {
             model: self.model.clone(),
+            router: self.router.clone(),
             context_provider: self.context_provider.clone(),
             config: self.config.clone(),
             storage: self.storage.clone(),
@@ -59,6 +62,7 @@ impl AgentBuilder {
     pub fn new() -> Self {
         Self {
             model: Default::default(),
+            router: Default::default(),
             context_provider: None,
             config: AgentConfig::default(),
             storage: None,
@@ -81,6 +85,14 @@ impl AgentBuilder {
 
     pub fn with_model(mut self, model: Arc<ArcSwapOption<Model>>) -> Self {
         self.model = model;
+        self
+    }
+
+    /// Share a strategy-group router slot. Agents spawned without a
+    /// per-agent group all bind the same slot, so retargeting the daemon
+    /// default reaches every one of them.
+    pub fn with_router(mut self, router: Arc<crate::model_router::RouterSlot>) -> Self {
+        self.router = router;
         self
     }
 
@@ -218,6 +230,8 @@ impl AgentBuilder {
             path: self.path.unwrap_or_else(agentik_types::AgentPath::root),
             config_json: self.config_json.unwrap_or(serde_json::json!({})),
             model,
+            router: Arc::new(arc_swap::ArcSwapOption::empty()),
+            route: Arc::new(arc_swap::ArcSwapOption::empty()),
             config: self.config,
             storage: self.storage,
             context_provider: self.context_provider,

@@ -194,6 +194,13 @@ impl RuntimeHost {
     /// `preferred_model` during virtual-actor activation. The daemon
     /// wires its model-actor handle here (token rotation included).
     /// Without a resolver, only preference-less identities activate.
+    /// Install the router slot of the daemon-wide default selection.
+    /// Agents without their own selection share it, so switching the
+    /// default to a strategy group (or away from one) reaches them all.
+    pub fn set_default_router(&mut self, slot: Arc<agentik_core::model_router::RouterSlot>) {
+        self.infra.default_router.store(slot);
+    }
+
     pub fn set_model_resolver(&mut self, resolver: crate::model_actor::ModelHandle) {
         self.model_resolver = Some(resolver);
     }
@@ -221,6 +228,11 @@ impl RuntimeHost {
     /// multiplexed [`Self::recv_next`] shares one processing path.
     fn process_tagged(&mut self, tagged: TaggedEvent) -> TaggedEvent {
         let (name, event) = tagged;
+
+        // A strategy group may have moved this agent to another member
+        // since the last event; announce it before the event itself so
+        // observers attribute the output that follows to the new member.
+        self.announce_route_change(&name);
 
         if matches!(
             &event,
@@ -373,6 +385,28 @@ impl RuntimeHost {
         }
     }
 
+    /// Emit `AgentModelChanged` when the agent's route changed since the
+    /// last event. A no-op for agents on a plain model.
+    fn announce_route_change(&mut self, name: &str) {
+        let Some(entry) = self.agents.get_mut(name) else {
+            return;
+        };
+        let route = entry.route.load_full();
+        let Some(route) = route.as_deref() else {
+            return;
+        };
+        if route.seq == entry.observed_route_seq {
+            return;
+        }
+        entry.observed_route_seq = route.seq;
+        let context_length = route.context_length;
+        self.emit_host_event(HostEvent::AgentModelChanged {
+            path: name.to_string(),
+            spec: route.member.clone(),
+            context_length,
+        });
+    }
+
     /// Send a `HostEvent` to both the mpsc channel (TUI / `recv_event`)
     /// and the broadcast channel (event subscribers). The mpsc
     /// send is silently dropped if no receiver is alive; the broadcast
@@ -440,7 +474,7 @@ impl RuntimeHost {
         agent_path: &agentik_types::AgentPath,
         config: &agentik_core::profile::AgentProfileConfig,
         global_model: Arc<ArcSwapOption<Model>>,
-        model_override: Option<Model>,
+        model_override: Option<crate::model_actor::ModelBinding>,
     ) -> Result<AgentHandle> {
         self.infra
             .spawn_agent(agent_path, config, global_model, model_override)

@@ -62,7 +62,8 @@ use agentik_core::agent::{Agent, AgentConfig};
 use agentik_core::context::InMemoryAgentContext;
 use agentik_core::tools::{ToolFunction, ToolResult, ToolRegistration, error::ToolError};
 use agentik_core::toolset::Toolset;
-use agentik_sdk::model::model_pool::ModelPool;
+use agentik_sdk::model::Model;
+use arc_swap::ArcSwapOption;
 use agentik_sdk::provider::mimo::{MimoProvider, MODEL_MIMO_V2_5};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -91,13 +92,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let provider = MimoProvider::new(None, std::env::var("MIMO_API_KEY")?);
     let model = provider.get_model(MODEL_MIMO_V2_5)?;
 
-    let mut pool = ModelPool::new();
-    pool.add_model(model);
+    // agent 运行在一个模型槽上；多个模型编组接管选择的方式是下面的
+    // `with_router`。
+    // An agent runs on one model slot; `with_router` (below) is how a
+    // group of models takes over the choice.
+    let slot: Arc<ArcSwapOption<Model>> = Arc::new(ArcSwapOption::from_pointee(Some(model)));
 
     let ctx = Arc::new(InMemoryAgentContext::new());
 
     let mut agent = Agent::builder()
-        .with_model_pool(Arc::new(pool))
+        .with_model(slot)
         .with_context(ctx)
         .with_system_prompt_identity("You are a minimal demo agent.")
         .with_config(AgentConfig::default())
@@ -109,6 +113,60 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+## 策略组
+
+多个模型可以作为一个可选项提供：按顺序主备，或按权重分流。SDK 交给 agent 的仍是
+单个 `Model`，路由藏在一个很小的接缝 `agentik_core::model_router` 后面：
+
+```rust
+use std::sync::Arc;
+use agentik_core::model_router::{
+    ModelRouter, RouteDecision, RouteFailure, RouteRequest, RouteUnavailable, set_router,
+};
+use agentik_sdk::model::Model;
+use arc_swap::ArcSwapOption;
+
+struct Ordered { primary: Model, backup: Model }
+
+#[async_trait::async_trait]
+impl ModelRouter for Ordered {
+    async fn select(&self, request: RouteRequest<'_>)
+        -> Result<RouteDecision, RouteUnavailable>
+    {
+        // `request.sticky` / `request.tried` 是本次推理不得复用的成员；
+        // `request.needs` 说明请求需要什么能力。
+        let model = if request.tried.is_empty() { &self.primary } else { &self.backup };
+        Ok(RouteDecision {
+            model: model.clone(),
+            group_id: "local-first".into(),
+            group_name: "本地优先".into(),
+            member: model.model_spec(),
+        })
+    }
+
+    async fn report_failure(&self, _failure: &RouteFailure) {}
+}
+
+let router = Arc::new(ArcSwapOption::empty());
+set_router(&router, Some(Arc::new(Ordered { primary, backup })));
+
+let mut agent = Agent::builder()
+    .with_model(slot) // 组的第一个成员，供轮次之外的用途使用
+    .with_router(router)
+    .build()
+    .await?;
+```
+
+策略归 agent 循环，机制归路由器：
+
+- 每个用户轮次选择一次；轮内工具循环沿用该成员，只在新的输入提高要求时复查；
+- 可恢复故障把同一次推理移到尚未尝试的成员，每次上游尝试都消耗既有的
+  `max_retries` 预算；
+- 推理一旦发布了文本、推理内容或工具调用片段，之后的断流结束请求而不是重试。
+
+daemon 的运行时实现了可命名、可编辑的组——存为 `group:<id>` 选择，经
+`/api/v1/model-config/groups` 提供。见 [模型策略组](design/model-strategy-groups.md)。
 
 ## 多智能体编排
 

@@ -94,6 +94,33 @@ pub fn ensure_app_schema(conn: &Connection) -> rusqlite::Result<()> {
         );
     }
 
+    // Strategy groups (multi-model routing). Two tables: the group itself
+    // and its ordered members. `CREATE IF NOT EXISTS` is the whole
+    // migration — an upgraded database simply starts with zero groups.
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS model_groups (
+            id              TEXT    PRIMARY KEY,
+            name            TEXT    NOT NULL UNIQUE,
+            strategy        TEXT    NOT NULL,
+            created_at      INTEGER NOT NULL,
+            updated_at      INTEGER NOT NULL
+        )",
+        (),
+    )?;
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS model_group_members (
+            group_id        TEXT    NOT NULL,
+            position        INTEGER NOT NULL,
+            provider_name   TEXT    NOT NULL,
+            model_name      TEXT    NOT NULL,
+            weight          INTEGER NOT NULL DEFAULT 1,
+            PRIMARY KEY (group_id, position),
+            UNIQUE (group_id, provider_name, model_name),
+            FOREIGN KEY (group_id) REFERENCES model_groups(id) ON DELETE CASCADE
+        )",
+        (),
+    )?;
+
     migrate_models_unique_to_provider(conn)?;
 
     conn.execute(
@@ -708,6 +735,233 @@ pub fn put_setting(conn: &Connection, key: &str, value: &str) -> rusqlite::Resul
 }
 
 // ─────────────────────────────────────────────────────────────────────
+// Strategy groups
+// ─────────────────────────────────────────────────────────────────────
+
+/// Prefix marking a model-selection string that names a strategy group
+/// rather than a single `provider:model`. Provider names cannot contain
+/// `:`, so `group:<id>` never collides with a model spec.
+pub const GROUP_SPEC_PREFIX: &str = "group:";
+
+/// How a group picks a member for a new turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GroupStrategy {
+    /// First healthy eligible member; later members are fallbacks.
+    Failover,
+    /// Sample among healthy eligible members by relative weight.
+    Weighted,
+}
+
+impl GroupStrategy {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "failover" => Some(Self::Failover),
+            "weighted" => Some(Self::Weighted),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Failover => "failover",
+            Self::Weighted => "weighted",
+        }
+    }
+}
+
+/// One member of a strategy group. Members are identified by provider
+/// *and* model name: two providers can deploy the same model name.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GroupMemberRow {
+    /// Zero-based position; the failover order.
+    pub position: u32,
+    pub provider_name: String,
+    pub model_name: String,
+    /// Relative weight for [`GroupStrategy::Weighted`]; must be positive.
+    pub weight: u32,
+}
+
+impl GroupMemberRow {
+    /// The `provider_name:model_name` selection string for this member.
+    pub fn spec(&self) -> String {
+        format!("{}:{}", self.provider_name, self.model_name)
+    }
+}
+
+/// A row from the `model_groups` table with its ordered members.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GroupRow {
+    /// Stable id; the name is mutable, references go through the id.
+    pub id: String,
+    pub name: String,
+    pub strategy: GroupStrategy,
+    pub members: Vec<GroupMemberRow>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl Default for GroupRow {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            strategy: GroupStrategy::Failover,
+            members: Vec::new(),
+            created_at: 0,
+            updated_at: 0,
+        }
+    }
+}
+
+impl GroupRow {
+    /// The `group:<id>` selection string for this group.
+    pub fn spec(&self) -> String {
+        format!("{GROUP_SPEC_PREFIX}{}", self.id)
+    }
+}
+
+/// What a model-selection string names: a strategy group or a single
+/// `provider:model`. Every place that accepts a selection (daemon
+/// default, per-agent preference) understands both forms.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModelSelection {
+    Group(String),
+    Model(String),
+}
+
+pub fn parse_selection(spec: &str) -> ModelSelection {
+    match spec.strip_prefix(GROUP_SPEC_PREFIX) {
+        Some(id) if !id.is_empty() => ModelSelection::Group(id.to_string()),
+        _ => ModelSelection::Model(spec.to_string()),
+    }
+}
+
+fn all_groups(conn: &Connection) -> rusqlite::Result<Vec<GroupRow>> {
+    let mut groups: Vec<GroupRow> = conn
+        .prepare(
+            "SELECT id, name, strategy, created_at, updated_at FROM model_groups ORDER BY created_at, id",
+        )?
+        .query_map([], |row| {
+            let strategy: String = row.get(2)?;
+            Ok(GroupRow {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                strategy: GroupStrategy::parse(&strategy).unwrap_or(GroupStrategy::Failover),
+                members: Vec::new(),
+                created_at: row.get(3)?,
+                updated_at: row.get(4)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut stmt = conn.prepare(
+        "SELECT group_id, provider_name, model_name, weight FROM model_group_members
+         ORDER BY group_id, position",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            GroupMemberRow {
+                position: 0,
+                provider_name: row.get(1)?,
+                model_name: row.get(2)?,
+                weight: row.get::<_, i64>(3)?.max(0) as u32,
+            },
+        ))
+    })?;
+    for (group_id, mut member) in rows.collect::<rusqlite::Result<Vec<_>>>()? {
+        if let Some(group) = groups.iter_mut().find(|group| group.id == group_id) {
+            member.position = group.members.len() as u32;
+            group.members.push(member);
+        }
+    }
+    Ok(groups)
+}
+
+/// Insert or replace a strategy group together with its members, after
+/// validating the invariants the runtime relies on.
+pub fn save_group(conn: &mut Connection, group: &GroupRow) -> Result<(), ModelStorageError> {
+    if group.id.trim().is_empty() {
+        return Err(ModelStorageError::Message(
+            "group id must not be empty".into(),
+        ));
+    }
+    let name = group.name.trim();
+    if name.is_empty() {
+        return Err(ModelStorageError::Message(
+            "group name must not be empty".into(),
+        ));
+    }
+    if group.members.is_empty() {
+        return Err(ModelStorageError::Message(format!(
+            "group `{name}` needs at least one member"
+        )));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for member in &group.members {
+        if member.provider_name.trim().is_empty() || member.model_name.trim().is_empty() {
+            return Err(ModelStorageError::Message(format!(
+                "group `{name}` has a member without a provider or model name"
+            )));
+        }
+        if member.weight == 0 {
+            return Err(ModelStorageError::Message(format!(
+                "group `{name}` member `{}`:{} must have a positive weight",
+                member.provider_name, member.model_name
+            )));
+        }
+        if !seen.insert((member.provider_name.as_str(), member.model_name.as_str())) {
+            return Err(ModelStorageError::Message(format!(
+                "group `{name}` lists `{}`:{} more than once",
+                member.provider_name, member.model_name
+            )));
+        }
+    }
+
+    let tx = conn.transaction()?;
+    let now = chrono::Utc::now().timestamp_millis();
+    // 0 when the group is new: take the caller's creation stamp, else now.
+    let stored: i64 = tx.query_row(
+        "SELECT COALESCE(MAX(created_at), 0) FROM model_groups WHERE id = ?1",
+        [&group.id],
+        |row| row.get(0),
+    )?;
+    let created_at = if stored > 0 {
+        stored
+    } else {
+        group.created_at.max(now)
+    };
+    tx.execute(
+        "INSERT OR REPLACE INTO model_groups (id, name, strategy, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        rusqlite::params![group.id, name, group.strategy.as_str(), created_at, now],
+    )?;
+    // Members are replaced wholesale: the (group, position) key makes a
+    // position-by-position UPDATE unable to shrink the list.
+    tx.execute(
+        "DELETE FROM model_group_members WHERE group_id = ?1",
+        [&group.id],
+    )?;
+    // Position is the list order; a caller's stale `position` values
+    // (or duplicates) must not leak into the failover order.
+    for (position, member) in group.members.iter().enumerate() {
+        tx.execute(
+            "INSERT INTO model_group_members (group_id, position, provider_name, model_name, weight)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            rusqlite::params![
+                group.id,
+                position as i64,
+                member.provider_name,
+                member.model_name,
+                i64::from(member.weight)
+            ],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+// ─────────────────────────────────────────────────────────────────────
 // Storage abstraction
 // ─────────────────────────────────────────────────────────────────────
 
@@ -750,6 +1004,12 @@ pub trait ModelStorage: Send + Sync {
     async fn save_chatgpt_blob_json(&self, blob_json: &str) -> StorageResult<()>;
     async fn get_setting(&self, key: &str) -> StorageResult<Option<String>>;
     async fn put_setting(&self, key: &str, value: &str) -> StorageResult<()>;
+    /// Every strategy group with its ordered members.
+    async fn groups(&self) -> StorageResult<Vec<GroupRow>>;
+    /// Validate and insert or replace a strategy group.
+    async fn save_group(&self, group: &GroupRow) -> StorageResult<()>;
+    /// Delete a strategy group. `false` when no group has that id.
+    async fn delete_group(&self, id: &str) -> StorageResult<bool>;
 }
 
 /// The default [`ModelStorage`]: a local SQLite file (rusqlite), opened
@@ -847,6 +1107,22 @@ impl ModelStorage for SqliteModelStorage {
 
     async fn put_setting(&self, key: &str, value: &str) -> StorageResult<()> {
         self.with_conn(|conn| put_setting(conn, key, value))
+    }
+
+    async fn groups(&self) -> StorageResult<Vec<GroupRow>> {
+        self.with_conn(all_groups)
+    }
+
+    async fn save_group(&self, group: &GroupRow) -> StorageResult<()> {
+        let mut conn = self.conn.lock().expect("model store mutex poisoned");
+        save_group(&mut conn, group)
+    }
+
+    async fn delete_group(&self, id: &str) -> StorageResult<bool> {
+        let conn = self.conn.lock().expect("model store mutex poisoned");
+        conn.execute("DELETE FROM model_groups WHERE id = ?1", [id])
+            .map(|removed| removed > 0)
+            .map_err(ModelStorageError::Db)
     }
 }
 
@@ -1578,6 +1854,160 @@ mod tests {
             .set_active_model("Custom:db-only-model")
             .await
             .unwrap();
+    }
+
+    // ── Strategy groups ─────────────────────────────────────────────
+
+    fn member(position: u32, provider: &str, model: &str, weight: u32) -> GroupMemberRow {
+        GroupMemberRow {
+            position,
+            provider_name: provider.into(),
+            model_name: model.into(),
+            weight,
+        }
+    }
+
+    fn sample_group(name: &str) -> GroupRow {
+        GroupRow {
+            id: "g-1".into(),
+            name: name.into(),
+            strategy: GroupStrategy::Weighted,
+            members: vec![
+                member(0, "ollama", "qwen3:8b", 3),
+                member(1, "openai", "gpt", 1),
+            ],
+            created_at: 0,
+            updated_at: 0,
+        }
+    }
+
+    /// Everything but the server-assigned timestamps.
+    fn same_group(a: &GroupRow, b: &GroupRow) -> bool {
+        a.id == b.id && a.name == b.name && a.strategy == b.strategy && a.members == b.members
+    }
+
+    fn save_error(group: &GroupRow) -> String {
+        save_group(&mut Connection::open_in_memory().unwrap(), group)
+            .unwrap_err()
+            .to_string()
+    }
+
+    /// An upgraded database has the group tables and zero groups — the
+    /// schema call is idempotent on an existing file.
+    #[test]
+    fn upgraded_database_starts_with_zero_groups() {
+        let conn = Connection::open_in_memory().unwrap();
+        // The pre-group layout: call once on a connection that already
+        // has every older table.
+        ensure_app_schema(&conn).unwrap();
+        ensure_app_schema(&conn).unwrap();
+        assert!(all_groups(&conn).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn group_round_trips_with_order_weights_and_rename() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = SqliteModelStorage::open(&dir.path().join("app.db")).unwrap();
+        storage.save_group(&sample_group("本地优先")).await.unwrap();
+
+        let stored = storage.groups().await.unwrap();
+        assert_eq!(stored.len(), 1);
+        assert!(same_group(&stored[0], &sample_group("本地优先")));
+        assert_eq!(stored[0].spec(), "group:g-1");
+
+        // A rename keeps the stable id that selections reference.
+        let mut renamed = sample_group("renamed");
+        renamed.strategy = GroupStrategy::Failover;
+        storage.save_group(&renamed).await.unwrap();
+        let stored = storage.groups().await.unwrap();
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].id, "g-1");
+        assert_eq!(stored[0].name, "renamed");
+        assert_eq!(stored[0].strategy, GroupStrategy::Failover);
+        assert!(stored[0].created_at > 0 && stored[0].updated_at >= stored[0].created_at);
+
+        assert!(storage.delete_group("g-1").await.unwrap());
+        assert!(!storage.delete_group("g-1").await.unwrap());
+        assert!(storage.groups().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn replacing_a_group_drops_its_old_members() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = SqliteModelStorage::open(&dir.path().join("app.db")).unwrap();
+        storage.save_group(&sample_group("one")).await.unwrap();
+        let mut shrunk = sample_group("one");
+        shrunk.members.truncate(1);
+        storage.save_group(&shrunk).await.unwrap();
+        let stored = storage.groups().await.unwrap();
+        assert_eq!(stored.len(), 1);
+        assert!(same_group(&stored[0], &shrunk));
+    }
+
+    #[test]
+    fn group_invariants_are_enforced() {
+        let mut group = sample_group("empty");
+        group.members.clear();
+        assert!(save_error(&group).contains("at least one member"));
+
+        let mut group = sample_group("dup");
+        group.members.push(member(2, "openai", "gpt", 5));
+        assert!(save_error(&group).contains("more than once"));
+
+        let mut group = sample_group("zero");
+        group.members[1].weight = 0;
+        assert!(save_error(&group).contains("positive weight"));
+
+        let mut group = sample_group("blank");
+        group.name = "  ".into();
+        assert!(save_error(&group).contains("name must not be empty"));
+    }
+
+    /// Positions come from list order, whatever the caller stamped on the
+    /// members — the failover order must never depend on client-side
+    /// bookkeeping.
+    #[tokio::test]
+    async fn member_positions_follow_list_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = SqliteModelStorage::open(&dir.path().join("app.db")).unwrap();
+        let mut group = sample_group("stale");
+        // Stale and duplicated positions.
+        group.members[0].position = 7;
+        group.members[1].position = 7;
+        storage.save_group(&group).await.unwrap();
+        let stored = &storage.groups().await.unwrap()[0];
+        let order: Vec<(&str, &str)> = stored
+            .members
+            .iter()
+            .map(|member| (member.provider_name.as_str(), member.model_name.as_str()))
+            .collect();
+        assert_eq!(order, vec![("ollama", "qwen3:8b"), ("openai", "gpt")]);
+        assert!(
+            stored
+                .members
+                .iter()
+                .enumerate()
+                .all(|(index, member)| member.position == index as u32)
+        );
+    }
+
+    #[test]
+    fn selection_strings_distinguish_groups_from_models() {
+        // Model names may contain colons; only a leading `group:` selects a group.
+        assert_eq!(
+            parse_selection("group:abc"),
+            ModelSelection::Group("abc".into())
+        );
+        assert_eq!(
+            parse_selection("ollama:qwen3:8b"),
+            ModelSelection::Model("ollama:qwen3:8b".into())
+        );
+        assert_eq!(
+            parse_selection("mygroup:model"),
+            ModelSelection::Model("mygroup:model".into())
+        );
+        assert_eq!(sample_group("x").spec(), "group:g-1");
+        assert_eq!(member(0, "openai", "o3:pro", 1).spec(), "openai:o3:pro");
     }
 
     #[tokio::test]

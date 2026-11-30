@@ -72,7 +72,8 @@
   "modelPicker": {
     "placeholder": "搜索模型，Enter 切换，Esc 关闭",
     "loadFailed": "模型目录加载失败: {{error}}",
-    "empty": "模型目录为空，请先在「设置 → 模型」中添加"
+    "empty": "模型目录为空，请先在「设置 → 模型」中添加",
+    "groupsLabel": "策略组"
   },
   "composer": {
     "placeholder": "输入消息…",
@@ -208,5 +209,13 @@
     "runFailed": "绘图未能完整运行：{{error}}",
     "preparing": "正在准备交互图…",
     "parseFailed": "无法解析绘图回复：{{error}}"
+  },
+  "modelGroup": {
+    "groupsLabel": "策略组",
+    "groupMembers_one": "{{count}} 个模型",
+    "groupMembers_other": "{{count}} 个模型",
+    "onGroup": "{{group}} · {{model}}",
+    "groupTitle": "策略组 {{group}},当前使用 {{model}}。{{reason}}",
+    "switched": "成员切换原因:{{reason}}"
   }
 }
