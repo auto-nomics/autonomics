@@ -1,11 +1,7 @@
-//! Append-only history shared by script and DAG executions.
-//!
-//! One protocol UUID identifies one ordered stream, including its registered
-//! revisions, runs and reviews. A service reads the stream, validates its
-//! command against that history, and appends with the revision it observed.
-//! Authorization and lifecycle rules belong to the service. Storage owns
-//! atomicity, ordering and retry semantics. Large files live in artifact
-//! storage and must be durable before an event referencing them is committed.
+//! Persistence for research protocols: research trees and the append-only
+//! history of protocol events. A tree is stored as one whole snapshot under
+//! its own ID; later writes replace it and keep no earlier state. The service
+//! owns validation and lifecycle rules; storage owns atomicity.
 
 use std::num::NonZeroU32;
 use std::time::SystemTime;
@@ -15,14 +11,7 @@ use uuid::Uuid;
 
 use super::error::Result;
 use crate::service::ProtocolEvent;
-
-/// A run whose request is committed but whose terminal outcome is not.
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
-pub struct PendingDispatch {
-    pub protocol_id: Uuid,
-    pub run_id: Uuid,
-    pub version_id: Uuid,
-}
+use crate::tree::ResearchSnapshot;
 
 /// Identity of the principal submitting an event. Agent IDs use the runtime UUID.
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -72,14 +61,19 @@ pub trait StorageInterface: Send + Sync {
         limit: NonZeroU32,
     ) -> Result<Vec<StoredEvent>>;
 
-    /// Atomically append a run request and queue its dispatch. A retry of an
-    /// already stored command does not queue a second dispatch.
-    async fn enqueue(&self, protocol_id: Uuid, command: AppendCommand) -> Result<StoredEvent>;
+    /// Store a tree that is not stored yet.
+    async fn insert_tree(&self, snapshot: &ResearchSnapshot) -> Result<()>;
 
-    /// Dispatches still awaiting a recorded terminal outcome, so a restarted
-    /// process finds them without replaying every protocol stream.
-    async fn pending_dispatches(&self) -> Result<Vec<PendingDispatch>>;
+    /// Replace a stored tree with this state.
+    async fn update_tree(&self, snapshot: &ResearchSnapshot) -> Result<()>;
 
-    /// Drop the dispatch queue entry of a run whose outcome is recorded.
-    async fn release_dispatch(&self, run_id: Uuid) -> Result<()>;
+    /// The stored snapshot of one tree, if any. It is returned as written;
+    /// the service is responsible for restoring a tree from it.
+    async fn get_tree(&self, research_id: Uuid) -> Result<Option<ResearchSnapshot>>;
+
+    /// Remove a tree. Returns whether it was stored.
+    async fn delete_tree(&self, research_id: Uuid) -> Result<bool>;
+
+    /// Every stored tree, in ID order.
+    async fn list_trees(&self) -> Result<Vec<ResearchSnapshot>>;
 }

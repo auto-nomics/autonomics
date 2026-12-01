@@ -12,6 +12,10 @@ pub enum Error {
     RevisionConflict { expected: u64, actual: u64 },
     #[error("command {command_id} already exists with different contents")]
     CommandConflict { command_id: uuid::Uuid },
+    #[error("research tree {research_id} is already stored")]
+    TreeExists { research_id: uuid::Uuid },
+    #[error("research tree {research_id} is not stored")]
+    TreeNotFound { research_id: uuid::Uuid },
     #[error("Unknown error: {0}")]
     Unknown(String),
 }

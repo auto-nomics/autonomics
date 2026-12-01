@@ -106,6 +106,9 @@
     "loadError": "Failed to load graph: {{error}}",
     "loadingGraph": "Loading local graph…",
     "noLinks": "No related links for this entry yet",
+    "legendOut": "Outgoing link →",
+    "legendIn": "← Incoming link",
+    "legendLateral": "Between entries at the same depth",
     "hint": "Scroll to zoom · drag to pan · click a node to open the entry"
   },
   "surface": {

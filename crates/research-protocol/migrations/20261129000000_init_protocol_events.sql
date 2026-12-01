@@ -7,10 +7,3 @@ CREATE TABLE protocol_events (
     PRIMARY KEY (protocol_id, revision),
     UNIQUE (protocol_id, command_id)
 );
-
--- Run requests whose terminal outcome is not yet recorded.
-CREATE TABLE dispatches (
-    run_id TEXT PRIMARY KEY,
-    protocol_id TEXT NOT NULL,
-    version_id TEXT NOT NULL
-);

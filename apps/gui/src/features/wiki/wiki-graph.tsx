@@ -9,7 +9,13 @@ import { openWikiEntry, useWikiRevision } from "./wiki-state";
 
 
 type Node = d3.SimulationNodeDatum & { id: string; title: string; tags: string[]; degree: number };
-type Edge = d3.SimulationLinkDatum<Node> & { source: string | Node; target: string | Node };
+/**
+ * Edge direction relative to the centre entry: `out` points away from it
+ * (an outgoing link), `in` points towards it (an incoming link), `lateral`
+ * joins two entries at the same distance (neither towards nor away).
+ */
+type EdgeDirection = "in" | "out" | "lateral";
+type Edge = d3.SimulationLinkDatum<Node> & { source: string | Node; target: string | Node; dir: EdgeDirection };
 type GraphEntry = { id: string; title: string; tags?: string[] };
 type GraphData = { nodes: GraphEntry[]; edges: Array<{ source: string; target: string }> };
 type LinkRef = { id: string; title?: string } | string;
@@ -102,10 +108,26 @@ export function WikiGraph({ entryId, title }: { entryId: string; title: string }
     });
     const degree = new Map<string, number>();
     for (const edge of edges) { degree.set(edge.source, (degree.get(edge.source) ?? 0) + 1); if (edge.source !== edge.target) degree.set(edge.target, (degree.get(edge.target) ?? 0) + 1); }
+    // Distance of every entry from the centre, ignoring link direction.
+    const hop = new Map<string, number>([[entryId, 0]]);
+    for (let reached = [entryId]; reached.length;) {
+      const next: string[] = [];
+      for (const edge of edges) {
+        if (hop.has(edge.source) && hop.has(edge.target)) continue;
+        if (hop.has(edge.source)) { hop.set(edge.target, hop.get(edge.source)! + 1); next.push(edge.target); }
+        else if (hop.has(edge.target)) { hop.set(edge.source, hop.get(edge.target)! + 1); next.push(edge.source); }
+      }
+      reached = next;
+    }
     return {
       nodes: data.nodes.map(entry => ({ id: entry.id, title: entry.title, tags: entry.tags ?? [], degree: degree.get(entry.id) ?? 0 } as Node)),
-      edges: edges.map(edge => ({ ...edge } as Edge)),
+      edges: edges.map(edge => ({ ...edge, dir: directionOf(edge.source, edge.target) } as Edge)),
     };
+
+    function directionOf(source: string, target: string): EdgeDirection {
+      const out = hop.get(source) ?? 0, inc = hop.get(target) ?? 0;
+      return inc > out ? "out" : inc < out ? "in" : "lateral";
+    }
   }, [data]);
 
   useEffect(() => {
@@ -132,7 +154,12 @@ export function WikiGraph({ entryId, title }: { entryId: string; title: string }
     zoomRef.current = zoom;
     svg.call(zoom).on("dblclick.zoom", null);
     svg.call(zoom.transform, d3.zoomIdentity);
-    const edges = layer.append("g").attr("class", "wiki-graph-links").selectAll("line").data(graph.edges).join("line").attr("stroke", "var(--muted-foreground)").attr("stroke-opacity", 0.2).attr("stroke-width", 0.8);
+    const edgeColor = (edge: Edge) => edge.dir === "in" ? "var(--chart-4)" : edge.dir === "out" ? "var(--chart-1)" : "var(--muted-foreground)";
+    const touches = (edge: Edge, id: string) => (edge.source as Node).id === id || (edge.target as Node).id === id;
+    const edges = layer.append("g").attr("class", "wiki-graph-links").selectAll<SVGLineElement, Edge>("line").data(graph.edges).join("line")
+      .attr("data-direction", edge => edge.dir)
+      .attr("stroke", edgeColor).attr("stroke-opacity", 0.3).attr("stroke-width", 0.8)
+      .attr("stroke-dasharray", edge => edge.dir === "lateral" ? "2 3" : null);
     const nodes = layer.append("g").selectAll<SVGGElement, Node>("g").data(graph.nodes, d => d.id).join("g")
       .attr("class", "wiki-graph-node").attr("data-node-id", d => d.id).attr("role", "button").attr("tabindex", 0).attr("aria-label", d => t("graph.openEntry", { title: d.title })).style("cursor", "pointer");
     const radius = (node: Node) => node.id === entryId ? 6 : Math.min(6, 2.5 + Math.sqrt(node.degree) * 0.7);
@@ -171,12 +198,13 @@ export function WikiGraph({ entryId, title }: { entryId: string; title: string }
     nodes.on("mouseenter focus", (_event, node) => {
       hoveredRef.current = node.id;
       updateLabels();
-      edges.attr("stroke-opacity", edge => (edge.source as Node).id === node.id || (edge.target as Node).id === node.id ? 0.9 : 0.08)
-        .attr("stroke", edge => (edge.source as Node).id === node.id || (edge.target as Node).id === node.id ? "var(--primary)" : "var(--muted-foreground)");
+      // Highlighting keeps the direction colour so in/out stay readable.
+      edges.attr("stroke-opacity", edge => touches(edge, node.id) ? 0.95 : 0.06)
+        .attr("stroke-width", edge => touches(edge, node.id) ? 1.6 : 0.8);
     }).on("mouseleave blur", () => {
       hoveredRef.current = null;
       updateLabels();
-      edges.attr("stroke-opacity", 0.2).attr("stroke", "var(--muted-foreground)");
+      edges.attr("stroke-opacity", 0.3).attr("stroke-width", 0.8);
     });
     nodes.on("click", (_event, node) => { setSelected(node.id); openWikiEntry(node.id, { title: node.title }); })
       .on("keydown", (event: KeyboardEvent, node) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setSelected(node.id); openWikiEntry(node.id, { title: node.title }); } });
@@ -263,6 +291,11 @@ export function WikiGraph({ entryId, title }: { entryId: string; title: string }
     </aside>}
     <svg ref={svgRef} role="group" aria-label={t("graph.svgAria")} className="min-h-0 w-full flex-1 touch-none" />
     {!data && <div className="pointer-events-none absolute inset-0 grid place-items-center text-sm text-muted-foreground" role="status">{!entryId ? t("graph.openFirst") : error ? t("graph.loadError", { error }) : t("graph.loadingGraph")}</div>}
+    {graph && graph.edges.length > 0 && <p className="pointer-events-none absolute bottom-8 left-3 flex gap-3 text-xs text-muted-foreground">
+      <span className="inline-flex items-center gap-1.5"><span aria-hidden className="inline-block h-0.5 w-4 bg-[var(--chart-1)]" />{t("graph.legendOut")}</span>
+      <span className="inline-flex items-center gap-1.5"><span aria-hidden className="inline-block h-0.5 w-4 bg-[var(--chart-4)]" />{t("graph.legendIn")}</span>
+      {graph.edges.some(edge => edge.dir === "lateral") && <span className="inline-flex items-center gap-1.5"><span aria-hidden className="inline-block h-0.5 w-4 border-t-2 border-dashed border-muted-foreground" />{t("graph.legendLateral")}</span>}
+    </p>}
     {data && graph?.edges.length === 0 && <p className="pointer-events-none absolute bottom-8 left-3 text-xs text-muted-foreground">{t("graph.noLinks")}</p>}
     <p className="pointer-events-none absolute bottom-2 left-3 text-xs text-muted-foreground">{t("graph.hint")}</p>
   </section>;

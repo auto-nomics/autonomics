@@ -106,6 +106,9 @@
     "loadError": "加载图谱失败：{{error}}",
     "loadingGraph": "正在加载局部图谱…",
     "noLinks": "当前词条暂无关联链接",
+    "legendOut": "出链 →",
+    "legendIn": "← 入链",
+    "legendLateral": "同级词条之间",
     "hint": "滚轮缩放 · 拖动平移 · 点击节点打开词条"
   },
   "surface": {

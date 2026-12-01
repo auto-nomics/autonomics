@@ -86,7 +86,7 @@ impl Context {
     /// 2. Summarizes the head via a streaming LLM call (deltas forwarded)
     /// 3. Collects recent user messages from the head (up to a token budget)
     /// 4. Rebuilds `messages` = [preserved user messages] + [tail]
-    /// 5. Appends the summary to `ancestor_summaries`
+    /// 5. Replaces prior checkpoints with the updated summary
     ///
     /// Emits the full `CompactEvent` progress sequence and restores the
     /// lifecycle to `lifecycle_after` on every exit path.
@@ -149,7 +149,11 @@ impl Context {
         });
 
         // Find previous summary (for anchored update)
-        let previous_summary = self.ancestor_summaries.last().cloned();
+        let previous_summary = if self.ancestor_summaries.is_empty() {
+            None
+        } else {
+            Some(self.ancestor_summaries.join("\n\n"))
+        };
         let prompt_text = build_compaction_prompt(&selection.head, previous_summary.as_deref());
         let messages: Vec<Message> = vec![Message::system(prompt_text)];
 
@@ -233,9 +237,10 @@ impl Context {
         // Reset token budget: next estimate will be fresh
         self.token_budget = crate::agent::TokenBudget::default();
 
-        // Store the latest summary on the session (primary) and append to
+        // Store the latest summary on the session (primary) and replace
         // the ancestor list (for context rendering).
         self.summary = Some(formatted_summary.clone());
+        self.ancestor_summaries.clear();
         self.ancestor_summaries.push(formatted_summary.clone());
 
         // Persist the compacted state to the WAL so a crash after compaction
