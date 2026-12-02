@@ -45,7 +45,6 @@ async fn test_agent_basic_workflow_with_mimo() {
             "You are a helpful assistant. Keep responses very short (one sentence).",
         )
         .with_config(AgentConfig {
-            max_iterations: 3,
             max_retries: 1,
         })
         .build()

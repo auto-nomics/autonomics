@@ -3,7 +3,7 @@
 //! Three persistence layers:
 //! - **Snapshot** — full `Memory` checkpoints at session boundaries.
 //! - **Session log (WAL)** — incremental message append for fast recovery.
-//! - **Agent registry** — which agents exist + their topology (relations).
+//! - **Agent registry** — which agents exist.
 
 pub mod turso_storage;
 
@@ -60,41 +60,6 @@ pub struct AgentRecord {
     pub config_json: serde_json::Value,
     pub created_at: i64,
     pub last_active: i64,
-}
-
-/// One row in the `agent_relations` table.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct AgentRelation {
-    pub parent_id: Uuid,
-    pub child_id: Uuid,
-    pub kind: RelationKind,
-}
-
-/// The kind of relationship between two agents.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
-pub enum RelationKind {
-    Spawned,
-    Delegated,
-    Parallel,
-}
-
-impl RelationKind {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Spawned => "spawned",
-            Self::Delegated => "delegated",
-            Self::Parallel => "parallel",
-        }
-    }
-
-    pub fn from_str(s: &str) -> Option<Self> {
-        match s {
-            "spawned" => Some(Self::Spawned),
-            "delegated" => Some(Self::Delegated),
-            "parallel" => Some(Self::Parallel),
-            _ => None,
-        }
-    }
 }
 
 /// Operations sent through the async persistence channel (WAL).
@@ -173,8 +138,6 @@ pub use agentik_memory::AgentRuntimeConfig;
 pub enum StorageError {
     #[error("not found: {0}")]
     NotFound(String),
-    #[error("agent not found: {0}")]
-    AgentNotFound(Uuid),
     /// Durable history exists but cannot be safely resumed (e.g. an agent's
     /// bound context is missing). Callers must refuse an empty replacement
     /// and surface the reason instead of falling back to another record.
@@ -201,29 +164,18 @@ pub trait AgentStorage: Send + Sync {
     // ── Snapshot ─────────────────────────────────────────────
 
     async fn create_snapshot(&self, snapshot: AgentSnapshot) -> Result<(), StorageError>;
-    async fn get_snapshot(&self, snapshot_id: Uuid) -> Result<AgentSnapshot, StorageError>;
-    async fn get_agent_snapshots(&self, agent_id: Uuid)
-    -> Result<Vec<AgentSnapshot>, StorageError>;
-    async fn get_latest_snapshot(
-        &self,
-        agent_id: Uuid,
-    ) -> Result<Option<AgentSnapshot>, StorageError>;
-
-    /// Get the latest snapshot for a specific session.
-    async fn get_latest_snapshot_for_session(
-        &self,
-        agent_id: Uuid,
-        session_id: Uuid,
-    ) -> Result<Option<AgentSnapshot>, StorageError>;
-
     /// Get messages for a specific session since the given timestamp.
     async fn get_messages_since_for_session(
         &self,
         session_id: Uuid,
         ts: i64,
     ) -> Result<Vec<Message>, StorageError>;
-    async fn list_all_agent_ids(&self) -> Result<Vec<Uuid>, StorageError>;
-    async fn delete_agent_snapshots(&self, agent_id: Uuid) -> Result<usize, StorageError>;
+    /// Get the latest snapshot for a specific session.
+    async fn get_latest_snapshot_for_session(
+        &self,
+        agent_id: Uuid,
+        session_id: Uuid,
+    ) -> Result<Option<AgentSnapshot>, StorageError>;
 
     // ── Registry ─────────────────────────────────────────────
 
@@ -248,9 +200,6 @@ pub trait AgentStorage: Send + Sync {
         limit: u32,
     ) -> Result<Vec<AgentRecord>, StorageError>;
     async fn delete_agent(&self, agent_id: Uuid) -> Result<(), StorageError>;
-    async fn add_relation(&self, relation: AgentRelation) -> Result<(), StorageError>;
-    async fn list_children(&self, agent_id: Uuid) -> Result<Vec<AgentRelation>, StorageError>;
-    async fn list_parents(&self, agent_id: Uuid) -> Result<Vec<AgentRelation>, StorageError>;
     async fn touch_agent(&self, agent_id: Uuid) -> Result<(), StorageError>;
 
     // ── Session log (WAL) ────────────────────────────────────
@@ -259,10 +208,6 @@ pub trait AgentStorage: Send + Sync {
     async fn append_message(&self, session_id: Uuid, message: &Message)
     -> Result<(), StorageError>;
     async fn end_session(&self, session_id: Uuid) -> Result<(), StorageError>;
-
-    /// Permanently delete a session and its messages from storage.
-    /// Used when the user explicitly closes a session.
-    async fn delete_session(&self, session_id: Uuid) -> Result<(), StorageError>;
 
     /// Replace a session's full conversation state after compaction.
     ///
@@ -294,27 +239,9 @@ pub trait AgentStorage: Send + Sync {
         &self,
         session_id: Uuid,
     ) -> Result<Vec<TimestampedMessage>, StorageError>;
-    async fn get_messages_since(
-        &self,
-        agent_id: Uuid,
-        ts: i64,
-    ) -> Result<Vec<Message>, StorageError>;
-
     /// Update the title of a session record.
     async fn update_session_title(&self, session_id: Uuid, title: &str)
     -> Result<(), StorageError>;
-
-    /// Record where a forked session came from.
-    ///
-    /// `parent_session_id` identifies the source conversation. When present,
-    /// `fork_point_message_id` identifies the final parent message included
-    /// in the child context.
-    async fn update_session_lineage(
-        &self,
-        session_id: Uuid,
-        parent_session_id: Option<Uuid>,
-        fork_point_message_id: Option<&str>,
-    ) -> Result<(), StorageError>;
 
     /// List all session records for an agent (for restoring session list on
     /// restart). Returns sessions ordered by creation time ascending.

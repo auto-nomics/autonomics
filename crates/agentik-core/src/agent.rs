@@ -32,21 +32,18 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::context::{AgentCore, Context};
-use crate::error::{AgentError, Result};
+use crate::error::Result;
 use crate::storage::{AgentRecord, AgentStorage, PersistOp, StorageError};
-use crate::tools::ToolRegistration;
 use agentik_types::ContextInfo;
 
 #[derive(Clone)]
 pub struct AgentConfig {
-    pub max_iterations: usize,
     pub max_retries: usize,
 }
 
 impl Default for AgentConfig {
     fn default() -> Self {
         Self {
-            max_iterations: 1000,
             max_retries: 10,
         }
     }
@@ -154,68 +151,6 @@ impl Agent {
 
     pub fn set_agent_event_tx(&self, tx: UnboundedSender<AgentEvent>) {
         self.shared.event_tx.store(Some(Arc::new(tx)));
-    }
-
-    pub fn set_system_prompt_identity(&mut self, identity: impl Into<String>) {
-        if let Some(shared) = Arc::get_mut(&mut self.shared) {
-            shared.system_prompt_identity = Some(identity.into());
-        }
-    }
-
-    /// Append an extra system-prompt section; see
-    /// [`AgentBuilder::with_system_prompt_section`] for the accumulate
-    /// (vs replace) semantics.
-    pub fn set_system_prompt_section(&mut self, section: impl Into<String>) {
-        if let Some(shared) = Arc::get_mut(&mut self.shared) {
-            let section = section.into();
-            let joined = match shared.system_prompt_section.take() {
-                Some(existing) if !existing.is_empty() => {
-                    format!("{existing}\n{section}")
-                }
-                _ => section,
-            };
-            shared.system_prompt_section = Some(joined);
-        }
-    }
-
-    // ── Tool registration ─────────────────────────────────
-
-    /// Register a single tool into the agent's tool registry.
-    ///
-    /// Only works before sessions are created (the registry Arc must be
-    /// uniquely owned). After sessions exist, rebuild with
-    /// [`Agent::builder`].
-    pub fn register_tool(&mut self, registration: ToolRegistration) -> Result<()> {
-        let shared = Arc::get_mut(&mut self.shared).ok_or_else(|| {
-            AgentError::Tool(crate::tools::error::ToolError::RegistryError {
-                message: "AgentCore is frozen (sessions exist)".into(),
-            })
-        })?;
-        Arc::get_mut(&mut shared.tool_registry)
-            .ok_or_else(|| {
-                AgentError::Tool(crate::tools::error::ToolError::RegistryError {
-                    message: "Tool registry is frozen (shared across sessions)".into(),
-                })
-            })?
-            .register(registration)?;
-        Ok(())
-    }
-
-    /// Register multiple tools at once. See [`register_tool`](Self::register_tool).
-    pub fn register_tools(&mut self, registrations: Vec<ToolRegistration>) -> Result<()> {
-        let shared = Arc::get_mut(&mut self.shared).ok_or_else(|| {
-            AgentError::Tool(crate::tools::error::ToolError::RegistryError {
-                message: "AgentCore is frozen (sessions exist)".into(),
-            })
-        })?;
-        Arc::get_mut(&mut shared.tool_registry)
-            .ok_or_else(|| {
-                AgentError::Tool(crate::tools::error::ToolError::RegistryError {
-                    message: "Tool registry is frozen (shared across sessions)".into(),
-                })
-            })?
-            .register_all(registrations)?;
-        Ok(())
     }
 
     // ── Context accessors ─────────────────────────────────
@@ -809,7 +744,6 @@ mod tests {
         let agent = Agent::builder()
             .with_model(Arc::new(ArcSwapOption::from_pointee(Some(model))))
             .with_config(AgentConfig {
-                max_iterations: 5,
                 max_retries: 0,
             })
             .with_agent_event_tx(tx)
@@ -1178,7 +1112,6 @@ mod tests {
         let mut agent = Agent::builder()
             .with_model(Arc::new(ArcSwapOption::from_pointee(Some(model))))
             .with_config(AgentConfig {
-                max_iterations: 5,
                 max_retries: 1,
             })
             .with_agent_event_tx(tx)

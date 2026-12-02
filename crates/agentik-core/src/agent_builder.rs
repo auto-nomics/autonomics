@@ -10,7 +10,7 @@ use crate::context::AgentCore;
 use crate::context::ContextProvider;
 use crate::error::AgentError;
 use crate::memory::{
-    MemoryBackend, MemoryConfig, MemoryStore, SemanticGrounding, memory_registrations,
+    MemoryBackend, memory_registrations,
 };
 use crate::storage::AgentStorage;
 use crate::tools::{ToolRegistration, ToolRegistry};
@@ -117,20 +117,6 @@ impl AgentBuilder {
         self
     }
 
-    /// Enable persistent cross-session memory for this agent.
-    ///
-    /// Root-level agents generate and consolidate memory; all agents receive
-    /// read/search tools and summary injection when `use_memory` is enabled.
-    pub fn with_memory(
-        mut self,
-        config: MemoryConfig,
-        store: Arc<dyn MemoryStore>,
-        grounding: Option<Arc<dyn SemanticGrounding>>,
-    ) -> Self {
-        self.memory = Some(Arc::new(MemoryBackend::new(config, store, grounding)));
-        self
-    }
-
     /// Attach an existing backend so runtime config updates are shared with
     /// the host handle that requested them.
     pub fn with_memory_backend(mut self, memory: Arc<MemoryBackend>) -> Self {
@@ -154,18 +140,6 @@ impl AgentBuilder {
     /// Set the agent's hierarchical path directly.
     pub fn with_path(mut self, path: agentik_types::AgentPath) -> Self {
         self.path = Some(path);
-        self
-    }
-
-    /// Backward-compatible: validates `name` as a segment and joins it to
-    /// `/root`, producing e.g. `/root/researcher`.
-    pub fn with_name(mut self, name: impl Into<String>) -> Self {
-        let name = name.into();
-        self.path = Some(
-            agentik_types::AgentPath::root()
-                .join(&name)
-                .unwrap_or_else(|_| agentik_types::AgentPath::root()),
-        );
         self
     }
 

@@ -23,11 +23,6 @@ impl SystemPromptBuilder {
         self
     }
 
-    pub fn with_tooluse_guidance(mut self, guidance: impl Into<String>) -> Self {
-        self.tooluse_guidance = guidance.into();
-        self
-    }
-
     /// Append the tool-use guidance section: parallel tool calls,
     /// task completion signaling, and plan-mode usage. Static
     /// behavioral guidance, so it belongs in the system prompt.

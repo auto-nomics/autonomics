@@ -306,17 +306,12 @@ impl Toolset {
         }
     }
 
-    /// Convenience: create a Toolset with a brand-new (empty) registry.
-    ///
-    /// Intended for tests and callers that don't need cross-session sharing.
-    pub fn with_empty_registry(agent_event_tx: Option<UnboundedSender<AgentEvent>>) -> Self {
-        Self::from_registry(Arc::new(ToolRegistry::new()), agent_event_tx)
-    }
-
     /// Return a clone of the shared task-list handle.
     ///
-    /// Used by builtin tools (e.g. `view_task_results`) that need to
-    /// inspect background tasks without going through the agent loop.
+    /// Test-only observation seam: the production paths (builtin task tools,
+    /// the wait watcher) reach the store through `ContextCore::tasks`
+    /// directly. Compiled only under `cfg(test)`.
+    #[cfg(test)]
     pub fn tasks_handle(&self) -> Arc<RwLock<TaskStore>> {
         self.tasks.clone()
     }
@@ -342,11 +337,6 @@ impl Toolset {
     /// Access the shared tool registry.
     pub fn registry(&self) -> &Arc<ToolRegistry> {
         &self.registry
-    }
-
-    /// Mutable access to the registry Arc (for `Arc::get_mut` patterns).
-    pub fn registry_mut(&mut self) -> &mut Arc<ToolRegistry> {
-        &mut self.registry
     }
 
     /// Execute a batch of tool calls, returning one `ToolResult` per call.
@@ -596,12 +586,6 @@ impl Toolset {
         Some((entry.name().to_string(), entry.is_done()))
     }
 
-    /// Check whether any background tasks are still running.
-    pub async fn has_background_tasks(&self) -> bool {
-        let tasks = self.tasks.read().await;
-        !tasks.is_empty()
-    }
-
     /// Signal cancellation to every running background task.
     ///
     /// Called during agent shutdown so that long-running tool invocations
@@ -621,7 +605,7 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use crate::tools::{ExecutionMode, ToolFunction};
+    use crate::tools::{ExecutionMode, ProgressRecord, ToolFunction};
     use agentik_sdk::types::tools::ToolUse;
     use agentik_types::AgentEvent;
     use async_trait::async_trait;
@@ -723,8 +707,8 @@ mod tests {
             ctx: &ToolContext,
         ) -> Result<crate::tools::ToolResult, crate::tools::error::ToolError> {
             let _typed: MockProgressInput = serde_json::from_value(input)?;
-            ctx.emit_line("step 1");
-            ctx.emit_line("step 2");
+            ctx.emit(ProgressRecord::new("log").message("step 1"));
+            ctx.emit(ProgressRecord::new("log").message("step 2"));
             tokio::time::sleep(Duration::from_millis(100)).await;
             Ok(crate::tools::ToolResult::success("done"))
         }

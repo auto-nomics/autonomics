@@ -63,6 +63,10 @@ impl Message {
         self.content.iter().filter(|c| c.is_tool_result()).collect()
     }
 
+    pub fn text_response(&self) -> Vec<&ContentBlock> {
+        self.content.iter().filter(|c| c.is_text()).collect()
+    }
+
     /// Produce a compact, single-line summary of this message for logs.
     ///
     /// Format: `[role] block1 | block2 | ... [stop=<reason>] [tokens=in+out]`,

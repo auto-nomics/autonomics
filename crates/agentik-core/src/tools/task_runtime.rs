@@ -352,12 +352,6 @@ impl TaskEntry {
         self.output.lock().map(|v| v.dropped()).unwrap_or_default()
     }
 
-    /// Clone of the shared progress buffer, so an external subscriber can read
-    /// the same live-output stream the tool is pushing to.
-    pub fn output_buffer(&self) -> ProgressBuffer {
-        Arc::clone(&self.output)
-    }
-
     /// Snapshot structured task metadata.
     pub fn metadata(&self) -> serde_json::Value {
         self.metadata

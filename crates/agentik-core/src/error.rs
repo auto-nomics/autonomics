@@ -1,7 +1,6 @@
 use thiserror::Error;
 
 use agentik_sdk::types::errors::AnthropicError;
-use agentik_sdk::types::tools::ToolUse;
 
 use crate::tools::ToolError;
 
@@ -59,9 +58,6 @@ pub enum AgentError {
     #[error("session state error: {0}")]
     ContextError(#[from] ContextError),
 
-    #[error("Unknown tool requested:  {0:?}. Existed tools: {1:?}")]
-    UnknownTool(Vec<ToolUse>, Vec<agentik_sdk::types::ToolDefinition>),
-
     #[error("Tool error: {0}")]
     Tool(#[from] ToolError),
 
@@ -69,9 +65,6 @@ pub enum AgentError {
         "Model output was truncated (max_tokens). Partial output is saved; increase the configured output limit or retry. No tools were executed from the truncated response."
     )]
     ModelOutputTruncated,
-
-    #[error("Max iterations ({0}) reached")]
-    MaxIterations(usize),
 
     #[error("workflow failed at iteration {iteration}: {error}")]
     WorkflowFailed {

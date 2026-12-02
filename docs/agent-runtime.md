@@ -116,10 +116,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_context(ctx)
         .with_system_prompt_identity("You are a minimal demo agent.")
         .with_config(AgentConfig::default())
+        .with_tools(vec![ToolRegistration::from(EchoTool)])
         .build()
         .await?;
-
-    agent.register_tool(ToolRegistration::from(EchoTool))?;
     agent.start().await?;
     Ok(())
 }

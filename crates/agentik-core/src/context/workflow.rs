@@ -200,8 +200,7 @@ impl Context {
             return TurnOutcome::Cancelled;
         }
 
-        // Drain queued events (retry feedback, bg-task notices, etc.)
-        let mut retry_feedback: Option<String> = None;
+        // Drain queued events (bg-task notices, etc.)
         while let Ok(event) = rx.try_recv() {
             if !self.apply_internal_event(event).await {
                 // Terminal control event. Note the original loop only broke
@@ -222,10 +221,7 @@ impl Context {
         }
 
         // Run one iteration of the agent workflow.
-        let session_done = match self
-            .agent_workflow(internal_event_tx, retry_feedback.take())
-            .await
-        {
+        let session_done = match self.agent_workflow(internal_event_tx).await {
             Ok(()) => {
                 // After agent_workflow, if the lifecycle is still
                 // "running" it means tool calls were executed and the
@@ -444,20 +440,11 @@ impl Context {
     pub(super) async fn agent_workflow(
         &mut self,
         internal_event_tx: &UnboundedSender<InternalEvent>,
-        retry_feedback: Option<String>,
     ) -> Result<()> {
         if let Some(provider) = &self.core.context_provider
             && let Some(text) = provider.poll().await
         {
             self.remember(Message::injected(text))?;
-        }
-
-        if let Some(feedback) = retry_feedback {
-            self.inject_message(
-                vec![ContentBlock::Text { text: feedback }],
-                agentik_types::MessageOrigin::System,
-            )
-            .unwrap();
         }
 
         self.set_lifecycle(agentik_types::AgentLifecycleStatus::Requesting);
@@ -494,8 +481,11 @@ impl Context {
         }
 
         let toolcalls = self.extract_toolcalls(&response_message);
+        let text_response = &response_message.text_response();
 
-        if toolcalls.is_empty() {
+        if toolcalls.is_empty() && !text_response.is_empty() {
+            // Avoid empty response trigger
+            // turn termination.
             self.stop();
             return Ok(());
         }
@@ -1246,7 +1236,7 @@ mod tests {
 
         for _ in 0..2 {
             assert!(matches!(
-                context.agent_workflow(&tx, None).await,
+                context.agent_workflow(&tx).await,
                 Err(AgentError::MissingConfig(_))
             ));
         }
@@ -1338,12 +1328,12 @@ mod tests {
         let mut session = Context::new_for_tests(shared, agentik_types::AgentPath::root());
 
         session.remember(Message::user("hello")).unwrap();
-        session.agent_workflow(&internal_tx, None).await.unwrap();
+        session.agent_workflow(&internal_tx).await.unwrap();
         session.remember(Message::user("now make a plan")).unwrap();
-        session.agent_workflow(&internal_tx, None).await.unwrap();
-        session.agent_workflow(&internal_tx, None).await.unwrap();
+        session.agent_workflow(&internal_tx).await.unwrap();
+        session.agent_workflow(&internal_tx).await.unwrap();
         session.remember(Message::user("thanks")).unwrap();
-        session.agent_workflow(&internal_tx, None).await.unwrap();
+        session.agent_workflow(&internal_tx).await.unwrap();
 
         let calls = std::mem::take(&mut *captured.lock().unwrap());
         assert_eq!(calls.len(), 4, "exactly 4 model calls expected");
@@ -1473,9 +1463,9 @@ mod tests {
         let mut session_b = Context::new_for_tests(shared, agentik_types::AgentPath::root());
 
         session_a.remember(Message::user("make a plan")).unwrap();
-        session_a.agent_workflow(&internal_tx, None).await.unwrap();
+        session_a.agent_workflow(&internal_tx).await.unwrap();
         // Consume the post-tool continuation (plain text ends the turn).
-        session_a.agent_workflow(&internal_tx, None).await.unwrap();
+        session_a.agent_workflow(&internal_tx).await.unwrap();
 
         let plan_a = session_a.plan_snapshot();
         assert_eq!(plan_a.revision, 1, "session A's update_plan must apply");
@@ -1488,7 +1478,7 @@ mod tests {
         // B 的注入也必须看不到 A 的 plan:给 B 喂一条消息跑一轮,
         // 消息流中不得出现 plan-status 通知。
         session_b.remember(Message::user("hello")).unwrap();
-        session_b.agent_workflow(&internal_tx, None).await.unwrap();
+        session_b.agent_workflow(&internal_tx).await.unwrap();
         assert!(
             !session_b
                 .messages
@@ -1568,7 +1558,7 @@ mod tests {
         let (internal_tx, _internal_rx) = tokio::sync::mpsc::unbounded_channel();
         let mut session = Context::new_for_tests(shared, agentik_types::AgentPath::root());
         session.remember(Message::user("hello")).unwrap();
-        session.agent_workflow(&internal_tx, None).await.unwrap();
+        session.agent_workflow(&internal_tx).await.unwrap();
 
         let calls = std::mem::take(&mut *captured.lock().unwrap());
         assert_eq!(calls.len(), 1, "exactly 1 model call expected");
@@ -1594,7 +1584,7 @@ mod tests {
         session
             .remember(Message::user("Continue without persistent memory"))
             .unwrap();
-        session.agent_workflow(&internal_tx, None).await.unwrap();
+        session.agent_workflow(&internal_tx).await.unwrap();
         let calls = std::mem::take(&mut *captured.lock().unwrap());
         let disabled = calls[0].as_deref().unwrap();
         assert!(disabled.contains("Persistent memory is disabled for this agent."));
@@ -1649,7 +1639,7 @@ mod tests {
         let (internal_tx, _internal_rx) = tokio::sync::mpsc::unbounded_channel();
         let mut session = Context::new_for_tests(shared, agentik_types::AgentPath::root());
         session.remember(Message::user("hello")).unwrap();
-        session.agent_workflow(&internal_tx, None).await.unwrap();
+        session.agent_workflow(&internal_tx).await.unwrap();
 
         let system = captured.lock().unwrap().clone().expect("system captured");
         assert!(
@@ -1745,7 +1735,7 @@ mod tests {
         assert!(expected.len() > 1, "test should register multiple tools");
 
         session.remember(Message::user("hello")).unwrap();
-        session.agent_workflow(&internal_tx, None).await.unwrap();
+        session.agent_workflow(&internal_tx).await.unwrap();
 
         let mut actual: Vec<String> = captured_tools
             .lock()

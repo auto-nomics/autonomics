@@ -1,14 +1,6 @@
-use thiserror::Error;
-
 /// Re-exported so historical `agentik_core::lifecycle::AgentLifecycleStatus`
 /// paths keep resolving.
 pub use agentik_types::AgentLifecycleStatus;
-
-#[derive(Debug, Error)]
-pub enum AgentLifecycleError {
-    #[error("{0}")]
-    OtherLifecycleError(String),
-}
 
 /// In-memory lifecycle tracker for a [`Context`](crate::Context).
 ///
@@ -52,31 +44,6 @@ impl AgentLifecycle {
         self.status.is_active()
     }
 
-    /// Returns `true` when the agent is idle.
-    pub fn is_idle(&self) -> bool {
-        self.status.is_idle()
-    }
-
-    // ── Legacy compatibility shims ───────────────────────
-    //
-    // Older code called `set_idle()` / `set_running()` / `set_aborted()`.
-    // These are kept as thin wrappers so existing call sites compile while
-    // being migrated to the richer `set_status` API.
-
-    #[deprecated(note = "use set_status(AgentLifecycleStatus::Idle)")]
-    pub fn set_idle(&mut self) {
-        self.status = AgentLifecycleStatus::Idle;
-    }
-
-    #[deprecated(note = "use set_status(AgentLifecycleStatus::Requesting)")]
-    pub fn set_running(&mut self) {
-        self.status = AgentLifecycleStatus::Requesting;
-    }
-
-    #[deprecated(note = "use set_status(AgentLifecycleStatus::Idle); Aborted is legacy")]
-    pub fn set_aborted(&mut self) {
-        self.status = AgentLifecycleStatus::Idle;
-    }
 }
 
 impl Default for AgentLifecycle {

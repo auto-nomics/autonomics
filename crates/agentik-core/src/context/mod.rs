@@ -276,6 +276,9 @@ impl Context {
 
     // ── Accessors ──────────────────────────────────────────
 
+    /// Test-only observation seam; production code reads the status through
+    /// `Agent::lifecycle_status`. Compiled only under `cfg(test)`.
+    #[cfg(test)]
     pub fn lifecycle_status(&self) -> agentik_types::AgentLifecycleStatus {
         *self.lifecycle.status()
     }

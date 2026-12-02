@@ -253,12 +253,6 @@ impl ToolContext {
         }
     }
 
-    /// Convenience: push a plain log line as a `kind = "log"` record. Useful
-    /// for tools that only need free-form text progress.
-    pub fn emit_line(&self, line: impl Into<String>) {
-        self.emit(ProgressRecord::new("log").message(line));
-    }
-
     /// Replace the task's structured metadata (for example delegation IDs).
     pub fn set_metadata(&self, metadata: Value) {
         if let Ok(mut target) = self.metadata.lock() {
@@ -336,7 +330,7 @@ pub trait ToolFunction: Send + Sync {
     /// ignores `ctx` and delegates to `execute`, so existing tools that only
     /// override `run` keep working unchanged. Override this when the tool
     /// needs the per-invocation [`ToolContext`] — e.g. to stream progress to
-    /// its background-task entry via [`ToolContext::emit_line`]. An override
+    /// its background-task entry via [`ToolContext::emit`]. An override
     /// must deserialize `input` itself (it bypasses the default deserialize).
     async fn execute_with_context(
         &self,

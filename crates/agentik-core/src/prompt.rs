@@ -9,10 +9,9 @@
 //! - [`system_prompt_builder`]: `SystemPromptBuilder`, the layered assembler
 //!   (identity → extras → wiki → tool-use guidance) used by the agent
 //!   loop each turn.
-//! - [`compact`] / [`prompt_context`]: compaction and dynamic prompt context.
+//! - [`compact`]: compaction prompts.
 
 pub mod compact;
-pub mod prompt_context;
 pub mod system_prompt_builder;
 
 mod capabilities;

@@ -374,18 +374,6 @@ impl AgentProfileConfig {
         }
     }
 
-    /// Layer caller-provided runtime overrides onto this config.
-    ///
-    /// Existing values remain active for fields the caller leaves as
-    /// `None`. This is the shared entry point used by headless callers
-    /// before an agent is spawned.
-    pub fn apply_runtime_overrides(&mut self, overrides: AgentRuntimeOverrides) {
-        self.runtime.use_memory = overrides.use_memory.or(self.runtime.use_memory);
-        self.runtime.generate_memory = overrides.generate_memory.or(self.runtime.generate_memory);
-        self.runtime.reasoning_effort =
-            overrides.reasoning_effort.or(self.runtime.reasoning_effort);
-    }
-
     pub fn to_json(&self) -> serde_json::Value {
         serde_json::to_value(self).unwrap_or_default()
     }
@@ -516,19 +504,6 @@ mod tests {
             let parsed = AgentProfileConfig::from_json(&value);
             assert_eq!(parsed, AgentProfileConfig::new(AgentKind::Researcher));
         }
-    }
-
-    #[test]
-    fn runtime_override_layering_keeps_existing_values() {
-        let mut config = AgentProfileConfig::new(AgentKind::Researcher);
-        config.runtime.generate_memory = Some(false);
-        config.apply_runtime_overrides(AgentRuntimeOverrides {
-            use_memory: Some(false),
-            generate_memory: None,
-            reasoning_effort: None,
-        });
-        assert_eq!(config.runtime.use_memory, Some(false));
-        assert_eq!(config.runtime.generate_memory, Some(false));
     }
 
     #[test]

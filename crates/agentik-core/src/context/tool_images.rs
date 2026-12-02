@@ -467,8 +467,8 @@ mod tests {
         // Two iterations = the outer run_context loop: first produces
         // the tool call, second requests again with the results (this
         // is where the companion must be present or absent).
-        session.agent_workflow(&internal_tx, None).await.unwrap();
-        session.agent_workflow(&internal_tx, None).await.unwrap();
+        session.agent_workflow(&internal_tx).await.unwrap();
+        session.agent_workflow(&internal_tx).await.unwrap();
 
         let mut guard = captured.lock().unwrap();
         std::mem::take(&mut *guard)

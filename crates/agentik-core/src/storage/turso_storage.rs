@@ -2,7 +2,7 @@
 //!
 //! Uses [`turso::Connection`] (async, SQLite-compatible) to store:
 //! - **Snapshots** — full `Memory` checkpoints at session boundaries.
-//! - **Agent registry** — `AgentRecord` + `AgentRelation` tables.
+//! - **Agent registry** — the `agents` table (`AgentRecord`).
 //! - **Session log (WAL)** — incremental message append for fast recovery.
 //!
 //! # Schema
@@ -76,7 +76,7 @@ use agentik_sdk::types::messages::{ContentBlock, Message, Role};
 use agentik_types::AgentPlan;
 
 use crate::storage::{
-    AgentRecord, AgentRelation, AgentSnapshot, AgentStorage, RelationKind, StorageError,
+    AgentRecord, AgentSnapshot, AgentStorage, StorageError,
 };
 
 /// Mutex-guarded wrapper around [`turso::Connection`].
@@ -293,15 +293,6 @@ impl TursoAgentStorage {
         };
         storage.init_schema().await?;
         Ok(storage)
-    }
-
-    /// Return the shared, mutex-guarded Turso connection.
-    ///
-    /// This lets callers coordinate with agent-storage queries on the same
-    /// physical `agent.db` connection (e.g. the one-time migration that
-    /// copies legacy KMS rows out into the dedicated knowledge database).
-    pub fn shared_connection(&self) -> Arc<tokio::sync::Mutex<turso::Connection>> {
-        Arc::clone(&self.conn.0)
     }
 
     async fn init_schema(&self) -> Result<(), StorageError> {
@@ -592,21 +583,6 @@ fn row_to_record(row: &turso::Row) -> Result<AgentRecord, StorageError> {
     })
 }
 
-fn parse_relation(row: &turso::Row) -> Result<AgentRelation, StorageError> {
-    let parent_id =
-        Uuid::parse_str(&text_col(row, 0)?).map_err(|e| StorageError::Other(e.into()))?;
-    let child_id =
-        Uuid::parse_str(&text_col(row, 1)?).map_err(|e| StorageError::Other(e.into()))?;
-    let kind_str = text_col(row, 2)?;
-    Ok(AgentRelation {
-        parent_id,
-        child_id,
-        kind: RelationKind::from_str(&kind_str).ok_or_else(|| {
-            StorageError::Other(format!("unknown relation kind: {kind_str}").into())
-        })?,
-    })
-}
-
 impl TursoAgentStorage {
     /// Build cumulative telemetry for sessions created before telemetry columns.
     ///
@@ -840,94 +816,6 @@ impl AgentStorage for TursoAgentStorage {
         Ok(())
     }
 
-    async fn get_snapshot(&self, snapshot_id: Uuid) -> Result<AgentSnapshot, StorageError> {
-        let mut rows = self
-            .conn
-            .query(
-                "SELECT snapshot_id, agent_id, ts, status, state, session_id
-                 FROM snapshots WHERE snapshot_id = ?1",
-                params_from_iter([Value::Text(snapshot_id.to_string())]),
-            )
-            .await?;
-
-        match rows.next().await {
-            Ok(Some(row)) => Ok(row_to_snapshot(&row)?),
-            Ok(None) => Err(StorageError::NotFound(format!("snapshot {snapshot_id}"))),
-            Err(e) => Err(e.into()),
-        }
-    }
-
-    async fn get_agent_snapshots(
-        &self,
-        agent_id: Uuid,
-    ) -> Result<Vec<AgentSnapshot>, StorageError> {
-        let mut rows = self
-            .conn
-            .query(
-                "SELECT snapshot_id, agent_id, ts, status, state, session_id
-                 FROM snapshots WHERE agent_id = ?1 ORDER BY ts DESC",
-                params_from_iter([Value::Text(agent_id.to_string())]),
-            )
-            .await?;
-
-        collect_rows(&mut rows, row_to_snapshot).await
-    }
-
-    async fn get_latest_snapshot(
-        &self,
-        agent_id: Uuid,
-    ) -> Result<Option<AgentSnapshot>, StorageError> {
-        let mut rows = self
-            .conn
-            .query(
-                "SELECT snapshot_id, agent_id, ts, status, state, session_id
-                 FROM snapshots WHERE agent_id = ?1 ORDER BY ts DESC LIMIT 1",
-                params_from_iter([Value::Text(agent_id.to_string())]),
-            )
-            .await?;
-
-        match rows.next().await {
-            Ok(Some(row)) => Ok(Some(row_to_snapshot(&row)?)),
-            Ok(None) => Ok(None),
-            Err(e) => Err(e.into()),
-        }
-    }
-
-    async fn list_all_agent_ids(&self) -> Result<Vec<Uuid>, StorageError> {
-        let mut rows = self
-            .conn
-            .query(
-                "SELECT DISTINCT agent_id FROM snapshots ORDER BY agent_id",
-                params_from_iter([] as [Value; 0]),
-            )
-            .await?;
-
-        let mut ids = Vec::new();
-        loop {
-            match rows.next().await {
-                Ok(Some(row)) => {
-                    ids.push(
-                        Uuid::parse_str(&text_col(&row, 0)?)
-                            .map_err(|e| StorageError::Other(e.into()))?,
-                    );
-                }
-                Ok(None) => break,
-                Err(e) => return Err(e.into()),
-            }
-        }
-        Ok(ids)
-    }
-
-    async fn delete_agent_snapshots(&self, agent_id: Uuid) -> Result<usize, StorageError> {
-        self.conn
-            .execute(
-                "DELETE FROM snapshots WHERE agent_id = ?1",
-                params_from_iter([Value::Text(agent_id.to_string())]),
-            )
-            .await?;
-        Ok(0)
-    }
-
     // ── Registry ─────────────────────────────────────────────
 
     async fn upsert_agent(&self, record: AgentRecord) -> Result<(), StorageError> {
@@ -1112,46 +1000,6 @@ impl AgentStorage for TursoAgentStorage {
         Ok(())
     }
 
-    async fn add_relation(&self, relation: AgentRelation) -> Result<(), StorageError> {
-        self.conn
-            .execute(
-                "INSERT INTO agent_relations (parent_id, child_id, kind)
-                 VALUES (?1, ?2, ?3)
-                 ON CONFLICT(parent_id, child_id) DO UPDATE SET kind = ?3",
-                params_from_iter([
-                    Value::Text(relation.parent_id.to_string()),
-                    Value::Text(relation.child_id.to_string()),
-                    Value::Text(relation.kind.as_str().to_string()),
-                ]),
-            )
-            .await?;
-        Ok(())
-    }
-
-    async fn list_children(&self, agent_id: Uuid) -> Result<Vec<AgentRelation>, StorageError> {
-        let mut rows = self
-            .conn
-            .query(
-                "SELECT parent_id, child_id, kind FROM agent_relations
-                 WHERE parent_id = ?1",
-                params_from_iter([Value::Text(agent_id.to_string())]),
-            )
-            .await?;
-        collect_rows(&mut rows, parse_relation).await
-    }
-
-    async fn list_parents(&self, agent_id: Uuid) -> Result<Vec<AgentRelation>, StorageError> {
-        let mut rows = self
-            .conn
-            .query(
-                "SELECT parent_id, child_id, kind FROM agent_relations
-                 WHERE child_id = ?1",
-                params_from_iter([Value::Text(agent_id.to_string())]),
-            )
-            .await?;
-        collect_rows(&mut rows, parse_relation).await
-    }
-
     async fn touch_agent(&self, agent_id: Uuid) -> Result<(), StorageError> {
         let now = chrono::Utc::now().timestamp_millis();
         self.conn
@@ -1247,45 +1095,6 @@ impl AgentStorage for TursoAgentStorage {
         Ok(())
     }
 
-    async fn delete_session(&self, session_id: Uuid) -> Result<(), StorageError> {
-        let sid = session_id.to_string();
-        // Delete messages belonging to this session.
-        self.conn
-            .execute(
-                "DELETE FROM messages WHERE session_id = ?1",
-                params_from_iter([Value::Text(sid.clone())]),
-            )
-            .await?;
-        self.conn
-            .execute(
-                "DELETE FROM transcript_messages WHERE session_id = ?1",
-                params_from_iter([Value::Text(sid.clone())]),
-            )
-            .await?;
-        // Delete snapshots belonging to this session.
-        self.conn
-            .execute(
-                "DELETE FROM snapshots WHERE session_id = ?1",
-                params_from_iter([Value::Text(sid.clone())]),
-            )
-            .await?;
-        // Delete the session's plan row.
-        self.conn
-            .execute(
-                "DELETE FROM session_plans WHERE session_id = ?1",
-                params_from_iter([Value::Text(sid.clone())]),
-            )
-            .await?;
-        // Delete the session row itself.
-        self.conn
-            .execute(
-                "DELETE FROM sessions WHERE id = ?1",
-                params_from_iter([Value::Text(sid)]),
-            )
-            .await?;
-        Ok(())
-    }
-
     async fn replace_session_state(
         &self,
         agent_id: Uuid,
@@ -1373,37 +1182,6 @@ impl AgentStorage for TursoAgentStorage {
         Ok(())
     }
 
-    async fn get_messages_since(
-        &self,
-        agent_id: Uuid,
-        ts: i64,
-    ) -> Result<Vec<Message>, StorageError> {
-        let mut rows = self
-            .conn
-            .query(
-                "SELECT m.message_json
-                 FROM messages m
-                 JOIN sessions s ON m.session_id = s.id
-                 WHERE s.agent_id = ?1 AND m.ts > ?2
-                 ORDER BY m.ts ASC, m.seq ASC",
-                params_from_iter([Value::Text(agent_id.to_string()), Value::Integer(ts)]),
-            )
-            .await?;
-
-        let mut messages = Vec::new();
-        loop {
-            match rows.next().await {
-                Ok(Some(row)) => {
-                    let json_str = text_col(&row, 0)?;
-                    messages.push(serde_json::from_str(&json_str)?);
-                }
-                Ok(None) => break,
-                Err(e) => return Err(e.into()),
-            }
-        }
-        Ok(messages)
-    }
-
     async fn update_session_title(
         &self,
         session_id: Uuid,
@@ -1414,31 +1192,6 @@ impl AgentStorage for TursoAgentStorage {
                 "UPDATE sessions SET title = ?1 WHERE id = ?2",
                 params_from_iter([
                     Value::Text(title.to_string()),
-                    Value::Text(session_id.to_string()),
-                ]),
-            )
-            .await?;
-        Ok(())
-    }
-
-    async fn update_session_lineage(
-        &self,
-        session_id: Uuid,
-        parent_session_id: Option<Uuid>,
-        fork_point_message_id: Option<&str>,
-    ) -> Result<(), StorageError> {
-        self.conn
-            .execute(
-                "UPDATE sessions
-                 SET parent_session_id = ?1, fork_point_message_id = ?2
-                 WHERE id = ?3",
-                params_from_iter([
-                    parent_session_id
-                        .map(|id| Value::Text(id.to_string()))
-                        .unwrap_or(Value::Null),
-                    fork_point_message_id
-                        .map(|value| Value::Text(value.to_string()))
-                        .unwrap_or(Value::Null),
                     Value::Text(session_id.to_string()),
                 ]),
             )
@@ -2139,20 +1892,6 @@ mod tests {
 
         store.delete_agent(agent_id).await.unwrap();
         assert!(store.get_agent(agent_id).await.unwrap().is_none());
-        assert!(
-            store
-                .get_agent_snapshots(agent_id)
-                .await
-                .unwrap()
-                .is_empty()
-        );
-        assert!(
-            store
-                .get_messages_since(agent_id, 0)
-                .await
-                .unwrap()
-                .is_empty()
-        );
     }
 
     #[tokio::test]
@@ -2168,79 +1907,7 @@ mod tests {
         assert!(fetched.last_active > rec.last_active);
     }
 
-    // ── Relations ────────────────────────────────────────────
-
-    #[tokio::test]
-    async fn test_relations() {
-        let store = TursoAgentStorage::open_in_memory().await.unwrap();
-        let parent = sample_record("parent");
-        let child = sample_record("child");
-
-        store.upsert_agent(parent.clone()).await.unwrap();
-        store.upsert_agent(child.clone()).await.unwrap();
-        store
-            .add_relation(AgentRelation {
-                parent_id: parent.id,
-                child_id: child.id,
-                kind: RelationKind::Spawned,
-            })
-            .await
-            .unwrap();
-
-        assert_eq!(store.list_children(parent.id).await.unwrap().len(), 1);
-        assert_eq!(store.list_parents(child.id).await.unwrap().len(), 1);
-    }
-
-    // ── Snapshot ─────────────────────────────────────────────
-
-    #[tokio::test]
-    async fn test_snapshot_crud() {
-        let store = TursoAgentStorage::open_in_memory().await.unwrap();
-        let agent_id = Uuid::new_v4();
-        let snap = sample_snapshot(agent_id, 1000);
-
-        store.create_snapshot(snap.clone()).await.unwrap();
-        let fetched = store.get_snapshot(snap.snapshot_id).await.unwrap();
-        assert_eq!(fetched.agent_id, agent_id);
-
-        let latest = store.get_latest_snapshot(agent_id).await.unwrap().unwrap();
-        assert_eq!(latest.ts, 1000);
-    }
-
-    #[tokio::test]
-    async fn test_snapshot_latest_none() {
-        let store = TursoAgentStorage::open_in_memory().await.unwrap();
-        assert!(
-            store
-                .get_latest_snapshot(Uuid::new_v4())
-                .await
-                .unwrap()
-                .is_none()
-        );
-    }
-
     // ── Session + WAL ────────────────────────────────────────
-
-    #[tokio::test]
-    async fn test_session_message_lifecycle() {
-        let store = TursoAgentStorage::open_in_memory().await.unwrap();
-        let agent_id = Uuid::new_v4();
-        let session_id = Uuid::new_v4();
-
-        store.start_session(agent_id, session_id).await.unwrap();
-        store
-            .append_message(session_id, &Message::user("hello"))
-            .await
-            .unwrap();
-        store
-            .append_message(session_id, &Message::user("world"))
-            .await
-            .unwrap();
-        store.end_session(session_id).await.unwrap();
-
-        let msgs = store.get_messages_since(agent_id, 0).await.unwrap();
-        assert_eq!(msgs.len(), 2);
-    }
 
     #[tokio::test]
     async fn test_session_telemetry_is_persisted_and_restored() {
@@ -2272,30 +1939,6 @@ mod tests {
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].telemetry, telemetry);
         assert!(records[0].last_active >= records[0].started_at);
-    }
-
-    #[tokio::test]
-    async fn test_session_lineage_is_persisted_and_restored() {
-        let store = TursoAgentStorage::open_in_memory().await.unwrap();
-        let agent_id = Uuid::new_v4();
-        let parent_id = Uuid::new_v4();
-        let child_id = Uuid::new_v4();
-
-        store.start_session(agent_id, parent_id).await.unwrap();
-        store.start_session(agent_id, child_id).await.unwrap();
-        store
-            .update_session_lineage(child_id, Some(parent_id), Some("msg_42"))
-            .await
-            .unwrap();
-        store.end_session(child_id).await.unwrap();
-
-        let records = store.list_session_records(agent_id).await.unwrap();
-        let child = records
-            .iter()
-            .find(|record| record.session_id == child_id)
-            .unwrap();
-        assert_eq!(child.parent_session_id, Some(parent_id));
-        assert_eq!(child.fork_point_message_id.as_deref(), Some("msg_42"));
     }
 
     #[tokio::test]
@@ -2459,33 +2102,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_get_messages_since_watermark() {
-        let store = TursoAgentStorage::open_in_memory().await.unwrap();
-        let agent_id = Uuid::new_v4();
-        let session_id = Uuid::new_v4();
-
-        store.start_session(agent_id, session_id).await.unwrap();
-        store
-            .append_message(session_id, &Message::user("old"))
-            .await
-            .unwrap();
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        let watermark = chrono::Utc::now().timestamp_millis();
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        store
-            .append_message(session_id, &Message::user("new"))
-            .await
-            .unwrap();
-
-        let msgs = store.get_messages_since(agent_id, watermark).await.unwrap();
-        assert_eq!(
-            msgs.len(),
-            1,
-            "only messages after watermark should be returned"
-        );
-    }
-
-    #[tokio::test]
     async fn test_list_session_records_includes_paused() {
         // Sessions that have been "ended" (paused) must still appear in
         // list_session_records. The agent calls end_session on all sessions
@@ -2512,43 +2128,6 @@ mod tests {
         assert!(ids.contains(&s1));
         assert!(ids.contains(&s2));
         assert!(ids.contains(&s3));
-    }
-
-    #[tokio::test]
-    async fn test_delete_session_removes_messages_and_row() {
-        let store = TursoAgentStorage::open_in_memory().await.unwrap();
-        let agent_id = Uuid::new_v4();
-        let session_id = Uuid::new_v4();
-
-        store.start_session(agent_id, session_id).await.unwrap();
-        store
-            .append_message(session_id, &Message::user("hello"))
-            .await
-            .unwrap();
-
-        // Verify session + messages exist.
-        let msgs = store
-            .get_messages_since_for_session(session_id, 0)
-            .await
-            .unwrap();
-        assert_eq!(msgs.len(), 1);
-
-        // Delete the session.
-        store.delete_session(session_id).await.unwrap();
-
-        // Session row should be gone.
-        let records = store.list_session_records(agent_id).await.unwrap();
-        assert!(
-            records.iter().all(|r| r.session_id != session_id),
-            "session row should be deleted"
-        );
-
-        // Messages should be gone.
-        let msgs = store
-            .get_messages_since_for_session(session_id, 0)
-            .await
-            .unwrap();
-        assert!(msgs.is_empty(), "messages should be deleted");
     }
 
     #[tokio::test]
@@ -2673,20 +2252,6 @@ mod tests {
         assert_eq!(transcript.last().unwrap().id, post_compaction.id);
     }
 
-    // ── RelationKind ─────────────────────────────────────────
-
-    #[test]
-    fn test_relation_kind_roundtrip() {
-        for kind in [
-            RelationKind::Spawned,
-            RelationKind::Delegated,
-            RelationKind::Parallel,
-        ] {
-            assert_eq!(RelationKind::from_str(kind.as_str()), Some(kind));
-        }
-        assert_eq!(RelationKind::from_str("unknown"), None);
-    }
-
     // ── End-to-end: register → WAL → snapshot → restore ─────
 
     #[tokio::test]
@@ -2754,16 +2319,9 @@ mod tests {
         let by_name = store.get_agent_by_name("e2e-agent").await.unwrap().unwrap();
         assert_eq!(by_name.id, agent_id);
 
-        // 7. Delete cascades to everything.
+        // 7. Delete removes the agent record.
         store.delete_agent(agent_id).await.unwrap();
         assert!(store.get_agent(agent_id).await.unwrap().is_none());
-        assert!(
-            store
-                .get_messages_since(agent_id, 0)
-                .await
-                .unwrap()
-                .is_empty()
-        );
     }
 
     // ── Agent kinds / per-agent config_json ──────────────────
@@ -2934,40 +2492,6 @@ mod tests {
         let loaded_b = store.load_plan(agent_id, session_b).await.unwrap().unwrap();
         assert_eq!(loaded_b, plan_b);
         assert_ne!(loaded_b, loaded2);
-    }
-
-    #[tokio::test]
-    async fn test_delete_session_removes_plan() {
-        let store = TursoAgentStorage::open_in_memory().await.unwrap();
-        let agent_id = Uuid::new_v4();
-        let session_id = Uuid::new_v4();
-        store.start_session(agent_id, session_id).await.unwrap();
-
-        let mut plan = AgentPlan::new();
-        plan.replace(agentik_types::PlanUpdate {
-            explanation: None,
-            plan: vec![agentik_types::PlanStep {
-                step: "Only".into(),
-                status: agentik_types::StepStatus::Pending,
-            }],
-        });
-        store.save_plan(agent_id, session_id, &plan).await.unwrap();
-        assert!(
-            store
-                .load_plan(agent_id, session_id)
-                .await
-                .unwrap()
-                .is_some()
-        );
-
-        store.delete_session(session_id).await.unwrap();
-        assert!(
-            store
-                .load_plan(agent_id, session_id)
-                .await
-                .unwrap()
-                .is_none()
-        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
