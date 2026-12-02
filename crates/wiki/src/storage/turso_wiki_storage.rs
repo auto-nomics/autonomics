@@ -45,6 +45,10 @@ use sha2::{Digest, Sha256};
 const IN_CHUNK: usize = 80;
 
 const SCHEMA_SQL: &str = "\
+CREATE TABLE IF NOT EXISTS wiki_schema_migrations (
+    name TEXT PRIMARY KEY NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS entries (
     id         TEXT PRIMARY KEY NOT NULL,
     title      TEXT NOT NULL,
@@ -866,7 +870,41 @@ async fn init_schema_on(conn: &Connection) -> Result<()> {
         conn.execute_batch("ALTER TABLE entries ADD COLUMN deleted_at INTEGER;")
             .await?;
     }
-    Ok(())
+    run_in_txn(conn, |conn| {
+        Box::pin(async move {
+            let inserted = conn
+                .execute(
+                    "INSERT OR IGNORE INTO wiki_schema_migrations (name) VALUES ('wiki-uri-links')",
+                    (),
+                )
+                .await?;
+            if inserted == 0 {
+                return Ok(());
+            }
+            let mut rows = conn
+                .query(
+                    "SELECT id, content FROM entries WHERE lower(content) LIKE '%wiki://%'",
+                    (),
+                )
+                .await?;
+            let mut entries = Vec::new();
+            while let Some(row) = rows.next().await? {
+                entries.push((text_col(&row, 0)?, text_col(&row, 1)?));
+            }
+            drop(rows);
+            for (id, content) in entries {
+                for target in resolve_out_links(conn, &id, &content).await? {
+                    conn.execute(
+                        "INSERT OR IGNORE INTO entry_links (from_id, to_id) VALUES (?1, ?2)",
+                        turso::params![id.as_str(), target],
+                    )
+                    .await?;
+                }
+            }
+            Ok(())
+        })
+    })
+    .await
 }
 
 #[async_trait]
@@ -1250,24 +1288,28 @@ async fn reindex_entry(conn: &Connection, entry: &KnowledgeEntryData) -> Result<
     Ok(())
 }
 
-/// 从 `entry.content` 提取 wiki 链接并解析目标(先标题后别名,均要求
-/// 未删除;悬空目标跳过,自指边跳过),覆盖式重建出边。
-async fn rebuild_out_links(conn: &Connection, entry: &KnowledgeEntryData) -> Result<()> {
+/// 从正文解析内链，跳过悬空目标、自指和重复边。
+async fn resolve_out_links(conn: &Connection, id: &str, content: &str) -> Result<Vec<String>> {
     let mut targets: Vec<String> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
-    for link in Parser::new().extract_links(&entry.content) {
+    for link in Parser::new().extract_links(content) {
         if link.kind != LinkKind::Wiki {
             continue;
         }
         if !seen.insert(link.target.clone()) {
             continue;
         }
-        if let Some(id) = resolve_target(conn, &link.target).await? {
-            if id != entry.id && !targets.contains(&id) {
-                targets.push(id);
+        if let Some(target) = resolve_target(conn, &link.target).await? {
+            if target != id && !targets.contains(&target) {
+                targets.push(target);
             }
         }
     }
+    Ok(targets)
+}
+
+async fn rebuild_out_links(conn: &Connection, entry: &KnowledgeEntryData) -> Result<()> {
+    let targets = resolve_out_links(conn, &entry.id, &entry.content).await?;
     set_out_links(conn, &entry.id, &targets).await?;
 
     // 引用边:pandoc `[@citekey]` 提取,按 citekey 去重;citekey 不在
@@ -1300,29 +1342,26 @@ async fn set_out_citations(conn: &Connection, from: &str, citekeys: &[String]) -
     Ok(())
 }
 
-/// 内链目标解析:先按标题(未删除),再按别名(未删除)。
+/// 内链目标解析:按标题、UUID、别名依次查找未删除词条。
 async fn resolve_target(conn: &Connection, target: &str) -> Result<Option<String>> {
+    let uuid = uuid::Uuid::parse_str(target).ok().map(|id| id.to_string());
     let mut rows = conn
         .query(
-            "SELECT id FROM entries WHERE title = ?1 AND deleted_at IS NULL",
-            turso::params![target.to_string()],
+            "SELECT COALESCE(
+                (SELECT id FROM entries WHERE title = ?1 AND deleted_at IS NULL),
+                (SELECT id FROM entries WHERE id = ?2 AND deleted_at IS NULL),
+                (SELECT a.entry_id FROM aliases a JOIN entries e ON e.id = a.entry_id
+                 WHERE a.alias = ?1 AND e.deleted_at IS NULL)
+             )",
+            turso::params![target.to_string(), uuid],
         )
         .await?;
     if let Some(row) = rows.next().await? {
-        return Ok(Some(text_col(&row, 0)?));
+        if row.get_value(0)? != Value::Null {
+            return Ok(Some(text_col(&row, 0)?));
+        }
     }
-    drop(rows);
-    let mut rows = conn
-        .query(
-            "SELECT a.entry_id FROM aliases a JOIN entries e ON e.id = a.entry_id \
-             WHERE a.alias = ?1 AND e.deleted_at IS NULL",
-            turso::params![target.to_string()],
-        )
-        .await?;
-    match rows.next().await? {
-        Some(row) => Ok(Some(text_col(&row, 0)?)),
-        None => Ok(None),
-    }
+    Ok(None)
 }
 
 /// 覆盖式写出边:删净旧边再插入;重复目标由调用方去重,这里 IGNORE 兜底。

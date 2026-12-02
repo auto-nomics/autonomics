@@ -34,9 +34,9 @@ fn markdown_ref(meta: &crate::storage::types::AttachmentMeta) -> String {
                    attachment id and a portable wiki-attach://entry-id/attachment-id markdown image reference."
 )]
 pub struct WikiAttachImageInput {
-    #[desc = "Entry id (UUID string)"]
+    #[desc = "Fallback entry id (UUID string) when the title is unavailable or does not resolve"]
     pub id: Option<String>,
-    #[desc = "Exact entry title"]
+    #[desc = "Exact entry title (preferred)"]
     pub title: Option<String>,
     #[desc = "Original file name; its extension determines the MIME type"]
     pub filename: String,
@@ -79,9 +79,9 @@ impl ToolFunction for WikiAttachImageTool {
                    size, sha256, id). Fetch bytes with wiki_get_attachment."
 )]
 pub struct WikiAttachmentsInput {
-    #[desc = "Entry id (UUID string)"]
+    #[desc = "Fallback entry id (UUID string) when the title is unavailable or does not resolve"]
     pub id: Option<String>,
-    #[desc = "Exact entry title"]
+    #[desc = "Exact entry title (preferred)"]
     pub title: Option<String>,
 }
 
@@ -123,9 +123,9 @@ impl ToolFunction for WikiAttachmentsTool {
     description = "Fetch one attachment's bytes (base64) and metadata by attachment id."
 )]
 pub struct WikiGetAttachmentInput {
-    #[desc = "Entry id (UUID string)"]
+    #[desc = "Fallback entry id (UUID string) when the title is unavailable or does not resolve"]
     pub id: Option<String>,
-    #[desc = "Exact entry title"]
+    #[desc = "Exact entry title (preferred)"]
     pub title: Option<String>,
     #[desc = "Attachment id (UUID string, from wiki_attachments)"]
     pub attachment_id: String,
@@ -170,9 +170,9 @@ impl ToolFunction for WikiGetAttachmentTool {
                    the blob is dropped. Rejects images referenced by current entries or retained versions. Idempotent."
 )]
 pub struct WikiDetachInput {
-    #[desc = "Entry id (UUID string)"]
+    #[desc = "Fallback entry id (UUID string) when the title is unavailable or does not resolve"]
     pub id: Option<String>,
-    #[desc = "Exact entry title"]
+    #[desc = "Exact entry title (preferred)"]
     pub title: Option<String>,
     #[desc = "Attachment id (UUID string, from wiki_attachments)"]
     pub attachment_id: String,

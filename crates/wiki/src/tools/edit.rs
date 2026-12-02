@@ -20,9 +20,9 @@ use crate::service::WikiHandle;
                    replacement in the entry's fact-first, third-person, structured style."
 )]
 pub struct WikiEditInput {
-    #[desc = "Entry id (UUID string)"]
+    #[desc = "Fallback entry id (UUID string) when the title is unavailable or does not resolve"]
     pub id: Option<String>,
-    #[desc = "Exact entry title"]
+    #[desc = "Exact entry title (preferred)"]
     pub title: Option<String>,
     #[desc = "Text to replace (matched as whole lines with fuzzy tolerance)"]
     pub old_string: String,

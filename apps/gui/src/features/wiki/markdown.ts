@@ -30,6 +30,7 @@ import DOMPurify from "dompurify";
 import { comarkBasePlugins, comarkBaseComponents } from "@/lib/comark-markdown";
 import { escapeHtml, RESOURCE_LINK_URI_REGEXP, SANITIZE, wikiLexer } from "@/lib/markdown";
 import { CITATION_AT_START, citationParts, createCitationNumbering } from "./citations";
+import { wikiTitleHref } from "@/lib/wiki-reference";
 import { wikiAttachmentRef, wikiAttachmentUrl } from "@/lib/wiki-attachment-ref";
 type MarkdownExit = Parameters<MarkdownExitPlugin>[0];
 
@@ -45,20 +46,23 @@ const WIKILINK_TOKEN_RE = /^\[\[([^\[\]\n]+)\]\]/;
  * The display text goes through a `text` token (renderer-escaped); the
  * target is attribute-escaped here since it lands in a raw HTML token.
  */
-const wikilinkPlugin = defineComarkPlugin(() => ({
+export const wikilinkPlugin = defineComarkPlugin((asResourceLink = false) => ({
   name: "wikilink",
   markdownItPlugins: [
     (md: MarkdownExit) => {
       md.inline.ruler.before("escape", "wikilink", (state, silent) => {
         const match = WIKILINK_TOKEN_RE.exec(state.src.slice(state.pos, state.posMax));
-        if (!match) return false;
+        if (!match || state.linkLevel > 0) return false;
         const pipe = match[1].indexOf("|");
         const target = (pipe === -1 ? match[1] : match[1].slice(0, pipe)).trim();
         const display = ((pipe === -1 ? match[1] : match[1].slice(pipe + 1)).trim() || target);
         if (!target) return false;
         if (!silent) {
           let token = state.push("html_inline", "", 0);
-          token.content = `<a data-wikilink="${escapeHtml(target)}" class="md-wikilink">`;
+          const attr = asResourceLink
+            ? `href="${escapeHtml(wikiTitleHref(target))}"`
+            : `data-wikilink="${escapeHtml(target)}"`;
+          token.content = `<a ${attr} class="md-wikilink">`;
           token = state.push("text", "", 0);
           token.content = display;
           token = state.push("html_inline", "", 0);

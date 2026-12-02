@@ -18,7 +18,7 @@ import { attachCitationHoverCards } from "./citation-hover-card";
 import { attachSelectionSend } from "./selection-send";
 import { useContextBasket } from "@/features/context/context-basket";
 import { openContentLink } from "./external-links";
-import { findEntryByTitle, formatTime } from "./wiki-api";
+import { findEntryByReference, formatTime } from "./wiki-api";
 import type { WikiEntry } from "./wiki-types";
 
 export type WikiMode = "read" | "edit";
@@ -96,7 +96,7 @@ export function ReadingView({
     void Promise.all(
       targets.map(async (target) => {
         try {
-          const found = await findEntryByTitle(target);
+          const found = await findEntryByReference(target);
           return [target, Boolean(found)] as const;
         } catch {
           return [target, false] as const;
@@ -132,7 +132,7 @@ export function ReadingView({
       const newTab = event.ctrlKey || event.metaKey || event.button === 1;
       void (async () => {
         try {
-          const found = await findEntryByTitle(target);
+          const found = await findEntryByReference(target);
           if (found) onOpenEntry(found.id, newTab);
           else onMissingLink(target);
         } catch (error) {

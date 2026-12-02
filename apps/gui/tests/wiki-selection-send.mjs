@@ -87,7 +87,7 @@ try {
   browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
   const errors = [];
   const sends = [];
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const context = await browser.newContext({ locale: "zh-CN", viewport: { width: 1440, height: 900 } });
   // Pre-open the agent as a view tab so it has a basket to receive into.
   await context.addInitScript(() => localStorage.setItem('autonomics.openTabs', JSON.stringify(['/root/alpha'])));
   const page = await context.newPage();
@@ -271,10 +271,10 @@ try {
   await signIn(page);
 
   // ── open the wiki workspace (scoped: the agent transcript also renders markdown) ──
-  await page.getByRole('button', { name: 'Wiki' }).click();
+  await page.getByRole('navigation').getByRole('button', { name: '知识库', exact: true }).click();
   await page.getByRole('button', { name: /番茄栽培/ }).first().click();
 
-  const body = page.locator('section[aria-label="知识库工作区"] .md.wiki-md');
+  const body = page.locator('section[aria-label="知识库"] .md.wiki-md');
   const action = page.locator('.wiki-selection-send');
   const basket = page.getByRole('region', { name: '上下文篮子' });
   const wikiTab = () => page.getByRole('tab', { name: '番茄栽培' }).first();
@@ -286,7 +286,7 @@ try {
   await body.locator('.md-citation').first().waitFor({ timeout: 10_000 });
   // `entry-3` is listed as an incoming link but its body is not readable
   // (the stub answers an empty object): the dock row must still render.
-  await page.locator('section[aria-label="知识库工作区"]').getByRole('button', { name: /反向引用/ }).first().waitFor({ timeout: 10_000 });
+  await page.locator('section[aria-label="知识库"]').getByRole('button', { name: /反向引用/ }).first().waitFor({ timeout: 10_000 });
 
   // Selects from the start of `start` to the end of `end` across block nodes.
   const select = (start, end) => body.evaluate(async (root, [first, last]) => {
@@ -368,7 +368,7 @@ try {
     // The chip title previews the passage's opening words.
     const preview = resource.content.replace(/\s+/g, ' ');
     assert.equal(resource.title, `番茄栽培 · ${preview.slice(0, 14)}${preview.length > 14 ? '…' : ''}`);
-    assert.equal(resource.source, 'wiki:entry-1');
+    assert.equal(resource.source, 'wiki://' + encodeURIComponent(ENTRY.title));
     assert.equal(resource.revision, '1760000100');
     assert.match(resource.scope, /选中/);
   }
@@ -380,12 +380,12 @@ try {
   const lone = await context.newPage();
   watch(lone);
   await signIn(lone);
-  await lone.getByRole('button', { name: 'Wiki' }).click();
+  await lone.getByRole('navigation').getByRole('button', { name: '知识库', exact: true }).click();
   await lone.getByRole('button', { name: /番茄栽培/ }).first().click();
   await lone.getByRole('heading', { name: '番茄栽培' }).first().waitFor();
   const loneAction = lone.locator('.wiki-selection-send');
   await lone.evaluate(async () => {
-    const root = document.querySelector('section[aria-label="知识库工作区"] .md.wiki-md');
+    const root = document.querySelector('section[aria-label="知识库"] .md.wiki-md');
     const node = document.createTreeWalker(root, NodeFilter.SHOW_TEXT).nextNode();
     const range = document.createRange();
     range.setStart(node, 0);

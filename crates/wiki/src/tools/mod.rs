@@ -81,28 +81,54 @@ fn tool_err(e: Error) -> ToolError {
     }
 }
 
-/// id / title 二选一解析:都给时优先 id;都缺是输入错误。
+/// 优先解析精确标题，只在未命中时使用 UUID。
 async fn resolve_entry(
     handle: &WikiHandle,
     id: Option<String>,
     title: Option<String>,
 ) -> Result<KnowledgeEntryData, ToolError> {
-    if let Some(id) = id {
-        let uuid = parse_entry_id(&id)?;
-        return handle.get_entry(uuid).await.map_err(tool_err);
+    if let Some(title) = title.as_deref() {
+        if let Some(entry) = handle.find_by_title(title.trim()).await.map_err(tool_err)? {
+            return Ok(entry);
+        }
     }
-    let Some(title) = title else {
-        return Err(ToolError::ValidationFailed {
-            message: "需要提供 id 或 title 之一".to_string(),
-        });
-    };
-    handle
-        .find_by_title(&title)
-        .await
-        .map_err(tool_err)?
-        .ok_or_else(|| ToolError::ValidationFailed {
-            message: format!("没有标题为「{title}」的词条"),
-        })
+    if let Some(id) = id {
+        return handle
+            .get_entry(parse_entry_id(&id)?)
+            .await
+            .map_err(tool_err);
+    }
+    Err(missing_entry(title.as_deref()))
+}
+
+fn missing_entry(title: Option<&str>) -> ToolError {
+    ToolError::ValidationFailed {
+        message: match title {
+            Some(title) => format!("没有标题为「{title}」的词条"),
+            None => "需要提供 title 或 id".to_string(),
+        },
+    }
+}
+
+async fn resolve_recycle_id(
+    handle: &WikiHandle,
+    title: Option<&str>,
+    id: Option<&str>,
+    include_active: bool,
+) -> Result<uuid::Uuid, ToolError> {
+    if let Some(title) = title.map(str::trim) {
+        if include_active {
+            if let Some(entry) = handle.find_by_title(title).await.map_err(tool_err)? {
+                return parse_entry_id(&entry.id);
+            }
+        }
+        let deleted = handle.list_deleted().await.map_err(tool_err)?;
+        if let Some(item) = deleted.iter().find(|item| item.entry.title == title) {
+            return parse_entry_id(&item.entry.id);
+        }
+    }
+    id.map(parse_entry_id)
+        .unwrap_or_else(|| Err(missing_entry(title)))
 }
 
 /// 把字符串 id 解析成 UUID;非法输入是 agent 可纠正错误。

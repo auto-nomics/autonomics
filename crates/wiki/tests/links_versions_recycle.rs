@@ -231,6 +231,36 @@ async fn mentions_find_unlinked_plain_text() {
 // ─────────────── 改名自动改写反向 [[旧标题]] 内链 ───────────────
 
 #[tokio::test]
+async fn wiki_uri_indexes_title_and_legacy_uuid() {
+    let store = storage().await;
+    let target = uuid::Uuid::new_v4();
+    store
+        .create_entry(e(target, "模型 A/B", &[], ""))
+        .await
+        .unwrap();
+    let sources = [
+        (
+            "标题引用",
+            "[模型](wiki://%E6%A8%A1%E5%9E%8B%20A%2FB)".to_owned(),
+        ),
+        ("旧链接", format!("[旧链接](wiki://{target})")),
+    ];
+    let mut source_ids = Vec::new();
+    for (title, content) in sources {
+        let id = uuid::Uuid::new_v4();
+        store
+            .create_entry(e(id, title, &[], &content))
+            .await
+            .unwrap();
+        source_ids.push(id.to_string());
+    }
+    assert_eq!(
+        store.get_out_links_batch(&source_ids).await.unwrap(),
+        vec![vec![target.to_string()], vec![target.to_string()]]
+    );
+}
+
+#[tokio::test]
 async fn rename_rewrites_backlinks() {
     let handle = wiki::service::start(std::sync::Arc::new(storage().await));
     let a = uuid::Uuid::new_v4();
@@ -244,7 +274,7 @@ async fn rename_rewrites_backlinks() {
             b,
             "B",
             &[],
-            "见 [[旧名]]、[[旧名|显示]]、[[ 别名 ]] 与 [[其它]]。",
+            "见 [[旧名]]、[[旧名|显示]]、[[ 别名 ]] 与 [[其它]]。另见 [URI](wiki://%E6%97%A7%E5%90%8D)。",
         ))
         .await
         .unwrap();
@@ -257,7 +287,8 @@ async fn rename_rewrites_backlinks() {
             .update_entry_meta(same, "旧名")
             .await
             .unwrap()
-            .renamed_count() == 0
+            .renamed_count()
+            == 0
     );
 
     // 改名:标题内链改写,别名链接与悬空链接不动。
@@ -277,7 +308,7 @@ async fn rename_rewrites_backlinks() {
     let got = handle.get_entry(b).await.unwrap();
     assert_eq!(
         got.content,
-        "见 [[新名]]、[[新名|显示]]、[[ 别名 ]] 与 [[其它]]。"
+        "见 [[新名]]、[[新名|显示]]、[[ 别名 ]] 与 [[其它]]。另见 [URI](wiki://%E6%96%B0%E5%90%8D)。"
     );
 
     // 反向链接仍指向改名后的词条(出边按新标题重建)。

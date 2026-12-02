@@ -13,13 +13,13 @@ use crate::service::WikiHandle;
 
 #[tool(
     name = "wiki_get",
-    description = "Fetch one wiki entry by id or exact title (alias not accepted here). \
+    description = "Fetch one wiki entry by exact title, with UUID as a fallback. \
                    Returns full content, alias, tags, and timestamps."
 )]
 pub struct WikiGetInput {
-    #[desc = "Entry id (UUID string)"]
+    #[desc = "Fallback entry id (UUID string) when the title is unavailable or does not resolve"]
     pub id: Option<String>,
-    #[desc = "Exact entry title"]
+    #[desc = "Exact entry title (preferred)"]
     pub title: Option<String>,
 }
 

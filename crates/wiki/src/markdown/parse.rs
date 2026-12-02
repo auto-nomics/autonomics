@@ -3,7 +3,8 @@
 //!
 //! 两类链接:
 //! - `Wiki`:`[[名称]]` / `[[名称|显示]]`(Obsidian 风格 pothole),名称按
-//!   词条标题或别名解析到词条 id —— 纯名称索引,没有路径语义。
+//!   词条标题或别名解析到词条 id。标准 Markdown 链接的 `wiki://`
+//!   目标也进入该索引，目标标题按 URI 组件解码。
 //! - `External`:`[文本](url)` 等标准 markdown 外链,不进链接索引,
 //!   提取仅供上层引用统计。
 //!
@@ -11,7 +12,20 @@
 //! 行内代码天然不产生链接事件,wikilink 的目标在 `dest_url`、显示文本
 //! 在链接内部文本事件里。
 
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use pulldown_cmark::{Event, LinkType, Options, Tag, TagEnd};
+
+fn wiki_uri_title(uri: &str) -> Option<String> {
+    let (scheme, target) = uri.split_once("://")?;
+    if !scheme.eq_ignore_ascii_case("wiki") || target.contains(['/', '?', '#']) {
+        return None;
+    }
+    let title = percent_decode_str(target).decode_utf8().ok()?;
+    if title.chars().any(char::is_control) || title.trim().is_empty() {
+        return None;
+    }
+    Some(title.trim().to_owned())
+}
 
 /// 内链(Wiki)还是外链(External)。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,11 +103,14 @@ impl Parser {
                     dest_url,
                     ..
                 }) => {
-                    let kind = match link_type {
-                        LinkType::WikiLink { .. } => LinkKind::Wiki,
-                        _ => LinkKind::External,
+                    let (kind, target) = if matches!(link_type, LinkType::WikiLink { .. }) {
+                        (LinkKind::Wiki, dest_url.into_string())
+                    } else if let Some(title) = wiki_uri_title(&dest_url) {
+                        (LinkKind::Wiki, title)
+                    } else {
+                        (LinkKind::External, dest_url.into_string())
                     };
-                    open.push((kind, dest_url.into_string(), String::new()));
+                    open.push((kind, target, String::new()));
                 }
                 Event::End(TagEnd::Link) => {
                     let Some((kind, target, text)) = open.pop() else {
@@ -179,9 +196,11 @@ impl Parser {
     /// 不会被解析成链接,但这里会被改写 —— 保守取舍,正文极少在行内
     /// 代码里写完整内链。
     pub fn rewrite_wiki_link_target(&self, content: &str, from: &str, to: &str) -> String {
-        if from.is_empty() || from == to || !content.contains("[[") {
+        if from.is_empty() || from == to {
             return content.to_string();
         }
+        let rewritten_uris = rewrite_wiki_uris(content, from, to);
+        let content = rewritten_uris.as_str();
         let mut out = String::with_capacity(content.len());
         let mut copied = 0usize; // 已拷贝到的字节偏移
         let mut search = 0usize;
@@ -217,6 +236,64 @@ impl Parser {
         out.push_str(&content[copied..]);
         out
     }
+}
+
+/// Update URI destinations while preserving link labels and optional Markdown titles.
+fn rewrite_wiki_uris(content: &str, from: &str, to: &str) -> String {
+    let parser = pulldown_cmark::Parser::new_ext(content, Options::ENABLE_WIKILINKS);
+    let mut destinations = Vec::new();
+    for (_, def) in parser.reference_definitions().iter() {
+        if wiki_uri_title(&def.dest).as_deref() == Some(from) {
+            let raw = &content[def.span.clone()];
+            if let Some((label, _)) = raw.split_once("]:") {
+                destinations.push((def.span.start + label.len() + 2, def.span.end));
+            }
+        }
+    }
+    for (event, span) in parser.into_offset_iter() {
+        let Event::Start(Tag::Link {
+            link_type,
+            dest_url,
+            ..
+        }) = event
+        else {
+            continue;
+        };
+        if wiki_uri_title(&dest_url).as_deref() != Some(from) {
+            continue;
+        }
+        let raw = &content[span.clone()];
+        let start = match link_type {
+            LinkType::Inline => raw.rfind("](").map(|offset| offset + 2),
+            LinkType::Autolink => Some(1),
+            _ => None,
+        };
+        if let Some(start) = start {
+            destinations.push((span.start + start, span.end));
+        }
+    }
+
+    const TITLE_ENCODING: &AsciiSet = &NON_ALPHANUMERIC
+        .remove(b'-')
+        .remove(b'_')
+        .remove(b'.')
+        .remove(b'~');
+    let encoded = utf8_percent_encode(to, TITLE_ENCODING);
+    let replacement = format!("wiki://{encoded}");
+    destinations.sort_unstable();
+    let mut out = content.to_owned();
+    for (start, end) in destinations.into_iter().rev() {
+        let raw = &content[start..end];
+        let dest = raw.trim_start().trim_start_matches('<');
+        let end_of_dest = dest
+            .find(|c: char| c.is_whitespace() || matches!(c, '>' | ')'))
+            .unwrap_or(dest.len());
+        if wiki_uri_title(&dest[..end_of_dest]).as_deref() == Some(from) {
+            let offset = start + raw.len() - dest.len();
+            out.replace_range(offset..offset + end_of_dest, &replacement);
+        }
+    }
+    out
 }
 
 /// 扫描纯文本里的 pandoc 引用组。引用组从 `[@` 开始到最近的 `]`,

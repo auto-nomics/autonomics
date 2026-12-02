@@ -319,7 +319,8 @@ export function registerWorkbenchEditorKinds(): void {
       const current = state.stack[state.cursor];
       const entryId = current?.entryId ?? String(editor.params.entryId ?? "");
       const document = findWikiDocument(entryId);
-      return { entryId, title: current?.title || state.title, mode: state.mode,
+      const title = document?.state.entry.title || current?.title || state.title;
+      return { title, entryId, mode: state.mode,
         ...(document ? boundedContextText(document.state.content) : {}),
         scope: document ? "知识词条当前内容，包含未保存的修改（最多 24000 字符）" : "知识词条标识与阅读状态",
       };

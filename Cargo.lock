@@ -18720,6 +18720,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "jieba-rs",
+ "percent-encoding",
  "pulldown-cmark",
  "quick-xml 0.38.4",
  "schemars 1.2.2",

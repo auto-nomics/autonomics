@@ -9,6 +9,7 @@
  * chips are rendered as their source syntax (`[@citekey]`, `[[target]]`)
  * so the agent receives keys it can resolve, not superscript numbers.
  */
+import { wikiTitleHref } from "@/lib/wiki-reference";
 import { toast } from "sonner";
 import { useContextBasket } from "@/features/context/context-basket";
 import type { WikiEntry } from "./wiki-types";
@@ -147,7 +148,7 @@ export function attachSelectionSend(
       // stay distinguishable in the basket strip.
       title: `${entry.title} · ${text.replace(/\s+/g, " ").slice(0, 14)}${text.length > 14 ? "…" : ""}`,
       scope: "知识词条中被选中的片段（非全文）",
-      source: `wiki:${entry.id}`,
+      source: wikiTitleHref(entry.title),
       revision: entry.mtime ? String(entry.mtime) : undefined,
       content: text,
     });

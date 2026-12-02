@@ -18,9 +18,9 @@ use crate::service::WikiHandle;
                    Recycle-bin entries are excluded."
 )]
 pub struct WikiLinksInput {
-    #[desc = "Entry id (UUID string)"]
+    #[desc = "Fallback entry id (UUID string) when the title is unavailable or does not resolve"]
     pub id: Option<String>,
-    #[desc = "Exact entry title"]
+    #[desc = "Exact entry title (preferred)"]
     pub title: Option<String>,
 }
 

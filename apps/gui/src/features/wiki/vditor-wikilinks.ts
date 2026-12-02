@@ -1,7 +1,7 @@
 import type Vditor from "vditor";
 import { toast } from "sonner";
 import i18n from "@/i18n";
-import { findEntryByTitle } from "./wiki-api";
+import { findEntryByReference } from "./wiki-api";
 import { openWikiEntry } from "./wiki-state";
 import { attachCitationHoverCards } from "./citation-hover-card";
 import { CITATION_AT_START, CITATION_GROUP, citationParts, createCitationNumbering } from "./citations";
@@ -20,7 +20,7 @@ function citationMarkup(group: string, numberOf: ReturnType<typeof createCitatio
  *  their original syntax. */
 export function observeWikiEditorLinks(editor: Vditor) {
   const { element: root, lute } = editor.vditor;
-  const entries = new Map<string, ReturnType<typeof findEntryByTitle>>();
+  const entries = new Map<string, ReturnType<typeof findEntryByReference>>();
   let disposed = false;
   let queued = false;
   const sourceHTML = (html: string) => {
@@ -45,7 +45,7 @@ export function observeWikiEditorLinks(editor: Vditor) {
   const resolve = (target: string) => {
     let entry = entries.get(target);
     if (!entry) {
-      entry = findEntryByTitle(target).catch(() => null);
+      entry = findEntryByReference(target).catch(() => null);
       entries.set(target, entry);
     }
     return entry;

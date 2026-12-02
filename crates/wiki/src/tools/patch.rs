@@ -20,9 +20,9 @@ use crate::service::WikiHandle;
                    rejected. Fuzzy line matching, same engine as the VFS patch tool."
 )]
 pub struct WikiPatchInput {
-    #[desc = "Entry id (UUID string)"]
+    #[desc = "Fallback entry id (UUID string) when the title is unavailable or does not resolve"]
     pub id: Option<String>,
-    #[desc = "Exact entry title"]
+    #[desc = "Exact entry title (preferred)"]
     pub title: Option<String>,
     #[desc = "Patch text in Codex *** Begin Patch format; every hunk applies to the entry"]
     pub patch: String,

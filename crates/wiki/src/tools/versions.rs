@@ -17,9 +17,9 @@ use crate::service::WikiHandle;
                    included; roll back with wiki_restore_version."
 )]
 pub struct WikiVersionsInput {
-    #[desc = "Entry id (UUID string)"]
+    #[desc = "Fallback entry id (UUID string) when the title is unavailable or does not resolve"]
     pub id: Option<String>,
-    #[desc = "Exact entry title"]
+    #[desc = "Exact entry title (preferred)"]
     pub title: Option<String>,
 }
 

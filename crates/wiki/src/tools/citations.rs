@@ -14,8 +14,8 @@ use crate::service::WikiHandle;
 #[tool(
     name = "wiki_citations",
     description = "Query the literature-citation edges between wiki entries and the \
-                   bibliography. Two directions, one per call: pass `entry` (id or \
-                   title) to list the citekeys the entry's body cites \
+                   bibliography. Two directions, one per call: pass the entry (exact title or fallback UUID \
+                   in `id`) to list the citekeys the entry's body cites \
                    ([@smith2024a-k3x9] syntax, deduplicated); pass `citekey` to \
                    list the entries citing that article. Dangling citekeys \
                    (article not yet imported) are kept in the index, so a \
@@ -23,9 +23,9 @@ use crate::service::WikiHandle;
                    to article metadata with `bib_resolve_citekeys`."
 )]
 pub struct WikiCitationsInput {
-    #[desc = "Entry id (UUID string) — list the citekeys this entry cites"]
+    #[desc = "Fallback entry id (UUID string) when the title is unavailable or does not resolve — list the citekeys this entry cites"]
     pub id: Option<String>,
-    #[desc = "Exact entry title — alternative to id"]
+    #[desc = "Exact entry title (preferred)"]
     pub title: Option<String>,
     #[desc = "Citekey (e.g. smith2024a-k3x9) — list entries citing this article"]
     pub citekey: Option<String>,

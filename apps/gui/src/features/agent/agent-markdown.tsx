@@ -7,20 +7,19 @@
  * same DOMPurify profile as `lib/markdown`.
  */
 import { useEffect, useRef, useState } from "react";
-import { createHtmlRenderer } from "@comark/html";
+import { renderHtml } from "@comark/html";
 import DOMPurify from "dompurify";
 import { comarkBasePlugins, comarkBaseComponents } from "@/lib/comark-markdown";
 import { RESOURCE_LINK_URI_REGEXP, SANITIZE } from "@/lib/markdown";
-
-const renderer = createHtmlRenderer({
-  plugins: comarkBasePlugins,
-  components: comarkBaseComponents,
-});
+import { wikilinkPlugin } from "@/features/wiki/markdown";
 
 /** Render an assistant message to sanitized HTML (async — Comark decouples
  *  parse from render, so the renderer returns a promise). */
 export async function renderAgentMarkdown(text: string): Promise<string> {
-  const html = await renderer(text);
+  const html = await renderHtml(text, {
+    plugins: [...comarkBasePlugins, wikilinkPlugin(true)],
+    components: comarkBaseComponents,
+  });
   return sanitizeAgentHtml(html);
 }
 

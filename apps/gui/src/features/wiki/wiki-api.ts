@@ -1,5 +1,5 @@
 /** Wiki REST client over gatewayRequest — mirrors `/api/v1/wiki`. */
-import { gatewayRequest } from "@/gateway";
+import { gatewayRequest, gatewayRequestOptional } from "@/gateway";
 import i18n from "@/i18n";
 
 import type {
@@ -58,14 +58,23 @@ export async function listEntries(options: {
 }
 
 export async function findEntryByTitle(title: string): Promise<WikiEntry | null> {
-  const data = await get<{ entries: WikiEntry[] }>(
+  const data = await gatewayRequestOptional<{ entries: WikiEntry[] }>(
     `/wiki/entries?title=${encodeURIComponent(title)}`,
   );
-  return data.entries[0] ?? null;
+  return data?.entries[0] ?? null;
 }
 
 export async function getEntry(id: string): Promise<WikiEntry> {
   return get<WikiEntry>(`/wiki/entries/${encodeURIComponent(id)}`);
+}
+
+const UUID = /^(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
+
+export async function findEntryByReference(reference: string): Promise<WikiEntry | null> {
+  const target = reference.trim();
+  const entry = await findEntryByTitle(target);
+  if (entry || !UUID.test(target)) return entry;
+  return gatewayRequestOptional<WikiEntry>(`/wiki/entries/${encodeURIComponent(target)}`);
 }
 
 export async function createEntry(body: {

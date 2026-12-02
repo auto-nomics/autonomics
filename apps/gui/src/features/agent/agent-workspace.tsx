@@ -690,7 +690,7 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
   useEffect(() => {
     const onClick = (event: MouseEvent) => {
       const anchor = event.target instanceof Element ? event.target.closest("a[href]") : null;
-      if (anchor instanceof HTMLAnchorElement && target.contains(anchor) && /^(?:wiki|bib):\/\//.test(anchor.getAttribute("href") ?? "")) {
+      if (anchor instanceof HTMLAnchorElement && target.contains(anchor) && /^(?:wiki|bib):\/\//i.test(anchor.getAttribute("href") ?? "")) {
         event.preventDefault();
         openResourceLink(anchor.getAttribute("href")!, anchor.textContent?.trim() ?? "");
         return;

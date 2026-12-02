@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 
+const NEIGHBOR_ID = '3fbf46a8-6c4e-4847-8889-a1921686f902';
 const TOKEN = 'test-token-123';
 const SESSION = 'session-abc-123';
 const origin = 'http://127.0.0.1:1428';
@@ -42,14 +43,14 @@ const ENTRY = {
     '',
     '证据见 [Smith 2024](bib://art-smith2024a-k3x9)，定位到 [第 3 页](bib://art-smith2024a-k3x9?page=3)。',
     '',
-    '相关 [[邻居词条]]、[另一个邻居](wiki://entry-2) 和外链 [DOI](https://doi.org/10.1000/smith)。',
+    `相关 [[邻居词条]]、[另一个邻居](wiki://%E9%82%BB%E5%B1%85%E8%AF%8D%E6%9D%A1)、[旧链接](wiki://${NEIGHBOR_ID}) 和外链 [DOI](https://doi.org/10.1000/smith)。`,
     '',
     '行内代码 `[x](bib://art-inline)` 不是链接。',
     '',
   ].join('\n'),
 };
 const NEIGHBOR = {
-  id: 'entry-2',
+  id: NEIGHBOR_ID,
   title: '邻居词条',
   alias: [],
   tags: [],
@@ -95,7 +96,7 @@ try {
   const executablePath =
     process.env.PDF_TEST_CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined);
   browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const page = await browser.newPage({ locale: "zh-CN", viewport: { width: 1440, height: 900 } });
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
 
@@ -167,7 +168,7 @@ try {
         return;
       }
       if (title !== null) {
-        await route.fulfill({ json: { entries: [] } });
+        await route.fulfill({ status: 404, json: { error: "not found" } });
         return;
       }
       await route.fulfill({ json: { entries: [summary(ENTRY)] } });
@@ -181,7 +182,7 @@ try {
       await route.fulfill({ json: ENTRY });
       return;
     }
-    if (path === '/api/v1/wiki/entries/entry-2' && request.method() === 'GET') {
+    if (path === `/api/v1/wiki/entries/${NEIGHBOR_ID}` && request.method() === 'GET') {
       await route.fulfill({ json: NEIGHBOR });
       return;
     }
@@ -199,7 +200,7 @@ try {
       await route.fulfill({
         json: {
           entry: { id: 'entry-1', title: '番茄栽培' },
-          out_links: [{ id: 'entry-2', title: '邻居词条' }],
+          out_links: [{ id: NEIGHBOR_ID, title: '邻居词条' }],
           in_links: [{ id: 'entry-3', title: '反向引用' }],
         },
       });
@@ -267,14 +268,15 @@ try {
   await page.getByText('Gateway 已连接').waitFor();
 
   // ── open the wiki workspace (scoped: the agent transcript also renders markdown) ──
-  await page.getByRole('button', { name: 'Wiki' }).click();
-  const wiki = page.locator('section[aria-label="知识库工作区"]');
+  await page.getByRole('navigation').getByRole('button', { name: '知识库', exact: true }).click();
+  const wiki = page.locator('section[aria-label="知识库"]:visible');
   await page.getByRole('button', { name: /番茄栽培/ }).first().click();
 
   const SOURCES = [
     '[Smith 2024](bib://art-smith2024a-k3x9)',
     '[第 3 页](bib://art-smith2024a-k3x9?page=3)',
-    '[另一个邻居](wiki://entry-2)',
+    '[另一个邻居](wiki://%E9%82%BB%E5%B1%85%E8%AF%8D%E6%9D%A1)',
+    `[旧链接](wiki://${NEIGHBOR_ID})`,
   ];
   const inApp = async () => {
     const url = page.url();
@@ -293,7 +295,8 @@ try {
   assert.deepEqual(await readLinks(), [
     ['md-resourcelink--bib', 'bib://art-smith2024a-k3x9', 'Smith 2024'],
     ['md-resourcelink--bib', 'bib://art-smith2024a-k3x9?page=3', '第 3 页'],
-    ['md-resourcelink--wiki', 'wiki://entry-2', '另一个邻居'],
+    ['md-resourcelink--wiki', 'wiki://%E9%82%BB%E5%B1%85%E8%AF%8D%E6%9D%A1', '另一个邻居'],
+    ['md-resourcelink--wiki', `wiki://${NEIGHBOR_ID}`, '旧链接'],
   ], 'resource links keep scheme, id and query through sanitizing, and are tagged');
   assert.equal(await wiki.locator('.md code a, .md code .md-resourcelink').count(), 0, 'inline code stays literal');
   const style = await wiki.locator('a.md-resourcelink--bib').first().evaluate((node) => {
@@ -312,6 +315,29 @@ try {
     await wiki.locator('.md a.md-resourcelink--bib').first().waitFor();
   };
 
+  // ── 阅读模式: wiki:// → entry ──
+  await wiki.getByRole('link', { name: '另一个邻居' }).click();
+  const entryTab = page.getByRole('tab', { name: '邻居词条' }).first();
+  await entryTab.waitFor({ timeout: 10_000 });
+  await entryTab.click();
+  await page.getByRole('heading', { name: '邻居词条' }).first().waitFor({ timeout: 10_000 });
+  await backToWiki();
+
+  const legacyLookup = page.waitForResponse((response) =>
+    new URL(response.url()).pathname === `/api/v1/wiki/entries/${NEIGHBOR_ID}`);
+  await wiki.getByRole('link', { name: '旧链接' }).click();
+  assert.equal((await legacyLookup).status(), 200, 'UUID fallback opens a legacy link');
+  await entryTab.waitFor();
+  await backToWiki();
+
+  const renderedAgentLinks = await page.evaluate(async () => {
+    const { renderAgentMarkdown } = await import('/src/features/agent/agent-markdown.tsx');
+    const html = await renderAgentMarkdown('[[模型 A/B]]、[模型](wiki://Model%20A%2FB) 和 `[[代码]]`。');
+    const document = new DOMParser().parseFromString(html, 'text/html');
+    return Array.from(document.querySelectorAll('a[href]'), (link) => link.getAttribute('href'));
+  });
+  assert.deepEqual(renderedAgentLinks, ['wiki://%E6%A8%A1%E5%9E%8B%20A%2FB', 'wiki://Model%20A%2FB']);
+
   // ── 阅读模式: bare bib:// → bibliography record ──
   const beforeRecord = recordLoads();
   await wiki.getByRole('link', { name: 'Smith 2024' }).click();
@@ -327,14 +353,6 @@ try {
   await page.getByRole('tab', { name: '第 3 页' }).first().waitFor({ timeout: 10_000 });
   assert.ok(recordLoads() > readerBefore, `the reader loads the article: ${bibRequests.slice(-6)}`);
   assert.equal(await library().count(), 1, 'a locator link opens the reader, not a second library tab');
-  await backToWiki();
-
-  // ── 阅读模式: wiki:// → entry ──
-  await wiki.getByRole('link', { name: '另一个邻居' }).click();
-  const entryTab = page.getByRole('tab', { name: '另一个邻居' }).first();
-  await entryTab.waitFor({ timeout: 10_000 });
-  await entryTab.click();
-  await page.getByRole('heading', { name: '邻居词条' }).first().waitFor({ timeout: 10_000 });
   await backToWiki();
 
   // ── 阅读模式: http(s) → new tab ──
@@ -363,7 +381,8 @@ try {
   assert.deepEqual(await sourceHrefs(), [
     ['bib://art-smith2024a-k3x9', true],
     ['bib://art-smith2024a-k3x9?page=3', true],
-    ['wiki://entry-2', true],
+    ['wiki://%E9%82%BB%E5%B1%85%E8%AF%8D%E6%9D%A1', true],
+    [`wiki://${NEIGHBOR_ID}`, true],
     ['https://doi.org/10.1000/smith', false],
   ], 'editor keeps every resource link in its source and marks only those as openable');
   assert.equal(await editorBody.locator('code [data-type="a"], code a[href^="bib://"]').count(), 0, 'inline code stays literal in the editor');
@@ -392,7 +411,7 @@ try {
     await editorBib.evaluateAll((nodes) => nodes.map((node) => [node.getAttribute('href'), node.textContent])),
     [['bib://art-smith2024a-k3x9', 'Smith 2024'], ['bib://art-smith2024a-k3x9?page=3', '第 3 页']],
     'WYSIWYG renders the same resource links as anchors');
-  assert.equal(await wysiwygAnchors('a[href^="wiki://"]').count(), 1, 'wiki:// link survives WYSIWYG too');
+  assert.equal(await wysiwygAnchors('a[href^="wiki://"]').count(), 2, 'both wiki:// links survive WYSIWYG');
   await editorBib.first().click();
   await library().waitFor({ timeout: 10_000 });
   assert.equal(recordLoads(), loadsBeforePlain + 2, 'WYSIWYG click opens the record');

@@ -24,9 +24,9 @@ use crate::service::WikiHandle;
                    snapshots a new version; roll back with wiki_restore_version."
 )]
 pub struct WikiUpdateInput {
-    #[desc = "Entry id (UUID string)"]
+    #[desc = "Fallback entry id (UUID string) when the title is unavailable or does not resolve"]
     pub id: Option<String>,
-    #[desc = "Exact current title (lookup key)"]
+    #[desc = "Exact current title (preferred)"]
     pub title: Option<String>,
     #[desc = "Rename the entry to this title"]
     pub new_title: Option<String>,

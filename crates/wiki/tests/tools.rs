@@ -86,6 +86,19 @@ async fn create_get_by_title_and_search() {
             .any(|t| t == "causal")
     );
 
+    let selected = json_of(
+        get.execute(json!({ "title": " 孟德尔随机化 ", "id": "ignored" }))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(selected["id"], out["id"]);
+    let fallback = json_of(
+        get.execute(json!({ "title": "旧标题", "id": out["id"] }))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(fallback["title"], out["title"]);
+
     // BM25 检索命中,带 snippet 与标签。
     let search = WikiSearchTool { handle: _handle };
     let hits = json_of(
@@ -129,7 +142,7 @@ async fn duplicate_title_and_missing_entry_are_validation_errors() {
 
     // id / title 都缺。
     let msg = validation_message(get.execute(json!({})).await);
-    assert!(msg.contains("id 或 title"));
+    assert!(msg.contains("title 或 id"));
 }
 
 #[tokio::test]
@@ -198,7 +211,10 @@ async fn delete_restore_purge_lifecycle() {
     assert!(msg.contains("没有标题为"));
 
     // 按 id 恢复(回收站词条无法按 title 寻址);恢复后标题重新可见。
-    restore.execute(json!({ "id": id })).await.unwrap();
+    restore
+        .execute(json!({ "title": "临时词条" }))
+        .await
+        .unwrap();
     let got = handle.find_by_title("临时词条").await.unwrap().unwrap();
     assert_eq!(got.id, id);
 
@@ -468,7 +484,7 @@ async fn registrations_cover_all_tools() {
     let handle = Arc::new(start(storage));
     let read = wiki_read_registrations(handle.clone());
     let write = wiki_write_registrations(handle);
-    assert_eq!(read.len(), 8);
+    assert_eq!(read.len(), 9);
     assert_eq!(write.len(), 10);
     // 定义齐全:名字与参数 schema 均非空。
     for reg in read.iter().chain(write.iter()) {

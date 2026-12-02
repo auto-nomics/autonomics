@@ -8,7 +8,7 @@ use agentik_types::tools::ToolResult;
 use async_trait::async_trait;
 use serde_json::json;
 
-use super::{parse_entry_id, tool_err};
+use super::{resolve_recycle_id, tool_err};
 use crate::service::WikiHandle;
 
 #[tool(
@@ -17,9 +17,9 @@ use crate::service::WikiHandle;
                    and links come back intact."
 )]
 pub struct WikiRestoreInput {
-    #[desc = "Entry id (UUID string)"]
+    #[desc = "Fallback entry id (UUID string) when the title is unavailable or does not resolve"]
     pub id: Option<String>,
-    #[desc = "Exact entry title"]
+    #[desc = "Exact entry title (preferred)"]
     pub title: Option<String>,
 }
 
@@ -32,18 +32,13 @@ impl ToolFunction for WikiRestoreTool {
     type Input = WikiRestoreInput;
 
     async fn run(&self, input: Self::Input) -> Result<ToolResult, ToolError> {
-        // 回收站词条对 get_entry 不可见,这里只能按 id 恢复;给 title 时
-        // 先查(回收站词条标题仍占用,title 查不到 → 明确报错)。
-        let id = match input.id {
-            Some(id) => parse_entry_id(&id)?,
-            None => {
-                return Err(ToolError::ValidationFailed {
-                    message: "恢复需要词条 id(回收站词条无法按 title 寻址); \
-                              先用 wiki_list_deleted 查 id"
-                        .to_string(),
-                });
-            }
-        };
+        let id = resolve_recycle_id(
+            &self.handle,
+            input.title.as_deref(),
+            input.id.as_deref(),
+            false,
+        )
+        .await?;
         self.handle.restore_entry(id).await.map_err(tool_err)?;
         Ok(ToolResult::success_json(
             json!({ "restored": true, "id": id }),

@@ -18,6 +18,7 @@ turso.workspace = true
 # 中文分词,词典版本随 Cargo 锁定(bib-base 同款钉版策略)。
 jieba-rs = "=0.11.0"
 pulldown-cmark.workspace = true
+percent-encoding = "2"
 agentik-core = { path = "../agentik-core" }
 agentik-proc = { path = "../agentik-proc" }
 # 宏生成物引用 ::agentik_sdk 绝对路径(kms-tools 同款)。

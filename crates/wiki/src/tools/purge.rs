@@ -8,7 +8,7 @@ use agentik_types::tools::ToolResult;
 use async_trait::async_trait;
 use serde_json::json;
 
-use super::{parse_entry_id, resolve_entry, tool_err};
+use super::{resolve_recycle_id, tool_err};
 use crate::service::WikiHandle;
 
 #[tool(
@@ -18,9 +18,9 @@ use crate::service::WikiHandle;
                    prefer wiki_delete unless the caller explicitly asked for purge."
 )]
 pub struct WikiPurgeInput {
-    #[desc = "Entry id (UUID string)"]
+    #[desc = "Fallback entry id (UUID string) when the title is unavailable or does not resolve"]
     pub id: Option<String>,
-    #[desc = "Exact entry title"]
+    #[desc = "Exact entry title (preferred)"]
     pub title: Option<String>,
 }
 
@@ -33,28 +33,13 @@ impl ToolFunction for WikiPurgeTool {
     type Input = WikiPurgeInput;
 
     async fn run(&self, input: Self::Input) -> Result<ToolResult, ToolError> {
-        // 净删允许作用于回收站词条:先试可见解析,失败再查回收站清单
-        // 按 title 匹配。
-        let id: uuid::Uuid =
-            match resolve_entry(&self.handle, input.id.clone(), input.title.clone()).await {
-                Ok(e) => parse_entry_id(&e.id)?,
-                Err(_) => {
-                    let title =
-                        input
-                            .title
-                            .as_deref()
-                            .ok_or_else(|| ToolError::ValidationFailed {
-                                message: "词条不可见且未提供 title".to_string(),
-                            })?;
-                    let bin = self.handle.list_deleted().await.map_err(tool_err)?;
-                    bin.iter()
-                        .find(|item| item.entry.title == title)
-                        .and_then(|item| uuid::Uuid::parse_str(&item.entry.id).ok())
-                        .ok_or_else(|| ToolError::ValidationFailed {
-                            message: format!("没有标题为「{title}」的词条(含回收站)"),
-                        })?
-                }
-            };
+        let id = resolve_recycle_id(
+            &self.handle,
+            input.title.as_deref(),
+            input.id.as_deref(),
+            true,
+        )
+        .await?;
         self.handle.purge_entry(id).await.map_err(tool_err)?;
         Ok(ToolResult::success_json(
             json!({ "purged": true, "id": id }),

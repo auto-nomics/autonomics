@@ -17,9 +17,9 @@ use crate::service::WikiHandle;
                    The rollback itself appends a new version — history is never lost."
 )]
 pub struct WikiRestoreVersionInput {
-    #[desc = "Entry id (UUID string)"]
+    #[desc = "Fallback entry id (UUID string) when the title is unavailable or does not resolve"]
     pub id: Option<String>,
-    #[desc = "Exact entry title"]
+    #[desc = "Exact entry title (preferred)"]
     pub title: Option<String>,
     #[desc = "Version number to roll back to"]
     pub version: i64,
