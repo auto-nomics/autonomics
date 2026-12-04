@@ -140,6 +140,7 @@ pub async fn writing_tools(bib_db_path: &str) -> Result<Vec<ToolRegistration>> {
     let shared = bib_base::BibShared::open(bib_db_path).await?;
     Ok(crate::manuscript_tools::registrations(
         shared.manuscripts,
+        shared.bib.clone(),
         "/root",
     ))
 }
@@ -155,6 +156,7 @@ async fn writing_tools_with_vfs(
     .await?;
     Ok(crate::manuscript_tools::registrations(
         shared.manuscripts,
+        shared.bib.clone(),
         "/root",
     ))
 }

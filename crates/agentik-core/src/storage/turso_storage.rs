@@ -75,9 +75,7 @@ use uuid::Uuid;
 use agentik_sdk::types::messages::{ContentBlock, Message, Role};
 use agentik_types::AgentPlan;
 
-use crate::storage::{
-    AgentRecord, AgentSnapshot, AgentStorage, StorageError,
-};
+use crate::storage::{AgentRecord, AgentSnapshot, AgentStorage, StorageError};
 
 /// Mutex-guarded wrapper around [`turso::Connection`].
 ///

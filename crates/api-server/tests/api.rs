@@ -2761,10 +2761,7 @@ async fn wiki_put_rejects_stale_mtime() {
     // 调用方读到的是旧 mtime → 409,且正文保持不变。
     let response = app
         .clone()
-        .oneshot(put(format!(
-            r#"{{"content":"v2","expected_mtime":{}}}"#,
-            1
-        )))
+        .oneshot(put(format!(r#"{{"content":"v2","expected_mtime":{}}}"#, 1)))
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::CONFLICT);
@@ -2796,7 +2793,13 @@ async fn wiki_put_entry_returns_nested_entry_and_renamed_count() {
         .unwrap()
     };
 
-    let target = json(app.clone().oneshot(post(r#"{"title":"旧名","content":"x"}"#)).await.unwrap()).await;
+    let target = json(
+        app.clone()
+            .oneshot(post(r#"{"title":"旧名","content":"x"}"#))
+            .await
+            .unwrap(),
+    )
+    .await;
     let id = target["id"].as_str().unwrap();
     let source = json(
         app.clone()
@@ -2832,7 +2835,11 @@ async fn wiki_put_entry_returns_nested_entry_and_renamed_count() {
     // 响应词条与 GET 同形同值(规范化后的别名/标签)。
     let fetched = json(
         app.clone()
-            .oneshot(Request::get(format!("/entries/{id}")).body(Body::empty()).unwrap())
+            .oneshot(
+                Request::get(format!("/entries/{id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap(),
     )
@@ -2840,7 +2847,11 @@ async fn wiki_put_entry_returns_nested_entry_and_renamed_count() {
     assert_eq!(renamed["entry"], fetched);
     let citing = json(
         app.clone()
-            .oneshot(Request::get(format!("/entries/{source_id}")).body(Body::empty()).unwrap())
+            .oneshot(
+                Request::get(format!("/entries/{source_id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap(),
     )
@@ -2875,7 +2886,11 @@ async fn wiki_put_entry_returns_nested_entry_and_renamed_count() {
     // 与库中一致(mtime 是秒级,同一秒内连续两次保存可以相等)。
     let after = json(
         app.clone()
-            .oneshot(Request::get(format!("/entries/{id}")).body(Body::empty()).unwrap())
+            .oneshot(
+                Request::get(format!("/entries/{id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap(),
     )

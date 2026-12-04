@@ -18,9 +18,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use headless::gateway_runner::{GatewayRunConfig, run_via_gateway};
-use i18n::t;
 use headless::processor::{HumanProcessor, JsonlProcessor, OutputProcessor};
 use headless::{RunError, RunSummary};
+use i18n::t;
 use tokio_util::sync::CancellationToken;
 
 use crate::cli::RunArgs;
@@ -81,7 +81,11 @@ pub fn run_headless(args: RunArgs) -> color_eyre::Result<()> {
                     if let Err(e) = manifest.write_to(path) {
                         eprintln!(
                             "{}",
-                            t!("cli.run.manifestWriteFailed", path = path.display(), error = e)
+                            t!(
+                                "cli.run.manifestWriteFailed",
+                                path = path.display(),
+                                error = e
+                            )
                         );
                     }
                 }
@@ -178,10 +182,8 @@ fn validate_run_args(args: &RunArgs) -> Result<(), String> {
 
 fn parse_agent_runtime(args: &RunArgs) -> Result<agentik_core::AgentRuntimeOverrides, String> {
     let mut runtime = match args.agent_config.as_deref() {
-        Some(raw) => {
-            serde_json::from_str(raw)
-                .map_err(|e| t!("cli.run.invalidAgentConfig", error = e).into_owned())?
-        }
+        Some(raw) => serde_json::from_str(raw)
+            .map_err(|e| t!("cli.run.invalidAgentConfig", error = e).into_owned())?,
         None => agentik_core::AgentRuntimeOverrides::default(),
     };
     if args.no_memory {
@@ -239,7 +241,11 @@ fn write_last_message(path: Option<&Path>, message: Option<&str>) {
     if let Err(e) = std::fs::write(path, content) {
         eprintln!(
             "{}",
-            t!("cli.run.lastMessageWriteFailed", path = path.display(), error = e)
+            t!(
+                "cli.run.lastMessageWriteFailed",
+                path = path.display(),
+                error = e
+            )
         );
     }
     let _ = std::io::stdout().flush();

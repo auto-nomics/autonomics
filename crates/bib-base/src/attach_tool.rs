@@ -123,7 +123,7 @@ impl LiteratureAttachTool {
             "pdf" => (FileFormat::Pdf, "application/pdf", true),
             "html" | "htm" => (FileFormat::Html, "text/html", true),
             "txt" => (FileFormat::Txt, "text/plain", true),
-            _ => (FileFormat::Txt, "application/octet-stream", false),
+            _ => (FileFormat::Other, "application/octet-stream", false),
         };
         if format == FileFormat::Pdf && !bytes.starts_with(b"%PDF-") {
             return Err(Error::Unknown(

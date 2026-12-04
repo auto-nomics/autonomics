@@ -26,9 +26,9 @@ use tracing_subscriber::fmt::time::OffsetTime;
 use tracing_subscriber::fmt::writer::MakeWriterExt;
 
 use gateway::daemon::{DaemonOptions, run_daemon};
-use i18n::t;
 use gateway::manager;
 use gateway::proto::GatewayStatus;
+use i18n::t;
 
 use crate::cli::{ServeAction, ServeArgs};
 
@@ -189,12 +189,10 @@ fn vault_unlock_env() -> color_eyre::Result<Vec<(&'static str, String)>> {
     if !std::io::stdin().is_terminal() {
         return Ok(Vec::new()); // unattended: the daemon explains loudly
     }
-    eprintln!(
-        "{}",
-        t!("cli.serve.vaultSealed", path = vault.display())
-    );
+    eprintln!("{}", t!("cli.serve.vaultSealed", path = vault.display()));
     for _ in 0..3 {
-        let Ok(passphrase) = rpassword::prompt_password(t!("cli.serve.vaultPassphrasePrompt")) else {
+        let Ok(passphrase) = rpassword::prompt_password(t!("cli.serve.vaultPassphrasePrompt"))
+        else {
             return Ok(Vec::new());
         };
         if vfs::credential::CredentialVault::open(&sealed, &passphrase).is_ok() {
@@ -202,7 +200,10 @@ fn vault_unlock_env() -> color_eyre::Result<Vec<(&'static str, String)>> {
         }
         eprintln!("{}", t!("cli.serve.vaultUnlockFailed"));
     }
-    Err(color_eyre::eyre::eyre!("{}", t!("cli.serve.vaultExhausted")))
+    Err(color_eyre::eyre::eyre!(
+        "{}",
+        t!("cli.serve.vaultExhausted")
+    ))
 }
 
 fn spawn_detached_and_wait() -> color_eyre::Result<()> {

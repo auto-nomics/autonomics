@@ -50,7 +50,11 @@ impl Widget for CollectionPane<'_> {
         if self.selected.is_none() {
             state.select(Some(0));
         }
-        items.push(row(&t!("tui.bib.allArticles"), self.selected.is_none(), inner.width));
+        items.push(row(
+            &t!("tui.bib.allArticles"),
+            self.selected.is_none(),
+            inner.width,
+        ));
         for (index, (collection, depth)) in self.rows.iter().enumerate() {
             if self.selected == Some(collection.id.as_str()) {
                 state.select(Some(index + 1));

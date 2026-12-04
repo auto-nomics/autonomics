@@ -1892,6 +1892,7 @@ fn content_type(format: FileFormat) -> &'static str {
         FileFormat::Pdf => "application/pdf",
         FileFormat::Html => "text/html",
         FileFormat::Txt => "text/plain",
+        FileFormat::Other => "application/octet-stream",
     }
 }
 
@@ -1899,7 +1900,8 @@ fn parse_file_format(value: &str) -> FileFormat {
     match value {
         "pdf" => FileFormat::Pdf,
         "html" => FileFormat::Html,
-        _ => FileFormat::Txt,
+        "txt" => FileFormat::Txt,
+        _ => FileFormat::Other,
     }
 }
 

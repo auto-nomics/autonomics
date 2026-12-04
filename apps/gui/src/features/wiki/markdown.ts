@@ -26,6 +26,7 @@ import { useEffect, useState } from "react";
 import i18n from "@/i18n";
 import { renderHtml } from "@comark/html";
 import { defineComarkPlugin, type ElementNode, type MarkdownExitPlugin } from "comark";
+import { textContent } from "comark/utils";
 import DOMPurify from "dompurify";
 import { comarkBasePlugins, comarkBaseComponents } from "@/lib/comark-markdown";
 import { escapeHtml, RESOURCE_LINK_URI_REGEXP, SANITIZE, wikiLexer } from "@/lib/markdown";
@@ -77,7 +78,10 @@ export const wikilinkPlugin = defineComarkPlugin((asResourceLink = false) => ({
 
 // ── citations ─────────────────────────────────────────────────────────
 
-const citationPlugin = defineComarkPlugin(() => {
+/** `[@key]` / `[@k1; @k2]` reference marks. Numbering follows first
+ *  appearance within one plugin instance, so callers create one per
+ *  document (the agent transcript reuses this plugin). */
+export const createCitationPlugin = defineComarkPlugin(() => {
   const numberOf = createCitationNumbering();
   return {
     name: "citation",
@@ -126,13 +130,20 @@ const imageUploadPlugin = defineComarkPlugin(() => ({
 
 // ── pipeline ──────────────────────────────────────────────────────────
 
-// Per render: the citation plugin numbers references by first appearance
-// in the document, so its state must not leak between documents.
-const wikiPlugins = () => [...comarkBasePlugins, wikilinkPlugin(), citationPlugin(), imageUploadPlugin()];
+// `defineComarkPlugin` only types a factory: each plugin must be invoked
+// to yield the object Comark reads (`markdownItPlugins`). Created per
+// render so citation numbering follows first appearance in the document.
+const wikiPlugins = () => [...comarkBasePlugins, wikilinkPlugin(), createCitationPlugin(), imageUploadPlugin()];
 
 function wikiComponents(entryId?: string) {
   return {
     ...comarkBaseComponents,
+    pre: (node: ElementNode) => {
+      const language = String(node[1].language ?? "").toLowerCase();
+      return language === "mathviz" || language === "wiki-demo"
+        ? `<pre><code class="language-${language}">${escapeHtml(textContent(node))}</code></pre>`
+        : comarkBaseComponents.pre(node);
+    },
     img: ([, attrs]: ElementNode) => {
       const src = String(attrs.src ?? "");
       // Comark keeps the alt's raw source (backslash escapes intact);

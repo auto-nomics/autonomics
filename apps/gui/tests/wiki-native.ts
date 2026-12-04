@@ -1,5 +1,6 @@
 import "../src/app.css";
 import { invoke } from "@tauri-apps/api/core";
+import { setLanguage } from "../src/i18n";
 import { mount } from "./wiki-images-mount";
 const id = "a2666ff7-a305-456e-8f4e-a7733b7bc2f0";
 const pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNQaHjwHwAExAKAc00zmAAAAABJRU5ErkJggg==";
@@ -8,7 +9,20 @@ async function waitFor(test: () => boolean, label: string) {
   while (!test()) { if (Date.now() > deadline) throw new Error(label); await new Promise(resolve => setTimeout(resolve, 30)); }
 }
 function check(value: unknown, label: string): asserts value { if (!value) throw new Error(label); }
+async function qualifyDemo() {
+  mount(id);
+  const demo = 'section[aria-label="Sandbox demo"]';
+  await waitFor(() => !!document.querySelector(demo), "native demo reference");
+  document.querySelector<HTMLButtonElement>(demo + " button")!.click();
+  await waitFor(() => document.querySelector(demo + " select")?.textContent?.includes("Desktop step") ?? false, "native demo sandbox controls");
+  const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>(demo + " button"));
+  buttons.find(button => button.textContent === "停止演示")!.click();
+  await waitFor(() => !document.querySelector(demo + " iframe"), "native demo stopped");
+  await invoke("smoke_done", { result: { ok: true, checks: ["sandboxed demo and step controls"] } });
+}
 async function qualify() {
+  setLanguage("zh");
+  if (new URL(location.href).searchParams.has("demo")) return qualifyDemo();
   let revoked = 0;
   const revoke = URL.revokeObjectURL;
   URL.revokeObjectURL = url => { revoked++; revoke.call(URL, url); };

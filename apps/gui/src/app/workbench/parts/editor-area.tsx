@@ -1,6 +1,6 @@
 /** Editor grid with stable portal hosts, so moving panes keeps editor state. */
 
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { createPortal } from "react-dom";
 import { editorDrag, setEditorDrag, useEditorDrag } from "../editor-drag";
@@ -11,6 +11,8 @@ import i18n from "@/i18n";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import type { Layout } from "react-resizable-panels";
 import { editorKind } from "../editor-registry";
+import { clearEditorSelection, setEditorSelection, setEditorSelectionPreserved } from "../editor-selection";
+import { clearEditorTitleOverride, createEditorTabApi, EditorTabProvider, resolveEditorTitle } from "../editor-tab-api";
 import {
   openEditor,
   moveEditor,
@@ -32,6 +34,7 @@ import type { EditorLayout, DropDirection } from "../editor-layout";
 
 function EditorBody(props: { editor: EditorRef; active: boolean }) {
   const kind = editorKind(props.editor.kind);
+  const tab = useMemo(() => createEditorTabApi(props.editor, props.active), [props.editor.id, props.editor.kind, props.active]);
   if (!kind) return null;
   const Body = kind.body;
   const keepAlive = kind.mount === "keep-alive";
@@ -52,7 +55,9 @@ function EditorBody(props: { editor: EditorRef; active: boolean }) {
         keepAlive && !active && kind.hideMode !== "visibility" && "pointer-events-none",
       )}
     >
-      <Body editor={props.editor} />
+      <EditorTabProvider value={tab}>
+        <Body editor={props.editor} tab={tab} />
+      </EditorTabProvider>
     </div>
   );
 }
@@ -215,7 +220,69 @@ function EditorHost({ editor, groupId, active, registry }: { editor: EditorRef; 
     host.addEventListener("focusin", focusGroup, true);
     return () => { host.removeEventListener("pointerdown", focusGroup, true); host.removeEventListener("focusin", focusGroup, true); };
   }, [groupId, host, runtime]);
-  useLayoutEffect(() => () => { host.remove(); registry.hosts.delete(editor.id); registry.scrollPositions.delete(editor.id); }, [host, editor.id, registry]);
+  // Manage text selection at the tab-container level so clicking outside this
+  // tab preserves the selection highlight instead of destroying it.
+  // For agent tabs, selections inside message content are preserved even when
+  // the user clicks into the composer input or toolbar.
+  useLayoutEffect(() => {
+    const isEditableTarget = (node: Node | null): boolean => {
+      const el = node instanceof Element ? node : node?.parentElement ?? null;
+      return Boolean(el?.closest('textarea, input, [contenteditable="true"], [data-agent-context-binding]'));
+    };
+    let pointerInsideContent = false;
+    const onGlobalPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      const inHost = Boolean(target && host.contains(target));
+      pointerInsideContent = inHost && !(editor.kind === "agent" && isEditableTarget(target));
+      if (!pointerInsideContent) {
+        setEditorSelectionPreserved(editor.id, true);
+      }
+    };
+    const onSelectionChange = () => {
+      const sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0) {
+        if (pointerInsideContent || (host.contains(document.activeElement) && !(editor.kind === "agent" && isEditableTarget(document.activeElement)))) {
+          clearEditorSelection(editor.id);
+        } else {
+          setEditorSelectionPreserved(editor.id, true);
+        }
+        return;
+      }
+      const range = sel.getRangeAt(0);
+      const inside = host.contains(range.startContainer) && host.contains(range.endContainer);
+      if (!inside || (editor.kind === "agent" && (isEditableTarget(range.startContainer) || isEditableTarget(range.endContainer)))) {
+        setEditorSelectionPreserved(editor.id, true);
+        return;
+      }
+      if (sel.isCollapsed) {
+        if (pointerInsideContent) {
+          clearEditorSelection(editor.id);
+        }
+        return;
+      }
+      const text = sel.toString();
+      if (!text.trim()) {
+        if (pointerInsideContent) {
+          clearEditorSelection(editor.id);
+        }
+        return;
+      }
+      setEditorSelection({
+        editorId: editor.id,
+        editorKind: editor.kind,
+        editorTitle: resolveEditorTitle(editor),
+        text,
+        range: range.cloneRange(),
+      });
+    };
+    document.addEventListener("pointerdown", onGlobalPointerDown, true);
+    document.addEventListener("selectionchange", onSelectionChange);
+    return () => {
+      document.removeEventListener("pointerdown", onGlobalPointerDown, true);
+      document.removeEventListener("selectionchange", onSelectionChange);
+    };
+  }, [editor, host]);
+  useLayoutEffect(() => () => { clearEditorSelection(editor.id); clearEditorTitleOverride(editor.id); host.remove(); registry.hosts.delete(editor.id); registry.scrollPositions.delete(editor.id); }, [host, editor.id, registry]);
   const kind = editorKind(editor.kind);
   if (!kind || (kind.mount === "ephemeral" && !active)) return null;
   return createPortal(<EditorBody editor={editor} active={active} />, host);

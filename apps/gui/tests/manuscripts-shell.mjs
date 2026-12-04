@@ -85,8 +85,6 @@ try {
             },
           ],
           assets: [],
-          proposals: [],
-          comments: [],
         },
       });
     if (path.endsWith("/files") && route.request().method() === "PUT") {

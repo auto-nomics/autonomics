@@ -31,10 +31,7 @@ async fn guide() -> Result<()> {
             false
         }
         Err(error) => {
-            println!(
-                "{}",
-                t!("cli.guide.gatewayProbeFailed", error = error)
-            );
+            println!("{}", t!("cli.guide.gatewayProbeFailed", error = error));
             false
         }
     };

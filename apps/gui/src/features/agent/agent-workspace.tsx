@@ -19,8 +19,10 @@ import { ContextBasket, useContextBasket } from "@/features/context/context-bask
 import { TokenUsageBadge } from "./token-usage";
 import { serializeContext, parseContextMessage, contextKindLabel } from "@/features/context/context-model";
 import { openResourceLink } from "./resource-links";
+import { attachCitationHoverCards } from "@/features/wiki/citation-hover-card";
 import { useAgentMarkdown } from "./agent-markdown";
 import { IntelligentResponse } from "./intelligent-response";
+import { MathVisualizationView } from "./math-visualization/view";
 import type { AgentInfo, ChatItem, CompactionView, ModelRow, QueuedMessage, StoredAgent } from "@/types";
 import { Button } from "@/components/ui/button";
 import {
@@ -120,7 +122,7 @@ function groupTraceSteps(messages: ChatItem[]): TranscriptBlock[] {
   const blocks: TranscriptBlock[] = [];
   for (const message of messages) {
     const last = blocks[blocks.length - 1];
-    if (message.role === "thinking" || message.role === "tool") {
+    if (message.role === "thinking" || (message.role === "tool" && !message.legacyVisualization)) {
       if (last && "trace" in last) last.trace.push(message);
       else blocks.push({ trace: [message] });
     } else {
@@ -247,6 +249,10 @@ function ThinkingTrace({
 const MessageItem = memo(function MessageItem({ message, streamingId, display, expanded, onToggle, onCopy }: MessageItemProps) {
   const { t } = useTranslation("agent");
   const isStreaming = message.id === streamingId;
+
+  if (message.legacyVisualization) {
+    return <MathVisualizationView visualization={message.legacyVisualization} />;
+  }
 
   if (message.role === "user") {
     const attached = parseContextMessage(message.text);
@@ -708,6 +714,10 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
     document.addEventListener("click", onClick);
     return () => document.removeEventListener("click", onClick);
   }, [target]);
+
+  // `[@citekey]` marks in assistant messages: hover/focus shows the library
+  // record, click opens it (same handler as the wiki reading view).
+  useEffect(() => attachCitationHoverCards(target), [target]);
 
   // Picker groups over the three visibility classes: open tabs (views),
   // live-but-unopened instances, and dormant stored identities. The

@@ -22,7 +22,7 @@ pub enum Error {
     CorruptRow(String),
     #[error("{0}")]
     InvalidAttachment(String),
-    #[error("图片仍被引用，无法删除：{0}")]
+    #[error("附件仍被引用，无法删除：{0}")]
     AttachmentInUse(String),
     /// 兜底:业务规则或未归类错误,消息原样透出。
     #[error("{0}")]

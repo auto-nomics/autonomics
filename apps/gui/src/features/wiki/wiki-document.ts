@@ -81,7 +81,7 @@ class WikiDocument {
   snapshot = () => this.state;
 }
 const documents = new Map<string, WikiDocument>();
-export function insertWikiImage(entry: WikiEntry, markdown: string) {
+export function insertWikiMarkdown(entry: WikiEntry, markdown: string) {
   let model = documents.get(entry.id);
   if (!model) { model = new WikiDocument(entry); documents.set(entry.id, model); }
   model.update({ content: model.state.content.replace(/\n*$/, "\n\n") + markdown + "\n\n" });

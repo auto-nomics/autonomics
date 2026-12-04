@@ -295,7 +295,14 @@ mod tests {
             .collect();
         assert_eq!(
             tags,
-            ["wiki", "wiki-entries", "wiki-versions", "wiki-search", "wiki-links", "wiki-attachments"]
+            [
+                "wiki",
+                "wiki-entries",
+                "wiki-versions",
+                "wiki-search",
+                "wiki-links",
+                "wiki-attachments"
+            ]
         );
     }
 

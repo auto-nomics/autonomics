@@ -237,9 +237,18 @@ pub fn kind_preview_lines(
         .map(|(label, value)| field_line(label, value))
         .collect::<Vec<_>>();
 
-    lines.push(field_line(&t!("tui.treePicker.profile"), kind.name().to_string()));
-    lines.push(field_line(&t!("tui.treePicker.desc"), kind.description().to_string()));
-    lines.push(field_line(&t!("tui.treePicker.identity"), kind.agent_identity().to_string()));
+    lines.push(field_line(
+        &t!("tui.treePicker.profile"),
+        kind.name().to_string(),
+    ));
+    lines.push(field_line(
+        &t!("tui.treePicker.desc"),
+        kind.description().to_string(),
+    ));
+    lines.push(field_line(
+        &t!("tui.treePicker.identity"),
+        kind.agent_identity().to_string(),
+    ));
     lines.push(Line::from(""));
     lines.push(section_line(&t!("tui.treePicker.capabilities")));
 

@@ -194,19 +194,23 @@
     "fields": "{{count}} fields",
     "collectionCount": "{{count}} {{collection}}"
   },
-  "generative": {
-    "renderFailed": "Interactive UI failed to render.",
-    "showRaw": "Show raw content",
-    "loading": "Loading interactive UI…"
-  },
-  "drawing": {
-    "iframeTitle": "Interactive drawing",
-    "sectionAria": "Interactive explanation",
-    "drawing": "Drawing interactive figure…",
-    "supplementing": "Filling in graphics and interactions…",
-    "loadTimeout": "Timed out loading the drawing, please retry.",
-    "runFailed": "The drawing did not run to completion: {{error}}",
-    "preparing": "Preparing interactive figure…",
-    "parseFailed": "Could not parse the drawing reply: {{error}}"
+  "mathVisualization": {
+    "defaultTitle": "Interactive math plot",
+    "preparing": "Preparing the interactive plot…",
+    "plot": "Graph of {{title}}",
+    "reset": "Reset",
+    "undefined": "Undefined",
+    "source": "View plot specification",
+    "legacySource": "View source of an older visualization",
+    "lineError": "Line {{line}}. {{detail}}",
+    "errors": {
+      "size": "This visualization exceeds the supported size.",
+      "axis": "Use two increasing, finite axis bounds.",
+      "aspect": "Use aspect equal to match the axis scales.",
+      "slider": "Check the slider name, bounds, step, and initial value.",
+      "expression": "Check the expression and declare any slider before using it.",
+      "statement": "This is not a recognized math plot statement.",
+      "empty": "Add a curve, point, or readout to display."
+    }
   }
 }

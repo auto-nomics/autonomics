@@ -36,22 +36,7 @@ const project = {
   created_at: "2026-11-15",
   updated_at: "2026-11-15",
 };
-const proposal = {
-  id: "suggestion-1",
-  path: "main.tex",
-  base_revision: 1,
-  original: initial,
-  proposed: initial.replace(
-    "Describe the evidence.",
-    "Describe the evidence and report uncertainty.",
-  ),
-  status: "pending",
-  author: "research-agent",
-  summary: "Clarify the methods",
-  created_at: "2026-11-15",
-};
-const comments = [],
-  requests = [],
+const requests = [],
   assets = [];
 let conflictNext = false,
   compileRelease;
@@ -150,29 +135,6 @@ try {
       file.revision++;
       return route.fulfill({ json: file });
     }
-    if (path.endsWith("/resolve")) {
-      proposal.status = body.action === "accept" ? "accepted" : "rejected";
-      if (body.action === "accept") {
-        file.content = proposal.proposed;
-        file.revision++;
-      }
-      return route.fulfill({ json: proposal });
-    }
-    if (path.endsWith("/comments") && request.method() === "POST") {
-      comments.push({
-        id: "c1",
-        ...body,
-        revision: file.revision,
-        author: "human",
-        resolved: false,
-        created_at: "2026-11-15",
-      });
-      return route.fulfill({ json: comments[0] });
-    }
-    if (path.endsWith("/comments/c1")) {
-      comments[0].resolved = body.resolved;
-      return route.fulfill({ json: comments[0] });
-    }
     if (path.endsWith("/history"))
       return route.fulfill({
         json: [
@@ -200,26 +162,13 @@ try {
             {
               id: "article1",
               title: "Collaborative scientific writing",
+              citekey: "smith2026",
               authors: [{ last_name: "Smith" }],
               year: 2026,
             },
           ],
         },
       });
-    if (path.endsWith("/references")) {
-      project.article_ids = body.article_ids;
-      return route.fulfill({
-        json: {
-          file: {
-            path: "references.bib",
-            content:
-              "@article{smith2026,title={Collaborative scientific writing}}",
-            revision: 1,
-          },
-          keys: { article1: "smith2026" },
-        },
-      });
-    }
     if (path.endsWith("/assets")) {
       if (request.method() === "PUT") {
         assets.push({
@@ -238,8 +187,6 @@ try {
         json: {
           project,
           files: [file],
-          proposals: [proposal],
-          comments,
           assets,
         },
       });
@@ -281,12 +228,6 @@ try {
   await editor.focus();
   await page.keyboard.press("Control+End");
   await page.keyboard.type("% Local edit");
-  await page.getByRole("button", { name: /审阅/ }).click();
-  assert.ok(
-    await page
-      .getByRole("button", { name: "接受修改", exact: true })
-      .isDisabled(),
-  );
   conflictNext = true;
   await page.getByRole("button", { name: "保存", exact: true }).click();
   await page.getByText("版本冲突 · main.tex", { exact: true }).waitFor();
@@ -306,30 +247,6 @@ try {
       .expected_revision,
     2,
   );
-  proposal.base_revision = file.revision;
-  proposal.original = file.content;
-  proposal.proposed = file.content + "\n% Accepted agent contribution";
-  await page.getByRole("button", { name: "Refresh proposals" }).click();
-  await page.getByRole("button", { name: "接受修改", exact: true }).click();
-  await page.getByText("已接受", { exact: true }).waitFor();
-  await page.waitForFunction(() =>
-    document
-      .querySelector(".manuscript-source .view-lines")
-      ?.textContent.replaceAll("\u00a0", " ")
-      .includes("Accepted agent contribution"),
-  );
-  await page.getByRole("button", { name: "Comments", exact: true }).click();
-  await page
-    .getByRole("textbox", { name: "Comment text" })
-    .fill("Check the evidence for this claim.");
-  await page.getByRole("button", { name: "添加批注", exact: true }).click();
-  await page
-    .getByText("Check the evidence for this claim.", { exact: true })
-    .waitFor();
-  await page.getByRole("button", { name: "标为已解决" }).waitFor();
-  assert.equal(comments[0].expected_revision, file.revision);
-  await page.getByRole("button", { name: "标为已解决" }).click();
-  await page.getByRole("button", { name: "重新打开" }).waitFor();
   await page.getByRole("button", { name: "History", exact: true }).click();
   await page.getByRole("button", { name: "恢复此版本" }).click();
   await page.waitForFunction(() =>
@@ -349,7 +266,9 @@ try {
       ?.textContent.replaceAll("\u00a0", " ")
       .includes("\\cite{smith2026}"),
   );
-  assert.deepEqual(project.article_ids, ["article1"]);
+  // The citation names the library citekey directly; nothing is synced to the project.
+  assert.deepEqual(project.article_ids, []);
+  assert.ok(!requests.some((request) => request.path.endsWith("/references")));
   await page.getByRole("button", { name: "Back to manuscripts" }).click();
   await page
     .getByText("请先保存本地编辑，再返回项目列表。", { exact: true })
@@ -366,20 +285,6 @@ try {
   await page.waitForFunction(
     () => !document.querySelector('[aria-label="Delete figures/result.png"]'),
   );
-  proposal.status = "pending";
-  proposal.summary = "Incoming agent review";
-  await page.getByRole("button", { name: /审阅/ }).click();
-  await page
-    .getByText("Incoming agent review", { exact: true })
-    .waitFor({ timeout: 15000 });
-  assert.ok(
-    await page
-      .getByRole("button", { name: "接受修改", exact: true })
-      .isDisabled(),
-  );
-  await page.screenshot({ path: "test-results/manuscripts-review.png" });
-  await page.getByRole("button", { name: "拒绝", exact: true }).click();
-  await page.getByText("已拒绝", { exact: true }).waitFor();
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download source ZIP" }).click();
   assert.equal((await download).suggestedFilename(), "manuscript-source.zip");
@@ -399,7 +304,7 @@ try {
   );
   assert.deepEqual(errors, []);
   console.log(
-    "PASS manuscripts mocked-HTTP UI: Monaco, real PDF rendering, compile navigation guard, CAS conflict preservation, proposal dirty guard/accept refresh, anchored comments, restore, citation insertion, asset upload/delete",
+    "PASS manuscripts mocked-HTTP UI: Monaco, real PDF rendering, compile navigation guard, CAS conflict preservation, restore, citation insertion, asset upload/delete",
   );
 } finally {
   await browser?.close();

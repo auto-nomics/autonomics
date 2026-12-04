@@ -59,7 +59,10 @@ impl App {
                     agent_name.to_string(),
                     Style::default().fg(theme.text).add_modifier(Modifier::BOLD),
                 ),
-                Span::styled(t!("tui.deleteConfirm.q").to_string(), Style::default().fg(theme.text_dim)),
+                Span::styled(
+                    t!("tui.deleteConfirm.q").to_string(),
+                    Style::default().fg(theme.text_dim),
+                ),
             ]),
             Line::from(Span::styled(
                 t!("tui.deleteConfirm.historyErased").to_string(),
@@ -67,18 +70,30 @@ impl App {
             )),
             Line::from(""),
             Line::from(vec![
-                Span::styled(t!("tui.confirm.press").to_string(), Style::default().fg(theme.text_dim)),
+                Span::styled(
+                    t!("tui.confirm.press").to_string(),
+                    Style::default().fg(theme.text_dim),
+                ),
                 Span::styled(
                     "y",
                     Style::default()
                         .fg(theme.error)
                         .add_modifier(Modifier::BOLD),
                 ),
-                Span::styled(t!("tui.confirm.toConfirmComma").to_string(), Style::default().fg(theme.text_dim)),
+                Span::styled(
+                    t!("tui.confirm.toConfirmComma").to_string(),
+                    Style::default().fg(theme.text_dim),
+                ),
                 Span::styled("n", Style::default().fg(theme.success)),
-                Span::styled(t!("tui.confirm.or").to_string(), Style::default().fg(theme.text_dim)),
+                Span::styled(
+                    t!("tui.confirm.or").to_string(),
+                    Style::default().fg(theme.text_dim),
+                ),
                 Span::styled("Esc", Style::default().fg(theme.success)),
-                Span::styled(t!("tui.confirm.toCancel").to_string(), Style::default().fg(theme.text_dim)),
+                Span::styled(
+                    t!("tui.confirm.toCancel").to_string(),
+                    Style::default().fg(theme.text_dim),
+                ),
             ]),
         ];
 
@@ -133,18 +148,30 @@ impl App {
             )),
             Line::from(""),
             Line::from(vec![
-                Span::styled(t!("tui.confirm.press").to_string(), Style::default().fg(theme.text_dim)),
+                Span::styled(
+                    t!("tui.confirm.press").to_string(),
+                    Style::default().fg(theme.text_dim),
+                ),
                 Span::styled(
                     "y",
                     Style::default()
                         .fg(theme.warning)
                         .add_modifier(Modifier::BOLD),
                 ),
-                Span::styled(t!("tui.confirm.toApplyComma").to_string(), Style::default().fg(theme.text_dim)),
+                Span::styled(
+                    t!("tui.confirm.toApplyComma").to_string(),
+                    Style::default().fg(theme.text_dim),
+                ),
                 Span::styled("n", Style::default().fg(theme.success)),
-                Span::styled(t!("tui.confirm.or").to_string(), Style::default().fg(theme.text_dim)),
+                Span::styled(
+                    t!("tui.confirm.or").to_string(),
+                    Style::default().fg(theme.text_dim),
+                ),
                 Span::styled("Esc", Style::default().fg(theme.success)),
-                Span::styled(t!("tui.confirm.toCancel").to_string(), Style::default().fg(theme.text_dim)),
+                Span::styled(
+                    t!("tui.confirm.toCancel").to_string(),
+                    Style::default().fg(theme.text_dim),
+                ),
             ]),
         ];
 
@@ -275,7 +302,10 @@ impl App {
         )];
         if !at_root {
             footer.push(Span::styled(" · ", Style::default().fg(theme.text_faint)));
-            footer.push(Span::styled(footer_back.to_string(), Style::default().fg(theme.warning)));
+            footer.push(Span::styled(
+                footer_back.to_string(),
+                Style::default().fg(theme.warning),
+            ));
         }
         Paragraph::new(Line::from(footer)).render(
             Rect::new(inner.x, inner.bottom().saturating_sub(1), inner.width, 1),

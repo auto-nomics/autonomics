@@ -1,4 +1,4 @@
-//! End-to-end wiki image qualification in a real Tauri WebView.
+//! End-to-end wiki attachment qualification in a real Tauri WebView.
 #[allow(dead_code)]
 #[path = "../src/gateway.rs"]
 mod gateway;
@@ -22,6 +22,7 @@ fn main() {
         std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
         std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
     }
+    let test_demo = std::env::var_os("WIKI_NATIVE_SMOKE_DEMO").is_some();
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let server = runtime.block_on(async {
         let storage = wiki::storage::turso_wiki_storage::TursoWikiStorage::open_in_memory().await.unwrap()
@@ -35,6 +36,20 @@ fn main() {
         let image = handle.attach_image(id.parse().unwrap(), "original.png".into(), png).await.unwrap();
         let mut entry = handle.get_entry(id.parse().unwrap()).await.unwrap();
         entry.content = format!("# Native wiki images\n\n![legacy](wiki-attach://{}/original.png)\n\n{}\n", image.id, wiki::attachments::markdown_ref(id, &image.id, "original.png"));
+        if test_demo {
+            let demo = handle.attach_demo(
+                id.parse().unwrap(),
+                "Sandbox demo.tsx".into(),
+                r#"import { Demo, useDemo } from "@autonomics/agent-demo";
+                    export default function Example() {
+                      if (window.__TAURI_INTERNALS__) throw new Error("Desktop bridge exposed");
+                      useDemo({ x: 0 }, [{ title: "Desktop step", values: { x: 1 } }]);
+                      return <Demo title="Sandbox content" />;
+                    }"#.into(),
+                None,
+            ).await.unwrap();
+            entry.content = wiki::attachments::demo_markdown_ref(id, &demo.id, &demo.filename);
+        }
         handle.update_entry(entry).await.unwrap();
         let shared = bib_base::BibShared::open_in_memory().await.unwrap();
         api_server::start(api_server::api_router(shared, handle), "127.0.0.1:0").await.unwrap()
@@ -61,10 +76,15 @@ fn main() {
                 app,
                 "main",
                 tauri::WebviewUrl::External(
-                    format!("{origin}/tests/wiki-native.html").parse().unwrap(),
+                    format!(
+                        "{origin}/tests/wiki-native.html{}",
+                        if test_demo { "?demo" } else { "" }
+                    )
+                    .parse()
+                    .unwrap(),
                 ),
             )
-            .title("Wiki image native qualification")
+            .title("Wiki attachment native qualification")
             .inner_size(1200.0, 900.0)
             .disable_drag_drop_handler()
             .build()?;

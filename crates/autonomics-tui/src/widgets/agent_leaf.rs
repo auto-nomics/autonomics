@@ -1,3 +1,4 @@
+use i18n::t;
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     prelude::{Buffer, StatefulWidget, Widget},
@@ -6,7 +7,6 @@ use ratatui::{
     widgets::StatefulWidgetRef,
     widgets::{Block, Padding, Paragraph},
 };
-use i18n::t;
 use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr};
 
 use crate::state::{AgentStatus, AgentTabState, DisplaySettings, InputMode};
@@ -314,7 +314,9 @@ fn render_compact_preview(area: Rect, buf: &mut Buffer, compact: &crate::state::
         .as_ref()
         .map(|p| match p.trigger {
             CompactTrigger::Manual => "manual".to_string(),
-            CompactTrigger::MidTurn { used_pct } => t!("tui.agentLeaf.compactTriggerMidTurn", pct = used_pct).to_string(),
+            CompactTrigger::MidTurn { used_pct } => {
+                t!("tui.agentLeaf.compactTriggerMidTurn", pct = used_pct).to_string()
+            }
             CompactTrigger::PreRequest { used_pct } => {
                 t!("tui.agentLeaf.compactTriggerPreRequest", pct = used_pct).to_string()
             }
@@ -398,7 +400,11 @@ fn render_pending_queue(area: Rect, buf: &mut Buffer, messages: &[String]) {
 
     if messages.len() > PENDING_PREVIEW_LIMIT {
         lines.push(Line::styled(
-            t!("tui.agentLeaf.pendingMore", count = messages.len() - PENDING_PREVIEW_LIMIT).to_string(),
+            t!(
+                "tui.agentLeaf.pendingMore",
+                count = messages.len() - PENDING_PREVIEW_LIMIT
+            )
+            .to_string(),
             message_style,
         ));
     }

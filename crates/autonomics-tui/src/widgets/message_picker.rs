@@ -374,21 +374,30 @@ pub fn render_message_picker(frame_area: Rect, buf: &mut Buffer, state: &mut Mes
                 .fg(theme.accent_alt)
                 .add_modifier(Modifier::BOLD),
         ),
-        Span::styled(t!("tui.messagePicker.copy").to_string(), Style::default().fg(theme.text_faint)),
+        Span::styled(
+            t!("tui.messagePicker.copy").to_string(),
+            Style::default().fg(theme.text_faint),
+        ),
         Span::styled(
             "↑↓",
             Style::default()
                 .fg(theme.accent_alt)
                 .add_modifier(Modifier::BOLD),
         ),
-        Span::styled(t!("tui.messagePicker.navigate").to_string(), Style::default().fg(theme.text_faint)),
+        Span::styled(
+            t!("tui.messagePicker.navigate").to_string(),
+            Style::default().fg(theme.text_faint),
+        ),
         Span::styled(
             "Esc",
             Style::default()
                 .fg(theme.accent_alt)
                 .add_modifier(Modifier::BOLD),
         ),
-        Span::styled(t!("tui.messagePicker.cancel").to_string(), Style::default().fg(theme.text_faint)),
+        Span::styled(
+            t!("tui.messagePicker.cancel").to_string(),
+            Style::default().fg(theme.text_faint),
+        ),
     ]);
     Widget::render(Paragraph::new(footer), v_regions[3], buf);
 }
@@ -449,7 +458,11 @@ fn render_list_block(area: Rect, buf: &mut Buffer, state: &mut MessagePickerStat
         .borders(Borders::RIGHT)
         .border_style(Style::default().fg(theme.text_faint))
         .title(Span::styled(
-            t!("tui.messagePicker.messagesTitle", count = state.picker.filtered.len()).to_string(),
+            t!(
+                "tui.messagePicker.messagesTitle",
+                count = state.picker.filtered.len()
+            )
+            .to_string(),
             Style::default()
                 .fg(theme.accent_alt)
                 .add_modifier(Modifier::BOLD),
@@ -571,7 +584,10 @@ fn render_preview_block(area: Rect, buf: &mut Buffer, state: &MessagePickerState
     // ── Metadata header ──
     let badge_bg = item.role.color();
     lines.push(Line::from(vec![
-        Span::styled(t!("tui.messagePicker.role").to_string(), Style::default().fg(theme.text_faint)),
+        Span::styled(
+            t!("tui.messagePicker.role").to_string(),
+            Style::default().fg(theme.text_faint),
+        ),
         Span::styled(format!(" {} ", item.role.badge()), {
             Style::default()
                 .fg(theme.on_accent)
@@ -585,14 +601,25 @@ fn render_preview_block(area: Rect, buf: &mut Buffer, state: &MessagePickerState
     ]));
 
     lines.push(Line::from(vec![
-        Span::styled(t!("tui.messagePicker.index").to_string(), Style::default().fg(theme.text_faint)),
+        Span::styled(
+            t!("tui.messagePicker.index").to_string(),
+            Style::default().fg(theme.text_faint),
+        ),
         Span::styled(format!("#{}", item.index), Style::default().fg(theme.text)),
     ]));
 
     lines.push(Line::from(vec![
-        Span::styled(t!("tui.messagePicker.length").to_string(), Style::default().fg(theme.text_faint)),
         Span::styled(
-            t!("tui.messagePicker.lengthValue", chars = char_count, lines = line_count).to_string(),
+            t!("tui.messagePicker.length").to_string(),
+            Style::default().fg(theme.text_faint),
+        ),
+        Span::styled(
+            t!(
+                "tui.messagePicker.lengthValue",
+                chars = char_count,
+                lines = line_count
+            )
+            .to_string(),
             Style::default().fg(theme.text_dim),
         ),
     ]));

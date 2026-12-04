@@ -161,6 +161,9 @@ impl TextExtractor for SimpleExtractor {
                 let raw = String::from_utf8_lossy(content);
                 Ok(ExtractedText::new(raw.to_string()))
             }
+            FileFormat::Other => Err(Error::Unknown(
+                "opaque attachments have no extractable text".into(),
+            )),
         }
     }
 }

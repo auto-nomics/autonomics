@@ -880,7 +880,7 @@ impl BibCore {
                 .query(
                     &format!(
                         "SELECT id, title, abstract, year, month, journal, volume, issue, pages, \
-                         issn, essn, language, pub_types, keywords, source, COALESCE((SELECT data FROM articleExtraFields e WHERE e.articleID=articles.id),'{{}}') \
+                         issn, essn, language, pub_types, keywords, source, COALESCE((SELECT data FROM articleExtraFields e WHERE e.articleID=articles.id),'{{}}'), COALESCE(citekey, '') \
                          FROM articles WHERE id IN ({placeholders}) AND id NOT IN (SELECT articleID FROM articleTrash)"
                     ),
                     turso::params_from_iter(params),
@@ -910,6 +910,10 @@ impl BibCore {
                     .and_then(|source| serde_json::from_str(source).ok())
                     .unwrap_or_default();
                 article.extra_fields = serde_json::from_str(&row.get::<String>(15)?)?;
+                article.citekey = match row.get::<String>(16)? {
+                    s if !s.is_empty() => Some(s),
+                    _ => None,
+                };
                 articles_by_id.insert(article.id.clone(), article);
             }
         }

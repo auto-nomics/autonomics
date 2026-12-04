@@ -194,6 +194,21 @@ pub(crate) struct AttachmentListResponse {
 
 #[derive(utoipa::ToSchema)]
 #[allow(dead_code)]
+pub(crate) struct DemoAttachmentResponse {
+    attachment: AttachmentResponse,
+    markdown: String,
+}
+
+#[derive(utoipa::ToSchema)]
+#[allow(dead_code)]
+pub(crate) struct DemoSourceResponse {
+    attachment: AttachmentResponse,
+    markdown: String,
+    source: String,
+}
+
+#[derive(utoipa::ToSchema)]
+#[allow(dead_code)]
 pub(crate) struct DetachResponse {
     detached: bool,
     attachment_id: String,
@@ -223,6 +238,8 @@ pub(crate) struct DetachResponse {
         crate::wiki::list_attachments,
         crate::wiki::upload_attachment,
         crate::wiki::download_attachment,
+        crate::wiki::save_demo,
+        crate::wiki::read_demo,
         crate::wiki::detach_attachment,
     ),
     components(schemas(
@@ -244,7 +261,7 @@ pub(crate) struct DetachResponse {
         (name = "wiki-versions", description = "Version snapshots and rollback"),
         (name = "wiki-search", description = "BM25 search"),
         (name = "wiki-links", description = "Links, mentions and the entry graph"),
-        (name = "wiki-attachments", description = "Image attachments"),
+        (name = "wiki-attachments", description = "Image and TSX demo attachments"),
     )
 )]
 pub struct WikiApiDoc;
@@ -255,6 +272,93 @@ mod tests {
     use serde_json::json;
     use std::collections::BTreeSet;
     use syn::visit::Visit;
+
+    #[tokio::test]
+    async fn demo_attachment_source_roundtrip_and_inert_download() {
+        use axum::body::{Body, to_bytes};
+        use axum::http::{Request, StatusCode, header};
+        use std::sync::Arc;
+        use tower::ServiceExt;
+        use wiki::storage::blob::MemoryBlobStore;
+        use wiki::storage::turso_wiki_storage::TursoWikiStorage;
+
+        let storage = TursoWikiStorage::open_in_memory()
+            .await
+            .unwrap()
+            .with_blob_store(MemoryBlobStore::new());
+        let handle = Arc::new(wiki::service::start(Arc::new(storage)));
+        let id = uuid::Uuid::new_v4().to_string();
+        handle
+            .create_entry(wiki::storage::types::KnowledgeEntryData {
+                id: id.clone(),
+                title: "Demo".into(),
+                alias: vec![],
+                tags: vec![],
+                content: String::new(),
+                ctime: 1,
+                mtime: 1,
+            })
+            .await
+            .unwrap();
+        let app = crate::wiki::router(handle);
+        let source = "export default () => <h1>Demo</h1>;";
+        let created = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/entries/{id}/demos"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({ "filename": "demo.tsx", "source": source }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(created.status(), StatusCode::CREATED);
+        let body: serde_json::Value =
+            serde_json::from_slice(&to_bytes(created.into_body(), 1 << 20).await.unwrap()).unwrap();
+        let demo = body["attachment"]["attachment_id"].as_str().unwrap();
+        assert!(body["markdown"].as_str().unwrap().contains("wiki-demo://"));
+
+        let read = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/entries/{id}/attachments/{demo}/demo"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(read.status(), StatusCode::OK);
+        let read: serde_json::Value =
+            serde_json::from_slice(&to_bytes(read.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(read["source"], source);
+
+        let raw = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/entries/{id}/attachments/{demo}/raw"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            raw.headers()[header::CONTENT_TYPE],
+            "text/plain; charset=utf-8"
+        );
+        assert_eq!(
+            raw.headers()[header::CONTENT_DISPOSITION],
+            "attachment; filename=\"demo.tsx\""
+        );
+        assert_eq!(
+            to_bytes(raw.into_body(), 1 << 20).await.unwrap().as_ref(),
+            source.as_bytes()
+        );
+    }
 
     const METHODS: &[&str] = &[
         "get", "post", "put", "patch", "delete", "head", "options", "trace",

@@ -258,5 +258,19 @@
     "figureRenderFailed": "无法渲染插图，请查看原始 PDF。",
     "enlargeAria": "放大图片",
     "clickToEnlarge": "点击放大"
+  },
+  "attachmentViewer": {
+    "openFailed": "无法打开此附件：{{error}}",
+    "retry": "重试",
+    "download": "保存副本",
+    "noPreview": "此文件类型没有内嵌预览。",
+    "pdfInReader": "PDF 附件请在阅读器中打开。",
+    "imageHint": "滚轮缩放 · 拖动平移 · 双击切换 100%",
+    "emptyTable": "此文件没有可显示的行。",
+    "tableShape": "{{rows}} 行 · {{columns}} 列",
+    "tableTruncated": "仅显示前 {{shown}} 行（共 {{total}} 行）",
+    "textShape": "{{lines}} 行 · {{bytes}} 字节",
+    "textTruncated": "预览在 1 MB 处截断",
+    "mediaHint": "仅本地播放。"
   }
 }

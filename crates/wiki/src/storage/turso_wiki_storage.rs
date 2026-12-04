@@ -907,23 +907,15 @@ async fn init_schema_on(conn: &Connection) -> Result<()> {
     .await
 }
 
-#[async_trait]
-impl WikiAttachmentStorage for TursoWikiStorage {
-    async fn attach_image(
+impl TursoWikiStorage {
+    async fn store_attachment(
         &self,
         entry_id: uuid::Uuid,
         filename: String,
         data: Vec<u8>,
+        mime: &str,
+        ext: &str,
     ) -> Result<AttachmentMeta> {
-        crate::attachments::validate_image(&filename, &data)?;
-        let Some((mime, ext)) = image_type_from_filename(&filename) else {
-            return Err(Error::Unknown(format!(
-                "不支持的图像格式:{filename}(白名单:png/jpg/jpeg/gif/webp/svg/bmp/avif)"
-            )));
-        };
-        if data.is_empty() {
-            return Err(Error::Unknown("附件内容为空".to_string()));
-        }
         let blob = self
             .blob
             .as_ref()
@@ -968,7 +960,7 @@ impl WikiAttachmentStorage for TursoWikiStorage {
             let conn = self.conn.lock().await;
             conn.execute(
                 "INSERT INTO attachments (id, entry_id, filename, mime, size, sha256, storage_key, created_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 FROM entries WHERE id = ?2 AND deleted_at IS NULL",
                 turso::params![
                     meta.id.clone(),
                     meta.entry_id.clone(),
@@ -982,12 +974,53 @@ impl WikiAttachmentStorage for TursoWikiStorage {
             )
             .await
         };
-        if let Err(error) = insert.await {
-            // 行失败 → 回滚 blob,不留孤儿。
-            let _ = blob.delete(&key).await;
-            return Err(Error::from(error));
+        match insert.await {
+            Ok(1) => Ok(meta),
+            result => {
+                // 行失败或词条已被并发移入回收站，丢弃未登记的 blob。
+                let _ = blob.delete(&key).await;
+                Err(result
+                    .err()
+                    .map(Error::from)
+                    .unwrap_or(Error::NotFound(meta.entry_id)))
+            }
         }
-        Ok(meta)
+    }
+}
+
+#[async_trait]
+impl WikiAttachmentStorage for TursoWikiStorage {
+    async fn attach_image(
+        &self,
+        entry_id: uuid::Uuid,
+        filename: String,
+        data: Vec<u8>,
+    ) -> Result<AttachmentMeta> {
+        crate::attachments::validate_image(&filename, &data)?;
+        let Some((mime, ext)) = image_type_from_filename(&filename) else {
+            return Err(Error::Unknown(format!(
+                "不支持的图像格式:{filename}(白名单:png/jpg/jpeg/gif/webp/svg/bmp/avif)"
+            )));
+        };
+        self.store_attachment(entry_id, filename, data, &mime, &ext)
+            .await
+    }
+
+    async fn attach_demo(
+        &self,
+        entry_id: uuid::Uuid,
+        filename: String,
+        source: String,
+    ) -> Result<AttachmentMeta> {
+        crate::attachments::validate_demo(&filename, &source)?;
+        self.store_attachment(
+            entry_id,
+            filename,
+            source.into_bytes(),
+            crate::attachments::DEMO_MIME,
+            "tsx",
+        )
+        .await
     }
 
     async fn list_attachments(&self, entry_id: uuid::Uuid) -> Result<Vec<AttachmentMeta>> {

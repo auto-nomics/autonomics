@@ -13,11 +13,13 @@ import { SplitSquareHorizontal, Columns2 } from "lucide-react";
 import { useWorkbenchRuntime } from "../runtime-context";
 import { cn } from "@/lib/utils";
 import { editorKind } from "../editor-registry";
+import { getEditorTitleOverride, useEditorTitleVersion } from "../editor-tab-api";
 import { useDirtyDocuments } from "../dirty-documents";
 import { activateEditor, moveEditor, closeEditor, closeSplit, splitEditor, getGroup, allGroups, mergeGroup, useWorkbenchState, type EditorGroup, type GroupId } from "../workbench-store";
 
 export function EditorTabs(props: { groupId: GroupId; group: EditorGroup }) {
   const { t } = useTranslation("workbench");
+  useEditorTitleVersion();
   const dirtyDocuments = useDirtyDocuments();
   const state = useWorkbenchState();
   const [dropIndex, setDropIndex] = useState<number | null>(null);
@@ -125,8 +127,8 @@ export function EditorTabs(props: { groupId: GroupId; group: EditorGroup }) {
         if (!kind) return null;
         const active = editor.id === props.group.activeId;
         const Icon = kind.icon?.(editor);
-        const title = kind.title(editor);
-        const longName = kind.name?.(editor) ?? title;
+        const title = getEditorTitleOverride(editor.id) ?? kind.title(editor);
+        const longName = getEditorTitleOverride(editor.id) ?? kind.name?.(editor) ?? title;
         const isAgent = editor.kind === "agent";
         const resource = kind.resource?.(editor);
         const dirty = resource ? dirtyDocuments.includes(resource) : Boolean((editor.state as { dirty?: boolean } | null)?.dirty);

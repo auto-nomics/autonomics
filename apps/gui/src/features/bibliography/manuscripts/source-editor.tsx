@@ -2,7 +2,13 @@ import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import * as monaco from "monaco-editor";
 import "@/components/editor/monaco-workers";
+import {
+  systemFontFamily,
+  useMonacoSystemTheme,
+  watchMonacoSystemTheme,
+} from "@/components/editor/monaco-theme";
 import { useTheme } from "@/hooks/use-theme";
+import { attachCitations, type CitationScope } from "./editor-citations";
 
 if (
   !monaco.languages.getLanguages().some((language) => language.id === "latex")
@@ -12,10 +18,29 @@ if (
     tokenizer: {
       root: [
         [/%.*/, "comment"],
+        // `\cite`, `\citep[...]{a, b}` …: the command, then its keys.
+        [/\\[a-zA-Z@]*cite[a-zA-Z@]*\*?/i, "keyword.cite", "@cite"],
         [/\\[a-zA-Z@]+\*?/, "keyword"],
         [/[{}]/, "delimiter.bracket"],
         [/\$[^$]*\$/, "string"],
         [/@[a-zA-Z]+/, "keyword"],
+      ],
+      cite: [
+        [/\s+/, "white"],
+        [/\[/, "@brackets", "@citeArg"],
+        [/\{/, { token: "delimiter.cite", next: "@citeKeys" }],
+        // Anything else: an ordinary command after all.
+        [/./, { token: "", next: "@pop" }],
+      ],
+      citeArg: [
+        [/\[/, ""],
+        [/\]/, "@brackets", "@pop"],
+      ],
+      citeKeys: [
+        [/[^{},\s]+/, "string.cite.key"],
+        [/,/, "delimiter.cite"],
+        [/\{/, { token: "delimiter.cite", next: "@push" }],
+        [/\}/, { token: "delimiter.cite", next: "@pop" }],
       ],
     },
   });
@@ -33,33 +58,42 @@ if (
     ],
   });
 }
-export type SourceSelection = {
-  startLine: number;
-  endLine: number;
-  text: string;
-};
 export function SourceEditor({
   path,
   value,
   onChange,
   onSave,
-  onSelection,
   navigation,
   insertion,
+  citations,
+  onSourceSelection,
 }: {
   path: string;
   value: string;
   onChange: (value: string) => void;
   onSave: () => void;
-  onSelection: (selection: SourceSelection) => void;
   navigation?: { line: number; id: number };
   insertion?: { text: string; id: number };
+  /** Resolves citation keys; omit to turn citation support off. */
+  citations?: CitationScope;
+  onSourceSelection?: (
+    line: number,
+    range: { startLine: number; endLine: number; text: string } | null,
+  ) => void;
 }) {
   const { t } = useTranslation("bibliography");
   const host = useRef<HTMLDivElement>(null),
     editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
-  const callbacks = useRef({ onChange, onSave, onSelection });
-  callbacks.current = { onChange, onSave, onSelection };
+  const callbacks = useRef({ onChange, onSave, onSourceSelection });
+  callbacks.current = { onChange, onSave, onSourceSelection };
+  const citationOptions = useRef({
+    scope: citations,
+    t: (key: string, options?: Record<string, unknown>) => t(key, options ?? {}),
+  });
+  citationOptions.current = {
+    scope: citations,
+    t: (key: string, options?: Record<string, unknown>) => t(key, options ?? {}),
+  };
   const { resolved } = useTheme();
   useEffect(() => {
     const model = monaco.editor.createModel(value, "latex");
@@ -69,6 +103,7 @@ export function SourceEditor({
       occurrencesHighlight: "off",
       selectionHighlight: false,
       minimap: { enabled: false },
+      fontFamily: systemFontFamily(),
       fontSize: 13,
       lineHeight: 22,
       wordWrap: "on",
@@ -78,24 +113,43 @@ export function SourceEditor({
       tabSize: 2,
       quickSuggestions: false,
       wordBasedSuggestions: "off",
+      // Frees Ctrl/Cmd+Click for following citations; Alt+Click adds cursors.
+      multiCursorModifier: "alt",
     });
     editorRef.current = editor;
     const changed = model.onDidChangeContent(() =>
       callbacks.current.onChange(model.getValue()),
     );
-    const selected = editor.onDidChangeCursorSelection((event) =>
-      callbacks.current.onSelection({
-        startLine: event.selection.startLineNumber,
-        endLine: event.selection.endLineNumber,
-        text: model.getValueInRange(event.selection),
-      }),
-    );
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () =>
       callbacks.current.onSave(),
     );
+    // Following every keystroke at once would make the preview jump around.
+    let cursorTimer = 0;
+    const moved = editor.onDidChangeCursorSelection((event) => {
+      window.clearTimeout(cursorTimer);
+      const { selection } = event;
+      const range = selection.isEmpty() ? null : {
+        text: model.getValueInRange(selection),
+        startLine: selection.startLineNumber,
+        endLine: selection.endLineNumber - Number(selection.endColumn === 1 && selection.endLineNumber > selection.startLineNumber),
+      };
+      cursorTimer = window.setTimeout(
+        () => callbacks.current.onSourceSelection?.(selection.positionLineNumber, range),
+        180,
+      );
+    });
+    const detachCitations = attachCitations(editor, model, {
+      tex: path.endsWith(".tex"),
+      current: () => ({
+        scope: citationOptions.current.scope ?? { articleIds: [], bibContents: [] },
+        t: citationOptions.current.t,
+      }),
+    });
     return () => {
+      detachCitations();
+      window.clearTimeout(cursorTimer);
+      moved.dispose();
       changed.dispose();
-      selected.dispose();
       editor.dispose();
       model.dispose();
       editorRef.current = null;
@@ -113,9 +167,9 @@ export function SourceEditor({
       );
     }
   }, [value]);
-  useEffect(() => {
-    monaco.editor.setTheme(resolved === "dark" ? "vs-dark" : "vs");
-  }, [resolved]);
+  // Editor chrome and syntax colours follow the app's CSS design tokens.
+  useMonacoSystemTheme(resolved === "dark");
+  useEffect(() => watchMonacoSystemTheme(), []);
   useEffect(() => {
     if (navigation) {
       editorRef.current?.setPosition({
@@ -141,7 +195,7 @@ export function SourceEditor({
   }, [insertion]);
   return <div className="manuscript-monaco" ref={host} />;
 }
-export function ProposalDiff({
+export function SourceDiff({
   original,
   proposed,
 }: {

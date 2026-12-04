@@ -112,6 +112,13 @@ pub enum WikiCommand {
         data: Vec<u8>,
         reply: oneshot::Sender<Result<AttachmentMeta>>,
     },
+    AttachDemo {
+        entry_id: uuid::Uuid,
+        filename: String,
+        source: String,
+        previous_id: Option<uuid::Uuid>,
+        reply: oneshot::Sender<Result<AttachmentMeta>>,
+    },
     ListAttachments {
         entry_id: uuid::Uuid,
         reply: oneshot::Sender<Result<Vec<AttachmentMeta>>>,
@@ -163,6 +170,26 @@ pub struct WikiWorker<T: WikiStorage + ?Sized> {
 }
 
 impl<T: WikiStorage + ?Sized> WikiWorker<T> {
+    async fn save_demo(
+        &self,
+        entry_id: uuid::Uuid,
+        filename: String,
+        source: String,
+        previous_id: Option<uuid::Uuid>,
+    ) -> Result<AttachmentMeta> {
+        if let Some(previous_id) = previous_id {
+            let previous = previous_id.to_string();
+            let attachments = self.store.list_attachments(entry_id).await?;
+            if !attachments
+                .iter()
+                .any(|meta| meta.id == previous && meta.mime == crate::attachments::DEMO_MIME)
+            {
+                return Err(crate::storage::error::Error::NotFound(previous).into());
+            }
+        }
+        Ok(self.store.attach_demo(entry_id, filename, source).await?)
+    }
+
     pub fn new(
         store: Arc<T>,
         rx: mpsc::Receiver<WikiCommand>,
@@ -184,7 +211,11 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
         while let Some(command) = self.rx.recv().await {
             match command {
                 WikiCommand::CreateEntry { entry, reply } => {
-                    let result = self.store.create_entry(entry.clone()).await.map_err(Error::from);
+                    let result = self
+                        .store
+                        .create_entry(entry.clone())
+                        .await
+                        .map_err(Error::from);
                     if result.is_ok() {
                         self.notify(WikiChange::Created {
                             ids: vec![entry.id],
@@ -235,7 +266,11 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
                     let _ = reply.send(self.store.list_entries(&filter).await.map_err(Error::from));
                 }
                 WikiCommand::UpdateEntry { entry, reply } => {
-                    let result = self.store.update_entry(entry.clone()).await.map_err(Error::from);
+                    let result = self
+                        .store
+                        .update_entry(entry.clone())
+                        .await
+                        .map_err(Error::from);
                     if result.is_ok() {
                         self.notify(WikiChange::Updated {
                             ids: vec![entry.id],
@@ -326,8 +361,25 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
                     let result = self
                         .store
                         .attach_image(entry_id, filename, data)
-                            .await
-                            .map_err(Error::from);
+                        .await
+                        .map_err(Error::from);
+                    if result.is_ok() {
+                        self.notify(WikiChange::AttachmentChanged {
+                            id: entry_id.to_string(),
+                        });
+                    }
+                    let _ = reply.send(result);
+                }
+                WikiCommand::AttachDemo {
+                    entry_id,
+                    filename,
+                    source,
+                    previous_id,
+                    reply,
+                } => {
+                    let result = self
+                        .save_demo(entry_id, filename, source, previous_id)
+                        .await;
                     if result.is_ok() {
                         self.notify(WikiChange::AttachmentChanged {
                             id: entry_id.to_string(),
@@ -362,9 +414,9 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
                 } => {
                     let result = self
                         .store
-                            .detach_attachment(entry_id, attachment_id)
-                            .await
-                            .map_err(Error::from);
+                        .detach_attachment(entry_id, attachment_id)
+                        .await
+                        .map_err(Error::from);
                     if result.is_ok() {
                         self.notify(WikiChange::AttachmentChanged {
                             id: entry_id.to_string(),
@@ -686,6 +738,39 @@ impl WikiHandle {
             reply,
         })
         .await
+    }
+
+    pub async fn attach_demo(
+        &self,
+        entry_id: uuid::Uuid,
+        filename: String,
+        source: String,
+        previous_id: Option<uuid::Uuid>,
+    ) -> Result<AttachmentMeta> {
+        crate::attachments::validate_demo(&filename, &source)?;
+        self.call(|reply| WikiCommand::AttachDemo {
+            entry_id,
+            filename,
+            source,
+            previous_id,
+            reply,
+        })
+        .await
+    }
+
+    pub async fn get_demo(
+        &self,
+        entry_id: uuid::Uuid,
+        attachment_id: uuid::Uuid,
+    ) -> Result<(AttachmentMeta, String)> {
+        let (meta, data) = self.get_attachment(entry_id, attachment_id).await?;
+        if meta.mime != crate::attachments::DEMO_MIME {
+            return Err(crate::storage::error::Error::NotFound(attachment_id.to_string()).into());
+        }
+        let source = String::from_utf8(data).map_err(|error| {
+            crate::storage::error::Error::CorruptRow(format!("invalid demo source: {error}"))
+        })?;
+        Ok((meta, source))
     }
 
     /// 词条的附件清单(创建时间升序)。

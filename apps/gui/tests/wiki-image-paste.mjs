@@ -94,7 +94,7 @@ try {
   await until(() => output.includes(origin) || vite.exitCode !== null);
   assert.equal(vite.exitCode, null, output);
   browser = await chromium.launch({ executablePath: process.env.PDF_TEST_CHROMIUM || '/usr/bin/chromium', args: ['--no-sandbox'] });
-  const context = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'] });
+  const context = await browser.newContext({ locale: 'zh-CN', permissions: ['clipboard-read', 'clipboard-write'] });
   const page = await context.newPage();
   await mount(page);
   await content(page).click();
@@ -184,7 +184,7 @@ try {
   gates.pop()(); hold = false;
 
   // Desktop uploads use the native bridge; the live preview must resolve blobs.
-  const native = await browser.newPage();
+  const native = await browser.newPage({ locale: 'zh-CN' });
   await mount(native, true);
   await paste(native, ['desktop.png']); await settled(native);
   await content(native).press('Control+Home');

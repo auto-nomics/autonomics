@@ -43,7 +43,6 @@ impl AgentLifecycle {
     pub fn is_running(&self) -> bool {
         self.status.is_active()
     }
-
 }
 
 impl Default for AgentLifecycle {

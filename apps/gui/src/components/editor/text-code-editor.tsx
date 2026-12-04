@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import * as monaco from "monaco-editor";
+import { useMonacoSystemTheme } from "@/components/editor/monaco-theme";
 import "./monaco-workers";
 import { useTheme } from "@/hooks/use-theme";
 
@@ -85,7 +86,7 @@ export function TextCodeEditor({ documentKey, language, value, readOnly = false,
     } finally { changing.current = false; }
   }, [value, documentKey, language]);
   useEffect(() => { editorRef.current?.updateOptions({ readOnly, ariaLabel: label }); }, [readOnly, label, documentKey, language]);
-  useEffect(() => { monaco.editor.setTheme(resolved === "dark" ? "vs-dark" : "vs"); }, [resolved]);
+  useMonacoSystemTheme(resolved === "dark");
 
   return <div ref={host} className="deck-monaco" data-code-editor={language} aria-label={label} />;
 }

@@ -217,7 +217,12 @@
     "noDoc": "No document selected",
     "defaultLabel": "Bind document",
     "pinHeading": "Pin document",
-    "candidatesEmpty": "Open a wiki entry, reader, deck or plugin project to pick it here."
+    "candidatesEmpty": "Open a wiki entry, reader, deck or plugin project to pick it here.",
+    "selectionChip": "Selection · {{title}} ({{count}} chars)",
+    "selectionChipTitle": "Tracking {{count}} selected chars from {{title}} — attached on send (click to preview)",
+    "selectionPreviewAria": "Preview tracked text selection",
+    "selectionScope": "Tracked tab text selection (attached on send)",
+    "clearSelectionAria": "Clear tracked text selection"
   },
   "reader": {
     "selectAgentFirst": "Select an agent session first",

@@ -43,8 +43,10 @@ const PROMPT_WIKI_WRITE: &str = concat!("\n", include_str!("system_prompt/sectio
 /// Standalone entry rules (title, content, citation, structure). Shipped to
 /// every wiki-reading agent: the curator writes under them, everyone else
 /// drafts handoff text under them.
-const PROMPT_WIKI_ENTRY_RULES: &str =
-    concat!("\n", include_str!("system_prompt/sections/wiki_entry_rules.md"));
+const PROMPT_WIKI_ENTRY_RULES: &str = concat!(
+    "\n",
+    include_str!("system_prompt/sections/wiki_entry_rules.md")
+);
 
 const PROMPT_RESOURCE_DOWNLOADS: &str = concat!(
     "\n",

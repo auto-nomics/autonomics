@@ -1,7 +1,7 @@
 //! `figure_embed` node — renders a LaTeX figure source fragment.
 //!
 //! The output `latex` column can be incorporated into a manuscript source
-//! proposal after the image has been uploaded as a project asset.
+//! file after the image has been uploaded as a project asset.
 
 use std::sync::Arc;
 
@@ -79,7 +79,7 @@ impl NodeFactory for FigureEmbedFactory {
         "Produces a single-row latex column containing figure source. \
          Pass the project-relative image path, optional caption, label, and width. \
          Upload the image as a manuscript project asset, then incorporate this source \
-         through manuscript_propose for human review. Requires the graphicx package."
+         into the project source with manuscript_write or manuscript_edit. Requires the graphicx package."
     }
 
     fn spec_schema(&self) -> schemars::Schema {

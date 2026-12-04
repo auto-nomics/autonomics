@@ -1,8 +1,8 @@
 //! Global terminal-input routing and top-level key dispatch.
 
 use super::overlays::Overlay;
-use i18n::t;
 use super::*;
+use i18n::t;
 
 impl App {
     pub(super) fn handle_event(&mut self, event: &Event) -> i32 {

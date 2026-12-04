@@ -26,6 +26,7 @@ import type {
 } from "@/types";
 import { formatTokenUsage } from "@/lib/token-format";
 import type { DisplaySettings } from "@/features/agent";
+import { readLegacyMathVisualization } from "@/features/agent/math-visualization/spec";
 
 type MessageMap = Record<string, ChatItem[]>;
 type RawMessageMap = Record<string, BackendMessage[]>;
@@ -144,7 +145,9 @@ function convertMessage(message: any): ChatItem[] {
           : content == null
             ? ""
             : JSON.stringify(content);
-      output.push(makeItem("tool", `${block.is_error ? "ERR" : "OK"} ${resultText}`, "tool_result"));
+      const item = makeItem("tool", `${block.is_error ? "ERR" : "OK"} ${resultText}`, "tool_result");
+      const legacyVisualization = block.is_error ? undefined : readLegacyMathVisualization(resultText);
+      output.push(legacyVisualization ? { ...item, legacyVisualization } : item);
     }
   }
   pushText();
@@ -364,6 +367,23 @@ export function useAgentRuntime() {
    *  log shows each frame exactly once. */
   const recordFrame = useCallback((frame: GatewayFrame) => {
     if (isDeltaOnlyFrame(frame)) return;
+    if (frame.kind === "agent") {
+      const result = frame.data?.event?.ToolResult;
+      if (result?.ok && typeof result.content === "string" && result.content.startsWith("{")) {
+        let payload: { event?: string; project_id?: string } | undefined;
+        try {
+          payload = JSON.parse(result.content);
+        } catch {
+          // Tool results can also be plain text.
+        }
+        if (payload?.event === "manuscript_changed" && typeof payload.project_id === "string") {
+          window.dispatchEvent(new CustomEvent("autonomics:manuscript-changed", {
+            detail: payload.project_id,
+          }));
+        }
+      }
+    }
+
     const entry: FrameLogEntry = { seq: frame.seq, kind: frame.kind, summary: frameSummary(frame), time: Date.now() };
     setFrameLog((current) => [...current.slice(-(FRAME_LOG_LIMIT - 1)), entry]);
     if (frame.kind === "notice") {

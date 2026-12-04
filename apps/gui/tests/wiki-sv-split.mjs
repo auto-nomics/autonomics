@@ -39,7 +39,7 @@ try {
     await new Promise(resolve => setTimeout(resolve, 30));
   }
   browser = await chromium.launch({ executablePath: process.env.PDF_TEST_CHROMIUM || '/usr/bin/chromium', args: ['--no-sandbox'] });
-  page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
+  page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1500, height: 1000 } });
   page.setDefaultTimeout(20000);
   page.on('pageerror', error => errors.push(error.message));
   await page.route(origin + '/', route => route.fulfill({ contentType: 'text/html', body: '<html><body></body></html>' }));

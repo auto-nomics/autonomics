@@ -1,7 +1,7 @@
 //! Middle pane: compact article rows and full-text state.
 
-use std::collections::HashMap;
 use i18n::t;
+use std::collections::HashMap;
 
 use bib_base::{Article, FullText};
 use ratatui::{

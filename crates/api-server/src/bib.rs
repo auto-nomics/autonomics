@@ -1555,18 +1555,21 @@ async fn upload_attachment(
         .map(|(_, extension)| extension)
         .unwrap_or("txt");
     let format = FileFormat::from_extension(extension);
-    let content_type = upload.content_type.or_else(|| {
-        Some(
-            match format {
-                FileFormat::Pdf => "application/pdf",
-                FileFormat::Html => "text/html",
-                FileFormat::Txt => "text/plain",
-            }
-            .to_owned(),
-        )
-    });
-    let make_preferred = upload.preferred.unwrap_or(true);
-    let previous_preferred = shared.bib.zotero_attachment(&id).await.map_err(internal)?;
+    let content_type = match upload.content_type.map(|value| value.to_ascii_lowercase()) {
+        // Browsers send a generic type for extensions they do not know;
+        // the filename is a better source for those.
+        Some(value) if value != "application/octet-stream" && !value.is_empty() => Some(value),
+        _ => Some(guess_content_type(&filename).to_owned()),
+    };
+    // Opaque files (images, spreadsheets, archives, ...) can never be the
+    // full text: store them as plain attachments and skip extraction.
+    let opaque = matches!(format, FileFormat::Other);
+    let make_preferred = !opaque && upload.preferred.unwrap_or(true);
+    let previous_preferred = if make_preferred {
+        shared.bib.zotero_attachment(&id).await.map_err(internal)?
+    } else {
+        None
+    };
 
     let input = NewAttachment {
         article_id: article.id.clone(),
@@ -1673,16 +1676,68 @@ async fn upload_attachment(
             delete_article_figures(&shared, &previous).await;
         }
     }
-    spawn_attachment_extraction(
-        shared.as_ref().clone(),
-        article.id.clone(),
-        attachment.key.clone(),
-    );
+    if !opaque {
+        spawn_attachment_extraction(
+            shared.as_ref().clone(),
+            article.id.clone(),
+            attachment.key.clone(),
+        );
+    }
 
     Ok((
         StatusCode::CREATED,
         Json(json!({ "attachment": attachment })),
     ))
+}
+
+/// MIME type guessed from a file extension, used when the client did not
+/// send one (native file dialogs omit it). Unknown extensions fall back to
+/// a generic binary type; the stored bytes are never altered.
+fn guess_content_type(filename: &str) -> &'static str {
+    let extension = filename
+        .rsplit_once('.')
+        .map(|(_, extension)| extension.to_ascii_lowercase())
+        .unwrap_or_default();
+    match extension.as_str() {
+        "pdf" => "application/pdf",
+        "html" | "htm" => "text/html",
+        "txt" | "md" | "markdown" | "log" | "rst" => "text/plain",
+        "csv" => "text/csv",
+        "tsv" | "tab" => "text/tab-separated-values",
+        "json" => "application/json",
+        "xml" => "application/xml",
+        "yaml" | "yml" => "application/yaml",
+        "toml" => "application/toml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "bmp" => "image/bmp",
+        "svg" => "image/svg+xml",
+        "tif" | "tiff" => "image/tiff",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "xls" => "application/vnd.ms-excel",
+        "ods" => "application/vnd.oasis.opendocument.spreadsheet",
+        "parquet" => "application/vnd.apache.parquet",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "doc" => "application/msword",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "odt" => "application/vnd.oasis.opendocument.text",
+        "zip" => "application/zip",
+        "tar" => "application/x-tar",
+        "7z" => "application/x-7z-compressed",
+        "rar" => "application/vnd.rar",
+        "gz" => "application/gzip",
+        "m4a" => "audio/mp4",
+        "mov" => "video/quicktime",
+        "mkv" => "video/x-matroska",
+        "webm" => "video/webm",
+        "mp4" => "video/mp4",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        _ => "application/octet-stream",
+    }
 }
 
 #[utoipa::path(method(get), path = "/api/v1/bib/articles/{id}/attachments/{key}", tag = "bibliography-attachments",
@@ -1757,21 +1812,13 @@ async fn download_attachment(
     let bytes = read_full(file_storage(&shared)?, &virtual_path)
         .await
         .map_err(storage_error)?;
-    let content_type = attachment.content_type.clone().unwrap_or_else(|| {
-        match attachment
-            .original_filename
-            .as_deref()
-            .and_then(|filename| filename.rsplit_once('.'))
-            .map(|(_, extension)| extension)
-            .unwrap_or("txt")
-        {
-            "pdf" => "application/pdf",
-            "html" | "htm" => "text/html",
-            _ => "text/plain",
-        }
-        .to_owned()
-    });
     let filename = attachment.original_filename.clone().unwrap_or(key);
+    let content_type = attachment
+        .content_type
+        .clone()
+        .filter(|value| !value.is_empty() && value != "application/octet-stream")
+        .unwrap_or_else(|| guess_content_type(&filename).to_owned());
+
     let mut response = Response::new(axum::body::Body::from(bytes.to_vec()));
     let response_headers = response.headers_mut();
     response_headers.insert(
@@ -1832,6 +1879,12 @@ async fn set_preferred_attachment(
             .map(|(_, extension)| extension)
             .unwrap_or("txt"),
     );
+    if !format.is_document() {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "only PDF, HTML and text attachments can be the full text",
+        ));
+    }
     if !shared
         .bib
         .set_preferred_zotero_attachment(&id, &key)
@@ -2072,6 +2125,12 @@ async fn upload_fulltext(
         .map(|(_, extension)| extension)
         .unwrap_or("txt");
     let format = FileFormat::from_extension(extension);
+    if !format.is_document() {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "only PDF, HTML and text files can be uploaded as the full text; upload other files as attachments",
+        ));
+    }
 
     let stored = stored_fulltext(&article.id, &filename, &content)
         .canonicalized(file_storage(&shared)?)
@@ -2282,6 +2341,7 @@ async fn download_fulltext(
         FileFormat::Pdf => "application/pdf",
         FileFormat::Html => "application/octet-stream",
         FileFormat::Txt => "text/plain; charset=utf-8",
+        FileFormat::Other => "application/octet-stream",
     };
     let body = if method == Method::HEAD {
         axum::body::Body::empty()

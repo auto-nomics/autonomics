@@ -7,7 +7,7 @@ import { once } from 'node:events';
 import { existsSync, readFileSync } from 'node:fs';
 
 const articles = [
-  { id: 'a1', title: 'Alpha paper', authors: [{ last_name: 'Wang', fore_name: 'Li', orcid: '0000-0002-1825-0097', affiliation: 'Research lab', corresponding: true }], identifiers: [{ kind: 'other', value: 'archive-123' }], month: 6, pub_types: ['Review'], source: 'manual' },
+  { id: 'a1', citekey: 'wang2026-ab12', title: 'Alpha paper', authors: [{ last_name: 'Wang', fore_name: 'Li', orcid: '0000-0002-1825-0097', affiliation: 'Research lab', corresponding: true }], identifiers: [{ kind: 'other', value: 'archive-123' }], month: 6, pub_types: ['Review'], source: 'manual' },
   { id: 'a2', title: 'Beta preprint', authors: [], identifiers: [] },
 ];
 const requests = [];
@@ -74,6 +74,9 @@ try {
     }
     if (request.method() === 'GET' && path === '/bib/articles/a1') {
       return route.fulfill({ json: { article: articles[0], revision, fulltext: attachmentDeleted ? null : { file_format: 'pdf', file_path: 'vfs://bib/研究资料.pdf' }, attachments: attachmentDeleted ? [] : [{ key: 'supplement', link_mode: 0, title: 'Supplementary data', original_filename: '补充资料.txt', content_type: 'text/plain', storage_hash: 'fixture-hash' }], annotations: [] } });
+    }
+    if (request.method() === 'GET' && path === '/bib/articles/a2') {
+      return route.fulfill({ json: { article: { ...articles[1], citekey: 'beta2025-cd34' }, revision: 'a2-revision', fulltext: null, attachments: [], annotations: [] } });
     }
     if (request.method() === 'POST' && path.endsWith('/attachments')) {
       return route.fulfill({ json: { attachment: { content_type: 'application/pdf' } } });
@@ -175,13 +178,33 @@ try {
     await page.waitForFunction(() => !document.querySelector('[data-slot=context-menu-content]'));
   };
 
-  // Right-click row with an attachment: read + delete enabled.
+  // Right-click row with an attachment: read + copy bib_key + delete enabled.
+  await page.evaluate(() => {
+    window.__copiedTexts = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async (text) => { window.__copiedTexts.push(text); },
+      },
+    });
+  });
   await page.locator('button:has-text("Alpha paper")').click({ button: 'right' });
   await page.waitForSelector('[data-slot=context-menu-content]');
   assert.ok(await menuItem('Read').isEnabled());
+  assert.ok(await menuItem('Copy bib_key').isEnabled());
+  assert.match(await menuItem('Copy bib_key').textContent(), /wang2026-ab12/);
   assert.ok(await menuItem('Delete attachment').isEnabled());
   assert.ok(await menuItem('Delete article').isEnabled());
-  await dismissMenu();
+  await menuItem('Copy bib_key').click();
+  await page.waitForFunction(() => window.__copiedTexts.length === 1);
+  assert.deepEqual(await page.evaluate(() => window.__copiedTexts), ['wang2026-ab12']);
+
+  // Right-click row whose list payload omitted citekey: falls back to fetching detail.
+  await page.locator('button:has-text("Beta preprint")').click({ button: 'right' });
+  await page.waitForSelector('[data-slot=context-menu-content]');
+  await menuItem('Copy bib_key').click();
+  await page.waitForFunction(() => window.__copiedTexts.length === 2);
+  assert.deepEqual(await page.evaluate(() => window.__copiedTexts), ['wang2026-ab12', 'beta2025-cd34']);
 
   // Right-click row without an attachment: read + delete-attachment disabled.
   await page.locator('button:has-text("Beta preprint")').click({ button: 'right' });

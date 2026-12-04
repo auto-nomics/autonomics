@@ -22,7 +22,10 @@ pub fn run_refresh_opengwas(args: RefreshOpengwasArgs) -> color_eyre::Result<()>
     if args.show_cache_path {
         println!(
             "{}",
-            t!("cli.cache.cacheFile", path = client.cache_file_path().display())
+            t!(
+                "cli.cache.cacheFile",
+                path = client.cache_file_path().display()
+            )
         );
     }
 

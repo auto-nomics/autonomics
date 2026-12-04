@@ -163,7 +163,7 @@ impl RuntimeConfigBuilder {
         self
     }
 
-    /// Enable or disable manuscript collaboration tools (manuscript_read, manuscript_propose, etc.).
+    /// Enable or disable manuscript tools (manuscript_list/read/create/edit/write/compile, etc.).
     pub fn enable_writing(mut self, enabled: bool) -> Self {
         self.enable_writing = Some(enabled);
         self

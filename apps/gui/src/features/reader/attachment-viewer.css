@@ -1,0 +1,231 @@
+/* Attachment viewer (images, tables, text, media, generic files). */
+
+.attachment-viewer {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  overflow: hidden;
+  background: hsl(var(--background));
+  color: hsl(var(--foreground));
+  font-size: 13px;
+}
+
+.attachment-viewer-center {
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+.attachment-viewer-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 4px 10px;
+  border-bottom: 1px solid hsl(var(--border));
+  background: hsl(var(--muted) / 0.4);
+}
+
+.attachment-viewer-toolbar strong {
+  min-width: 0;
+  max-width: 50%;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attachment-viewer-toolbar output {
+  min-width: 44px;
+  text-align: center;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.attachment-viewer-toolbar button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  min-width: 24px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.attachment-viewer-toolbar button:hover {
+  background: hsl(var(--accent));
+}
+
+.attachment-viewer-toolbar button svg {
+  width: 14px;
+  height: 14px;
+}
+
+.attachment-viewer-meta,
+.attachment-viewer-meta-bar {
+  color: hsl(var(--muted-foreground));
+  font-size: 12px;
+}
+
+.attachment-viewer-meta-bar {
+  display: flex;
+  gap: 14px;
+  padding: 4px 10px;
+  border-bottom: 1px solid hsl(var(--border) / 0.6);
+  font-variant-numeric: tabular-nums;
+}
+
+.attachment-viewer-tabs button {
+  height: 26px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 5px 5px 0 0;
+}
+
+.attachment-viewer-tabs button.is-active {
+  border-color: hsl(var(--border));
+  background: hsl(var(--background));
+}
+
+.attachment-viewer-hint {
+  margin: 0;
+  padding: 3px 10px;
+  border-top: 1px solid hsl(var(--border) / 0.6);
+  color: hsl(var(--muted-foreground));
+  font-size: 11px;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Image stage */
+
+.attachment-viewer-stage {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  outline: none;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+
+.attachment-viewer-stage:active {
+  cursor: grabbing;
+}
+
+.attachment-viewer-stage img {
+  max-width: none;
+  image-rendering: auto;
+  pointer-events: none;
+}
+
+.attachment-viewer-stage.is-pinned img {
+  image-rendering: pixelated;
+}
+
+.attachment-viewer-checkerboard {
+  background-color: hsl(var(--muted) / 0.35);
+  background-image:
+    linear-gradient(45deg, hsl(var(--border) / 0.45) 25%, transparent 25%),
+    linear-gradient(-45deg, hsl(var(--border) / 0.45) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, hsl(var(--border) / 0.45) 75%),
+    linear-gradient(-45deg, transparent 75%, hsl(var(--border) / 0.45) 75%);
+  background-position: 0 0, 0 6px, 6px -6px, -6px 0;
+  background-size: 12px 12px;
+}
+
+/* Table */
+
+.attachment-viewer-table-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.attachment-viewer-table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.attachment-viewer-table th,
+.attachment-viewer-table td {
+  max-width: 420px;
+  padding: 3px 10px;
+  overflow: hidden;
+  border-right: 1px solid hsl(var(--border) / 0.5);
+  border-bottom: 1px solid hsl(var(--border) / 0.5);
+  text-overflow: ellipsis;
+  vertical-align: top;
+}
+
+.attachment-viewer-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: hsl(var(--muted));
+  font-weight: 600;
+  text-align: left;
+}
+
+.attachment-viewer-table td.is-numeric,
+.attachment-viewer-table th.is-numeric {
+  text-align: right;
+}
+
+.attachment-viewer-table tbody tr:hover td {
+  background: hsl(var(--accent) / 0.5);
+}
+
+.attachment-viewer-table .attachment-viewer-gutter {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  min-width: 3.5em;
+  color: hsl(var(--muted-foreground));
+  background: hsl(var(--background));
+  text-align: right;
+  font-size: 11px;
+}
+
+.attachment-viewer-table thead .attachment-viewer-gutter {
+  z-index: 3;
+  background: hsl(var(--muted));
+}
+
+.attachment-viewer-table tbody tr:hover .attachment-viewer-gutter {
+  background: hsl(var(--accent));
+}
+
+/* Text */
+
+.attachment-viewer-text {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 8px 12px;
+  overflow: auto;
+  font-family: var(--font-mono, ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace);
+  font-size: 12px;
+  line-height: 1.55;
+  tab-size: 4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

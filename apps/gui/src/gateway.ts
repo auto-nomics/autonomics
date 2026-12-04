@@ -97,7 +97,7 @@ export async function gatewayRequest(
       signal?.throwIfAborted();return result.data;
     }
     const response = await fetch(webApiPath(path), {
-      method, signal, credentials:"same-origin",
+      method, signal, credentials:"same-origin", cache:"no-store",
       headers:{...(body===undefined?{}:{"Content-Type":"application/json"}),...(id&&search?{"x-search-request-id":id}:{}),...(id&&discoveryCreate?{"x-discovery-session-id":id}:{})},
       body:body===undefined?undefined:JSON.stringify(body),
     });
@@ -331,7 +331,8 @@ export async function pickUploadFiles(): Promise<Array<File | string>> {
       const input = document.createElement("input");
       input.type = "file";
       input.multiple = true;
-      input.accept = ".pdf,.html,.htm,.txt,application/pdf,text/html,text/plain";
+      // Any file type is accepted: documents become full text, everything
+      // else is stored as an opaque attachment.
       input.onchange = () => resolve(Array.from(input.files ?? []));
       input.oncancel = () => resolve([]);
       input.click();
@@ -340,7 +341,7 @@ export async function pickUploadFiles(): Promise<Array<File | string>> {
   const dialog = await import("@tauri-apps/plugin-dialog");
   const result = await dialog.open({
     multiple: true, directory: false, title: "Select attachments",
-    filters: [{ name: "Documents", extensions: ["pdf", "html", "htm", "txt"] }, { name: "All files", extensions: ["*"] }],
+    filters: [{ name: "All files", extensions: ["*"] }, { name: "Documents", extensions: ["pdf", "html", "htm", "txt"] }, { name: "Images", extensions: ["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "svg", "tif", "tiff"] }, { name: "Tables", extensions: ["csv", "tsv", "xlsx", "xlsm", "xls", "ods"] }],
   });
   return result ? (Array.isArray(result) ? result : [result]) : [];
 }
@@ -371,29 +372,88 @@ export async function uploadBibFulltext(
   return payload;
 }
 
+export interface UploadAttachmentProgress {
+  loaded: number;
+  total: number;
+  percent: number | null;
+}
+
 export async function uploadBibAttachment(
   articleId: string,
   file: File | string,
-  options: { preferred?: boolean; title?: string } = {},
+  options: {
+    preferred?: boolean;
+    title?: string;
+    onProgress?: (progress: UploadAttachmentProgress) => void;
+  } = {},
 ): Promise<any> {
+  const { onProgress, ...uploadOptions } = options;
   const path = normalizeApiPath(
     `/bib/articles/${encodeURIComponent(articleId)}/attachments`,
   );
   if (isTauri) {
+    const total = file instanceof File ? file.size : 0;
+    onProgress?.({ loaded: 0, total, percent: null });
+    let result: any;
     if (file instanceof File) {
       if (file.size > 50 * 1024 * 1024) throw new Error("Attachment exceeds 50 MiB upload limit");
       const bytes = new Uint8Array(await file.arrayBuffer());
       const parts: string[] = [];
       for (let offset = 0; offset < bytes.length; offset += 32768) parts.push(String.fromCharCode(...bytes.subarray(offset, offset + 32768)));
-      return tauriInvoke("upload_bib_fulltext", { request: { articleId, filename: file.name, dataBase64: btoa(parts.join("")), append: true, ...options } });
+      result = await tauriInvoke("upload_bib_fulltext", { request: { articleId, filename: file.name, dataBase64: btoa(parts.join("")), append: true, ...uploadOptions } });
+    } else {
+      result = await tauriInvoke("upload_bib_fulltext", { request: { articleId, path: file, append: true, ...uploadOptions } });
     }
-    return tauriInvoke("upload_bib_fulltext", { request: { articleId, path: file, append: true, ...options } });
+    onProgress?.({ loaded: total, total, percent: 100 });
+    return result;
   }
   if (!(file instanceof File)) throw new Error("A browser file is required");
   const form = new FormData();
   form.append("file", file, file.name);
-  if (options.preferred !== undefined) form.append("preferred", String(options.preferred));
-  if (options.title) form.append("title", options.title);
+  if (uploadOptions.preferred !== undefined) form.append("preferred", String(uploadOptions.preferred));
+  if (uploadOptions.title) form.append("title", uploadOptions.title);
+  if (onProgress && typeof XMLHttpRequest !== "undefined") {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", webApiPath(path));
+      xhr.withCredentials = true;
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable && event.total > 0) {
+          onProgress({
+            loaded: event.loaded,
+            total: event.total,
+            percent: Math.min(100, Math.round((event.loaded / event.total) * 100)),
+          });
+        } else {
+          onProgress({ loaded: event.loaded, total: file.size, percent: null });
+        }
+      };
+      xhr.onload = () => {
+        const text = xhr.responseText ?? "";
+        let payload: any = null;
+        if (text) {
+          try {
+            payload = JSON.parse(text);
+          } catch {
+            if (xhr.status >= 200 && xhr.status < 300) {
+              reject(new Error("Server returned an invalid JSON response"));
+              return;
+            }
+            payload = { error: text };
+          }
+        }
+        if (xhr.status < 200 || xhr.status >= 300) {
+          reject(new Error(payload?.error ?? `Upload ${xhr.status}`));
+          return;
+        }
+        onProgress({ loaded: file.size, total: file.size, percent: 100 });
+        resolve(payload);
+      };
+      xhr.onerror = () => reject(new Error("Network error while uploading attachment"));
+      xhr.onabort = () => reject(new Error("Attachment upload aborted"));
+      xhr.send(form);
+    });
+  }
   const response = await fetch(webApiPath(path), {
     method: "POST",
     credentials: "same-origin",

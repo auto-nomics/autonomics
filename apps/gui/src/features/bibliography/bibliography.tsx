@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { createPortal } from "react-dom";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
 import {
   BookOpen,
   ChevronDown,
@@ -22,20 +23,26 @@ import {
   FileText,
   FileX2,
   Link2,
+  ListMusic,
   LoaderCircle,
+  Image as ImageIcon,
   NotebookText,
   Plus,
   PanelLeft,
   PanelRight,
+  Paperclip,
   Pencil,
   Search,
   StickyNote,
   Star,
+  Table2,
   Trash2,
   Upload,
   X,
 } from "lucide-react";
 import { downloadBibAttachment, gatewayRequest, pickUploadFiles, saveTextFile, uploadBibAttachment, watchBibCollections } from "@/gateway";
+import { AttachmentViewer, hasAttachmentOpener, openAttachmentViewer, type AttachmentViewerSpec } from "@/features/reader/attachment-viewer";
+import { classifyAttachment, formatLabel } from "@/features/reader/attachment-kind";
 import { parseImportIdentifier } from "./import-identifier";
 import { ZoteroBundleImport } from "./zotero-bundle-import";
 import { BrowserConnectorHelp } from "./browser-connector-help";
@@ -94,8 +101,10 @@ type AttachmentEntry = {
   key: string;
   label: string;
   caption: string;
-  kind: "pdf" | "text" | "link" | "notes";
+  kind: "pdf" | "text" | "link" | "notes" | "image" | "table" | "media" | "file";
   format?: string | null;
+  contentType?: string | null;
+  fileFormat?: string | null;
   attachmentKey?: string | null;
   filename?: string;
   expectedHash?: string | null;
@@ -126,6 +135,28 @@ const emptyAttachmentSummary: AttachmentSummary = {
   note: false,
   count: 0,
 };
+
+async function writeClipboardText(text: string): Promise<void> {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {
+      // Fall through to execCommand when Clipboard API is unavailable or blocked.
+    }
+  }
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.style.position = "fixed";
+  area.style.top = "-9999px";
+  area.style.opacity = "0";
+  document.body.appendChild(area);
+  area.select();
+  const copied = typeof document.execCommand === "function" && document.execCommand("copy");
+  area.remove();
+  if (!copied) throw new Error("Clipboard unavailable");
+}
 
 function authorName(author: BibAuthor) {
   if (author.name) return author.name;
@@ -200,9 +231,24 @@ function attachmentEntries(article: BibArticle, detail: BibDetail | null, t: TFu
 
   if (detail?.attachments?.length) {
     for (const attachment of detail.attachments) {
-      const format = /pdf/i.test(attachment.content_type ?? "") || /\.pdf$/i.test(attachment.original_filename ?? "") ? "pdf" : "txt";
-      if (attachment.link_mode === 3 && attachment.source_url) entries.push({key:attachment.key,kind:"link",label:attachment.title || t("main.linkedFile"),caption:attachment.source_url,href:attachment.source_url});
-      else entries.push({key:attachment.key,attachmentKey:attachment.key,preferred:attachment.key === fullText?.attachment_key,filename:attachment.original_filename || attachmentFileName(attachment.path || attachment.vfs_path, t("main.fullText")),expectedHash:attachment.storage_hash,kind:format === "pdf" ? "pdf" : "text",format,label:attachment.title || attachment.original_filename || t("main.attachment"),caption:[format.toUpperCase(),formatFileSize(attachment.file_size)].filter(Boolean).join(" · ")});
+      if (attachment.link_mode === 3 && attachment.source_url) {
+        entries.push({key:attachment.key,kind:"link",label:attachment.title || t("main.linkedFile"),caption:attachment.source_url,href:attachment.source_url});
+        continue;
+      }
+      // Viewers follow the content type / extension, not only the stored
+      // format tag: records imported before opaque attachments existed tag
+      // every non-PDF file as "txt".
+      const filename = attachment.original_filename || attachmentFileName(attachment.path || attachment.vfs_path, t("main.fullText"));
+      const classified = classifyAttachment({ contentType: attachment.content_type, filename, fileFormat: attachment.file_format });
+      const kind = classified.kind === "pdf" ? "pdf" : classified.kind === "text" ? "text" : classified.kind;
+      const format = kind === "pdf" ? "pdf" : kind === "text" ? "txt" : classified.extension;
+      entries.push({
+        key:attachment.key, attachmentKey:attachment.key,
+        preferred:attachment.key === fullText?.attachment_key, filename, expectedHash:attachment.storage_hash,
+        kind, format, contentType:attachment.content_type, fileFormat:attachment.file_format,
+        label:attachment.title || attachment.original_filename || t("main.attachment"),
+        caption:[formatLabel({ kind, extension: format, viewable: classified.viewable }), formatFileSize(attachment.file_size)].filter(Boolean).join(" · "),
+      });
     }
   } else if (fullText) {
     const format = fullText.file_format?.toLowerCase() ?? null;
@@ -239,6 +285,32 @@ function attachmentEntries(article: BibArticle, detail: BibDetail | null, t: TFu
       label: identifierLabels[kind] ?? t("main.identifierEntry", { kind }),
       caption: value,
       href,
+    });
+  }
+
+  // URL entries: http(s) values stored as "other" identifiers or in the
+  // extra-field table. Same sources as the URL rows of the metadata table;
+  // a URL reachable through a named identifier above is not repeated.
+  const urlEntryKeys = new Set<string>();
+  const urlValues: string[] = [];
+  const addUrl = (value: unknown) => {
+    if (typeof value !== "string" || !/^https?:\/\//i.test(value)) return;
+    if (urlEntryKeys.has(value)) return;
+    urlEntryKeys.add(value);
+    urlValues.push(value);
+  };
+  for (const identifier of article.identifiers ?? []) {
+    if (identifier.kind.toLowerCase() === "other") addUrl(identifier.value);
+  }
+  const extraUrl = article.extra_fields?.url;
+  addUrl(extraUrl);
+  for (const value of urlValues) {
+    entries.push({
+      key: `url-${value}`,
+      kind: "link",
+      label: t("main.urlEntry"),
+      caption: value,
+      href: value,
     });
   }
 
@@ -325,6 +397,10 @@ function AttachmentRow({ entry }: { entry: AttachmentEntry }) {
     entry.kind === "pdf" ? FileText
     : entry.kind === "text" ? File
     : entry.kind === "link" ? Link2
+    : entry.kind === "image" ? ImageIcon
+    : entry.kind === "table" ? Table2
+    : entry.kind === "media" ? ListMusic
+    : entry.kind === "file" ? Paperclip
     : NotebookText;
   const content = (
     <>
@@ -492,6 +568,13 @@ function LibraryView({ focusArticleId, focusNonce, sidebarSlot, externalSidebar,
   const [resultContext,setResultContext]=useState("");
   const lastResultContext=useRef("");
   const [downloadingAttachments, setDownloadingAttachments] = useState<Set<string>>(new Set());
+  const [uploadProgress, setUploadProgress] = useState<{
+    articleId: string;
+    currentIndex: number;
+    totalFiles: number;
+    fileName: string;
+    percent: number | null;
+  } | null>(null);
   /** A file drag is hovering the entry-details pane (drop = attach to record). */
   const [detailDropActive, setDetailDropActive] = useState(false);
   const downloadLocks = useRef(new Set<string>());
@@ -550,7 +633,7 @@ function LibraryView({ focusArticleId, focusNonce, sidebarSlot, externalSidebar,
 
   const loadLibrary = useCallback(async (
     nextQuery = "",
-    options: { append?: boolean; offset?: number; cursor?: string | null } = {},
+    options: { append?: boolean; offset?: number; cursor?: string | null; keepSummaries?: string[] } = {},
   ) => {
     if (mode === "hybrid" && !topic.trim()) { requestSequence.current++; listAbort.current?.abort(); setLoading(false); setError(null); return; }
     if (locationError) {setError(locationError);return;}
@@ -607,9 +690,17 @@ function LibraryView({ focusArticleId, focusNonce, sidebarSlot, externalSidebar,
       setLibraryTotal(metadata.total);
       setAssociations(current => append ? [...current, ...(articleResponse.associations ?? [])] : articleResponse.associations ?? []);
       setArticles((current) => append ? [...current, ...nextArticles] : nextArticles);
-      setAttachmentSummaries((current) => append
-        ? { ...current, ...nextSummaries }
-        : nextSummaries);
+      // `keepSummaries`: summaries written locally by a just-finished upload.
+      // The search index learns of an attachment asynchronously, so a reload
+      // fired right after the upload would otherwise drop the file icon the
+      // row just gained. The next reload (any caller) settles on the server's
+      // view, which also drops icons for attachments deleted since.
+      const kept = options.keepSummaries;
+      setAttachmentSummaries((current) => {
+        const merged = append ? { ...current, ...nextSummaries } : { ...nextSummaries };
+        if (kept) for (const articleId of kept) if (current[articleId]) merged[articleId] = current[articleId];
+        return merged;
+      });
       setTotal(articleResponse.total ?? (articleResponse.articles ?? []).length);
       setArticleOffset(offset + nextArticles.length);
       setHasMoreArticles(useV2 ? Boolean(articleResponse.next_cursor) : offset + nextArticles.length < (articleResponse.total ?? 0));
@@ -715,6 +806,28 @@ function LibraryView({ focusArticleId, focusNonce, sidebarSlot, externalSidebar,
       .then((response) => { if (requestId === detailSequence.current) setDetail(response as BibDetail); })
       .catch((cause) => { if (requestId === detailSequence.current && !abort.signal.aborted) setError(String(cause)); })
       .finally(() => { if (requestId === detailSequence.current) setDetailLoading(false); });
+  }, []);
+
+  const refreshArticleDetail = useCallback(async (articleId: string) => {
+    const requestId = ++detailSequence.current;
+    detailAbort.current?.abort();
+    const abort = new AbortController();
+    detailAbort.current = abort;
+    try {
+      const response = await gatewayRequest(
+        "GET",
+        `/bib/articles/${encodeURIComponent(articleId)}`,
+        undefined,
+        { signal: abort.signal },
+      );
+      if (requestId === detailSequence.current && selectionRef.current === articleId) {
+        setDetail(response as BibDetail);
+      }
+    } catch (cause) {
+      if (requestId === detailSequence.current && !abort.signal.aborted) {
+        setError(String(cause));
+      }
+    }
   }, []);
 
   // Deep link (bare bib:// agent link). In-view targets are selected and
@@ -899,10 +1012,25 @@ function LibraryView({ focusArticleId, focusNonce, sidebarSlot, externalSidebar,
     setBusy("attachment"); setError(null);
     try {
       await gatewayRequest(remove ? "DELETE" : "PUT", `/bib/articles/${encodeURIComponent(article.id)}/attachments/${encodeURIComponent(entry.attachmentKey)}${remove ? "" : "/preferred"}`);
-      if (selectionRef.current === article.id) selectArticle(article.id);
-      invalidateMetadata(); void loadLibrary(query);
+      if (selectionRef.current === article.id) await refreshArticleDetail(article.id);
+      invalidateMetadata();
+      void loadLibrary(query);
+      if (!remove) toast.success(t("main.preferredAttachmentUpdated"));
     } catch (failure) { setError(String(failure)); }
     finally { setBusy(null); }
+  };
+  // Images, tables, media and other opaque files open in the attachment
+  // viewer: as an editor tab in the workbench, or in an inline overlay when
+  // no workbench shell is mounted (feature mount harnesses).
+  const [inlineAttachment, setInlineAttachment] = useState<AttachmentViewerSpec | null>(null);
+  const openAttachmentFor = (article: BibArticle, entry: AttachmentEntry) => {
+    if (!entry.attachmentKey) return;
+    const spec: AttachmentViewerSpec = {
+      articleId: article.id, title: article.title, attachmentKey: entry.attachmentKey,
+      expectedHash: entry.expectedHash ?? null, filename: entry.filename || entry.label,
+      contentType: entry.contentType ?? null, fileFormat: entry.fileFormat ?? null,
+    };
+    if (!openAttachmentViewer(spec)) setInlineAttachment(spec);
   };
   const withReader = (entry: AttachmentEntry): AttachmentEntry =>
     entry.kind === "pdf" || entry.kind === "text"
@@ -910,6 +1038,13 @@ function LibraryView({ focusArticleId, focusNonce, sidebarSlot, externalSidebar,
           onDownload: selected ? () => void downloadAttachment(selected, entry) : undefined,
           onRemove: selected && entry.attachmentKey ? () => void changeAttachment(selected, entry, true) : undefined,
           onPrefer: selected && entry.attachmentKey ? () => void changeAttachment(selected, entry, false) : undefined,
+          mutating: busy === "attachment",
+          downloading: selected ? downloadingAttachments.has(JSON.stringify([selected.id, entry.key])) : false }
+      : entry.attachmentKey && (entry.kind === "image" || entry.kind === "table" || entry.kind === "media" || entry.kind === "file")
+      // Opaque files cannot be the full text, so there is no "set preferred" action.
+      ? { ...entry, onClick: () => selected && openAttachmentFor(selected, entry),
+          onDownload: selected ? () => void downloadAttachment(selected, entry) : undefined,
+          onRemove: selected ? () => void changeAttachment(selected, entry, true) : undefined,
           mutating: busy === "attachment",
           downloading: selected ? downloadingAttachments.has(JSON.stringify([selected.id, entry.key])) : false }
       : entry;
@@ -924,21 +1059,50 @@ function LibraryView({ focusArticleId, focusNonce, sidebarSlot, externalSidebar,
   const uploadFilesToArticle = async (article: BibArticle, files: Array<File | string>) => {
     if (!files.length) return;
     setBusy("upload"); setError(null);
+    let uploadedCount = 0;
     try {
       const failures: string[] = [];
       let hasPreferred = article.id === activeDetail?.article.id ? Boolean(activeDetail.fulltext) : Boolean((await gatewayRequest("GET", `/bib/articles/${encodeURIComponent(article.id)}`)).fulltext);
-      for (const file of files) {
+      for (let index = 0; index < files.length; index += 1) {
+        const file = files[index];
+        const fileName = typeof file === "string" ? (file.split(/[\\/]/).pop() || file) : file.name;
+        setUploadProgress({
+          articleId: article.id,
+          currentIndex: index + 1,
+          totalFiles: files.length,
+          fileName,
+          percent: 0,
+        });
         try {
-          const response = await uploadBibAttachment(article.id, file, { preferred: !hasPreferred });
+          const response = await uploadBibAttachment(article.id, file, {
+            preferred: !hasPreferred,
+            onProgress: (progress) => {
+              setUploadProgress((current) =>
+                current && current.articleId === article.id && current.currentIndex === index + 1
+                  ? { ...current, percent: progress.percent }
+                  : current,
+              );
+            },
+          });
           hasPreferred = true;
+          uploadedCount += 1;
           const pdf = /pdf/i.test(response?.attachment?.content_type ?? "");
           patchSummary(article.id, summary => ({ ...summary, pdf: summary.pdf || pdf, file: true, count: summary.count + 1 }));
-        } catch (failure) { failures.push(`${typeof file === "string" ? file.split(/[\\/]/).pop() : file.name}: ${String(failure)}`); }
+        } catch (failure) { failures.push(`${fileName}: ${String(failure)}`); }
       }
-      if (files.length && selectionRef.current === article.id) selectArticle(article.id);
-      if (failures.length) setError(t("main.uploadFailures", { failures: failures.join("; ") }));
+      if (uploadedCount > 0) {
+        if (selectionRef.current === article.id) await refreshArticleDetail(article.id);
+        invalidateMetadata();
+        void loadLibrary(query, { keepSummaries: [article.id] });
+      }
+      if (failures.length) {
+        setError(t("main.uploadFailures", { failures: failures.join("; ") }));
+        toast.error(t("main.uploadPartialResult", { uploaded: uploadedCount, failed: failures.length }));
+      } else if (uploadedCount > 0) {
+        toast.success(t("main.uploadSuccess", { count: uploadedCount }));
+      }
     } catch (cause) { setError(String(cause)); }
-    finally { setBusy(null); }
+    finally { setUploadProgress(null); setBusy(null); }
   };
 
   const uploadForArticle = async (article: BibArticle) => {
@@ -961,6 +1125,53 @@ function LibraryView({ focusArticleId, focusNonce, sidebarSlot, externalSidebar,
       setError(String(cause));
     } finally {
       setBusy(null);
+    }
+  };
+
+  const resolveBibKey = (article: BibArticle) =>
+    article.citekey?.trim() || (activeDetail?.article.id === article.id ? activeDetail.article.citekey?.trim() : "") || "";
+
+  const copyBibKeyFor = async (article: BibArticle) => {
+    let bibKey = resolveBibKey(article);
+    if (!bibKey) {
+      try {
+        const fetched = (await gatewayRequest("GET", `/bib/articles/${encodeURIComponent(article.id)}`)) as BibDetail | null;
+        bibKey = fetched?.article?.citekey?.trim() ?? "";
+        if (bibKey) {
+          setArticles(current => current.map(item => item.id === article.id ? { ...item, citekey: bibKey } : item));
+        }
+      } catch {
+        toast.error(t("main.copyBibKeyFailed"));
+        return;
+      }
+    }
+    if (!bibKey) {
+      toast.error(t("main.bibKeyUnavailable"));
+      return;
+    }
+    try {
+      await writeClipboardText(bibKey);
+      toast.success(t("main.bibKeyCopied", { key: bibKey }));
+    } catch {
+      toast.error(t("main.copyBibKeyFailed"));
+    }
+  };
+
+  const copyBibtexFor = async (article: BibArticle) => {
+    try {
+      const response = (await gatewayRequest(
+        "GET",
+        `/bib/export?format=bibtex&ids=${encodeURIComponent(article.id)}`,
+      )) as { export?: string } | null;
+      const bibtex = response?.export?.trim() ?? "";
+      if (!bibtex) {
+        toast.error(t("main.bibtexUnavailable"));
+        return;
+      }
+      await writeClipboardText(bibtex);
+      toast.success(t("main.bibtexCopied"));
+    } catch {
+      toast.error(t("main.copyBibtexFailed"));
     }
   };
 
@@ -1165,6 +1376,32 @@ function LibraryView({ focusArticleId, focusNonce, sidebarSlot, externalSidebar,
           <label className="flex items-center gap-1"><input type="checkbox" checked={filters.has_fulltext === true} onChange={event => setFilters(current => ({...current,has_fulltext:event.target.checked ? true : null}))}/>{t("searchFilters.hasFullTextLabel")}</label>
           <label className="flex items-center gap-1"><input type="checkbox" checked={filters.has_annotations === true} onChange={event => setFilters(current => ({...current,has_annotations:event.target.checked ? true : null}))}/>{t("searchFilters.hasNotesLabel")}</label>
         </div>}
+        {uploadProgress && uploadProgress.articleId !== selected?.id && (
+          <div role="status" className="border-b bg-muted/40 px-3 py-1.5 text-xs">
+            <div className="flex items-center gap-2">
+              <LoaderCircle className="size-3.5 shrink-0 animate-spin text-primary" />
+              <span className="min-w-0 flex-1 truncate">
+                {t("main.uploadingFile", {
+                  file: uploadProgress.fileName,
+                  current: uploadProgress.currentIndex,
+                  total: uploadProgress.totalFiles,
+                })}
+              </span>
+              <span className="shrink-0 tabular-nums text-muted-foreground">
+                {uploadProgress.percent !== null ? `${uploadProgress.percent}%` : t("main.uploading")}
+              </span>
+            </div>
+            <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-muted">
+              <div
+                className={cn(
+                  "h-full bg-primary transition-[width] duration-150",
+                  uploadProgress.percent === null && "w-1/2 animate-pulse",
+                )}
+                style={uploadProgress.percent !== null ? { width: `${uploadProgress.percent}%` } : undefined}
+              />
+            </div>
+          </div>
+        )}
         {error && <div role="alert" className="border-b border-destructive/30 bg-destructive/10 p-2 text-xs text-destructive">{error}<Button size="xs" variant="ghost" onClick={() => void loadLibrary(query)}>{t("main.retry")}</Button></div>}
         {/* Mirror the row structure (24px checkbox track outside the row's
             px-2 padding) so the header checkbox lands on the row checkboxes. */}
@@ -1198,6 +1435,7 @@ function LibraryView({ focusArticleId, focusNonce, sidebarSlot, externalSidebar,
 
           <VirtualArticleList articles={visibleArticles} total={total} viewport={resultsViewport} contextKey={JSON.stringify({request:currentRequest,snippets:showSnippets})} estimatedHeight={showSnippets && Boolean(query.trim() || expression) ? 76 : 37} selectedId={selectedArticle} revealId={revealId} onNavigate={selectArticle} onToggle={id => toggleChecked(id, !checkedIds.includes(id))}>{(article) => {
             const isSelected = article.id === selectedArticle;
+            const bibKey = resolveBibKey(article);
             const summary = article.id === selected?.id
               ? {
                   ...emptyAttachmentSummary,
@@ -1281,6 +1519,20 @@ function LibraryView({ focusArticleId, focusNonce, sidebarSlot, externalSidebar,
                     <BookOpen />
                     {t("main.read")}
                   </ContextMenuItem>
+                  <ContextMenuItem onClick={() => void copyBibKeyFor(article)}>
+                    <Copy />
+                    <span>{t("main.copyBibKey")}</span>
+                    {bibKey && (
+                      <span className="ml-auto max-w-36 truncate pl-3 font-mono text-[11px] text-muted-foreground">
+                        {bibKey}
+                      </span>
+                    )}
+                  </ContextMenuItem>
+                  <ContextMenuItem onClick={() => void copyBibtexFor(article)}>
+                    <Quote />
+                    <span>{t("main.copyBibtex")}</span>
+                  </ContextMenuItem>
+                  <ContextMenuSeparator />
                   <ContextMenuItem disabled={busy === "upload"} onClick={() => void uploadForArticle(article)}>
                     <Upload />
                     {t("main.uploadAttachment")}
@@ -1386,9 +1638,36 @@ function LibraryView({ focusArticleId, focusNonce, sidebarSlot, externalSidebar,
               <Section title={t("main.attachmentInfo")} count={attachments.length} action={
                 <Button size="xs" variant="ghost" className="h-6 gap-1 px-1.5 text-[11px]" disabled={busy === "upload"}
                   onClick={() => void uploadForArticle(selected)}>
-                  <Upload className="size-3" />{t("main.upload")}
+                  {busy === "upload" ? <LoaderCircle className="size-3 animate-spin" /> : <Upload className="size-3" />}
+                  {busy === "upload" ? t("main.uploading") : t("main.upload")}
                 </Button>
               }>
+                {uploadProgress && uploadProgress.articleId === selected.id && (
+                  <div role="status" className="mb-2 rounded-md border bg-muted/40 p-2 text-xs">
+                    <div className="flex items-center gap-2">
+                      <LoaderCircle className="size-3.5 shrink-0 animate-spin text-primary" />
+                      <span className="min-w-0 flex-1 truncate font-medium">
+                        {t("main.uploadingFile", {
+                          file: uploadProgress.fileName,
+                          current: uploadProgress.currentIndex,
+                          total: uploadProgress.totalFiles,
+                        })}
+                      </span>
+                      <span className="shrink-0 tabular-nums text-muted-foreground">
+                        {uploadProgress.percent !== null ? `${uploadProgress.percent}%` : t("main.uploading")}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                      <div
+                        className={cn(
+                          "h-full bg-primary transition-[width] duration-150",
+                          uploadProgress.percent === null && "w-1/2 animate-pulse",
+                        )}
+                        style={uploadProgress.percent !== null ? { width: `${uploadProgress.percent}%` } : undefined}
+                      />
+                    </div>
+                  </div>
+                )}
                 {!detailLoading && attachments.length ? (
                   <div className="space-y-0.5">
                     {attachments.map((entry) => (
@@ -1507,6 +1786,12 @@ function LibraryView({ focusArticleId, focusNonce, sidebarSlot, externalSidebar,
           </div>
         )}
       </aside>
+      {!hasAttachmentOpener() && inlineAttachment && (
+        <div className="absolute inset-0 z-50 flex flex-col bg-background" role="dialog" aria-modal="true" aria-label={inlineAttachment.filename}>
+          <AttachmentViewer spec={inlineAttachment} />
+          <button type="button" className="absolute right-2 top-2 z-10 rounded-md bg-background/90 p-1.5 hover:bg-accent" aria-label={t("main.closeAttachmentPreview")} onClick={() => setInlineAttachment(null)}><X /></button>
+        </div>
+      )}
     </div>
   );
 }

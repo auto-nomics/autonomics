@@ -653,6 +653,7 @@ impl SharedInfra {
         if kind.enable_writing() {
             tools.extend(crate::manuscript_tools::registrations(
                 self.bib.manuscripts.clone(),
+                self.bib.bib.clone(),
                 agent_path.as_str(),
             ));
 

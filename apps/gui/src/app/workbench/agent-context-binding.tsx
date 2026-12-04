@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Eye, FileText, Link2, MousePointer2, Unlink, X } from "lucide-react";
+import { Eye, FileText, Link2, MousePointer2, TextSelect, Unlink, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { ContextResource } from "@/features/context/context-model";
 import { editorKind } from "./editor-registry";
+import { clearEditorSelection, getEditorSelections, useEditorSelections, type EditorTextSelection } from "./editor-selection";
 import { allGroups, getWorkbenchState, useWorkbenchState } from "./workbench-store";
 
 /** The host owns one binding per agent, including before its first session.
@@ -17,6 +18,8 @@ export function useAgentContextBinding() {
   const [mode, setMode] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewSelection, setPreviewSelection] = useState<EditorTextSelection | null>(null);
+  const trackedSelections = useEditorSelections();
   const candidates = allGroups(workbench.groups).flatMap(([, group]) => group.editors)
     .filter(editor => Boolean(editorKind(editor.kind)?.agentContext));
 
@@ -37,19 +40,64 @@ export function useAgentContextBinding() {
       revision: String(current.revision), content: JSON.stringify(snapshot, null, 2),
     };
   };
+  const getSelectionResources = (): ContextResource[] =>
+    getEditorSelections()
+      .filter((selection) => selection.text.trim().length > 0)
+      .map((selection) => ({
+        kind: "evidence",
+        id: `selection:${selection.editorId}:${selection.updatedAt}`,
+        title: t("reader.selectionTitle", { title: selection.editorTitle }),
+        source: selection.editorId,
+        scope: t("contextBinding.selectionScope"),
+        content: selection.text,
+      }));
   const resource = getResource();
   const label = mode === "$follow" ? t("contextBinding.followLabel", { title: resource?.title ?? t("contextBinding.noDoc") }) : resource?.title ?? t("contextBinding.defaultLabel");
   const choose = (value: string) => { setMode(value); setPickerOpen(false); };
 
-  const control = <div className="flex min-w-0 max-w-full items-center gap-0.5" data-agent-context-binding="">
-    <Button size="xs" variant="secondary" className="min-w-0 max-w-56 justify-start rounded-md font-normal text-muted-foreground"
-      aria-label={t("contextBinding.bindAria")} title={mode ? t("contextBinding.changeTitle", { label }) : t("contextBinding.pickTitle")}
-      onClick={() => setPickerOpen(true)}>
-      {mode === "$follow" ? <MousePointer2 data-icon="inline-start" /> : <Link2 data-icon="inline-start" />}
-      <span className="min-w-0 truncate">{label}</span>
-    </Button>
-    {resource && <Button size="icon-xs" variant="ghost" aria-label={t("contextBinding.previewAria")} title={t("contextBinding.previewTitle")} onClick={() => setPreviewOpen(true)}><Eye /></Button>}
-    {mode && <Button size="icon-xs" variant="ghost" aria-label={t("contextBinding.unbindAria")} title={t("contextBinding.unbindAria")} onClick={() => setMode("")}><X /></Button>}
+  const control = <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1" data-agent-context-binding="">
+    <div className="flex min-w-0 max-w-full items-center gap-0.5">
+      <Button size="xs" variant="secondary" className="min-w-0 max-w-56 justify-start rounded-md font-normal text-muted-foreground"
+        aria-label={t("contextBinding.bindAria")} title={mode ? t("contextBinding.changeTitle", { label }) : t("contextBinding.pickTitle")}
+        onClick={() => setPickerOpen(true)}>
+        {mode === "$follow" ? <MousePointer2 data-icon="inline-start" /> : <Link2 data-icon="inline-start" />}
+        <span className="min-w-0 truncate">{label}</span>
+      </Button>
+      {resource && <Button size="icon-xs" variant="ghost" aria-label={t("contextBinding.previewAria")} title={t("contextBinding.previewTitle")} onClick={() => setPreviewOpen(true)}><Eye /></Button>}
+      {mode && <Button size="icon-xs" variant="ghost" aria-label={t("contextBinding.unbindAria")} title={t("contextBinding.unbindAria")} onClick={() => setMode("")}><X /></Button>}
+    </div>
+    {trackedSelections.map((selection) => {
+      const snippet = selection.text.replace(/\s+/g, " ").trim();
+      return (
+        <div
+          key={selection.editorId}
+          className="flex min-w-0 max-w-64 items-center gap-0.5 rounded-md border border-border/70 bg-secondary/70 pl-1.5 pr-0.5 text-xs"
+          data-agent-tracked-selection={selection.editorId}
+        >
+          <button
+            type="button"
+            className="flex min-w-0 flex-1 items-center gap-1.5 py-0.5 text-left hover:text-foreground"
+            aria-label={t("contextBinding.selectionPreviewAria")}
+            title={t("contextBinding.selectionChipTitle", { title: selection.editorTitle, count: selection.text.length })}
+            onClick={() => setPreviewSelection(selection)}
+          >
+            <TextSelect className="size-3 shrink-0 text-primary" />
+            <span className="shrink-0 font-medium text-foreground">{selection.editorTitle}</span>
+            <span className="min-w-0 truncate text-muted-foreground">“{snippet}”</span>
+            <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">({selection.text.length})</span>
+          </button>
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label={t("contextBinding.clearSelectionAria")}
+            title={t("contextBinding.clearSelectionAria")}
+            onClick={() => clearEditorSelection(selection.editorId)}
+          >
+            <X />
+          </Button>
+        </div>
+      );
+    })}
     <Dialog open={pickerOpen} onOpenChange={setPickerOpen}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
@@ -86,6 +134,15 @@ export function useAgentContextBinding() {
         <pre className="whitespace-pre-wrap break-words text-xs">{resource?.content}</pre>
       </DialogContent>
     </Dialog>
+    <Dialog open={Boolean(previewSelection)} onOpenChange={(open) => { if (!open) setPreviewSelection(null); }}>
+      <DialogContent className="max-h-[80dvh] overflow-y-auto sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>{previewSelection ? t("reader.selectionTitle", { title: previewSelection.editorTitle }) : ""}</DialogTitle>
+          <DialogDescription>{t("contextBinding.selectionScope")}</DialogDescription>
+        </DialogHeader>
+        <pre className="whitespace-pre-wrap break-words text-xs">{previewSelection?.text}</pre>
+      </DialogContent>
+    </Dialog>
   </div>;
-  return { control, getResource };
+  return { control, getResource, getSelectionResources };
 }

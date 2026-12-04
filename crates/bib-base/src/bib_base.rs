@@ -882,6 +882,80 @@ impl BibCore {
         Self::find_by_citekey_on(&conn, citekey).await
     }
 
+    /// Batch form of [`BibCore::find_by_citekey`]; trashed articles are skipped.
+    pub(crate) async fn find_by_citekeys(&self, citekeys: &[String]) -> Result<Vec<Article>> {
+        let conn = self.conn();
+        let mut out = Vec::new();
+        for chunk in citekeys.chunks(100) {
+            let params: Vec<turso::Value> = chunk
+                .iter()
+                .map(|k| turso::Value::Text(k.clone()))
+                .collect();
+            let placeholders = (1..=chunk.len())
+                .map(|i| format!("?{i}"))
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
+                "SELECT id FROM articles WHERE citekey IN ({placeholders}) \
+                 AND id NOT IN (SELECT articleID FROM articleTrash)"
+            );
+            let mut rows = conn.query(sql, turso::params_from_iter(params)).await?;
+            let mut ids = vec![];
+            while let Some(row) = rows.next().await? {
+                ids.push(row.get::<String>(0)?);
+            }
+            drop(rows);
+            for id in ids {
+                if let Some(article) = Self::get_article_on(&conn, &id).await? {
+                    out.push(article);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Prefix lookup for citation completion; trashed articles are skipped.
+    pub(crate) async fn search_citekeys(&self, prefix: &str, limit: usize) -> Result<Vec<Article>> {
+        let conn = self.conn();
+        let pattern = format!(
+            "{}%",
+            prefix
+                .replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_")
+        );
+        let mut rows = conn
+            .query(
+                "SELECT id FROM articles WHERE citekey LIKE ?1 ESCAPE '\\' \
+                 AND id NOT IN (SELECT articleID FROM articleTrash) ORDER BY citekey LIMIT ?2",
+                turso::params![pattern, limit as i64],
+            )
+            .await?;
+        let mut ids = Vec::new();
+        while let Some(row) = rows.next().await? {
+            ids.push(row.get::<String>(0)?);
+        }
+        drop(rows);
+        Self::hydrate_article_ids_on(&conn, &ids).await
+    }
+
+    /// `(citekey, article id)` for every non-trashed article that has a key.
+    pub(crate) async fn citekey_map(&self) -> Result<Vec<(String, String)>> {
+        let conn = self.conn();
+        let mut rows = conn
+            .query(
+                "SELECT citekey, id FROM articles WHERE citekey IS NOT NULL \
+                 AND id NOT IN (SELECT articleID FROM articleTrash)",
+                turso::params![],
+            )
+            .await?;
+        let mut out = vec![];
+        while let Some(row) = rows.next().await? {
+            out.push((row.get::<String>(0)?, row.get::<String>(1)?));
+        }
+        Ok(out)
+    }
+
     pub(crate) async fn find_by_citekey_on(
         conn: &Connection,
         citekey: &str,
@@ -1092,6 +1166,31 @@ impl BibBase {
             reply,
         })
         .await
+    }
+
+    /// Load the articles behind a set of stable citation keys (see
+    /// [`BibCore::find_by_citekeys`]).
+    pub async fn find_by_citekeys(&self, citekeys: &[String]) -> Result<Vec<Article>> {
+        self.call(|reply| BibCommand::FindByCitekeys {
+            citekeys: citekeys.to_owned(),
+            reply,
+        })
+        .await
+    }
+
+    /// Articles whose citekey starts with `prefix` (see [`BibCore::search_citekeys`]).
+    pub async fn search_citekeys(&self, prefix: &str, limit: usize) -> Result<Vec<Article>> {
+        self.call(|reply| BibCommand::SearchCitekeys {
+            prefix: prefix.to_owned(),
+            limit,
+            reply,
+        })
+        .await
+    }
+
+    /// Citekey → article id for the whole library (see [`BibCore::citekey_map`]).
+    pub async fn citekey_map(&self) -> Result<Vec<(String, String)>> {
+        self.call(|reply| BibCommand::CitekeyMap { reply }).await
     }
 
     /// Find an article by its stable citation key (see [`BibCore::find_by_citekey`]).

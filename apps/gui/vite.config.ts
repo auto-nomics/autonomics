@@ -4,6 +4,7 @@ import tailwindcss from "@tailwindcss/vite";
 import path from "node:path";
 import fs from "node:fs";
 import os from "node:os";
+import { wikiDemoRuntime } from "./scripts/wiki-demo-runtime";
 
 const gatewayTarget = `http://${process.env.AUTONOMICS_HTTP_API_ADDR ?? "127.0.0.1:8765"
   }`;
@@ -26,7 +27,7 @@ function devGatewayToken(): string {
 const gatewayToken = devGatewayToken();
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), {
+  plugins: [react(), tailwindcss(), wikiDemoRuntime(__dirname), {
     name: "zotero-reader-notice",
     generateBundle(_options, bundle) {
       // Preserve attribution after the minifier has processed the generated SDT
@@ -55,8 +56,7 @@ export default defineConfig({
       "@": path.resolve(__dirname, "./src"),
     },
   },
-  // Prebundle lazy drawing dependencies so the first preview does not reload dev chat.
-  optimizeDeps: { include: ["@jetbrains/websandbox", "partial-json", "zod"] },
+  optimizeDeps: { include: ["zod", "sucrase"] },
   clearScreen: false,
   server: {
     allowedHosts: true,

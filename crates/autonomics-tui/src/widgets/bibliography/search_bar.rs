@@ -1,5 +1,6 @@
 //! Search input and result summary.
 
+use i18n::t;
 use ratatui::{
     layout::Rect,
     prelude::Buffer,
@@ -7,7 +8,6 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, BorderType, Borders, Paragraph, Widget},
 };
-use i18n::t;
 
 pub(super) struct SearchBar<'a> {
     pub query: &'a str,

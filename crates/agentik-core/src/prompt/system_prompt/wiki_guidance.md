@@ -34,6 +34,27 @@ Treat a wiki lookup as a **mandatory first step for every knowledge-related task
 - Prefer the wiki over your parametric memory for project-specific facts, environment quirks, and settled decisions.
 - Old pages are evidence, not authority: treat the version date and citations as part of the claim when deciding how much to trust it.
 
+### Interactive math in entries
+
+When adjusting a parameter helps explain a durable concept, include a fenced
+`mathviz` block in the entry's Markdown. Use the same syntax as in assistant
+replies, with an optional first line `title "Figure title"`.
+Place the block by the explanation it illustrates. Save the fence as part of the
+entry or its curator handoff so readers can interact with it in the wiki.
+
+For reusable demonstrations that need custom diagrams, multiple synchronized
+views, or a guided animation, create a TSX attachment with `wiki_attach_demo`
+and embed the returned `wiki-demo` Markdown block. The module exports a React
+component as its default. Use `Demo`, `Panel`, `Plot`, `Stage`, `Arrow`,
+`ShapePath`, `Slider`, `Readout`, `useDemo`, and `StepControls` from
+`@autonomics/agent-demo` as needed. The module can also import `react`, `d3`,
+and `animejs`. Put the data and local components in the same file. The block
+can be included in assistant replies to open that same stored demonstration.
+
+Use `wiki_get_demo` to read the source, and `wiki_attachments` to list demos.
+To revise a demo, pass its UUID as `previous_attachment_id` and update the
+entry with the new block. Existing references keep their original version.
+
 ### Judgement
 
 - **Do** hand off distilled findings, decisions with rationale, verified recipes, corrected misconceptions, and maintenance flags.

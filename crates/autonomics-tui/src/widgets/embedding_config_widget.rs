@@ -1,9 +1,9 @@
 //! Embedding model configuration surface.
 
 use crate::xai_textarea::{TextArea, TextAreaState};
-use i18n::t;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use gateway::proto::{EmbeddingConfigView, SaveEmbeddingConfigRequest};
+use i18n::t;
 use ratatui::{
     layout::{Constraint, Layout, Rect},
     prelude::{Buffer, Widget},
@@ -219,7 +219,13 @@ impl StatefulWidgetRef for EmbeddingConfigWidget {
             EmbeddingConfigField::BaseUrl,
             &t!("tui.embeddingConfig.baseUrl"),
         );
-        render_input(rows[2], buf, state, EmbeddingConfigField::Model, &t!("tui.embeddingConfig.model"));
+        render_input(
+            rows[2],
+            buf,
+            state,
+            EmbeddingConfigField::Model,
+            &t!("tui.embeddingConfig.model"),
+        );
         render_input(
             rows[3],
             buf,
@@ -266,9 +272,12 @@ fn focused_style(active: bool) -> Style {
 fn render_toggle(area: Rect, buf: &mut Buffer, state: &EmbeddingConfigState) {
     let style = focused_style(state.focused == EmbeddingConfigField::Enabled);
     let marker = if state.config.enabled { "[x]" } else { "[ ]" };
-    Paragraph::new(Line::from(format!("{marker} {}", t!("tui.embeddingConfig.enabled"))))
-        .style(style)
-        .render(area, buf);
+    Paragraph::new(Line::from(format!(
+        "{marker} {}",
+        t!("tui.embeddingConfig.enabled")
+    )))
+    .style(style)
+    .render(area, buf);
 }
 
 fn render_input(

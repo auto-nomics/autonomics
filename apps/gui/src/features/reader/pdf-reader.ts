@@ -4,6 +4,7 @@ import * as pdfjs from "pdfjs-dist";
 import type { PDFDocumentProxy, PDFPageProxy, PageViewport, RenderTask } from "pdfjs-dist";
 import { TextLayer } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import { bundledPdfAssets } from "@/components/pdf-assets";
 import { fetchBibFulltextRaw, gatewayRequest } from "@/gateway";
 import { escapeHtml } from "@/lib/markdown";
 import { ANNOTATION_COLOR_NAMES, annotationColor, defaultAnnotationColor, type AnnotationColorName } from "@/lib/annotation-colors";
@@ -1130,6 +1131,8 @@ class ZoteroStylePdfReader {
     this.document = await pdfjs.getDocument({
       data: bytes,
       useSystemFonts: true,
+      // CMaps for CJK text and metrics for unembedded standard fonts.
+      ...bundledPdfAssets,
       // Publisher PDFs (Elsevier etc.) ship unsorted NameTrees; pdf.js warns
       // once per anchor ("Found s0090 at an incorrect position…"), which
       // floods the console on every open. Destinations still resolve — the

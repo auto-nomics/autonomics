@@ -1,0 +1,37 @@
+:root {
+  font-family: Inter, "Noto Sans SC", system-ui, sans-serif;
+  background: #0b1620;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+
+.wave-page {
+  width: min(100%, 1120px);
+  margin-inline: auto;
+  padding: clamp(1.25rem, 4vw, 3.5rem) clamp(1rem, 4vw, 2.5rem);
+}
+
+.wave-grid, .wave-controls {
+  display: grid;
+  gap: 1rem;
+}
+
+.wave-grid { grid-template-columns: minmax(0, 1.66fr) minmax(0, 1fr); }
+.wave-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+.wave-phasors {
+  display: flex;
+  flex-direction: column;
+}
+
+.wave-phasors .ad-stage { margin-block: auto; }
+
+@media (max-width: 720px) {
+  .wave-grid { grid-template-columns: minmax(0, 1fr); }
+  .wave-phasors .ad-stage { max-width: 24rem; margin: 0 auto 0.65rem; }
+}
+
+@media (max-width: 420px) {
+  .wave-controls { grid-template-columns: minmax(0, 1fr); }
+}

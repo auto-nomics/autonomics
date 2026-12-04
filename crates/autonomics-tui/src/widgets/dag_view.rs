@@ -4,8 +4,8 @@
 //! ownership. The Ratatui layer projects those cells into the terminal buffer
 //! and adds selection, status colors, scrolling, and the help line.
 
-use std::collections::HashMap;
 use i18n::t;
+use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
@@ -209,7 +209,11 @@ impl RenderModel {
             let payload = format!(
                 "{}\n{}",
                 node.kind,
-                if node.dirty { t!("tui.dag.dirtyMark").to_string() } else { t!("tui.dag.cachedMark").to_string() }
+                if node.dirty {
+                    t!("tui.dag.dirtyMark").to_string()
+                } else {
+                    t!("tui.dag.cachedMark").to_string()
+                }
             );
             ascii_to_id.insert(ascii_id, node.id.clone());
             ascii_to_status.insert(ascii_id, node.status);

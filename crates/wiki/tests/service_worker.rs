@@ -129,7 +129,9 @@ async fn committed_writes_publish_changes_and_failed_writes_do_not() {
     handle.create_entry(entry(id, "A")).await.unwrap();
     assert_eq!(
         changes.recv().await.unwrap(),
-        WikiChange::Created { ids: vec![id.to_string()] }
+        WikiChange::Created {
+            ids: vec![id.to_string()]
+        }
     );
 
     // 撞名的写入失败 → 不发布。
@@ -141,7 +143,9 @@ async fn committed_writes_publish_changes_and_failed_writes_do_not() {
     handle.update_entry(entry(id, "A-v2")).await.unwrap();
     assert_eq!(
         changes.recv().await.unwrap(),
-        WikiChange::Updated { ids: vec![id.to_string()] }
+        WikiChange::Updated {
+            ids: vec![id.to_string()]
+        }
     );
 
     // 批量更新:一条事件带出全部 id。
@@ -164,12 +168,16 @@ async fn committed_writes_publish_changes_and_failed_writes_do_not() {
     handle.delete_entry(id).await.unwrap();
     assert_eq!(
         changes.recv().await.unwrap(),
-        WikiChange::Deleted { ids: vec![id.to_string()] }
+        WikiChange::Deleted {
+            ids: vec![id.to_string()]
+        }
     );
     handle.restore_entry(id).await.unwrap();
     assert_eq!(
         changes.recv().await.unwrap(),
-        WikiChange::Restored { ids: vec![id.to_string()] }
+        WikiChange::Restored {
+            ids: vec![id.to_string()]
+        }
     );
     handle.delete_entry(id).await.unwrap();
     assert!(matches!(
@@ -179,7 +187,9 @@ async fn committed_writes_publish_changes_and_failed_writes_do_not() {
     handle.purge_entry(id).await.unwrap();
     assert_eq!(
         changes.recv().await.unwrap(),
-        WikiChange::Purged { ids: vec![id.to_string()] }
+        WikiChange::Purged {
+            ids: vec![id.to_string()]
+        }
     );
 
     // 只读命令不产生事件。
@@ -206,12 +216,16 @@ async fn rename_publishes_a_change_for_the_rewritten_sources() {
 
     assert_eq!(
         changes.recv().await.unwrap(),
-        WikiChange::Updated { ids: vec![target.to_string()] }
+        WikiChange::Updated {
+            ids: vec![target.to_string()]
+        }
     );
     // 引用方正文被改写:必须紧跟一条点名引用方的事件,否则
     // 打开中的 B 一直显示断链。
     assert_eq!(
         changes.recv().await.unwrap(),
-        WikiChange::Updated { ids: vec![source.to_string()] }
+        WikiChange::Updated {
+            ids: vec![source.to_string()]
+        }
     );
 }

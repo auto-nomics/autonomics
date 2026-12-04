@@ -41,7 +41,10 @@ async fn check_only(config: &gateway::RuntimeConfig) -> Result<()> {
     let report = diagnostics::check_readiness(config).await;
     report.print();
     if report.has_fatal_gaps() {
-        return Err(color_eyre::eyre::eyre!("{}", t!("cli.prepare.checkNotReady")));
+        return Err(color_eyre::eyre::eyre!(
+            "{}",
+            t!("cli.prepare.checkNotReady")
+        ));
     }
     Ok(())
 }
@@ -59,7 +62,10 @@ async fn provision(config: &gateway::RuntimeConfig) -> Result<()> {
     let report = diagnostics::check_readiness(config).await;
     report.print();
     if report.has_fatal_gaps() {
-        return Err(color_eyre::eyre::eyre!("{}", t!("cli.prepare.provisioningIncomplete")));
+        return Err(color_eyre::eyre::eyre!(
+            "{}",
+            t!("cli.prepare.provisioningIncomplete")
+        ));
     }
     println!("{}", t!("cli.prepare.complete"));
     Ok(())
@@ -69,9 +75,9 @@ async fn provision(config: &gateway::RuntimeConfig) -> Result<()> {
 /// when the rev is not local yet) and validate every manifest.
 fn sync_plugins(config: &gateway::RuntimeConfig) -> Result<Vec<Plugin>> {
     let layout = plugin_rsi::PluginStateLayout::open(&config.state_dir);
-    layout
-        .ensure_v2_directories()
-        .map_err(|error| color_eyre::eyre::eyre!("{}", t!("cli.diag.invalidPluginLayout", error = error)))?;
+    layout.ensure_v2_directories().map_err(|error| {
+        color_eyre::eyre::eyre!("{}", t!("cli.diag.invalidPluginLayout", error = error))
+    })?;
     let root = layout.runtime_root();
     let config_path = config.state_dir.join(plugin::sync::PLUGIN_CONFIG_FILE);
     if !config_path.is_file() {
@@ -108,7 +114,11 @@ fn sync_plugins(config: &gateway::RuntimeConfig) -> Result<Vec<Plugin>> {
     let kinds: usize = plugins.iter().map(|p| p.registered_kinds().len()).sum();
     println!(
         "plugins: {}",
-        t!("cli.diag.pluginsSummary", count = plugins.len(), kinds = kinds)
+        t!(
+            "cli.diag.pluginsSummary",
+            count = plugins.len(),
+            kinds = kinds
+        )
     );
     Ok(plugins)
 }
@@ -196,10 +206,7 @@ async fn pull_missing_images(config: &gateway::RuntimeConfig, plugins: &[Plugin]
     let infra =
         container_runtime::ContainerExecutionInfra::for_operator_state_dir(&config.state_dir)
             .map_err(|error| {
-                color_eyre::eyre::eyre!(
-                    "{}",
-                    t!("cli.diag.imagesConfigFailed", error = error)
-                )
+                color_eyre::eyre::eyre!("{}", t!("cli.diag.imagesConfigFailed", error = error))
             })?;
     let local = container_runtime::images::local_images_with_config(&infra.config)
         .await

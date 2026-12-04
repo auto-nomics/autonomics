@@ -187,7 +187,7 @@ pub struct AttachmentMeta {
     pub created_at: i64,
 }
 
-/// 图像附件能力:元数据落 sqlite,blob 走 [`crate::storage::blob::BlobStore`]。
+/// 附件能力:元数据落 sqlite,blob 走 [`crate::storage::blob::BlobStore`]。
 ///
 /// 软删除不动附件(恢复即回来);`purge_entry` 无跨词条引用时连元数据与 blob 一起清。
 #[async_trait]
@@ -199,6 +199,13 @@ pub trait WikiAttachmentStorage: Send + Sync {
         entry_id: uuid::Uuid,
         filename: String,
         data: Vec<u8>,
+    ) -> Result<AttachmentMeta>;
+    /// Persist a new, immutable React/TSX demo attachment.
+    async fn attach_demo(
+        &self,
+        entry_id: uuid::Uuid,
+        filename: String,
+        source: String,
     ) -> Result<AttachmentMeta>;
     /// 词条的全部附件(按创建时间升序)。
     async fn list_attachments(&self, entry_id: uuid::Uuid) -> Result<Vec<AttachmentMeta>>;

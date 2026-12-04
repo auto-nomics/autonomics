@@ -482,6 +482,21 @@ body {
 .wiki-md h5::before { content: "H5"; }
 .wiki-md h6::before { content: "H6"; }
 
+.wiki-demo-player:fullscreen {
+  display: flex;
+  flex-direction: column;
+}
+.wiki-demo-player:fullscreen iframe {
+  flex: 1;
+  min-height: 0;
+}
+
+/* Preserved tab text selection when focus moves outside the tab (e.g. to the agent composer). */
+::highlight(editor-preserved-selection) {
+  background-color: color-mix(in oklab, var(--primary) 26%, transparent);
+  color: inherit;
+}
+
 /* ── wiki reading view: Obsidian-style properties block ──
    Key/value rows in a single bordered card at the top of the note body. */
 .wiki-properties {

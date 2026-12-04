@@ -107,11 +107,16 @@ impl App {
                             if report["configuration_valid"] == true {
                                 t!("tui.hpc.checkPassed", id = id).to_string()
                             } else {
-                                let detail = report["error"].as_str().map(str::to_string).unwrap_or_else(|| t!("tui.hpc.checkFailed").to_string());
+                                let detail = report["error"]
+                                    .as_str()
+                                    .map(str::to_string)
+                                    .unwrap_or_else(|| t!("tui.hpc.checkFailed").to_string());
                                 format!("{id}: {detail}")
                             }
                         })
-                        .map_err(|error| t!("tui.hpc.checkError", id = id, error = error).to_string());
+                        .map_err(|error| {
+                            t!("tui.hpc.checkError", id = id, error = error).to_string()
+                        });
                     event_tx.send(crate::app_event::AppEvent::HpcCheckFinished(result));
                 });
             }
@@ -140,7 +145,12 @@ impl App {
                             if blockers.is_empty() {
                                 state.into()
                             } else {
-                                t!("tui.hpc.stateWithBlockers", state = state, blockers = blockers.join(" · ")).to_string()
+                                t!(
+                                    "tui.hpc.stateWithBlockers",
+                                    state = state,
+                                    blockers = blockers.join(" · ")
+                                )
+                                .to_string()
                             }
                         })
                         .map_err(|error| error.to_string());
@@ -183,7 +193,8 @@ impl App {
                         let state = client
                             .compute_enroll_with_progress(&request, |stage, message| {
                                 event_tx.send(crate::app_event::AppEvent::HpcRepairProgress(
-                                    t!("tui.hpc.repairEvent", stage = stage, message = message).to_string(),
+                                    t!("tui.hpc.repairEvent", stage = stage, message = message)
+                                        .to_string(),
                                 ));
                             })
                             .await

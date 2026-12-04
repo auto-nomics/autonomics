@@ -1,8 +1,8 @@
 //! Bridge between gateway events and TUI application state.
 
 use super::history::messages_to_chatlines;
-use i18n::t;
 use super::*;
+use i18n::t;
 
 fn registered_agent_id(info: &gateway::proto::HostEventView) -> Option<uuid::Uuid> {
     match info {
@@ -289,7 +289,14 @@ impl App {
                     self.spawn_catalog_reload();
                     self.state.toasts.success(
                         t!("tui.events.catalogueRefreshed").to_string(),
-                        Some(t!("tui.events.modelCount", provider = provider_name, count = count).to_string()),
+                        Some(
+                            t!(
+                                "tui.events.modelCount",
+                                provider = provider_name,
+                                count = count
+                            )
+                            .to_string(),
+                        ),
                     );
                 }
                 Err(e) => {
@@ -413,7 +420,15 @@ impl App {
                                                 let id = domain["id"].as_str()?;
                                                 let prefix = domain["vfs_prefix"].as_str()?;
                                                 let root = domain["remote_root"].as_str()?;
-                                                Some(t!("tui.events.mountRow", id = id, prefix = prefix, root = root).to_string())
+                                                Some(
+                                                    t!(
+                                                        "tui.events.mountRow",
+                                                        id = id,
+                                                        prefix = prefix,
+                                                        root = root
+                                                    )
+                                                    .to_string(),
+                                                )
                                             })
                                             .collect()
                                     })
@@ -444,7 +459,8 @@ impl App {
                         self.dirty = true;
                     }
                     Err(error) => {
-                        panel.status = Some(t!("tui.events.targetsError", error = error).to_string());
+                        panel.status =
+                            Some(t!("tui.events.targetsError", error = error).to_string());
                         self.dirty = true;
                     }
                 }
@@ -478,22 +494,26 @@ impl App {
                         });
                     }
                     Err(error) => {
-                        self.state
-                            .hpc_panel
-                            .push_repair_event(t!("tui.events.repairError", error = error).to_string());
+                        self.state.hpc_panel.push_repair_event(
+                            t!("tui.events.repairError", error = error).to_string(),
+                        );
                         self.state.hpc_panel.dashboard_pending_id = None;
                         let operation = if enrolling {
                             t!("tui.events.enrollment").to_string()
                         } else {
                             t!("tui.events.connectionRecovery").to_string()
                         };
-                        self.state.hpc_panel.status = Some(
-                            if error.contains("connection closed before a result") {
+                        self.state.hpc_panel.status =
+                            Some(if error.contains("connection closed before a result") {
                                 t!("tui.events.operationUnknown", operation = operation).to_string()
                             } else {
-                                t!("tui.events.operationFailed", operation = operation, error = error).to_string()
-                            },
-                        );
+                                t!(
+                                    "tui.events.operationFailed",
+                                    operation = operation,
+                                    error = error
+                                )
+                                .to_string()
+                            });
                     }
                 }
                 self.dirty = true;
@@ -545,9 +565,10 @@ impl App {
                 }
             }
             crate::app_event::AppEvent::ModelSwapFailed { agent, error } => {
-                self.state
-                    .toasts
-                    .error(t!("tui.events.modelSwapFailed").to_string(), Some(format!("[{agent}] {error}")));
+                self.state.toasts.error(
+                    t!("tui.events.modelSwapFailed").to_string(),
+                    Some(format!("[{agent}] {error}")),
+                );
             }
             crate::app_event::AppEvent::ProviderSaved {
                 provider_name,
@@ -622,7 +643,10 @@ impl App {
                             self.state.agent_config.saved(view);
                             self.state.toasts.success(
                                 t!("tui.events.agentConfigSaved").to_string(),
-                                Some(t!("tui.events.runtimeSettingsUpdated", agent = agent).to_string()),
+                                Some(
+                                    t!("tui.events.runtimeSettingsUpdated", agent = agent)
+                                        .to_string(),
+                                ),
                             );
                             // The reasoning-effort override changes what
                             // the status bar shows — refetch the agent's

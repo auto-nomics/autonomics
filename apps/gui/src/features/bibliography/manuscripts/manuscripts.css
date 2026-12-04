@@ -129,12 +129,6 @@
   background: #287655 !important;
   color: #fff !important;
 }
-.manuscript-count {
-  font-size: 10px;
-  background: var(--muted);
-  padding: 1px 4px;
-  border-radius: 4px;
-}
 .manuscript-main {
   display: flex;
   flex: 1;
@@ -275,11 +269,54 @@
   padding: 22px;
   min-height: 0;
 }
-.manuscript-paper-scroll canvas {
-  display: block;
-  margin: auto;
+.manuscript-page {
+  position: relative;
+  margin: 0 auto 16px;
   box-shadow: 0 2px 9px #0002;
   background: white;
+}
+.manuscript-page canvas {
+  display: block;
+}
+.manuscript-page-pending {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #999;
+  font-size: 12px;
+}
+.manuscript-sync-mark {
+  position: absolute;
+  pointer-events: none;
+  background: rgb(9 105 218 / 0.18);
+  border-top: 1px solid rgb(9 105 218 / 0.6);
+  border-bottom: 1px solid rgb(9 105 218 / 0.6);
+  border-radius: 2px;
+  animation: manuscript-sync-fade 1.6s ease-out forwards;
+}
+.manuscript-sync-mark.is-selection {
+  animation: none;
+  border: 0;
+  border-radius: 0;
+}
+@keyframes manuscript-sync-fade {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+.manuscript-live-toggle.is-off {
+  opacity: 0.5;
+}
+.manuscript-live-toggle.is-running {
+  color: var(--primary);
+  animation: manuscript-live-pulse 1s ease-in-out infinite alternate;
+}
+.manuscript-live-toggle.is-failed {
+  color: var(--destructive);
+}
+@keyframes manuscript-live-pulse {
+  from { opacity: 0.45; }
+  to { opacity: 1; }
 }
 .manuscript-pagination {
   display: flex;
@@ -358,8 +395,6 @@
   font-size: 11px;
   line-height: 1.7;
 }
-.manuscript-review-card,
-.manuscript-comment,
 .manuscript-revision {
   border: 1px solid var(--border);
   border-radius: 5px;
@@ -367,14 +402,6 @@
   margin-bottom: 12px;
   font-size: 12px;
 }
-.manuscript-review-card header {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  margin-bottom: 9px;
-}
-.manuscript-review-card small,
-.manuscript-comment small,
 .manuscript-revision small {
   display: block;
   font-size: 10px;
@@ -385,31 +412,6 @@
   height: 220px;
   border: 1px solid var(--border);
   margin-bottom: 10px;
-}
-.manuscript-comment-form {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  margin-bottom: 20px;
-  font-size: 11px;
-}
-.manuscript-comment-form textarea {
-  resize: vertical;
-  min-height: 90px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--background);
-  padding: 9px;
-  font-size: 12px;
-}
-.manuscript-comment > button:first-child {
-  color: #438a6c;
-  font-size: 11px;
-}
-.manuscript-comment p {
-  white-space: pre-wrap;
-  line-height: 1.7;
-  margin: 8px 0;
 }
 .manuscript-revision pre,
 .manuscript-log {
@@ -561,3 +563,41 @@
 }
 
 .manuscript-main > .manuscript-files { flex: none; width: 184px; }
+.manuscript-citation-link {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.manuscript-commit {
+  border-bottom: 1px solid var(--border);
+  padding: 8px 2px;
+}
+.manuscript-commit-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  text-align: left;
+  font-size: 12px;
+}
+.manuscript-commit-summary small,
+.manuscript-commit-change strong {
+  display: block;
+  font-size: 10px;
+  color: var(--muted-foreground);
+}
+.manuscript-commit.is-open {
+  background: color-mix(in srgb, var(--muted) 60%, transparent);
+}
+.manuscript-commit-change {
+  margin: 9px 0;
+}
+.manuscript-change-status {
+  font-weight: 500;
+}
+.manuscript-change-status.is-added {
+  color: #287655;
+}
+.manuscript-change-status.is-deleted {
+  color: var(--destructive);
+}

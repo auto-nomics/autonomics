@@ -7,12 +7,12 @@
 
 import type { ComponentType } from "react";
 import type { LucideIcon } from "lucide-react";
+import type { EditorTabApi } from "./editor-tab-api";
 import type { EditorRef } from "./workbench-store";
 
-/** What an editor body receives. `api` is the workbench store module
- *  (imported directly by features); `runtime` arrives through
- *  WorkbenchRuntimeContext, so bodies can read agent state. */
-export type EditorContext = { editor: EditorRef };
+/** What an editor body receives: the `editor` data snapshot plus the unified
+ *  `tab` API (also reachable from any descendant via `useEditorTab()`). */
+export type EditorContext = { editor: EditorRef; tab?: EditorTabApi };
 
 export type EditorKindCommand = { id: string; title: string; run: () => void };
 

@@ -1,5 +1,5 @@
 //! Wiki REST module: entries / recycle bin / versions / search / links /
-//! mentions / image attachments, all funneled through the worker handle.
+//! mentions / attachments, all funneled through the worker handle.
 //!
 //! Mounted at `/api/v1/wiki`. The state is the worker handle
 //! (`Arc<WikiHandle>`); the wiki feature has no runtime gate.
@@ -205,6 +205,11 @@ pub fn router(handle: Arc<WikiHandle>) -> Router {
         .route(
             "/entries/{id}/attachments/{attachment_id}/raw",
             get(download_attachment),
+        )
+        .route("/entries/{id}/demos", post(save_demo))
+        .route(
+            "/entries/{id}/attachments/{attachment_id}/demo",
+            get(read_demo),
         )
         .route(
             "/entries/{id}/attachments/{attachment_id}",
@@ -722,11 +727,75 @@ async fn upload_attachment(
     Ok(Json(meta_json(&meta)))
 }
 
+#[derive(Deserialize, utoipa::ToSchema)]
+pub(crate) struct SaveDemoBody {
+    filename: String,
+    source: String,
+    previous_attachment_id: Option<String>,
+}
+
+#[utoipa::path(post, path = "/api/v1/wiki/entries/{id}/demos", tag = "wiki-attachments",
+    operation_id = "wiki_save_demo",
+    summary = "Create a Wiki TSX demo attachment or save a new immutable revision",
+    params(("id" = String, Path, description = "Entry UUID")),
+    request_body = SaveDemoBody,
+    responses((status = 201, body = crate::wiki_openapi::DemoAttachmentResponse),
+        (status = 400, body = ApiError), (status = 404, body = ApiError)),
+)]
+async fn save_demo(
+    State(handle): State<Arc<WikiHandle>>,
+    Path(id): Path<String>,
+    Json(body): Json<SaveDemoBody>,
+) -> Result<(StatusCode, Json<Value>), ApiErr> {
+    let entry_id = parse_uuid(&id, "entry")?;
+    let previous = body
+        .previous_attachment_id
+        .as_deref()
+        .map(|id| parse_uuid(id, "attachment"))
+        .transpose()?;
+    let meta = handle
+        .attach_demo(entry_id, body.filename, body.source, previous)
+        .await
+        .map_err(api_err)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({
+            "attachment": meta_json(&meta),
+            "markdown": wiki::attachments::demo_markdown_ref(&meta.entry_id, &meta.id, &meta.filename)
+        })),
+    ))
+}
+
+#[utoipa::path(get, path = "/api/v1/wiki/entries/{id}/attachments/{attachment_id}/demo",
+    tag = "wiki-attachments", operation_id = "wiki_read_demo",
+    summary = "Read the stored source of a Wiki TSX demo",
+    params(("id" = String, Path, description = "Entry UUID"), ("attachment_id" = String, Path, description = "Attachment UUID")),
+    responses((status = 200, body = crate::wiki_openapi::DemoSourceResponse),
+        (status = 400, body = ApiError), (status = 404, body = ApiError)),
+)]
+async fn read_demo(
+    State(handle): State<Arc<WikiHandle>>,
+    Path((entry_id, attachment_id)): Path<(String, String)>,
+) -> ApiResult {
+    let (meta, source) = handle
+        .get_demo(
+            parse_uuid(&entry_id, "entry")?,
+            parse_uuid(&attachment_id, "attachment")?,
+        )
+        .await
+        .map_err(api_err)?;
+    Ok(Json(json!({
+        "attachment": meta_json(&meta),
+        "source": source,
+        "markdown": wiki::attachments::demo_markdown_ref(&meta.entry_id, &meta.id, &meta.filename)
+    })))
+}
+
 #[utoipa::path(method(get), path = "/api/v1/wiki/entries/{id}/attachments/{attachment_id}/raw", tag = "wiki-attachments",
     operation_id = "wiki_download_attachment",
-    summary = "Download an image attachment; honours If-None-Match against the sha256 ETag",
+    summary = "Get attachment bytes; demo sources download as inert files",
     params(("id" = String, Path, /* Entry UUID */), ("attachment_id" = String, Path, /* Attachment UUID */), ("If-None-Match" = Option<String>, Header, /* ETag from a previous download */)),
-    responses((status = 200, description = "Image bytes; Content-Type is the stored MIME type", body = String, content_type = "application/octet-stream"), (status = 304, description = "Not modified"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
+    responses((status = 200, description = "Attachment bytes", body = String, content_type = "application/octet-stream"), (status = 304, description = "Not modified"), (status = 400, description = "Invalid input", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry or attachment not found", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
 )]
 async fn download_attachment(
     State(handle): State<Arc<WikiHandle>>,
@@ -772,11 +841,16 @@ async fn download_attachment(
     {
         return Ok((StatusCode::NOT_MODIFIED, response_headers).into_response());
     }
+    let demo = meta.mime == wiki::attachments::DEMO_MIME;
     response_headers.insert(
         header::CONTENT_TYPE,
-        meta.mime
-            .parse()
-            .map_err(|_| internal("invalid stored mime type").into_response())?,
+        (if demo {
+            "text/plain; charset=utf-8"
+        } else {
+            &meta.mime
+        })
+        .parse()
+        .map_err(|_| internal("invalid stored mime type").into_response())?,
     );
     let filename: String = meta
         .filename
@@ -785,16 +859,19 @@ async fn download_attachment(
         .collect();
     response_headers.insert(
         header::CONTENT_DISPOSITION,
-        format!("inline; filename=\"{filename}\"")
-            .parse()
-            .map_err(|_| internal("invalid filename").into_response())?,
+        format!(
+            "{}; filename=\"{filename}\"",
+            if demo { "attachment" } else { "inline" }
+        )
+        .parse()
+        .map_err(|_| internal("invalid filename").into_response())?,
     );
     Ok((response_headers, data).into_response())
 }
 
 #[utoipa::path(method(delete), path = "/api/v1/wiki/entries/{id}/attachments/{attachment_id}", tag = "wiki-attachments",
     operation_id = "wiki_detach_attachment",
-    summary = "Detach an image attachment",
+    summary = "Detach an image or demo attachment",
     params(("id" = String, Path, /* Entry UUID */), ("attachment_id" = String, Path, /* Attachment UUID */)),
     responses((status = 200, description = "Detached", body = crate::wiki_openapi::DetachResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found", body = ApiError, content_type = "application/json"), (status = 409, description = "Duplicate title, stale expected_mtime, or attachment still referenced", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
 )]

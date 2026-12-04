@@ -159,7 +159,8 @@ pub fn render_name_input(area: Rect, buf: &mut Buffer, state: &mut NameInputStat
     };
 
     if state.textarea.is_empty() {
-        let placeholder: String = t!("tui.nameInput.placeholder").to_string()
+        let placeholder: String = t!("tui.nameInput.placeholder")
+            .to_string()
             .chars()
             .take(editor_area.width as usize)
             .collect();

@@ -179,10 +179,7 @@ pub fn lag_to_sse(lag: LagFrame) -> axum::response::sse::Event {
 /// wiki worker is dropped (the change channel closes). A lagging
 /// receiver resyncs from the latest change — the frame only names
 /// entries, so the newest one invalidates everything an older one did.
-pub fn spawn_wiki_event_bridge(
-    hub: EventHub,
-    wiki: wiki::service::WikiHandle,
-) {
+pub fn spawn_wiki_event_bridge(hub: EventHub, wiki: wiki::service::WikiHandle) {
     let mut rx = wiki.subscribe_changes();
     tokio::spawn(async move {
         loop {

@@ -1,5 +1,6 @@
 //! Interactive DAG overlay: runtime fetch, key handling, and rendering.
 
+use i18n::t;
 use ratatui::{
     layout::Rect,
     prelude::Buffer,
@@ -7,7 +8,6 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Paragraph, StatefulWidget, Widget as _},
 };
-use i18n::t;
 
 use super::*;
 
@@ -29,8 +29,7 @@ impl App {
             .get(self.state.active_agent_idx)
             .map(|session| session.name.clone())
         else {
-            self.state.dag_view_error =
-                Some(t!("tui.dagView.noActiveAgent").to_string());
+            self.state.dag_view_error = Some(t!("tui.dagView.noActiveAgent").to_string());
             return;
         };
         let client = self.client.clone();
@@ -92,11 +91,7 @@ impl App {
 
         let Some(snapshot) = self.state.dag_snapshot.as_ref() else {
             let loading = t!("tui.dagView.loading").to_string();
-            let message = self
-                .state
-                .dag_view_error
-                .as_deref()
-                .unwrap_or(&loading);
+            let message = self.state.dag_view_error.as_deref().unwrap_or(&loading);
             Paragraph::new(Line::from(Span::styled(
                 message.to_string(),
                 Style::default().fg(if self.state.dag_view_error.is_some() {

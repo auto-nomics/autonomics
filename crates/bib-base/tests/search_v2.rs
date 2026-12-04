@@ -73,14 +73,20 @@ async fn fields_phrases_identifiers_and_years_preserve_query_intent() {
     let mut lower = key.clone();
     lower.make_ascii_lowercase();
     assert_eq!(
-        ids(&db.search_v2(request(term(&lower, SearchField::Identifier))).await.unwrap()),
+        ids(&db
+            .search_v2(request(term(&lower, SearchField::Identifier)))
+            .await
+            .unwrap()),
         vec!["a"],
         "citekey matches the identifier field case-insensitively"
     );
     let (stem, _) = key.split_once('-').expect("citekey stem + suffix");
     assert!(
-        ids(&db.search_v2(request(term(stem, SearchField::Identifier))).await.unwrap())
-            .is_empty(),
+        ids(&db
+            .search_v2(request(term(stem, SearchField::Identifier)))
+            .await
+            .unwrap())
+        .is_empty(),
         "identifier: stays exact for citekeys, like DOIs"
     );
     assert_eq!(

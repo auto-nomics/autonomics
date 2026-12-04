@@ -161,13 +161,16 @@ pub(crate) async fn provision_missing_bundles(state_dir: &Path) -> Result<PanelB
                         PanelBundleOutcome::Installed { version } => {
                             println!(
                                 "  {}",
-                                t!("cli.panels.bundleInstalled", repo = status.repo, version = version)
+                                t!(
+                                    "cli.panels.bundleInstalled",
+                                    repo = status.repo,
+                                    version = version
+                                )
                             )
                         }
-                        PanelBundleOutcome::Missing => println!(
-                            "  {}",
-                            t!("cli.panels.bundleMissing", repo = status.repo)
-                        ),
+                        PanelBundleOutcome::Missing => {
+                            println!("  {}", t!("cli.panels.bundleMissing", repo = status.repo))
+                        }
                         PanelBundleOutcome::Failed(error) => {
                             println!(
                                 "  {}",

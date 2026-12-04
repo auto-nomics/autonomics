@@ -93,7 +93,9 @@ impl PickerTarget {
     pub fn describe(&self) -> String {
         match self {
             Self::Single { agent } => agent.clone(),
-            Self::AllFiltered { agents } => t!("tui.modelPicker.filteredAgents", count = agents.len()).to_string(),
+            Self::AllFiltered { agents } => {
+                t!("tui.modelPicker.filteredAgents", count = agents.len()).to_string()
+            }
         }
     }
 }
@@ -298,7 +300,10 @@ pub fn render_agent_model_picker(
         .unwrap_or_default();
     Widget::render(
         Paragraph::new(Line::from(vec![
-            Span::styled(t!("tui.modelPicker.applyTo").to_string(), Style::default().fg(theme.text_faint)),
+            Span::styled(
+                t!("tui.modelPicker.applyTo").to_string(),
+                Style::default().fg(theme.text_faint),
+            ),
             Span::styled(
                 target_label,
                 Style::default().fg(theme.text).add_modifier(Modifier::BOLD),
@@ -331,21 +336,30 @@ pub fn render_agent_model_picker(
                 .fg(theme.accent)
                 .add_modifier(Modifier::BOLD),
         ),
-        Span::styled(t!("tui.modelPicker.select").to_string(), Style::default().fg(theme.text_faint)),
+        Span::styled(
+            t!("tui.modelPicker.select").to_string(),
+            Style::default().fg(theme.text_faint),
+        ),
         Span::styled(
             "↑↓",
             Style::default()
                 .fg(theme.accent)
                 .add_modifier(Modifier::BOLD),
         ),
-        Span::styled(t!("tui.modelPicker.navigate").to_string(), Style::default().fg(theme.text_faint)),
+        Span::styled(
+            t!("tui.modelPicker.navigate").to_string(),
+            Style::default().fg(theme.text_faint),
+        ),
         Span::styled(
             "Esc",
             Style::default()
                 .fg(theme.accent)
                 .add_modifier(Modifier::BOLD),
         ),
-        Span::styled(t!("tui.modelPicker.cancel").to_string(), Style::default().fg(theme.text_faint)),
+        Span::styled(
+            t!("tui.modelPicker.cancel").to_string(),
+            Style::default().fg(theme.text_faint),
+        ),
     ]);
     Widget::render(Paragraph::new(footer), v_regions[4], buf);
 }

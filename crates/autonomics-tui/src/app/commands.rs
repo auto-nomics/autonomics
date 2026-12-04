@@ -1,8 +1,8 @@
 //! Command palette dispatch and shortcut actions.
 
 use super::history::compute_search_matches;
-use i18n::t;
 use super::*;
+use i18n::t;
 
 impl App {
     // ── Command palette ─────────────────────────────────
@@ -211,9 +211,10 @@ impl App {
             CommandAction::SplitVertical | CommandAction::SplitHorizontal => {
                 let count = self.state.sessions.len();
                 if count < 2 {
-                    self.state
-                        .toasts
-                        .info(t!("tui.cmd.splitTitle").to_string(), Some(t!("tui.cmd.splitDetail").to_string()));
+                    self.state.toasts.info(
+                        t!("tui.cmd.splitTitle").to_string(),
+                        Some(t!("tui.cmd.splitDetail").to_string()),
+                    );
                 } else {
                     let current = self.state.active_agent_idx;
                     let other = (current + 1) % count;

@@ -14,6 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { extractWikiTargets, useWikiMarkdown } from "./markdown";
+import { WikiVisualBlocks } from "./math-blocks";
 import { attachCitationHoverCards } from "./citation-hover-card";
 import { attachSelectionSend } from "./selection-send";
 import { useContextBasket } from "@/features/context/context-basket";
@@ -244,6 +245,7 @@ export function ReadingView({
           className="md wiki-md mx-auto max-w-3xl break-words text-sm"
           dangerouslySetInnerHTML={{ __html: html }}
         />
+        <WikiVisualBlocks root={containerRef} />
         {imagePreview}
         {footer}
       </ScrollArea>

@@ -1,4 +1,4 @@
-//! Bibliography-owned source editor and human review API.
+//! Bibliography-owned source editor API.
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, Query, State},
@@ -8,10 +8,9 @@ use axum::{
 };
 use base64::Engine as _;
 use bib_base::BibShared;
-use manuscript_core::{Error, ProjectPatch};
+use manuscript_core::{CompileSnapshot, Error, ProjectPatch};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, sync::Arc};
 
 type Shared = State<Arc<BibShared>>;
@@ -46,26 +45,34 @@ pub fn router() -> Router<Arc<BibShared>> {
             put(save_asset).delete(delete_asset).get(asset_bytes),
         )
         .route("/manuscripts/{id}/history", get(history))
+        .route("/manuscripts/{id}/history/git", get(git_log))
+        .route("/manuscripts/{id}/history/git/{commit}", get(git_show))
+        .route(
+            "/manuscripts/{id}/history/git/{commit}/restore",
+            post(git_restore),
+        )
         .route("/manuscripts/{id}/restore", post(restore))
-        .route("/manuscripts/{id}/proposals", post(propose))
-        .route(
-            "/manuscripts/{id}/proposals/{proposal}/resolve",
-            post(resolve),
-        )
-        .route("/manuscripts/{id}/comments", post(comment))
-        .route(
-            "/manuscripts/{id}/comments/{comment}",
-            patch(resolve_comment),
-        )
-        .route("/manuscripts/{id}/references", post(references))
+        .route("/manuscripts/citekeys/search", get(search_citekeys))
+        .route("/manuscripts/citekeys/resolve", get(resolve_citekeys))
         .route("/manuscripts/{id}/compile", post(compile))
         .route("/manuscripts/{id}/export", get(export))
         .route("/manuscripts/{id}/builds/latest", get(latest_build))
         .route("/manuscripts/{id}/builds/{build}/pdf", get(pdf))
+        .route("/manuscripts/{id}/builds/{build}/synctex", get(synctex))
         .layer(DefaultBodyLimit::max(24 * 1024 * 1024))
 }
 async fn list(State(s): Shared) -> ApiResult {
-    value(s.manuscripts.list_projects().await?)
+    let projects = s.manuscripts.list_projects().await?;
+    let library = bib_base::manuscript_citations::library_citekeys(&s.bib).await?;
+    let mut listed = Vec::with_capacity(projects.len());
+    for project in &projects {
+        let count =
+            bib_base::manuscript_citations::cited_count(&s.manuscripts, project, &library).await;
+        let mut item = serde_json::to_value(project).map_err(Error::from)?;
+        item["cited_count"] = json!(count);
+        listed.push(item);
+    }
+    value(listed)
 }
 #[derive(Deserialize)]
 struct Create {
@@ -75,7 +82,17 @@ async fn create(State(s): Shared, Json(b): Json<Create>) -> ApiResult {
     value(s.manuscripts.create_project(&b.title).await?)
 }
 async fn detail(State(s): Shared, Path(id): Path<String>) -> ApiResult {
-    value(s.manuscripts.detail(&id).await?)
+    let detail = s.manuscripts.detail(&id).await?;
+    let library = bib_base::manuscript_citations::library_citekeys(&s.bib).await?;
+    let count =
+        bib_base::manuscript_citations::cited_count(&s.manuscripts, &detail.project, &library)
+            .await;
+    let mut item = serde_json::to_value(detail).map_err(Error::from)?;
+    item["cited_count"] = json!(count);
+    // The snapshot the caller loaded; restoring a whole project hands it back.
+    item["snapshot"] = json!(s.manuscripts.head_snapshot(&id).await?);
+    item["git"] = json!(s.manuscripts.has_git_history(&id).await?);
+    value(item)
 }
 async fn update(
     State(s): Shared,
@@ -122,6 +139,41 @@ struct History {
 async fn history(State(s): Shared, Path(id): Path<String>, Query(b): Query<History>) -> ApiResult {
     value(s.manuscripts.history(&id, b.path.as_deref()).await?)
 }
+/// The project's commits, newest first.
+#[derive(Deserialize)]
+struct GitLog {
+    #[serde(default)]
+    limit: Option<usize>,
+}
+async fn git_log(State(s): Shared, Path(id): Path<String>, Query(b): Query<GitLog>) -> ApiResult {
+    value(s.manuscripts.git_log(&id, b.limit.unwrap_or(50)).await?)
+}
+async fn git_show(State(s): Shared, Path((id, commit)): Path<(String, String)>) -> ApiResult {
+    value(s.manuscripts.git_show(&id, &commit).await?)
+}
+#[derive(Deserialize)]
+struct GitRestore {
+    expected_snapshot: String,
+}
+async fn git_restore(
+    State(s): Shared,
+    Path((id, commit)): Path<(String, String)>,
+    Json(b): Json<GitRestore>,
+) -> ApiResult {
+    let detail = s
+        .manuscripts
+        .git_restore(&id, &commit, &b.expected_snapshot)
+        .await?;
+    let library = bib_base::manuscript_citations::library_citekeys(&s.bib).await?;
+    let count =
+        bib_base::manuscript_citations::cited_count(&s.manuscripts, &detail.project, &library)
+            .await;
+    let mut item = serde_json::to_value(detail).map_err(Error::from)?;
+    item["cited_count"] = json!(count);
+    item["snapshot"] = json!(s.manuscripts.head_snapshot(&id).await?);
+    item["git"] = json!(true);
+    value(item)
+}
 #[derive(Deserialize)]
 struct Restore {
     path: String,
@@ -135,137 +187,61 @@ async fn restore(State(s): Shared, Path(id): Path<String>, Json(b): Json<Restore
             .await?,
     )
 }
+/// Citation completion for the manuscript editor: light records only.
 #[derive(Deserialize)]
-struct Propose {
-    path: String,
-    content: String,
-    base_revision: u64,
-    summary: String,
+struct CitekeySearch {
+    q: String,
+    limit: Option<usize>,
 }
-async fn propose(State(s): Shared, Path(id): Path<String>, Json(b): Json<Propose>) -> ApiResult {
-    value(
-        s.manuscripts
-            .propose(
-                &id,
-                &b.path,
-                &b.content,
-                b.base_revision,
-                &b.summary,
-                "human",
-            )
-            .await?,
-    )
+async fn search_citekeys(State(s): Shared, Query(b): Query<CitekeySearch>) -> ApiResult {
+    let limit = b.limit.unwrap_or(20).min(50);
+    let articles =
+        bib_base::manuscript_citations::search_citekeys(&s.bib, b.q.trim(), limit).await?;
+    let items: Vec<Value> = articles
+        .iter()
+        .map(|article| {
+            json!({
+                "citekey": article.citekey,
+                "id": article.id,
+                "title": article.title,
+                "year": article.year,
+                "authors": article.authors.iter().map(|a| &a.last_name).take(3).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    value(items)
 }
+/// Which cited keys the library knows; the rest are flagged before a compile.
 #[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Action {
-    Accept,
-    Reject,
+struct CitekeyResolve {
+    keys: String,
 }
-#[derive(Deserialize)]
-struct Resolve {
-    action: Action,
-}
-async fn resolve(
-    State(s): Shared,
-    Path((id, proposal)): Path<(String, String)>,
-    Json(b): Json<Resolve>,
-) -> ApiResult {
-    value(
-        s.manuscripts
-            .resolve_proposal(&id, &proposal, matches!(b.action, Action::Accept))
-            .await?,
-    )
-}
-#[derive(Deserialize)]
-struct CommentInput {
-    path: String,
-    start_line: usize,
-    end_line: usize,
-    body: String,
-    expected_revision: Option<u64>,
-}
-async fn comment(
-    State(s): Shared,
-    Path(id): Path<String>,
-    Json(b): Json<CommentInput>,
-) -> ApiResult {
-    value(
-        s.manuscripts
-            .add_comment_at_revision(
-                &id,
-                &b.path,
-                b.start_line,
-                b.end_line,
-                &b.body,
-                "human",
-                b.expected_revision,
-            )
-            .await?,
-    )
-}
-#[derive(Deserialize)]
-struct ResolveComment {
-    resolved: bool,
-}
-async fn resolve_comment(
-    State(s): Shared,
-    Path((id, comment)): Path<(String, String)>,
-    Json(b): Json<ResolveComment>,
-) -> ApiResult {
-    value(
-        s.manuscripts
-            .resolve_comment(&id, &comment, b.resolved)
-            .await?,
-    )
-}
-#[derive(Deserialize)]
-struct References {
-    article_ids: Vec<String>,
-    expected_revision: u64,
-}
-async fn references(
-    State(s): Shared,
-    Path(id): Path<String>,
-    Json(b): Json<References>,
-) -> ApiResult {
-    if b.article_ids.len() > 2000 {
-        return Err(Error::Invalid("at most 2000 references per project".into()).into());
-    }
-    let mut keys = BTreeMap::new();
-    let mut entries = vec![];
-    let mut ids = vec![];
-    for id in b.article_ids {
-        if keys.contains_key(&id) {
-            continue;
-        }
-        let article = s
-            .bib
-            .get_article(&id)
-            .await
-            .map_err(|e| Error::Invalid(e.to_string()))?
-            .ok_or(Error::NotFound)?;
-        // Library IDs, unlike titles/authors, are stable across metadata editing.
-        let key = format!("ref{:x}", Sha256::digest(id.as_bytes()));
-        let bib = bib_base::export::to_bibtex(&article);
-        let open = bib
-            .find('{')
-            .ok_or_else(|| Error::Invalid("invalid bibliography entry".into()))?;
-        let comma = bib
-            .find(',')
-            .ok_or_else(|| Error::Invalid("invalid bibliography entry".into()))?;
-        entries.push(format!("{}{}{}", &bib[..=open], key, &bib[comma..]));
-        keys.insert(id.clone(), key);
-        ids.push(id);
-    }
-    let file = s
-        .manuscripts
-        .sync_references(&id, ids, &entries.join("\n\n"), b.expected_revision)
-        .await?;
-    value(json!({"file":file,"keys":keys}))
+async fn resolve_citekeys(State(s): Shared, Query(b): Query<CitekeyResolve>) -> ApiResult {
+    let keys: Vec<String> = b
+        .keys
+        .split(',')
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+        .take(1000)
+        .map(str::to_owned)
+        .collect();
+    let found = bib_base::manuscript_citations::known_citekeys(&s.bib, &keys).await?;
+    value(json!({ "found": found }))
 }
 static COMPILE_PERMITS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
-async fn compile(State(s): Shared, Path(id): Path<String>) -> Result<Json<Value>, Response> {
+/// A live preview compiles the editor's unsaved text. The result goes back in
+/// the response and is never stored: it must not replace the project's build.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CompileRequest {
+    #[serde(default)]
+    draft: std::collections::BTreeMap<String, String>,
+}
+async fn compile(
+    State(s): Shared,
+    Path(id): Path<String>,
+    body: axum::body::Bytes,
+) -> Result<Json<Value>, Response> {
     let _permit = COMPILE_PERMITS.try_acquire().map_err(|_| {
         (
             StatusCode::TOO_MANY_REQUESTS,
@@ -273,31 +249,69 @@ async fn compile(State(s): Shared, Path(id): Path<String>) -> Result<Json<Value>
         )
             .into_response()
     })?;
-    let snapshot = s
-        .manuscripts
-        .compile_snapshot(&id)
-        .await
-        .map_err(|e| ApiError(e).into_response())?;
+    // The body is optional: an absent, blank or `null` one compiles the saved files.
+    let text = std::str::from_utf8(&body)
+        .map_err(|e| ApiError(Error::Invalid(e.to_string())).into_response())?;
+    let request: Option<CompileRequest> = if text.trim().is_empty() || text.trim() == "null" {
+        None
+    } else {
+        Some(serde_json::from_str(text).map_err(|e| {
+            ApiError(Error::Invalid(format!("invalid compile request: {e}"))).into_response()
+        })?)
+    };
+    // Only a body that names files is a draft; `{}` is a plain compile.
+    let draft = request.filter(|request| !request.draft.is_empty());
+    let (snapshot, citations) = bib_base::manuscript_citations::compile_snapshot_with_draft(
+        &s.manuscripts,
+        &s.bib,
+        &id,
+        draft.as_ref().map(|request| &request.draft),
+    )
+    .await
+    .map_err(|e| ApiError(e).into_response())?;
+    // Cited keys nobody defines are a hard error: do not spend a compile on them.
+    if let Some(build) = snapshot.unresolved_build(&citations) {
+        if draft.is_none() {
+            s.manuscripts
+                .save_build(&id, &build, None)
+                .await
+                .map_err(|e| ApiError(e).into_response())?;
+        }
+        return compile_response(build, None, None, draft.is_some())
+            .map_err(IntoResponse::into_response);
+    }
+    let notes = CompileSnapshot::bibliography_diagnostics(&citations);
     let revisions = snapshot.source_revisions;
     let result = manuscript_engine::EngineConfig::from_env()
         .compile(snapshot.files, &snapshot.main_file)
         .await;
-    let (success, pdf, log, diagnostics) = match result {
+    let (success, pdf, synctex, log, diagnostics) = match result {
         Ok(output) => (
             output.success,
             output.pdf,
+            output.synctex.filter(|_| output.success),
             output.log,
-            output
-                .diagnostics
+            notes
                 .into_iter()
-                .map(|d| serde_json::to_value(d).unwrap_or(Value::Null))
+                .chain(
+                    output
+                        .diagnostics
+                        .into_iter()
+                        .map(|d| serde_json::to_value(d).unwrap_or(Value::Null)),
+                )
                 .collect(),
         ),
         Err(error) => (
             false,
             None,
+            None,
             error.to_string(),
-            vec![json!({"severity":"error","message":error.to_string(),"file":null,"line":null})],
+            notes
+                .into_iter()
+                .chain([
+                    json!({"severity":"error","message":error.to_string(),"file":null,"line":null}),
+                ])
+                .collect(),
         ),
     };
     let build = manuscript_core::Build {
@@ -308,15 +322,64 @@ async fn compile(State(s): Shared, Path(id): Path<String>) -> Result<Json<Value>
         diagnostics,
         source_revisions: revisions,
         created_at: chrono::Utc::now().to_rfc3339(),
+        synctex: synctex.is_some(),
     };
+    if draft.is_some() {
+        return compile_response(build, pdf, synctex, true).map_err(IntoResponse::into_response);
+    }
     s.manuscripts
-        .save_build(&id, &build, pdf)
+        .save_build_with_synctex(&id, &build, pdf.clone(), synctex.as_deref())
         .await
         .map_err(|e| ApiError(e).into_response())?;
-    value(build).map_err(IntoResponse::into_response)
+    compile_response(build, None, synctex, false).map_err(IntoResponse::into_response)
+}
+/// A build record plus its gzipped SyncTeX map; a draft also carries its PDF,
+/// because neither is written to the project.
+fn compile_response(
+    build: manuscript_core::Build,
+    pdf: Option<Vec<u8>>,
+    synctex: Option<Vec<u8>>,
+    draft: bool,
+) -> ApiResult {
+    let mut item = serde_json::to_value(&build).map_err(Error::from)?;
+    let encode = |bytes: Option<Vec<u8>>| {
+        bytes
+            .map(|bytes| Value::String(base64::engine::general_purpose::STANDARD.encode(bytes)))
+            .unwrap_or(Value::Null)
+    };
+    if draft {
+        item["draft"] = json!(true);
+        item["pdf_base64"] = encode(pdf);
+    }
+    item["synctex_base64"] = encode(synctex);
+    value(item)
+}
+/// The gzipped SyncTeX map of a stored build, for aligning the PDF with the
+/// source editor. `404` when the build has none.
+async fn synctex(
+    State(s): Shared,
+    Path((id, build)): Path<(String, String)>,
+) -> Result<Response, ApiError> {
+    let bytes = s.manuscripts.build_synctex(&id, &build).await?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/gzip"),
+            (header::CACHE_CONTROL, "private, no-store"),
+        ],
+        bytes,
+    )
+        .into_response())
 }
 async fn latest_build(State(s): Shared, Path(id): Path<String>) -> ApiResult {
-    value(s.manuscripts.latest_build(&id).await?)
+    let build = s.manuscripts.latest_build(&id).await?;
+    // The map travels with the record so the editor can align the PDF with the
+    // source as soon as a project opens; desktop builds cannot fetch binaries.
+    let synctex = if build.synctex {
+        s.manuscripts.build_synctex(&id, &build.id).await.ok()
+    } else {
+        None
+    };
+    compile_response(build, None, synctex, false)
 }
 async fn pdf(
     State(s): Shared,
@@ -403,96 +466,252 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
     }
-    #[tokio::test]
-    async fn proposal_accept_requires_current_base_and_comment_tracks_revision() {
-        let shared = Arc::new(BibShared::open_in_memory().await.unwrap());
-        let project = shared.manuscripts.create_project("Review").await.unwrap();
-        let app = router().with_state(shared.clone());
-        let proposal = shared
-            .manuscripts
-            .propose(
-                &project.id,
-                "main.tex",
-                "Agent proposal",
-                1,
-                "Rewrite",
-                "agent:test",
-            )
+    /// Insert the project's `\maketitle` citation to `paper-1`; returns its citekey.
+    async fn cite_library_article(shared: &Arc<BibShared>, id: &str) -> String {
+        let title = if shared.bib.get_article("paper-1").await.unwrap().is_some() {
+            "Corrected title"
+        } else {
+            "Original title"
+        };
+        shared
+            .bib
+            .upsert_article(&bib_types::Article::new("paper-1", title))
             .await
             .unwrap();
-        let (status, _) = call(
-            &app,
-            "POST",
-            &format!(
-                "/manuscripts/{}/proposals/{}/resolve",
-                project.id, proposal.id
-            ),
-            json!({"action":"accept"}),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK);
-        let (status,comment)=call(&app,"POST",&format!("/manuscripts/{}/comments",project.id),json!({"path":"main.tex","start_line":1,"end_line":1,"body":"Review this","expected_revision":2})).await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(comment["revision"], 2);
-        let (status,_) = call(&app,"POST",&format!("/manuscripts/{}/comments",project.id),json!({"path":"main.tex","start_line":1,"end_line":1,"body":"stale","expected_revision":1})).await;
-        assert_eq!(status, StatusCode::CONFLICT);
+        let key = shared
+            .bib
+            .get_article("paper-1")
+            .await
+            .unwrap()
+            .unwrap()
+            .citekey
+            .expect("the library assigns a citekey");
+        let stored = shared.manuscripts.detail(id).await.unwrap();
+        let main = stored.files.iter().find(|f| f.path == "main.tex").unwrap();
+        let source = main
+            .content
+            .replace("\\maketitle", &format!("\\maketitle\\cite{{{key}}}"));
+        assert!(source.contains(&key), "template lost \\maketitle");
+        shared
+            .manuscripts
+            .save_file(id, "main.tex", &source, main.revision, "human", "cite")
+            .await
+            .unwrap();
+        key
     }
     #[tokio::test]
-    async fn references_sync_is_atomic_and_keys_survive_metadata_changes() {
+    async fn bibliography_is_derived_from_the_library_at_compile_time() {
         let shared = Arc::new(BibShared::open_in_memory().await.unwrap());
         let p = shared
             .manuscripts
             .create_project("Citations")
             .await
             .unwrap();
-        shared
-            .bib
-            .upsert_article(&bib_types::Article::new("paper-1", "Original title"))
-            .await
-            .unwrap();
+        let key = cite_library_article(&shared, &p.id).await;
+        // Metadata corrections in the library reach the next compile on their own.
+        cite_library_article(&shared, &p.id).await;
         let app = router().with_state(shared.clone());
-        let path = format!("/manuscripts/{}/references", p.id);
-        let (status, first) = call(
-            &app,
-            "POST",
-            &path,
-            json!({"article_ids":["paper-1"],"expected_revision":1}),
-        )
-        .await;
+        let (status, listed) = call(&app, "GET", "/manuscripts", Value::Null).await;
         assert_eq!(status, StatusCode::OK);
-        shared
-            .bib
-            .upsert_article(&bib_types::Article::new("paper-1", "Corrected title"))
-            .await
-            .unwrap();
-        let (status, second) = call(
-            &app,
-            "POST",
-            &path,
-            json!({"article_ids":["paper-1"],"expected_revision":2}),
+        assert_eq!(listed[0]["cited_count"], 1);
+        let (snapshot, report) = bib_base::manuscript_citations::compile_snapshot(
+            &shared.manuscripts,
+            &shared.bib,
+            &p.id,
         )
-        .await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(first["keys"], second["keys"]);
+        .await
+        .unwrap();
+        assert_eq!(report, manuscript_core::BibReport::default());
+        let references = String::from_utf8(snapshot.files["references.bib"].clone()).unwrap();
+        assert!(
+            references.contains(&format!("@article{{{key},")),
+            "{references}"
+        );
+        assert!(references.contains("Corrected title"), "{references}");
+        // The project keeps no copy of the entry.
+        let stored = shared.manuscripts.detail(&p.id).await.unwrap();
+        assert!(!stored.files[1].content.contains("@article"));
+        assert!(stored.project.article_ids.is_empty());
         let (status, _) = call(
             &app,
             "POST",
-            &path,
-            json!({"article_ids":["missing"],"expected_revision":3}),
+            &format!("/manuscripts/{}/compile", p.id),
+            Value::Null,
         )
         .await;
-        assert_eq!(status, StatusCode::NOT_FOUND);
-        let detail = shared.manuscripts.detail(&p.id).await.unwrap();
-        assert_eq!(detail.project.article_ids, vec!["paper-1"]);
-        assert_eq!(
-            detail
-                .files
-                .iter()
-                .find(|f| f.path == "references.bib")
-                .unwrap()
-                .revision,
-            3
+        assert_eq!(status, StatusCode::OK);
+    }
+    #[tokio::test]
+    async fn a_draft_compile_is_answered_but_never_stored() {
+        let shared = Arc::new(BibShared::open_in_memory().await.unwrap());
+        let p = shared.manuscripts.create_project("Draft").await.unwrap();
+        let app = router().with_state(shared.clone());
+        let (status, build) = call(
+            &app,
+            "POST",
+            &format!("/manuscripts/{}/compile", p.id),
+            json!({"draft":{"main.tex":"\\cite{only-in-the-draft}"}}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(build["draft"], true);
+        // The draft's own citation was checked, and its failure is not persisted.
+        assert!(build["log"].as_str().unwrap().contains("only-in-the-draft"));
+        assert!(shared.manuscripts.latest_build(&p.id).await.is_err());
+        // The stored source is untouched.
+        assert!(
+            !shared.manuscripts.detail(&p.id).await.unwrap().files[0]
+                .content
+                .contains("only-in-the-draft")
         );
+        let (status, _) = call(
+            &app,
+            "POST",
+            &format!("/manuscripts/{}/compile", p.id),
+            json!({"draft":{"../escape.tex":"x"}}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let (status, _) = call(
+            &app,
+            "POST",
+            &format!("/manuscripts/{}/compile", p.id),
+            json!({"unexpected":1}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        // An empty object is how the editor compiles the saved project: stored.
+        assert!(matches!(
+            call(
+                &app,
+                "POST",
+                &format!("/manuscripts/{}/compile", p.id),
+                json!({})
+            )
+            .await
+            .1
+            .get("draft"),
+            None
+        ));
+    }
+    #[tokio::test]
+    async fn project_history_is_served_from_git() {
+        let shared = Arc::new(BibShared::open_in_memory().await.unwrap());
+        let p = shared.manuscripts.create_project("History").await.unwrap();
+        let app = router().with_state(shared.clone());
+        let (status, detail) =
+            call(&app, "GET", &format!("/manuscripts/{}", p.id), Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "{detail}");
+        assert_eq!(detail["git"], true);
+        let snapshot = detail["snapshot"].as_str().unwrap().to_owned();
+        let original = shared.manuscripts.detail(&p.id).await.unwrap().files[0]
+            .content
+            .clone();
+        shared
+            .manuscripts
+            .save_file(&p.id, "main.tex", "Rewritten", 1, "/root/writer", "Rewrite")
+            .await
+            .unwrap();
+        let (status, log) = call(
+            &app,
+            "GET",
+            &format!("/manuscripts/{}/history/git", p.id),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(log.as_array().unwrap().len(), 2, "{log}");
+        assert_eq!(log[0]["message"], "Rewrite");
+        assert_eq!(log[0]["author"], "/root/writer");
+        let first = log[1]["id"].as_str().unwrap();
+        let (status, shown) = call(
+            &app,
+            "GET",
+            &format!("/manuscripts/{}/history/git/{first}", p.id),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(shown["changes"][0]["path"], "main.tex");
+        assert!(
+            shown["changes"][0]["patch"]
+                .as_str()
+                .unwrap()
+                .contains("+++ b/main.tex")
+        );
+        // A stale snapshot is refused; the current one restores the project.
+        let path = format!("/manuscripts/{}/history/git/{first}/restore", p.id);
+        let (status, _) = call(&app, "POST", &path, json!({"expected_snapshot": "stale"})).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        // Reloading gives the snapshot to hand back.
+        let (_, current) = call(&app, "GET", &format!("/manuscripts/{}", p.id), Value::Null).await;
+        let snapshot = current["snapshot"].as_str().unwrap();
+        let (status, restored) =
+            call(&app, "POST", &path, json!({"expected_snapshot": snapshot})).await;
+        assert_eq!(status, StatusCode::OK, "{restored}");
+        let file = restored["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["path"] == "main.tex")
+            .unwrap();
+        assert_eq!(file["content"], original);
+        assert_eq!(file["revision"], 3);
+        // The restore moved the project on: reusing that snapshot is now stale.
+        let (status, _) = call(&app, "POST", &path, json!({"expected_snapshot": snapshot})).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+    }
+    #[tokio::test]
+    async fn citekey_lookup_endpoints_serve_the_editor() {
+        let shared = Arc::new(BibShared::open_in_memory().await.unwrap());
+        let p = shared.manuscripts.create_project("Editor").await.unwrap();
+        let key = cite_library_article(&shared, &p.id).await;
+        let app = router().with_state(shared.clone());
+        let (status, hits) = call(
+            &app,
+            "GET",
+            &format!("/manuscripts/citekeys/search?q={}", &key[..5]),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(hits.as_array().unwrap().len(), 1);
+        assert_eq!(hits[0]["citekey"], key);
+        assert_eq!(hits[0]["title"], "Original title");
+        let (status, found) = call(
+            &app,
+            "GET",
+            &format!("/manuscripts/citekeys/resolve?keys={key},%20absent,"),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(found, json!({"found":[key]}));
+    }
+    #[tokio::test]
+    async fn unknown_citation_key_fails_the_build_before_compiling() {
+        let shared = Arc::new(BibShared::open_in_memory().await.unwrap());
+        let p = shared.manuscripts.create_project("Broken").await.unwrap();
+        shared
+            .manuscripts
+            .save_file(&p.id, "main.tex", "\\cite{nowhere}", 1, "human", "typo")
+            .await
+            .unwrap();
+        let app = router().with_state(shared.clone());
+        let (status, build) = call(
+            &app,
+            "POST",
+            &format!("/manuscripts/{}/compile", p.id),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(build["status"], "failed");
+        assert!(build["log"].as_str().unwrap().contains("nowhere"));
+        assert_eq!(build["diagnostics"][0]["severity"], "error");
+        let (status, listed) = call(&app, "GET", "/manuscripts", Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(listed[0]["cited_count"], 0);
     }
     /// Requires the actual worker via AUTONOMICS_MANUSCRIPT_WORKER and a provisioned TeX cache.
     #[tokio::test]
@@ -517,17 +736,14 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
         let id = project["id"].as_str().unwrap();
-        let (status, references) = call(
-            &app,
-            "POST",
-            &format!("/manuscripts/{id}/references"),
-            json!({"article_ids":["integration-reference"],"expected_revision":1}),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK);
-        let key = references["keys"]["integration-reference"]
-            .as_str()
-            .unwrap();
+        let key = shared
+            .bib
+            .get_article("integration-reference")
+            .await
+            .unwrap()
+            .unwrap()
+            .citekey
+            .expect("the library assigns a citekey");
         let source = format!(
             r"\documentclass{{article}}\usepackage{{graphicx}}\begin{{document}}\input{{sections/introduction}}\cite{{{key}}}\includegraphics{{figures/figure.png}}\bibliographystyle{{plain}}\bibliography{{references}}\end{{document}}"
         );
@@ -551,12 +767,35 @@ mod tests {
             Value::Null,
         )
         .await;
-        assert_eq!(status, StatusCode::OK);
+        assert_eq!(status, StatusCode::OK, "{}", build);
         assert_eq!(build["status"], "succeeded", "{}", build["log"]);
         assert_eq!(build["main_file"], "main.tex");
+        // The build keeps the map that links source lines to PDF positions.
+        assert_eq!(build["synctex"], true, "engine produced no SyncTeX map");
+        let response = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri(format!(
+                        "/manuscripts/{id}/builds/{}/synctex",
+                        build["id"].as_str().unwrap()
+                    ))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let map = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(&map[..2], &[0x1f, 0x8b]);
+        assert!(
+            map.len() > 100,
+            "SyncTeX map is implausibly small: {} bytes",
+            map.len()
+        );
         assert_eq!(
             build["source_revisions"],
-            json!({"main.tex":2,"references.bib":2,"sections/introduction.tex":1,"figures/figure.png":1})
+            json!({"main.tex":2,"references.bib":1,"sections/introduction.tex":1,"figures/figure.png":1})
         );
         let build_id = build["id"].as_str().unwrap();
         let response = app
@@ -637,6 +876,7 @@ mod tests {
             diagnostics: vec![],
             source_revisions: BTreeMap::from([("main.tex".into(), 1)]),
             created_at: chrono::Utc::now().to_rfc3339(),
+            synctex: false,
         };
         shared
             .manuscripts
@@ -735,7 +975,8 @@ async fn asset_bytes(
 }
 
 async fn export(State(s): Shared, Path(id): Path<String>) -> ApiResult {
-    let snapshot = s.manuscripts.compile_snapshot(&id).await?;
+    let (snapshot, _) =
+        bib_base::manuscript_citations::compile_snapshot(&s.manuscripts, &s.bib, &id).await?;
     let data = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
         use std::io::Write;
         let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));

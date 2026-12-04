@@ -9,9 +9,7 @@ use crate::agent::{Agent, AgentConfig};
 use crate::context::AgentCore;
 use crate::context::ContextProvider;
 use crate::error::AgentError;
-use crate::memory::{
-    MemoryBackend, memory_registrations,
-};
+use crate::memory::{MemoryBackend, memory_registrations};
 use crate::storage::AgentStorage;
 use crate::tools::{ToolRegistration, ToolRegistry};
 use agentik_sdk::types::messages::Message;

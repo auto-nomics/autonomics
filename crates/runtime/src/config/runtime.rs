@@ -85,7 +85,7 @@ pub struct RuntimeConfig {
     /// Whether to enable bibliography tools (lit_search, bib_*, etc.).
     pub enable_bibliography: bool,
 
-    /// Whether to enable manuscript collaboration tools (manuscript_read, manuscript_propose, etc.).
+    /// Whether to enable manuscript tools (manuscript_list/read/create/edit/write/compile, etc.).
     pub enable_writing: bool,
 
     /// Whether to enable OpenGWAS tools. Requires a valid token.

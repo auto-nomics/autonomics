@@ -1,0 +1,177 @@
+.ad-demo {
+  --ad-surface: #12202d;
+  --ad-line: #283c4b;
+  --ad-ink: #eef5fa;
+  --ad-muted: #a6bac9;
+  --ad-cyan: #63bafa;
+  --ad-mint: #5cdbb5;
+  --ad-amber: #f3bc70;
+  --ad-violet: #b99bff;
+  display: grid;
+  gap: 1rem;
+  color: var(--ad-ink);
+  font-family: inherit;
+}
+
+.ad-heading {
+  padding: 0.3rem 0 1.15rem;
+}
+
+.ad-heading h1 {
+  margin: 0;
+  font-size: clamp(2.25rem, 5vw, 3.5rem);
+  line-height: 1.08;
+  letter-spacing: -0.055em;
+  font-weight: 680;
+}
+
+.ad-heading p {
+  color: var(--ad-muted);
+  line-height: 1.65;
+  margin: 0.85rem 0 0;
+}
+
+.ad-panel {
+  min-width: 0;
+  border: 1px solid var(--ad-line, #283c4b);
+  border-radius: 1rem;
+  background: var(--ad-surface, #12202d);
+  padding: 1rem;
+  color: var(--ad-ink, #eef5fa);
+}
+
+.ad-panel h2 {
+  margin: 0 0 0.75rem;
+  font-size: 0.98rem;
+  line-height: 1.4;
+  font-weight: 650;
+}
+
+.ad-stage {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.ad-plot {
+  min-width: 0;
+  color: var(--ad-muted, #a6bac9);
+}
+
+.ad-axis {
+  color: var(--ad-muted, #a6bac9);
+}
+
+.ad-axis .domain, .ad-axis .tick line, .ad-grid {
+  color: var(--ad-line, #283c4b);
+}
+
+.ad-axis text, .ad-axis-label {
+  font: 11px system-ui, sans-serif;
+  fill: var(--ad-muted, #a6bac9);
+}
+
+.ad-grid .domain { display: none; }
+
+.ad-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1rem;
+  margin: 0.25rem 0 0;
+  padding: 0;
+  font-size: 0.77rem;
+  list-style: none;
+}
+
+.ad-legend li, .ad-slider > div, .ad-readout {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.ad-legend li > span {
+  width: 1rem;
+  border-top: 2px solid currentColor;
+}
+
+.ad-slider {
+  color: var(--ad-ink, #eef5fa);
+  min-width: 0;
+  font-size: 0.84rem;
+}
+
+.ad-slider > div, .ad-readout {
+  justify-content: space-between;
+}
+
+.ad-slider output {
+  color: var(--ad-mint, #5cdbb5);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.ad-slider input {
+  display: block;
+  margin: 0.6rem 0 0;
+  width: 100%;
+  min-height: 1.5rem;
+  accent-color: var(--ad-mint, #5cdbb5);
+  cursor: pointer;
+}
+
+.ad-readout {
+  border-top: 1px solid var(--ad-line, #283c4b);
+  padding-top: 0.8rem;
+  font-size: 0.82rem;
+  color: var(--ad-muted, #a6bac9);
+}
+
+.ad-readout strong {
+  color: var(--ad-amber, #f3bc70);
+  font-size: 1.8rem;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.ad-timeline {
+  color: var(--ad-ink, #eef5fa);
+  padding: 0.25rem 0;
+}
+
+.ad-timeline-bar, .ad-steps, .ad-playback {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.ad-timeline-bar { justify-content: space-between; }
+
+.ad-timeline button {
+  background: var(--ad-surface, #12202d);
+  border: 1px solid var(--ad-line, #283c4b);
+  border-radius: 0.55rem;
+  color: inherit;
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+  min-height: 2.25rem;
+  padding: 0.4rem 0.75rem;
+}
+
+.ad-timeline button:hover { border-color: var(--ad-muted, #a6bac9); }
+.ad-timeline button[aria-pressed="true"] {
+  color: var(--ad-mint, #5cdbb5);
+  border-color: var(--ad-mint, #5cdbb5);
+}
+
+.ad-timeline button:focus-visible, .ad-slider input:focus-visible {
+  outline: 2px solid var(--ad-mint, #5cdbb5);
+  outline-offset: 3px;
+}
+
+.ad-step-description {
+  color: var(--ad-muted, #a6bac9);
+  font-size: 0.84rem;
+  line-height: 1.65;
+  margin: 0.65rem 0 0;
+}

@@ -14,6 +14,7 @@ import { attachWikiDocumentLayout } from "./vditor-layout";
 import { observeWikiEditorLinks } from "./vditor-wikilinks";
 import { openContentLink } from "./external-links";
 import { wikiMarkdownForVditor } from "./vditor-markdown";
+import { WikiVisualBlocks } from "./math-blocks";
 
 type ImageUpload = { token: string; file: File; error?: string };
 type EditingMode = ReturnType<Vditor["getCurrentMode"]>;
@@ -231,8 +232,10 @@ export function VditorEditor({ entryId, initialContent, onChange, onUploadsChang
         control.current.sync(callbacks.current.getContent());
       },
     });
+    const inMathBlock = (event: Event) =>
+      event.target instanceof Element && !!event.target.closest("[data-wiki-visual-mount]");
     const paste = (event: ClipboardEvent) => {
-      if (!event.clipboardData || event.defaultPrevented) return;
+      if (inMathBlock(event) || !event.clipboardData || event.defaultPrevented) return;
       const data = event.clipboardData;
       const items = Array.from(data.items ?? []).filter(item => item.kind === "file" && item.type.startsWith("image/"))
         .map(item => item.getAsFile()).filter((file): file is File => file !== null);
@@ -244,8 +247,11 @@ export function VditorEditor({ entryId, initialContent, onChange, onUploadsChang
     };
     // Publish synchronously after Vditor handles input, before Ctrl+S or a
     // split-pane update can observe an older draft during its undo debounce.
-    const input = (event: Event) => { if (!(event instanceof InputEvent) || !event.isComposing) publish(); };
+    const input = (event: Event) => {
+      if (!inMathBlock(event) && (!(event instanceof InputEvent) || !event.isComposing)) publish();
+    };
     const afterCommand = (event: Event) => {
+      if (inMathBlock(event)) return;
       queueMicrotask(() => {
         if (disposed) return;
         refreshMode();
@@ -332,5 +338,6 @@ export function VditorEditor({ entryId, initialContent, onChange, onUploadsChang
       </div>)}
     </div>}
     <div ref={host} className="min-h-0 flex-1" aria-busy={!ready} />
+    {ready && <WikiVisualBlocks root={host} splitPreview />}
   </div>;
 }

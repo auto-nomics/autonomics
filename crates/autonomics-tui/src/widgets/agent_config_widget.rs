@@ -166,7 +166,10 @@ pub fn render_agent_config(frame_area: Rect, buf: &mut Buffer, state: &mut Agent
 
     let mut lines = vec![
         Line::from(vec![
-            Span::styled(t!("tui.agentConfig.agent").to_string(), Style::default().fg(theme.text_faint)),
+            Span::styled(
+                t!("tui.agentConfig.agent").to_string(),
+                Style::default().fg(theme.text_faint),
+            ),
             Span::styled(
                 state.agent_path.clone(),
                 Style::default().fg(theme.text).add_modifier(Modifier::BOLD),

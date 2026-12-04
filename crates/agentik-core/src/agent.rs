@@ -43,9 +43,7 @@ pub struct AgentConfig {
 
 impl Default for AgentConfig {
     fn default() -> Self {
-        Self {
-            max_retries: 10,
-        }
+        Self { max_retries: 10 }
     }
 }
 
@@ -743,9 +741,7 @@ mod tests {
 
         let agent = Agent::builder()
             .with_model(Arc::new(ArcSwapOption::from_pointee(Some(model))))
-            .with_config(AgentConfig {
-                max_retries: 0,
-            })
+            .with_config(AgentConfig { max_retries: 0 })
             .with_agent_event_tx(tx)
             .build()
             .await
@@ -1111,9 +1107,7 @@ mod tests {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let mut agent = Agent::builder()
             .with_model(Arc::new(ArcSwapOption::from_pointee(Some(model))))
-            .with_config(AgentConfig {
-                max_retries: 1,
-            })
+            .with_config(AgentConfig { max_retries: 1 })
             .with_agent_event_tx(tx)
             .build()
             .await

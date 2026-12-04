@@ -44,9 +44,7 @@ async fn test_agent_basic_workflow_with_mimo() {
         .with_system_prompt_section(
             "You are a helpful assistant. Keep responses very short (one sentence).",
         )
-        .with_config(AgentConfig {
-            max_retries: 1,
-        })
+        .with_config(AgentConfig { max_retries: 1 })
         .build()
         .await
         .expect("failed to build agent");

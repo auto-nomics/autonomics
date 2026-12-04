@@ -217,7 +217,12 @@
     "noDoc": "待选择文档",
     "defaultLabel": "绑定文档",
     "pinHeading": "固定文档",
-    "candidatesEmpty": "打开知识词条、阅读器、幻灯片或插件项目后，即可在这里选择。"
+    "candidatesEmpty": "打开知识词条、阅读器、幻灯片或插件项目后，即可在这里选择。",
+    "selectionChip": "选区 · {{title}} ({{count}}字)",
+    "selectionChipTitle": "已跟踪来自「{{title}}」的 {{count}} 字选中文本，发送时自动附带（点击预览）",
+    "selectionPreviewAria": "预览跟踪的选中文本",
+    "selectionScope": "当前跟踪的标签页选中文本（发送时自动附带）",
+    "clearSelectionAria": "清除跟踪的选中文本"
   },
   "reader": {
     "selectAgentFirst": "请先选择 Agent 会话",

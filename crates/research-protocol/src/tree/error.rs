@@ -1,5 +1,5 @@
-//! Errors raised while building a research tree or restoring one from a
-//! snapshot. Each variant names the offending element.
+//! Errors raised while building a research tree or restoring it from a
+//! history or a snapshot. Each variant names the offending element.
 
 use petgraph::graph::NodeIndex;
 use thiserror::Error;
@@ -17,4 +17,7 @@ pub enum Error {
 
     #[error("invalid research snapshot: {reason}")]
     InvalidSnapshot { reason: String },
+
+    #[error("invalid research tree history: {reason}")]
+    InvalidHistory { reason: String },
 }

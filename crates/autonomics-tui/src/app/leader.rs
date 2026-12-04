@@ -6,8 +6,8 @@
 //! leader binding and its palette entry can never drift apart.
 
 use super::*;
-use i18n::t;
 use crate::widgets::command_palette::CommandAction;
+use i18n::t;
 
 /// One node of the leader key tree.
 pub enum LeaderNode {

@@ -12,6 +12,7 @@ mod attachments;
 mod citations;
 mod create;
 mod delete;
+mod demos;
 mod edit;
 mod get;
 mod links;
@@ -211,6 +212,7 @@ pub fn wiki_read_registrations(handle: Arc<WikiHandle>) -> Vec<ToolRegistration>
             handle: handle.clone(),
         }
         .into(),
+        demos::GetDemoTool(handle.clone()).into(),
         WikiVersionsTool { handle }.into(),
     ]
 }
@@ -251,6 +253,7 @@ pub fn wiki_write_registrations(handle: Arc<WikiHandle>) -> Vec<ToolRegistration
             handle: handle.clone(),
         }
         .into(),
+        demos::AttachDemoTool(handle.clone()).into(),
         WikiDetachTool {
             handle: handle.clone(),
         }

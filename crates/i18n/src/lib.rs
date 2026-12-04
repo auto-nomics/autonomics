@@ -21,7 +21,11 @@ pub fn init_locale() {
 pub fn resolve_locale() -> String {
     if let Ok(lang) = std::env::var("AUTONOMICS_LANG") {
         let lang = lang.trim().to_ascii_lowercase();
-        let tag = lang.split(['_', '-']).next().unwrap_or_default().to_string();
+        let tag = lang
+            .split(['_', '-'])
+            .next()
+            .unwrap_or_default()
+            .to_string();
         if LOCALES.contains(&tag.as_str()) {
             return tag;
         }

@@ -8,6 +8,7 @@
 //! hint. Navigation (Up/Down/Enter/Esc) is handled by the caller via
 //! [`PickerState`] methods.
 
+use i18n::t;
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     prelude::Buffer,
@@ -15,7 +16,6 @@ use ratatui::{
     text::{Line, Span},
     widgets::{List, ListItem, ListState, Widget},
 };
-use i18n::t;
 
 use crate::widgets::popup::{Popup, PopupControls};
 

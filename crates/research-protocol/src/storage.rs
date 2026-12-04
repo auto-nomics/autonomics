@@ -1,7 +1,6 @@
 pub mod error;
 mod interface;
-
-pub use interface::{Actor, AppendCommand, StorageInterface, StoredEvent};
-
 mod sqlite;
+
+pub use interface::{RecordedEvent, StorageInterface};
 pub use sqlite::SqliteStorage;

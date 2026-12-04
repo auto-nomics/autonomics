@@ -75,8 +75,7 @@ impl ToolFunction for WikiAttachImageTool {
 
 #[tool(
     name = "wiki_attachments",
-    description = "List a wiki entry's image attachments (metadata only: filename, mime, \
-                   size, sha256, id). Fetch bytes with wiki_get_attachment."
+    description = "List a wiki entry's image and TSX demo attachments (metadata only). Read demo source with wiki_get_demo or fetch raw bytes with wiki_get_attachment."
 )]
 pub struct WikiAttachmentsInput {
     #[desc = "Fallback entry id (UUID string) when the title is unavailable or does not resolve"]
@@ -167,7 +166,7 @@ impl ToolFunction for WikiGetAttachmentTool {
 #[tool(
     name = "wiki_detach",
     description = "Remove an attachment from a wiki entry: metadata row is deleted and \
-                   the blob is dropped. Rejects images referenced by current entries or retained versions. Idempotent."
+                   the blob is dropped. Rejects attachments referenced by current entries or retained versions. Idempotent."
 )]
 pub struct WikiDetachInput {
     #[desc = "Fallback entry id (UUID string) when the title is unavailable or does not resolve"]

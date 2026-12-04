@@ -771,12 +771,19 @@ pub struct CollectionArticle {
 // ---------------------------------------------------------------------------
 
 /// File format of a stored full text.
+///
+/// `Pdf`/`Html`/`Txt` are documents that can serve as an article's full
+/// text and be indexed for search. `Other` is any attachment the system
+/// stores as an opaque file (images, spreadsheets, archives, office
+/// documents, ...): it is never extracted and never becomes the preferred
+/// full text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum FileFormat {
     Pdf,
     Html,
     Txt,
+    Other,
 }
 
 impl FileFormat {
@@ -785,6 +792,7 @@ impl FileFormat {
             Self::Pdf => "pdf",
             Self::Html => "html",
             Self::Txt => "txt",
+            Self::Other => "other",
         }
     }
 
@@ -792,8 +800,14 @@ impl FileFormat {
         match ext.to_ascii_lowercase().trim_start_matches('.') {
             "pdf" => Self::Pdf,
             "html" | "htm" => Self::Html,
-            _ => Self::Txt,
+            "txt" => Self::Txt,
+            _ => Self::Other,
         }
+    }
+
+    /// Whether this format is a text document (`Other` is an opaque file).
+    pub fn is_document(self) -> bool {
+        !matches!(self, Self::Other)
     }
 }
 

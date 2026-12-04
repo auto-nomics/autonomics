@@ -3,6 +3,35 @@ use crate::storage::error::{Error, Result};
 use pulldown_cmark::{Event, Options, Parser, Tag};
 
 pub const MAX_IMAGE_BYTES: usize = 50 * 1024 * 1024;
+pub const MAX_DEMO_BYTES: usize = 256 * 1024;
+pub const DEMO_MIME: &str = "application/vnd.autonomics.demo+tsx";
+
+pub fn validate_demo(filename: &str, source: &str) -> Result<()> {
+    if source.trim().is_empty() || source.len() > MAX_DEMO_BYTES {
+        return Err(Error::InvalidAttachment(
+            "演示源码为空或超过 256 KiB".into(),
+        ));
+    }
+    if !filename.to_ascii_lowercase().ends_with(".tsx")
+        || filename.trim().len() <= 4
+        || filename.len() > 255
+        || filename
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '/' | '\\'))
+    {
+        return Err(Error::InvalidAttachment(
+            "演示文件名须使用 .tsx 扩展名".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub fn demo_markdown_ref(entry: &str, attachment: &str, filename: &str) -> String {
+    let label = filename
+        .get(..filename.len().saturating_sub(4))
+        .unwrap_or(filename);
+    format!("```wiki-demo\nwiki-demo://{entry}/{attachment}\ntitle {label}\n```")
+}
 
 pub fn validate_image(filename: &str, data: &[u8]) -> Result<()> {
     if data.is_empty() || data.len() > MAX_IMAGE_BYTES {
@@ -135,9 +164,30 @@ fn safe_svg(data: &[u8]) -> bool {
     }
 }
 
-/// Collect image destinations with the same legacy and portable forms used by the GUI.
+/// Detect image destinations and demo fences recognized by the Wiki renderer.
 pub fn references(content: &str, source_entry: &str, owner: &str, attachment: &str) -> bool {
+    let demo_uri = format!("wiki-demo://{owner}/{attachment}");
+    let mut demo_fence = false;
     Parser::new_ext(content, Options::all()).any(|event| match event {
+        Event::Start(Tag::CodeBlock(pulldown_cmark::CodeBlockKind::Fenced(info))) => {
+            demo_fence = info
+                .split_whitespace()
+                .next()
+                .is_some_and(|language| language.eq_ignore_ascii_case("wiki-demo"));
+            false
+        }
+        Event::End(pulldown_cmark::TagEnd::CodeBlock) => {
+            demo_fence = false;
+            false
+        }
+        Event::Text(text) if demo_fence => {
+            if let Some(line) = text.lines().map(str::trim).find(|line| !line.is_empty()) {
+                demo_fence = false;
+                line.eq_ignore_ascii_case(&demo_uri)
+            } else {
+                false
+            }
+        }
         Event::Start(Tag::Image { dest_url, .. }) => {
             let dest = dest_url.to_ascii_lowercase();
             dest.eq_ignore_ascii_case(&format!("wiki-attach://{owner}/{attachment}"))

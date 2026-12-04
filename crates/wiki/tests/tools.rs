@@ -484,13 +484,105 @@ async fn registrations_cover_all_tools() {
     let handle = Arc::new(start(storage));
     let read = wiki_read_registrations(handle.clone());
     let write = wiki_write_registrations(handle);
-    assert_eq!(read.len(), 9);
-    assert_eq!(write.len(), 10);
+    assert_eq!(read.len(), 10);
+    assert_eq!(write.len(), 11);
+    assert!(
+        read.iter()
+            .any(|tool| tool.definition.name == "wiki_get_demo")
+    );
+    assert!(
+        write
+            .iter()
+            .any(|tool| tool.definition.name == "wiki_attach_demo")
+    );
     // 定义齐全:名字与参数 schema 均非空。
     for reg in read.iter().chain(write.iter()) {
         assert!(reg.definition.name.starts_with("wiki_"));
         assert!(!reg.definition.description.is_empty());
     }
+}
+
+#[tokio::test]
+async fn demo_tools_roundtrip_revisions_and_protect_snapshots() {
+    let storage = Arc::new(
+        TursoWikiStorage::open_in_memory()
+            .await
+            .unwrap()
+            .with_blob_store(wiki::storage::blob::MemoryBlobStore::new()),
+    );
+    let handle = Arc::new(start(storage));
+    let create = WikiCreateTool {
+        handle: handle.clone(),
+    };
+    let write = wiki_write_registrations(handle.clone());
+    let read = wiki_read_registrations(handle.clone());
+    let save = &write
+        .iter()
+        .find(|reg| reg.definition.name == "wiki_attach_demo")
+        .unwrap()
+        .implementation;
+    let get = &read
+        .iter()
+        .find(|reg| reg.definition.name == "wiki_get_demo")
+        .unwrap()
+        .implementation;
+    create
+        .execute(json!({ "title": "演示", "content": "" }))
+        .await
+        .unwrap();
+    let source = "export default () => <strong>概念</strong>;";
+    let original = json_of(
+        save.execute(json!({ "title": "演示", "filename": "concept.tsx", "source": source }))
+            .await
+            .unwrap(),
+    );
+    let owner: uuid::Uuid = original["entry_id"].as_str().unwrap().parse().unwrap();
+    let attachment = original["attachment_id"].as_str().unwrap();
+    assert_eq!(original["mime"], wiki::attachments::DEMO_MIME);
+    let paged = json_of(
+        get.execute(json!({ "title": "演示", "attachment_id": attachment, "limit": 6 }))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(paged["source"], "export");
+    assert_eq!(paged["next_offset"], 6);
+    let full = json_of(
+        get.execute(json!({ "title": "演示", "attachment_id": attachment }))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(full["source"], source);
+    assert_eq!(full["markdown"], original["markdown"]);
+
+    let mut entry = handle.get_entry(owner).await.unwrap();
+    entry.content =
+        original["markdown"]
+            .as_str()
+            .unwrap()
+            .replacen("```wiki-demo\n", "```wiki-demo\n\n", 1);
+    handle.update_entry(entry.clone()).await.unwrap();
+    let revised = json_of(
+        save.execute(json!({
+            "title": "演示", "filename": "concept.tsx",
+            "source": "export default () => <strong>修订</strong>;",
+            "previous_attachment_id": attachment,
+        }))
+        .await
+        .unwrap(),
+    );
+    assert_ne!(revised["attachment_id"], original["attachment_id"]);
+    entry.content = revised["markdown"].as_str().unwrap().to_string();
+    handle.update_entry(entry).await.unwrap();
+    let error = handle
+        .detach_attachment(owner, attachment.parse().unwrap())
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("历史版本"), "{error}");
+    let (_, preserved) = handle
+        .get_demo(owner, attachment.parse().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(preserved, source);
 }
 
 #[tokio::test]

@@ -6,7 +6,6 @@ import {
   ArrowLeft,
   Ellipsis,
   BookOpen,
-  Check,
   ChevronRight,
   Code2,
   Download,
@@ -15,12 +14,9 @@ import {
   History,
   ListTree,
   Loader2,
-  MessageSquare,
   Play,
   Plus,
-  RefreshCw,
   Save,
-  Sparkles,
   Upload,
   Image,
   Trash2,
@@ -36,12 +32,8 @@ import {
   probeGateway,
 } from "@/gateway";
 import type { BibArticle } from "@/types";
-import {
-  SourceEditor,
-  ProposalDiff,
-  type SourceSelection,
-} from "./source-editor";
-import { PdfPreview } from "./pdf-preview";
+import { SourceEditor, SourceDiff } from "./source-editor";
+import { PdfPreview, type LiveState, type PdfSync } from "./pdf-preview";
 import {
   draftStorageKey,
   getDraft,
@@ -55,6 +47,8 @@ import {
   type Detail,
   type Revision,
   type SourceFile,
+  type GitCommit,
+  type GitCommitDetail,
 } from "./types";
 import "./manuscripts.css";
 import { publishManuscriptLog, openManuscriptLog } from "./manuscript-log";
@@ -70,8 +64,17 @@ type Build = {
     line?: number;
   }>;
   source_revisions: Record<string, number>;
+  /** The build carries a source-to-PDF map. */
+  synctex?: boolean;
+  /** A live preview compiled unsaved text; it was not stored on the server. */
+  draft?: boolean;
+  synctex_base64?: string | null;
+  pdf_base64?: string | null;
 };
-type Panel = "review" | "comments" | "history" | "library" | null;
+type Panel = "history" | "library" | null;
+const fromBase64 = (text: string | null | undefined) =>
+  text ? Uint8Array.from(atob(text), (character) => character.charCodeAt(0)) : null;
+const LIVE_KEY = "manuscripts.livePreview";
 const message = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 export function ManuscriptsWorkspace({
@@ -98,19 +101,23 @@ export function ManuscriptsWorkspace({
     [error, setError] = useState(""),
     [conflict, setConflict] = useState<SourceFile | null>(null);
   const [panel, setPanel] = useState<Panel>(null),
-    [selection, setSelection] = useState<SourceSelection>({
-      startLine: 1,
-      endLine: 1,
-      text: "",
-    }),
     [navigation, setNavigation] = useState<{ line: number; id: number }>(),
     [insertion, setInsertion] = useState<{ text: string; id: number }>();
-  const [history, setHistory] = useState<Revision[]>([]),
-    [comment, setComment] = useState(""),
+  const [commits, setCommits] = useState<GitCommit[] | null>(null),
+    [openCommit, setOpenCommit] = useState<string | null>(null),
+    [commitDetail, setCommitDetail] = useState<GitCommitDetail | null>(null),
+    [history, setHistory] = useState<Revision[]>([]),
     [query, setQuery] = useState(""),
     [articles, setArticles] = useState<BibArticle[]>([]),
     [build, setBuild] = useState<Build | null>(null),
-    [pdf, setPdf] = useState<Uint8Array | null>(null);
+    [preview, setPreview] = useState<{
+      pdf: Uint8Array | null;
+      synctex: Uint8Array | null;
+    } | null>(null),
+    [cursor, setCursor] = useState<PdfSync | null>(null),
+    [live, setLive] = useState(() => localStorage.getItem(LIVE_KEY) !== "0"),
+    [liveState, setLiveState] = useState<LiveState>("idle");
+  const liveRun = useRef({ timer: 0, key: "", inFlight: false, queued: false });
   useEffect(() => {
     if (!active || !detail) return;
     return publishManuscriptLog({ build, title: detail.project.title, navigate: (file, line) => {
@@ -123,6 +130,8 @@ export function ManuscriptsWorkspace({
   const [recovered, setRecovered] = useState(false);
   const uploadInput = useRef<HTMLInputElement>(null);
   const mutation = useRef({ epoch: 0, busy: false });
+  const refreshRequest = useRef(0);
+  const [agentChange, setAgentChange] = useState<{ projectId: string } | null>(null);
   const state = useRef({ detail, drafts, path });
   state.current = { detail, drafts, path };
   const file = detail?.files.find((file) => file.path === path),
@@ -157,10 +166,12 @@ export function ManuscriptsWorkspace({
   };
   const refresh = useCallback(async (id: string) => {
     const epoch = mutation.current.epoch;
+    const request = ++refreshRequest.current;
     const next: Detail = await gatewayRequest("GET", projectPath(id));
     if (
       state.current.detail?.project.id !== id ||
-      epoch !== mutation.current.epoch
+      epoch !== mutation.current.epoch ||
+      request !== refreshRequest.current
     )
       return;
     // Retain locally edited files even if another collaborator deleted them.
@@ -220,6 +231,33 @@ export function ManuscriptsWorkspace({
     }, 10000);
     return () => clearInterval(timer);
   }, [detail?.project.id, active, refresh]);
+  useEffect(() => {
+    const onChange = (event: Event) => {
+      const projectId = (event as CustomEvent<string>).detail;
+      if (projectId === state.current.detail?.project.id) {
+        setAgentChange({ projectId });
+      }
+    };
+    window.addEventListener("autonomics:manuscript-changed", onChange);
+    return () => window.removeEventListener("autonomics:manuscript-changed", onChange);
+  }, []);
+  useEffect(() => {
+    if (!agentChange || agentChange.projectId !== detail?.project.id || busy) return;
+    let current = true;
+    void refresh(agentChange.projectId)
+      .catch(() => {
+        // The periodic refresh can recover after a transient connection error.
+      })
+      .finally(() => {
+        if (current && !mutation.current.busy) {
+          setAgentChange((pending) => pending === agentChange ? null : pending);
+        }
+      });
+    return () => {
+      current = false;
+    };
+  }, [agentChange, detail?.project.id, busy, refresh]);
+
   useEffect(() => {
     if (panel !== "history" || !detail) return;
     let live = true;
@@ -286,19 +324,23 @@ export function ManuscriptsWorkspace({
     setRecovered(Object.keys(restored).length > 0);
     setDetail(next);
     setPath(Object.keys(restored)[0] ?? next.project.main_file);
+    setCursor(null);
     setDrafts(restored);
     setConflict(null);
-    setPdf(null);
+    setPreview(null);
     setBuild(null);
     setPanel(null);
+    liveRun.current.key = "";
     try {
       const latest: Build = await gatewayRequest(
         "GET",
         `${projectPath(project.id)}/builds/latest`,
       );
       setBuild(latest);
-      if (latest.status === "succeeded")
-        setPdf(await fetchManuscriptArtifact(project.id, latest.id, "pdf"));
+      if (latest.status === "succeeded") {
+        const pdf = await fetchManuscriptArtifact(project.id, latest.id, "pdf");
+        setPreview({ pdf, synctex: fromBase64(latest.synctex_base64) });
+      }
     } catch {
       /* A project may have no build yet. */
     }
@@ -378,10 +420,115 @@ export function ManuscriptsWorkspace({
         {},
       );
       setBuild(result);
-      if (result.status === "succeeded")
-        setPdf(await fetchManuscriptArtifact(id, result.id, "pdf"));
-      else openManuscriptLog();
+      if (result.status === "succeeded") {
+        const pdf = await fetchManuscriptArtifact(id, result.id, "pdf");
+        setPreview({ pdf, synctex: fromBase64(result.synctex_base64) });
+      } else openManuscriptLog();
     });
+  // Live preview: compile the unsaved text once typing pauses. Drafts are not
+  // stored, so a preview never replaces the project's own build; a draft that
+  // fails to compile keeps the last good PDF and only flags the error.
+  const draftKey = JSON.stringify(
+    Object.values(drafts)
+      .filter((item) => item.content !== item.base.content)
+      .map((item) => [item.base.path, item.content]),
+  );
+  useEffect(() => {
+    const run = liveRun.current;
+    window.clearTimeout(run.timer);
+    if (!live || !active || !detail) return;
+    if (!draftKey || draftKey === run.key) return;
+    run.timer = window.setTimeout(() => void runLivePreview(), 1200);
+    return () => window.clearTimeout(run.timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftKey, live, active, detail?.project.id]);
+  const runLivePreview = async () => {
+    const run = liveRun.current;
+    if (run.inFlight) {
+      run.queued = true;
+      return;
+    }
+    const id = state.current.detail?.project.id;
+    if (!id || draftKey === run.key || draftKey === "[]") return;
+    run.key = draftKey;
+    run.inFlight = true;
+    setLiveState("running");
+    try {
+      const result: Build = await gatewayRequest(
+        "POST",
+        `${projectPath(id)}/compile`,
+        { draft: Object.fromEntries(JSON.parse(draftKey)) },
+      );
+      if (state.current.detail?.project.id !== id) return;
+      setBuild(result);
+      if (result.status === "succeeded" && result.pdf_base64) {
+        setPreview({
+          pdf: fromBase64(result.pdf_base64),
+          synctex: fromBase64(result.synctex_base64),
+        });
+        setLiveState("idle");
+      } else setLiveState("failed");
+    } catch (error) {
+      if (error instanceof GatewayHttpError && error.status === 429) {
+        // Both compile slots are taken: the same text is still worth a preview.
+        run.key = "";
+        run.timer = window.setTimeout(() => void runLivePreview(), 2000);
+      } else {
+        setLiveState("failed");
+      }
+    } finally {
+      run.inFlight = false;
+      if (run.queued) {
+        run.queued = false;
+        run.timer = window.setTimeout(() => void runLivePreview(), 0);
+      }
+    }
+  };
+  useEffect(() => {
+    if (live && draftKey === "[]") setLiveState("idle");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftKey, live]);
+  const toggleLive = () => {
+    const next = !live;
+    setLive(next);
+    localStorage.setItem(LIVE_KEY, next ? "1" : "0");
+    setLiveState(next ? "idle" : "off");
+  };
+  // Project history: the commits are loaded when the panel opens, a commit's
+  // changes when it is expanded.
+  useEffect(() => {
+    if (panel !== "history" || !detail || detail.git === false) return;
+    const id = detail.project.id;
+    let alive = true;
+    void gatewayRequest("GET", `${projectPath(id)}/history/git`)
+      .then((result: GitCommit[]) => {
+        if (alive && state.current.detail?.project.id === id) setCommits(result);
+      })
+      .catch(() => {
+        if (alive) setCommits([]);
+      });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [panel, detail?.project.id, detail?.git, detail?.snapshot]);
+  useEffect(() => {
+    if (!openCommit || !detail) return;
+    let alive = true;
+    void gatewayRequest(
+      "GET",
+      `${projectPath(detail.project.id)}/history/git/${openCommit}`,
+    )
+      .then((result: GitCommitDetail) => {
+        if (alive) setCommitDetail(result);
+      })
+      .catch(() => {
+        if (alive) setCommitDetail(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [openCommit, detail?.project.id]);
   const update = (content: string) => {
     if (!file) return;
     setDrafts((current) => {
@@ -406,23 +553,6 @@ export function ManuscriptsWorkspace({
                   "/bib/manuscripts",
                   { title: title.trim(), article_ids: initialArticleIds },
                 );
-                if (initialArticleIds.length) {
-                  const created: Detail = await gatewayRequest(
-                    "GET",
-                    projectPath(project.id),
-                  );
-                  await gatewayRequest(
-                    "POST",
-                    `${projectPath(project.id)}/references`,
-                    {
-                      article_ids: initialArticleIds,
-                      expected_revision:
-                        created.files.find(
-                          (file) => file.path === "references.bib",
-                        )?.revision ?? 0,
-                    },
-                  );
-                }
                 setProjects((current) => [project, ...current]);
                 await open(project);
               });
@@ -465,7 +595,7 @@ export function ManuscriptsWorkspace({
                   <small>
                     {project.main_file} ·{" "}
                     {t("manuscripts.workspace.home.referenceCount", {
-                      n: project.article_ids.length,
+                      n: project.cited_count ?? 0,
                     })}
                   </small>
                 </div>
@@ -482,9 +612,6 @@ export function ManuscriptsWorkspace({
         )}
       </div>
     );
-  const pending = detail.proposals.filter(
-    (proposal) => proposal.status === "pending",
-  );
   const outline = [
     ...value.matchAll(
       /\\(part|chapter|section|subsection|subsubsection)\*?\{([^}]+)\}/g,
@@ -519,7 +646,7 @@ export function ManuscriptsWorkspace({
         <div className="manuscript-conflict">
           <strong>{t("manuscripts.workspace.recovery.conflictTitle", { path: conflict.path })}</strong>
           <p>{t("manuscripts.workspace.recovery.conflictBody")}</p>
-          <ProposalDiff
+          <SourceDiff
             original={conflict.content}
             proposed={getDraft(drafts, conflict.path)?.content ?? ""}
           />
@@ -662,7 +789,6 @@ export function ManuscriptsWorkspace({
                 className={path === source.path ? "is-selected" : ""}
                 onClick={() => {
                   setPath(source.path);
-                  setSelection({ startLine: 1, endLine: 1, text: "" });
                 }}
               >
                 <FileText size={14} />
@@ -735,7 +861,7 @@ export function ManuscriptsWorkspace({
             onClick={() => toggle("library")}
           >
             <BookOpen size={15} />
-            {t("manuscripts.workspace.files.libraryButton")}<span>{detail.project.article_ids.length}</span>
+            {t("manuscripts.workspace.files.libraryButton")}<span>{detail.cited_count ?? 0}</span>
           </button>
         </aside>, sidebarSlot!
         ) : <aside className="manuscript-files">
@@ -845,7 +971,6 @@ export function ManuscriptsWorkspace({
                 className={path === source.path ? "is-selected" : ""}
                 onClick={() => {
                   setPath(source.path);
-                  setSelection({ startLine: 1, endLine: 1, text: "" });
                 }}
               >
                 <FileText size={14} />
@@ -918,7 +1043,7 @@ export function ManuscriptsWorkspace({
             onClick={() => toggle("library")}
           >
             <BookOpen size={15} />
-            {t("manuscripts.workspace.files.libraryButton")}<span>{detail.project.article_ids.length}</span>
+            {t("manuscripts.workspace.files.libraryButton")}<span>{detail.cited_count ?? 0}</span>
           </button>
         </aside>)}
         <section className="manuscript-source">
@@ -992,22 +1117,6 @@ export function ManuscriptsWorkspace({
             {t("manuscripts.workspace.editorPane.compile")}
           </DropdownMenuItem>
           <DropdownMenuItem
-            onClick={() => toggle("review")}
-          >
-            <Sparkles />
-            {t("manuscripts.workspace.editorPane.review")}
-            {pending.length > 0 && (
-              <span className="manuscript-count">{pending.length}</span>
-            )}
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            aria-label={t("manuscripts.workspace.editorPane.commentsAria")}
-            title={t("manuscripts.workspace.editorPane.commentsTitle")}
-            onClick={() => toggle("comments")}
-          >
-            <MessageSquare /> {t("manuscripts.workspace.editorPane.commentsItem")}
-          </DropdownMenuItem>
-          <DropdownMenuItem
             aria-label={t("manuscripts.workspace.editorPane.historyAria")}
             title={t("manuscripts.workspace.editorPane.historyTitle")}
             onClick={() => toggle("history")}
@@ -1026,9 +1135,17 @@ export function ManuscriptsWorkspace({
               value={value}
               onChange={update}
               onSave={save}
-              onSelection={setSelection}
               navigation={navigation}
               insertion={insertion}
+              onSourceSelection={(line, range) =>
+                setCursor({ path, line, range })
+              }
+              citations={{
+                articleIds: detail.project.article_ids,
+                bibContents: detail.files
+                  .filter((file) => file.path.endsWith(".bib"))
+                  .map((file) => file.content),
+              }}
             />
           ) : (
             <p className="manuscript-muted">{t("manuscripts.workspace.editorPane.selectFile")}</p>
@@ -1036,7 +1153,15 @@ export function ManuscriptsWorkspace({
 
         </section>
         <div className="manuscript-output">
-          <PdfPreview bytes={pdf} title={detail.project.title} />
+          <PdfPreview
+            bytes={preview?.pdf ?? null}
+            title={detail.project.title}
+            mainFile={detail.project.main_file}
+            synctex={preview?.synctex ?? null}
+            sync={cursor?.path === path ? cursor : null}
+            live={live ? liveState : "off"}
+            onToggleLive={toggleLive}
+          />
 
         </div>
         {panel && (
@@ -1045,26 +1170,12 @@ export function ManuscriptsWorkspace({
               <span>
                 {
                   {
-                    review: t("manuscripts.workspace.panels.review"),
-                    comments: t("manuscripts.workspace.panels.comments"),
                     history: t("manuscripts.workspace.panels.history"),
                     library: t("manuscripts.workspace.panels.library"),
                   }[panel]
                 }
               </span>
               <div className="manuscript-inline">
-                {panel === "review" && (
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    aria-label={t("manuscripts.workspace.panels.refreshAria")}
-                    onClick={() =>
-                      void run(t("manuscripts.workspace.busy.refreshing"), () => refresh(detail.project.id))
-                    }
-                  >
-                    <RefreshCw />
-                  </Button>
-                )}
                 <Button
                   variant="ghost"
                   size="icon-xs"
@@ -1076,182 +1187,99 @@ export function ManuscriptsWorkspace({
               </div>
             </div>
             <div className="manuscript-activity-scroll">
-              {panel === "review" && (
-                <>
-                  <p className="manuscript-panel-intro">
-                    {t("manuscripts.workspace.panels.reviewIntro")}
-                  </p>
-                  {pending.length === 0 && (
-                    <div className="manuscript-empty">
-                      <Check size={24} />
-                      <p>{t("manuscripts.workspace.panels.reviewEmpty")}</p>
-                      <small>
-                        {t("manuscripts.workspace.panels.reviewEmptyHint")}
-                      </small>
-                    </div>
-                  )}
-                  {detail.proposals.map((proposal) => (
-                    <article
-                      className="manuscript-review-card"
-                      key={proposal.id}
-                    >
-                      <header>
-                        <strong>{proposal.summary || t("manuscripts.workspace.panels.proposalFallback")}</strong>
-                        <small>
-                          {proposal.author} · {proposal.path} · r
-                          {proposal.base_revision}
-                        </small>
-                      </header>
-                      <ProposalDiff
-                        original={proposal.original}
-                        proposed={proposal.proposed}
-                      />
-                      {proposal.status === "pending" ? (
-                        <div className="manuscript-inline">
-                          <Button
-                            size="xs"
-                            disabled={!!busy || dirtyPath(proposal.path)}
-                            title={
-                              dirtyPath(proposal.path)
-                                ? t("manuscripts.workspace.panels.saveFirstTitle")
-                                : ""
-                            }
-                            onClick={() =>
-                              void run(t("manuscripts.workspace.busy.accepting"), async () => {
-                                await gatewayRequest(
-                                  "POST",
-                                  `${projectPath(detail.project.id)}/proposals/${encodeURIComponent(proposal.id)}/resolve`,
-                                  { action: "accept" },
-                                );
-                                await refresh(detail.project.id);
-                              })
-                            }
-                          >
-                            <Check />
-                            {t("manuscripts.workspace.panels.accept")}
-                          </Button>
-                          <Button
-                            size="xs"
-                            variant="outline"
-                            disabled={!!busy}
-                            onClick={() =>
-                              void run(t("manuscripts.workspace.busy.rejecting"), async () => {
-                                await gatewayRequest(
-                                  "POST",
-                                  `${projectPath(detail.project.id)}/proposals/${encodeURIComponent(proposal.id)}/resolve`,
-                                  { action: "reject" },
-                                );
-                                await refresh(detail.project.id);
-                              })
-                            }
-                          >
-                            {t("manuscripts.workspace.panels.reject")}
-                          </Button>
-                        </div>
-                      ) : (
-                        <small className="manuscript-muted">
-                          {proposal.status === "accepted" ? t("manuscripts.workspace.panels.accepted") : t("manuscripts.workspace.panels.rejected")}
-                        </small>
-                      )}
-                      {dirtyPath(proposal.path) &&
-                        proposal.status === "pending" && (
-                          <small>{t("manuscripts.workspace.panels.dirtyProposalNote")}</small>
-                        )}
-                    </article>
-                  ))}
-                </>
-              )}
-              {panel === "comments" && (
-                <>
-                  <form
-                    className="manuscript-comment-form"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      if (comment.trim())
-                        void run(t("manuscripts.workspace.busy.addingComment"), async () => {
-                          await gatewayRequest(
-                            "POST",
-                            `${projectPath(detail.project.id)}/comments`,
-                            {
-                              path,
-                              start_line: selection.startLine,
-                              end_line: selection.endLine,
-                              expected_revision: file?.revision,
-                              body: comment.trim(),
-                            },
-                          );
-                          setComment("");
-                          await refresh(detail.project.id);
-                        });
-                    }}
-                  >
-                    <small>
-                      {path} · {t("manuscripts.workspace.panels.commentLines", { start: selection.startLine, end: selection.endLine })}
-                    </small>
-                    <textarea
-                      aria-label={t("manuscripts.workspace.panels.commentAria")}
-                      placeholder={t("manuscripts.workspace.panels.commentPlaceholder")}
-                      value={comment}
-                      onChange={(event) => setComment(event.target.value)}
-                    />
-                    <Button
-                      size="xs"
-                      type="submit"
-                      disabled={!comment.trim() || !!busy || dirtyPath(path)}
-                    >
-                      {dirtyPath(path) ? t("manuscripts.workspace.panels.addCommentAfterSave") : t("manuscripts.workspace.panels.addComment")}
-                    </Button>
-                  </form>
-                  {detail.comments.length === 0 && (
-                    <p className="manuscript-muted">
-                      {t("manuscripts.workspace.panels.commentsEmpty")}
-                    </p>
-                  )}
-                  {detail.comments.map((item) => (
-                    <article className="manuscript-comment" key={item.id}>
-                      <button
-                        onClick={() => {
-                          setPath(item.path);
-                          setNavigation({
-                            line: item.start_line,
-                            id: Date.now(),
-                          });
-                        }}
-                      >
-                        {item.path} · L{item.start_line}–{item.end_line}
-                      </button>
-                      <small>
-                        {item.author}
-                        {item.revision &&
-                        detail.files.find((file) => file.path === item.path)
-                          ?.revision !== item.revision
-                          ? t("manuscripts.workspace.panels.commentStale")
-                          : ""}
-                      </small>
-                      <p>{item.body}</p>
-                      <Button
-                        variant="ghost"
-                        size="xs"
-                        disabled={!!busy}
-                        onClick={() =>
-                          void run(t("manuscripts.workspace.busy.updatingComment"), async () => {
-                            await gatewayRequest(
-                              "PATCH",
-                              `${projectPath(detail.project.id)}/comments/${encodeURIComponent(item.id)}`,
-                              { resolved: !item.resolved },
-                            );
-                            await refresh(detail.project.id);
-                          })
-                        }
-                      >
-                        {item.resolved ? t("manuscripts.workspace.panels.reopen") : t("manuscripts.workspace.panels.resolve")}
-                      </Button>
-                    </article>
-                  ))}
-                </>
-              )}
               {panel === "history" && (
                 <>
+                  {detail.git !== false && (
+                    <section className="manuscript-commits">
+                      <p className="manuscript-panel-intro">
+                        {t("manuscripts.workspace.panels.projectHistoryIntro")}
+                      </p>
+                      {(commits ?? []).length === 0 && (
+                        <p className="manuscript-muted">
+                          {t("manuscripts.workspace.panels.projectHistoryEmpty")}
+                        </p>
+                      )}
+                      {commits?.map((commit) => (
+                        <article
+                          className={`manuscript-commit ${openCommit === commit.id ? "is-open" : ""}`}
+                          key={commit.id}
+                        >
+                          <button
+                            className="manuscript-commit-summary"
+                            aria-expanded={openCommit === commit.id}
+                            onClick={() => {
+                              setOpenCommit(
+                                openCommit === commit.id ? null : commit.id,
+                              );
+                            }}
+                          >
+                            <strong>{commit.message}</strong>
+                            <small>
+                              {commit.author} · {commit.created_at.replace("T", " ").slice(0, 16)} ·{" "}
+                              {t("manuscripts.workspace.panels.commitFiles", { n: commit.changed })}
+                            </small>
+                          </button>
+                          {openCommit === commit.id && (
+                            <>
+                              {(commitDetail?.id === commit.id
+                                ? commitDetail.changes
+                                : []
+                              ).map((change) => (
+                                <div className="manuscript-commit-change" key={change.path}>
+                                  <strong>
+                                    <span
+                                      className={`manuscript-change-status is-${change.status}`}
+                                    >
+                                      {t(`manuscripts.workspace.panels.change_${change.status}`)}
+                                    </span>{" "}
+                                    {change.path}
+                                  </strong>
+                                  {change.binary ? (
+                                    <p className="manuscript-muted">
+                                      {t("manuscripts.workspace.panels.binaryChange")}
+                                    </p>
+                                  ) : (
+                                    <SourceDiff
+                                      original={change.before}
+                                      proposed={change.after}
+                                    />
+                                  )}
+                                </div>
+                              ))}
+                              <Button
+                                size="xs"
+                                variant="outline"
+                                disabled={!!busy || dirty}
+                                onClick={() =>
+                                  void run(
+                                    t("manuscripts.workspace.busy.restoringProject"),
+                                    async () => {
+                                      if (
+                                        !window.confirm(
+                                          t("manuscripts.workspace.panels.restoreProjectConfirm"),
+                                        )
+                                      )
+                                        return;
+                                      const next: Detail = await gatewayRequest(
+                                        "POST",
+                                        `${projectPath(detail.project.id)}/history/git/${commit.id}/restore`,
+                                        { expected_snapshot: detail.snapshot },
+                                      );
+                                      await refresh(detail.project.id);
+                                      setDetail(next);
+                                      setOpenCommit(null);
+                                    },
+                                  )
+                                }
+                              >
+                                {t("manuscripts.workspace.panels.restoreProject")}
+                              </Button>
+                            </>
+                          )}
+                        </article>
+                      ))}
+                    </section>
+                  )}
                   <p className="manuscript-panel-intro">
                     {t("manuscripts.workspace.panels.historyIntro", { path })}
                   </p>
@@ -1312,49 +1340,25 @@ export function ManuscriptsWorkspace({
                     <button
                       className="manuscript-citation"
                       key={article.id}
-                      disabled={!!busy || dirtyPath("references.bib")}
-                      onClick={() =>
-                        void run(t("manuscripts.workspace.busy.syncingCitation"), async () => {
-                          const ids = [
-                            ...new Set([
-                              ...detail.project.article_ids,
-                              article.id,
-                            ]),
-                          ];
-                          const result: {
-                            file: SourceFile;
-                            keys: Record<string, string>;
-                          } = await gatewayRequest(
-                            "POST",
-                            `${projectPath(detail.project.id)}/references`,
-                            {
-                              article_ids: ids,
-                              expected_revision:
-                                detail.files.find(
-                                  (file) => file.path === "references.bib",
-                                )?.revision ?? 0,
-                            },
+                      disabled={!!busy}
+                      onClick={() => {
+                        // Citations name the library's own citekey; the entry is
+                        // looked up when the project is compiled.
+                        const key = article.citekey;
+                        if (!key)
+                          throw new Error(
+                            t("manuscripts.workspace.panels.citationKeyMissing"),
                           );
-                          await refresh(detail.project.id);
-                          const key = result.keys[article.id];
-                          if (!key) throw new Error(t("manuscripts.workspace.panels.citationKeyMissing"));
-                          if (path === "references.bib") {
-                            setPath(detail.project.main_file);
-                            setTimeout(
-                              () =>
-                                setInsertion({
-                                  text: `\\cite{${key}}`,
-                                  id: Date.now(),
-                                }),
-                              0,
-                            );
-                          } else
-                            setInsertion({
-                              text: `\\cite{${key}}`,
-                              id: Date.now(),
-                            });
-                        })
-                      }
+                        const citation = `\\cite{${key}}`;
+                        if (path === "references.bib") {
+                          setPath(detail.project.main_file);
+                          setTimeout(
+                            () => setInsertion({ text: citation, id: Date.now() }),
+                            0,
+                          );
+                        } else
+                          setInsertion({ text: citation, id: Date.now() });
+                      }}
                     >
                       <strong>{article.title}</strong>
                       <small>

@@ -131,7 +131,10 @@ fn collect_flow_lines(view: &FlowView, theme: &crate::theme::Theme, lines: &mut 
     if let Some(run) = &view.last_run {
         let tone = if run.ok { theme.success } else { theme.error };
         lines.push(Line::from(vec![
-            Span::styled(t!("tui.flow.lastRun").to_string(), Style::default().fg(theme.text_dim)),
+            Span::styled(
+                t!("tui.flow.lastRun").to_string(),
+                Style::default().fg(theme.text_dim),
+            ),
             Span::styled(
                 if run.cancelled {
                     "cancelled"

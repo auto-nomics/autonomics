@@ -83,9 +83,10 @@ mod tests {
             .build_tooluse_guidance()
             .parse();
         assert!(prompt.contains("## Intelligent UI"));
-        assert!(prompt.contains("```generative-ui"));
-        assert!(prompt.contains("jsExpressions"));
-        assert!(prompt.contains("CopilotKit"));
+        assert!(prompt.contains("```mathviz\n"));
+        assert!(prompt.contains("readout"));
+        assert!(!prompt.contains("show_visualization"));
+        assert!(!prompt.contains("```generative-ui"));
         assert!(
             !SystemPromptBuilder::default()
                 .parse()
@@ -132,5 +133,6 @@ mod tests {
             with_wiki.contains("Hand off entry-ready text, not a work log"),
             "{with_wiki}"
         );
+        assert!(with_wiki.contains("`mathviz` block"));
     }
 }

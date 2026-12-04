@@ -104,9 +104,18 @@ impl ArticlePane<'_> {
                 &t!("tui.bib.fYear"),
                 article.year.map(|y| y.to_string()).unwrap_or_default(),
             ),
-            field(&t!("tui.bib.fJournal"), article.journal.clone().unwrap_or_default()),
-            field(&t!("tui.bib.fDoi"), article.doi().unwrap_or_default().to_string()),
-            field(&t!("tui.bib.fPmid"), article.pmid().unwrap_or_default().to_string()),
+            field(
+                &t!("tui.bib.fJournal"),
+                article.journal.clone().unwrap_or_default(),
+            ),
+            field(
+                &t!("tui.bib.fDoi"),
+                article.doi().unwrap_or_default().to_string(),
+            ),
+            field(
+                &t!("tui.bib.fPmid"),
+                article.pmid().unwrap_or_default().to_string(),
+            ),
             field(&t!("tui.bib.fKeywords"), article.keywords.join(", ")),
             Line::raw(""),
             Line::styled(
@@ -141,10 +150,16 @@ impl ArticlePane<'_> {
                     Style::new().fg(theme.warning),
                 ),
                 field(&t!("tui.bib.fFile"), &ft.file_path),
-                field(&t!("tui.bib.fExtractor"), ft.extracted_by.clone().unwrap_or_default()),
+                field(
+                    &t!("tui.bib.fExtractor"),
+                    ft.extracted_by.clone().unwrap_or_default(),
+                ),
             ],
             None => vec![
-                Line::styled(t!("tui.bib.noFullText").to_string(), Style::new().fg(theme.text_faint)),
+                Line::styled(
+                    t!("tui.bib.noFullText").to_string(),
+                    Style::new().fg(theme.text_faint),
+                ),
                 Line::styled(
                     t!("tui.bib.articleId", id = article.id).to_string(),
                     Style::new().fg(theme.text_faint),

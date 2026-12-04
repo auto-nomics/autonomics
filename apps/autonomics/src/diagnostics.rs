@@ -220,9 +220,17 @@ async fn check_plugins(config: &gateway::RuntimeConfig) -> Category {
         Ok(plugins) => {
             let kinds: usize = plugins.iter().map(|p| p.registered_kinds().len()).sum();
             let summary = if plugins.len() == 1 {
-                t!("cli.diag.pluginsSummaryOne", count = plugins.len(), kinds = kinds)
+                t!(
+                    "cli.diag.pluginsSummaryOne",
+                    count = plugins.len(),
+                    kinds = kinds
+                )
             } else {
-                t!("cli.diag.pluginsSummaryMany", count = plugins.len(), kinds = kinds)
+                t!(
+                    "cli.diag.pluginsSummaryMany",
+                    count = plugins.len(),
+                    kinds = kinds
+                )
             }
             .into_owned();
             tracing::info!(families = plugins.len(), kinds, "plugin readiness verified");
@@ -236,9 +244,7 @@ async fn check_plugins(config: &gateway::RuntimeConfig) -> Category {
 /// configured (or default) directory.
 async fn check_model(config: &gateway::RuntimeConfig) -> Category {
     if !config.embedding.enabled {
-        return Category::Skipped(
-            t!("cli.diag.modelDisabledSkipped").into_owned(),
-        );
+        return Category::Skipped(t!("cli.diag.modelDisabledSkipped").into_owned());
     }
     if config.embedding.base_url.trim().is_empty() || config.embedding.model.trim().is_empty() {
         return Category::Failed(t!("cli.diag.modelEmptyFailed").into_owned());
@@ -316,11 +322,11 @@ async fn check_images(config: &gateway::RuntimeConfig, plugins: Option<&[Plugin]
         .iter()
         .filter(|reference| !local.contains(reference))
         .map(|reference| {
-                Gap::missing(
-                    t!("cli.diag.imageSubject", reference = reference),
-                    t!("cli.diag.imageDetail"),
-                )
-            })
+            Gap::missing(
+                t!("cli.diag.imageSubject", reference = reference),
+                t!("cli.diag.imageDetail"),
+            )
+        })
         .collect();
     if missing.is_empty() {
         Category::Ok(t!("cli.diag.imagesOk", count = declared.len()).into_owned())
@@ -342,7 +348,7 @@ fn check_panels(plugins: Option<&[Plugin]>) -> Category {
     let local = match data_catalog::LocalCatalog::open(data_catalog::default_panel_cache_root()) {
         Ok(local) => local,
         Err(error) => {
-            return Category::Failed(t!("cli.diag.panelsCacheFailed", error = error).into_owned())
+            return Category::Failed(t!("cli.diag.panelsCacheFailed", error = error).into_owned());
         }
     };
     let report = plugin::bundles::check_panel_bundles(&bundle_ids, &local);
@@ -362,11 +368,11 @@ fn check_panels(plugins: Option<&[Plugin]>) -> Category {
                 .missing_repos()
                 .into_iter()
                 .map(|repo| {
-                Gap::missing(
-                    t!("cli.diag.panelSubject", repo = repo),
-                    t!("cli.diag.panelDetail"),
-                )
-            })
+                    Gap::missing(
+                        t!("cli.diag.panelSubject", repo = repo),
+                        t!("cli.diag.panelDetail"),
+                    )
+                })
                 .collect(),
         )
     }

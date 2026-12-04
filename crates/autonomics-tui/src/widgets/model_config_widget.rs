@@ -24,9 +24,9 @@
 //! commands; persistence stays in the daemon.
 
 use agentik_sdk::model::{ModelInfo, ProviderType};
-use i18n::t;
 use agentik_sdk::provider::registry;
 use crossterm::event::KeyModifiers;
+use i18n::t;
 use ratatui::{
     buffer::Buffer,
     layout::{Alignment, Constraint, Direction, Layout, Rect},
@@ -953,7 +953,10 @@ fn render_tree(area: Rect, buf: &mut Buffer, state: &ModelConfigState) {
                 .borders(Borders::ALL)
                 .border_type(BorderType::Rounded)
                 .title(Line::from(vec![
-                    Span::styled(t!("tui.modelConfig.providers").to_string(), Style::default().fg(theme.warning)),
+                    Span::styled(
+                        t!("tui.modelConfig.providers").to_string(),
+                        Style::default().fg(theme.warning),
+                    ),
                     Span::styled(
                         t!(
                             "tui.modelConfig.configuredCount",
@@ -996,7 +999,8 @@ fn render_detail(area: Rect, buf: &mut Buffer, state: &ModelConfigState) {
 
     let flat = state.flat_items();
     let Some(&item) = flat.get(state.cursor) else {
-        let p = Paragraph::new(t!("tui.modelConfig.nothingSelected").to_string()).style(Style::default().fg(theme.text_faint));
+        let p = Paragraph::new(t!("tui.modelConfig.nothingSelected").to_string())
+            .style(Style::default().fg(theme.text_faint));
         ratatui::widgets::Widget::render(p, inner, buf);
         return;
     };
@@ -1012,7 +1016,10 @@ fn render_detail(area: Rect, buf: &mut Buffer, state: &ModelConfigState) {
             let red = |v: String| Span::styled(v, Style::default().fg(theme.error));
 
             vec![
-                Line::from(vec![label(&t!("tui.modelConfig.fProvider")), val(p.name.clone())]),
+                Line::from(vec![
+                    label(&t!("tui.modelConfig.fProvider")),
+                    val(p.name.clone()),
+                ]),
                 Line::from(vec![
                     label(&t!("tui.modelConfig.fCustomModels")),
                     val(format!(
@@ -1025,8 +1032,14 @@ fn render_detail(area: Rect, buf: &mut Buffer, state: &ModelConfigState) {
                     label(&t!("tui.modelConfig.fShortcut")),
                     dim(t!("tui.modelConfig.shortcutValue").to_string()),
                 ]),
-                Line::from(vec![label(&t!("tui.modelConfig.fType")), dim(format!("{:?}", p.provider_type))]),
-                Line::from(vec![label(&t!("tui.modelConfig.fBaseUrl")), dim(p.selected_base_url.clone())]),
+                Line::from(vec![
+                    label(&t!("tui.modelConfig.fType")),
+                    dim(format!("{:?}", p.provider_type)),
+                ]),
+                Line::from(vec![
+                    label(&t!("tui.modelConfig.fBaseUrl")),
+                    dim(p.selected_base_url.clone()),
+                ]),
                 Line::from(vec![
                     label(&t!("tui.modelConfig.fEndpoints")),
                     dim(format!("{}", p.base_urls.len())),
@@ -1050,8 +1063,12 @@ fn render_detail(area: Rect, buf: &mut Buffer, state: &ModelConfigState) {
                     label(&t!("tui.modelConfig.fLogin")),
                     green(format!(
                         "{} ({})",
-                        blob.email.as_deref().unwrap_or(&t!("tui.modelConfig.emailUnknown")),
-                        blob.plan_type.as_deref().unwrap_or(&t!("tui.modelConfig.planUnknown")),
+                        blob.email
+                            .as_deref()
+                            .unwrap_or(&t!("tui.modelConfig.emailUnknown")),
+                        blob.plan_type
+                            .as_deref()
+                            .unwrap_or(&t!("tui.modelConfig.planUnknown")),
                     )),
                 ])
             }))
@@ -1072,12 +1089,18 @@ fn render_detail(area: Rect, buf: &mut Buffer, state: &ModelConfigState) {
                     label(&t!("tui.modelConfig.fModel")),
                     val(m.model_name.clone()),
                     if active {
-                        Span::styled(t!("tui.modelConfig.activeMark").to_string(), Style::default().fg(theme.success))
+                        Span::styled(
+                            t!("tui.modelConfig.activeMark").to_string(),
+                            Style::default().fg(theme.success),
+                        )
                     } else {
                         Span::raw("")
                     },
                 ]),
-                Line::from(vec![label(&t!("tui.modelConfig.fProvider")), val(p.name.clone())]),
+                Line::from(vec![
+                    label(&t!("tui.modelConfig.fProvider")),
+                    val(p.name.clone()),
+                ]),
                 Line::from(vec![
                     label(&t!("tui.modelConfig.fOrigin")),
                     if m.custom {
@@ -1094,8 +1117,14 @@ fn render_detail(area: Rect, buf: &mut Buffer, state: &ModelConfigState) {
                     label(&t!("tui.modelConfig.fMaxOutput")),
                     val(format!("{}", m.max_output_tokens)),
                 ]),
-                Line::from(vec![label(&t!("tui.modelConfig.fFnCall")), val(yn(m.supports_function_calling))]),
-                Line::from(vec![label(&t!("tui.modelConfig.fStreaming")), val(yn(m.supports_streaming))]),
+                Line::from(vec![
+                    label(&t!("tui.modelConfig.fFnCall")),
+                    val(yn(m.supports_function_calling)),
+                ]),
+                Line::from(vec![
+                    label(&t!("tui.modelConfig.fStreaming")),
+                    val(yn(m.supports_streaming)),
+                ]),
                 Line::from(vec![
                     label(&t!("tui.modelConfig.fThinking")),
                     val(format!(
@@ -1104,7 +1133,10 @@ fn render_detail(area: Rect, buf: &mut Buffer, state: &ModelConfigState) {
                         if m.thinking_enabled { " (on)" } else { "" }
                     )),
                 ]),
-                Line::from(vec![label(&t!("tui.modelConfig.fVision")), val(yn(m.vision_ability))]),
+                Line::from(vec![
+                    label(&t!("tui.modelConfig.fVision")),
+                    val(yn(m.vision_ability)),
+                ]),
                 Line::from(vec![
                     label(&t!("tui.modelConfig.fInPrice")),
                     dim(format!("${:.2}/M tok", m.input_token_price)),
@@ -1137,7 +1169,10 @@ fn render_chatgpt_panel(
         .border_type(BorderType::Double)
         .border_style(Style::default().fg(theme.warning))
         .title(Line::from(vec![
-            Span::styled(t!("tui.modelConfig.chatgptLogin").to_string(), Style::default().fg(theme.warning)),
+            Span::styled(
+                t!("tui.modelConfig.chatgptLogin").to_string(),
+                Style::default().fg(theme.warning),
+            ),
             Span::raw(" "),
             Span::styled(provider_name, Style::default().fg(theme.text)),
         ]))
@@ -1177,11 +1212,17 @@ fn render_chatgpt_panel(
             ]));
             lines.push(Line::from(vec![
                 label(&t!("tui.modelConfig.fAccount")),
-                val(blob.email.clone().unwrap_or_else(|| t!("tui.modelConfig.emailUnknown").into())),
+                val(blob
+                    .email
+                    .clone()
+                    .unwrap_or_else(|| t!("tui.modelConfig.emailUnknown").into())),
             ]));
             lines.push(Line::from(vec![
                 label(&t!("tui.modelConfig.fPlan")),
-                val(blob.plan_type.clone().unwrap_or_else(|| t!("tui.modelConfig.unknown").into())),
+                val(blob
+                    .plan_type
+                    .clone()
+                    .unwrap_or_else(|| t!("tui.modelConfig.unknown").into())),
             ]));
             let tail: String = blob
                 .account_id
@@ -1197,15 +1238,17 @@ fn render_chatgpt_panel(
                 dim(blob.last_refresh.format("%Y-%m-%d %H:%M UTC").to_string()),
             ]));
             lines.push(Line::raw(""));
-            lines.push(Line::from(dim(
-                t!("tui.modelConfig.reloginHint").to_string()
-                    .to_string(),
-            )));
+            lines.push(Line::from(dim(t!("tui.modelConfig.reloginHint")
+                .to_string()
+                .to_string())));
         }
         None => {
             lines.push(Line::from(vec![
                 label(&t!("tui.modelConfig.fStatus")),
-                Span::styled(t!("tui.modelConfig.notSignedIn").to_string(), Style::default().fg(theme.error)),
+                Span::styled(
+                    t!("tui.modelConfig.notSignedIn").to_string(),
+                    Style::default().fg(theme.error),
+                ),
             ]));
             lines.push(Line::raw(""));
             lines.push(Line::from(dim(
@@ -1237,7 +1280,10 @@ fn render_config_panel(
         .border_type(BorderType::Double)
         .border_style(Style::default().fg(theme.warning))
         .title(Line::from(vec![
-            Span::styled(t!("tui.modelConfig.configure").to_string(), Style::default().fg(theme.warning)),
+            Span::styled(
+                t!("tui.modelConfig.configure").to_string(),
+                Style::default().fg(theme.warning),
+            ),
             Span::raw(" "),
             Span::styled(provider_name, Style::default().fg(theme.text)),
         ]))
@@ -1386,7 +1432,10 @@ fn render_delete_confirm(
         .border_type(BorderType::Double)
         .border_style(Style::default().fg(theme.error))
         .title(Line::from(vec![
-            Span::styled(t!("tui.modelConfig.deleteTitle").to_string(), Style::default().fg(theme.error)),
+            Span::styled(
+                t!("tui.modelConfig.deleteTitle").to_string(),
+                Style::default().fg(theme.error),
+            ),
             Span::raw(" "),
             Span::styled(provider_name, Style::default().fg(theme.text)),
         ]))
@@ -1411,7 +1460,10 @@ fn render_delete_confirm(
         )]),
         Line::from(""),
         Line::from(vec![label("Provider"), Span::styled(provider_name, white)]),
-        Line::from(vec![label(&t!("tui.modelConfig.fModel")), Span::styled(model_name, white)]),
+        Line::from(vec![
+            label(&t!("tui.modelConfig.fModel")),
+            Span::styled(model_name, white),
+        ]),
         Line::from(""),
         Line::from(vec![Span::styled(
             t!("tui.modelConfig.deleteBuiltinDetail").to_string(),

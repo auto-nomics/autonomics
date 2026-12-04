@@ -107,7 +107,12 @@ impl App {
             PickerTarget::AllFiltered { agents } => {
                 self.state.bulk_confirm = Some(crate::state::BulkConfirm {
                     title: t!("tui.workspace.switchModelTitle").to_string(),
-                    detail: t!("tui.workspace.filteredAgents", spec = spec, count = agents.len()).to_string(),
+                    detail: t!(
+                        "tui.workspace.filteredAgents",
+                        spec = spec,
+                        count = agents.len()
+                    )
+                    .to_string(),
                     action: crate::state::BulkAction::SetModels { agents, spec },
                 });
             }
@@ -143,7 +148,14 @@ impl App {
         }
         self.state.toasts.success(
             t!("tui.workspace.modelToastTitle").to_string(),
-            Some(t!("tui.workspace.appliedAgents", spec = spec_for_toast, count = count).to_string()),
+            Some(
+                t!(
+                    "tui.workspace.appliedAgents",
+                    spec = spec_for_toast,
+                    count = count
+                )
+                .to_string(),
+            ),
         );
     }
 
@@ -184,11 +196,25 @@ impl App {
             self.refresh_agent_model_info(agent);
         }
         let detail = if skipped > 0 {
-            t!("tui.workspace.appliedAgentsSkipped", label = label, count = count, skipped = skipped).to_string()
+            t!(
+                "tui.workspace.appliedAgentsSkipped",
+                label = label,
+                count = count,
+                skipped = skipped
+            )
+            .to_string()
         } else {
-            t!("tui.workspace.appliedEffortAgents", label = label, count = count).to_string()
+            t!(
+                "tui.workspace.appliedEffortAgents",
+                label = label,
+                count = count
+            )
+            .to_string()
         };
-        self.state.toasts.success(t!("tui.workspace.effortToastTitle").to_string(), Some(detail));
+        self.state.toasts.success(
+            t!("tui.workspace.effortToastTitle").to_string(),
+            Some(detail),
+        );
     }
 
     /// y/n confirmation for bulk operations (model / effort fan-out).
@@ -241,7 +267,12 @@ impl App {
                 let count = pairs.len();
                 self.state.bulk_confirm = Some(crate::state::BulkConfirm {
                     title: t!("tui.workspace.setEffortTitle").to_string(),
-                    detail: t!("tui.workspace.filteredAgentsLabel", label = label, count = count).to_string(),
+                    detail: t!(
+                        "tui.workspace.filteredAgentsLabel",
+                        label = label,
+                        count = count
+                    )
+                    .to_string(),
                     action: crate::state::BulkAction::SetEffort {
                         agents: pairs,
                         stop,
@@ -299,9 +330,10 @@ impl App {
             AgentsPopupKeyOutcome::NewAgent(kind) => {
                 self.state.agents_popup.close();
                 self.state.pending_profile = Some(kind);
-                self.state
-                    .name_input
-                    .open(t!("tui.workspace.newAgentTitle", kind = kind.name()).to_string(), kind.name());
+                self.state.name_input.open(
+                    t!("tui.workspace.newAgentTitle", kind = kind.name()).to_string(),
+                    kind.name(),
+                );
             }
             AgentsPopupKeyOutcome::Rename { agent_id, new_path } => {
                 self.rename_agent_record(agent_id, new_path);

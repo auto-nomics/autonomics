@@ -101,7 +101,7 @@ try {
   const executablePath =
     process.env.PDF_TEST_CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined);
   browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 900 } });
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
 
@@ -277,8 +277,8 @@ try {
   await page.getByText('Gateway 已连接').waitFor();
 
   // ── open the wiki workspace (scoped: the agent transcript also renders markdown) ──
-  await page.getByRole('button', { name: 'Wiki' }).click();
-  const wiki = page.locator('section[aria-label="知识库工作区"]');
+  await page.getByRole('navigation').getByRole('button', { name: '知识库', exact: true }).click();
+  const wiki = page.getByRole('region', { name: '知识库', exact: true });
   await page.getByRole('button', { name: /番茄栽培/ }).first().click();
 
   const GROUPS = ['1', '1,2', '3–5,1', '4'];

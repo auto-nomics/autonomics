@@ -1,12 +1,12 @@
 //! One-line keyboard and library status.
 
+use i18n::t;
 use ratatui::{
     layout::Rect,
     prelude::{Buffer, Widget},
     style::{Color, Style},
     text::{Line, Span},
 };
-use i18n::t;
 
 pub(super) struct StatusBar<'a> {
     pub focus: &'a str,
@@ -31,7 +31,10 @@ impl Widget for StatusBar<'_> {
             Style::new().fg(theme.text_faint)
         };
 
-        let selected = self.selected_id.map(str::to_string).unwrap_or_else(|| t!("tui.bib.none").to_string());
+        let selected = self
+            .selected_id
+            .map(str::to_string)
+            .unwrap_or_else(|| t!("tui.bib.none").to_string());
         let focus = format!("[{}] ", self.focus);
         let full = t!("tui.bib.helpSelected", selected = selected).to_string();
         // Narrow terminals keep the key hints and drop the verbose wording.

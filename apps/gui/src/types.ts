@@ -38,6 +38,7 @@ export type ChatItem = {
   text: string;
   usage?: string;
   kind?: "thinking" | "tool_call" | "tool_result";
+  legacyVisualization?: { title: string; spec: string };
   /** Provenance kind of a system-side item — absent for user/assistant turns. */
   origin?: "system" | "agent";
   /** Authoring agent path when origin === "agent". */
@@ -172,6 +173,7 @@ export type EmbeddingConfig = {
 
 export type BibArticle = {
   id: string;
+  citekey?: string;
   title: string;
   authors?: Array<{ fore_name?: string | null; last_name?: string | null; name?: string | null }>;
   abstract_text?: string | null;
@@ -206,7 +208,7 @@ export type BibCollection = {
   status?: string;
 };
 
-export type BibAttachment = { key: string; link_mode: number; content_type?: string | null; path?: string | null; title?: string | null; source_url?: string | null; vfs_path?: string | null; original_filename?: string | null; file_size?: number | null; storage_hash?: string | null };
+export type BibAttachment = { key: string; link_mode: number; file_format?: string | null; content_type?: string | null; path?: string | null; title?: string | null; source_url?: string | null; vfs_path?: string | null; original_filename?: string | null; file_size?: number | null; storage_hash?: string | null };
 
 export type BibFullText = {
   attachment_key?: string | null;

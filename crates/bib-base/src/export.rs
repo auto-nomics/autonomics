@@ -95,7 +95,12 @@ fn entry_type(article: &Article) -> (&'static str, &'static str, &'static str) {
 
 /// Generate a BibTeX entry using the stored publication type.
 pub fn to_bibtex(article: &Article) -> String {
-    let key = cite_key(article);
+    to_bibtex_with_key(article, &cite_key(article))
+}
+
+/// Generate a BibTeX entry under an explicit citation key, e.g. the article's
+/// stored `citekey` instead of the author-year fallback.
+pub fn to_bibtex_with_key(article: &Article, key: &str) -> String {
     let mut lines = Vec::new();
 
     lines.push(format!("@{}{{{key},", entry_type(article).0));

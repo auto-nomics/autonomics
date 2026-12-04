@@ -1,3 +1,4 @@
+use i18n::t;
 use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
     prelude::{Buffer, Widget},
@@ -5,7 +6,6 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, Borders, Paragraph},
 };
-use i18n::t;
 
 use super::logo::Logo;
 

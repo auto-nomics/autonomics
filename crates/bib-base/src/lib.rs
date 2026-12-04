@@ -43,6 +43,7 @@ pub mod library_tools;
 pub mod literature_exploration;
 mod local_index;
 pub mod managed_fulltext;
+pub mod manuscript_citations;
 pub mod mineru;
 pub mod nodes;
 pub mod oa_fetch;
@@ -71,7 +72,9 @@ pub use zotero_extract::ZoteroExtractor;
 
 pub use bib_base::{BibBase, SearchEngineMode};
 pub use error::{Error, Result};
-pub use export::{cite_key, render, render_all, to_bibtex, to_csl_json, to_markdown, to_ris};
+pub use export::{
+    cite_key, render, render_all, to_bibtex, to_bibtex_with_key, to_csl_json, to_markdown, to_ris,
+};
 pub use extract::{ExtractedImage, ExtractedText, SimpleExtractor, TextExtractor};
 pub use extraction::{
     FallbackChainExtractor, backfill_extracted_objects, default_extractor, read_full,

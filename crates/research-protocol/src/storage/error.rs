@@ -8,14 +8,18 @@ pub enum Error {
     Migration(#[from] sqlx::migrate::MigrateError),
     #[error(transparent)]
     Serialization(#[from] serde_json::Error),
-    #[error("protocol stream revision conflict: expected {expected}, found {actual}")]
-    RevisionConflict { expected: u64, actual: u64 },
-    #[error("command {command_id} already exists with different contents")]
-    CommandConflict { command_id: uuid::Uuid },
-    #[error("research tree {research_id} is already stored")]
+    #[error("research tree {research_id} already exists")]
     TreeExists { research_id: uuid::Uuid },
     #[error("research tree {research_id} is not stored")]
     TreeNotFound { research_id: uuid::Uuid },
-    #[error("Unknown error: {0}")]
-    Unknown(String),
+    #[error("stored data is not valid: {0}")]
+    InvalidData(String),
+    #[error(
+        "research tree {research_id} moved on: the change was based on event {expected:?} but it stands after {actual:?}"
+    )]
+    RevisionConflict {
+        research_id: uuid::Uuid,
+        expected: Option<u64>,
+        actual: Option<u64>,
+    },
 }

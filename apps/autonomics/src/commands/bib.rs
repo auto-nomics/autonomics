@@ -55,13 +55,12 @@ async fn run_bib_upload(
     })?;
 
     // 2. Read the file.
-    let content = std::fs::read(&args.pdf)
-        .map_err(|e| {
-            color_eyre::eyre::eyre!(
-                "{}",
-                t!("cli.bib.readFailed", path = args.pdf.display(), error = e)
-            )
-        })?;
+    let content = std::fs::read(&args.pdf).map_err(|e| {
+        color_eyre::eyre::eyre!(
+            "{}",
+            t!("cli.bib.readFailed", path = args.pdf.display(), error = e)
+        )
+    })?;
     let file_size = content.len() as i64;
 
     // 3. Detect format from extension.
@@ -181,9 +180,7 @@ async fn run_bib_reextract(
     let extractor = bib_base::default_extractor(bib_base::BibHttpOptions::default().build_client());
 
     let targets: Vec<String> = if let Some(article_id) = args.article_id.as_deref() {
-        db.get_fulltext(article_id)
-            .await?
-            .ok_or_else(|| {
+        db.get_fulltext(article_id).await?.ok_or_else(|| {
             color_eyre::eyre::eyre!("{}", t!("cli.bib.noFullTextStored", id = article_id))
         })?;
         vec![article_id.to_owned()]
@@ -194,7 +191,10 @@ async fn run_bib_reextract(
             .map(|pending| pending.article_id)
             .collect()
     } else {
-        return Err(color_eyre::eyre::eyre!("{}", t!("cli.bib.specifyReextractTarget")));
+        return Err(color_eyre::eyre::eyre!(
+            "{}",
+            t!("cli.bib.specifyReextractTarget")
+        ));
     };
 
     if targets.is_empty() {
@@ -235,7 +235,14 @@ async fn run_bib_reextract(
             }
         }
     }
-    println!("{}", t!("cli.bib.extractionsSucceeded", succeeded = succeeded, total = total));
+    println!(
+        "{}",
+        t!(
+            "cli.bib.extractionsSucceeded",
+            succeeded = succeeded,
+            total = total
+        )
+    );
     Ok(())
 }
 
@@ -249,7 +256,10 @@ async fn run_bib_requests(db: &bib_base::BibBase, args: RequestsArgs) -> color_e
         return Ok(());
     }
 
-    println!("{}", t!("cli.bib.pendingRequestsHeader", count = requests.len()));
+    println!(
+        "{}",
+        t!("cli.bib.pendingRequestsHeader", count = requests.len())
+    );
     println!("{:-<80}", "");
 
     for ca in &requests {
@@ -282,12 +292,9 @@ async fn run_bib_requests(db: &bib_base::BibBase, args: RequestsArgs) -> color_e
 }
 
 async fn run_bib_info(db: &bib_base::BibBase, args: InfoArgs) -> color_eyre::Result<()> {
-    let article = db
-        .get_article(&args.article_id)
-        .await?
-        .ok_or_else(|| {
-            color_eyre::eyre::eyre!("{}", t!("cli.bib.articleNotFound", id = args.article_id))
-        })?;
+    let article = db.get_article(&args.article_id).await?.ok_or_else(|| {
+        color_eyre::eyre::eyre!("{}", t!("cli.bib.articleNotFound", id = args.article_id))
+    })?;
 
     let fulltext = db.get_fulltext(&args.article_id).await?;
 
@@ -306,7 +313,10 @@ async fn run_bib_info(db: &bib_base::BibBase, args: InfoArgs) -> color_eyre::Res
     match fulltext {
         Some(ft) => {
             println!("{}", t!("cli.bib.infoFulltextAvailable"));
-            println!("{}", t!("cli.bib.infoFormat", format = ft.file_format.as_str()));
+            println!(
+                "{}",
+                t!("cli.bib.infoFormat", format = ft.file_format.as_str())
+            );
             println!("{}", t!("cli.bib.infoSource", source = ft.source.as_str()));
             println!("{}", t!("cli.bib.infoPath", path = ft.file_path));
             if let Some(size) = ft.file_size {

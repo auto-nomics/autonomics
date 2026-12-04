@@ -1,9 +1,9 @@
+use i18n::t;
 use ratatui::{
     layout::Rect,
     style::{Color, Modifier, Style},
     text::{Line, Span},
 };
-use i18n::t;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::state::{ChatLine, CompactResult, DisplaySettings, TurnUsage};
@@ -390,7 +390,11 @@ pub(crate) fn render_line_owned(msg: &ChatLine, area: Rect) -> Vec<Line<'static>
             let mut lines = Vec::new();
             let mut first = true;
             for line in text.lines() {
-                let prefix = if first { t!("tui.chat.errorPrefix").to_string() } else { "         ".to_string() };
+                let prefix = if first {
+                    t!("tui.chat.errorPrefix").to_string()
+                } else {
+                    "         ".to_string()
+                };
                 lines.push(Line::from(Span::styled(
                     format!("{prefix}{line}"),
                     Style::default().fg(theme.error),
@@ -410,7 +414,8 @@ pub(crate) fn render_line_owned(msg: &ChatLine, area: Rect) -> Vec<Line<'static>
             attempt,
             max_retries,
         } => {
-            let header = t!("tui.chat.retry", attempt = attempt, max = max_retries).to_string() + ": ";
+            let header =
+                t!("tui.chat.retry", attempt = attempt, max = max_retries).to_string() + ": ";
             let mut lines = Vec::new();
             let mut first = true;
             for line in message.lines() {
@@ -530,7 +535,12 @@ pub(crate) fn render_line_with_settings(
                 ("x", theme.error)
             };
             vec![Line::from(Span::styled(
-                t!("tui.chat.resultCollapsed", icon = icon, summary = tool_output_summary(content)).to_string(),
+                t!(
+                    "tui.chat.resultCollapsed",
+                    icon = icon,
+                    summary = tool_output_summary(content)
+                )
+                .to_string(),
                 Style::default().fg(color),
             ))]
         }
@@ -543,7 +553,12 @@ fn tool_output_summary(content: &str) -> String {
     if lines == 1 {
         t!("tui.chat.summaryOne", chars = content.chars().count()).to_string()
     } else {
-        t!("tui.chat.summaryMany", lines = lines, chars = content.chars().count()).to_string()
+        t!(
+            "tui.chat.summaryMany",
+            lines = lines,
+            chars = content.chars().count()
+        )
+        .to_string()
     }
 }
 

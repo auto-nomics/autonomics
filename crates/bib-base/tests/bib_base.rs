@@ -229,6 +229,21 @@ async fn citekey_assigned_once_and_stable_across_updates() {
     let found = db.find_by_citekey(&key).await.unwrap().unwrap();
     assert_eq!(found.id, "test-1");
 
+    // Collection/list hydration also populates citekey.
+    let page = db
+        .query_collection_articles(bib_base::collections::CollectionQuery {
+            collection_id: None,
+            include_descendants: false,
+            unfiled: false,
+            query: String::new(),
+            limit: 10,
+            offset: 0,
+        })
+        .await
+        .unwrap();
+    assert_eq!(page.articles.len(), 1);
+    assert_eq!(page.articles[0].citekey.as_deref(), Some(key.as_str()));
+
     // A metadata refresh (title change) must NOT rotate the key.
     let mut refreshed = sample_article();
     refreshed.title = "A renamed breakthrough".into();

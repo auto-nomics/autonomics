@@ -260,8 +260,8 @@ pub fn render_command_palette(
         return;
     }
 
-    let popup = Popup::new(&picker_title, PopupControls::default())
-        .accent(crate::theme::current().accent);
+    let popup =
+        Popup::new(&picker_title, PopupControls::default()).accent(crate::theme::current().accent);
     let inner = popup.render(frame_area, buf);
     let regions = Layout::default()
         .direction(Direction::Vertical)

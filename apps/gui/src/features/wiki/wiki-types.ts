@@ -71,6 +71,15 @@ export interface AttachmentMeta {
   created_at?: number;
 }
 
+export interface DemoAttachmentResponse {
+  attachment: AttachmentMeta;
+  markdown: string;
+}
+
+export interface DemoSourceResponse extends DemoAttachmentResponse {
+  source: string;
+}
+
 /** 链接目标:REST 已把 id 批量解析成词条名(查不到时 title 回退为 id)。 */
 export interface WikiLinkRef {
   id: string;

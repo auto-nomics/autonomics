@@ -149,6 +149,18 @@ pub(crate) enum BibCommand {
         value: String,
         reply: oneshot::Sender<Result<Option<Article>>>,
     },
+    FindByCitekeys {
+        citekeys: Vec<String>,
+        reply: oneshot::Sender<Result<Vec<Article>>>,
+    },
+    SearchCitekeys {
+        prefix: String,
+        limit: usize,
+        reply: oneshot::Sender<Result<Vec<Article>>>,
+    },
+    CitekeyMap {
+        reply: oneshot::Sender<Result<Vec<(String, String)>>>,
+    },
     FindByCitekey {
         citekey: String,
         reply: oneshot::Sender<Result<Option<Article>>>,
@@ -571,6 +583,19 @@ impl BibCommand {
             }
             Self::FindByIdentifier { kind, value, reply } => {
                 let _ = reply.send(core.find_by_identifier(kind, &value).await);
+            }
+            Self::FindByCitekeys { citekeys, reply } => {
+                let _ = reply.send(core.find_by_citekeys(&citekeys).await);
+            }
+            Self::SearchCitekeys {
+                prefix,
+                limit,
+                reply,
+            } => {
+                let _ = reply.send(core.search_citekeys(&prefix, limit).await);
+            }
+            Self::CitekeyMap { reply } => {
+                let _ = reply.send(core.citekey_map().await);
             }
             Self::FindByCitekey { citekey, reply } => {
                 let _ = reply.send(core.find_by_citekey(&citekey).await);

@@ -1,6 +1,13 @@
 //! Source-first LaTeX projects persisted using the versioned VFS directory protocol.
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+mod citations;
+mod git_history;
+pub use citations::{
+    BIBLIOGRAPHY_FILE, BibReport, BibliographyPlan, bibtex_entries, cited_keys, command_argument,
+    is_legacy_key, strip_entries,
+};
+pub use git_history::{GIT_DIR, GitChange, GitCommit, GitCommitDetail};
 mod persistence;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -55,30 +62,6 @@ pub struct Revision {
     pub deleted: bool,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Proposal {
-    pub id: String,
-    pub path: String,
-    pub base_revision: u64,
-    pub original: String,
-    pub proposed: String,
-    pub status: String,
-    pub author: String,
-    pub summary: String,
-    pub created_at: String,
-}
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Comment {
-    pub id: String,
-    pub path: String,
-    pub start_line: usize,
-    pub end_line: usize,
-    pub body: String,
-    pub author: String,
-    pub resolved: bool,
-    pub created_at: String,
-    pub revision: u64,
-}
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Asset {
     pub path: String,
     pub revision: u64,
@@ -91,8 +74,6 @@ pub struct ProjectDetail {
     #[serde(default)]
     pub assets: Vec<Asset>,
     pub files: Vec<File>,
-    pub proposals: Vec<Proposal>,
-    pub comments: Vec<Comment>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Stored {
@@ -103,6 +84,10 @@ struct Stored {
     asset_data: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     asset_versions: std::collections::BTreeMap<String, u64>,
+    /// What the current change is, for the git commit. Set by changes that do
+    /// not append a per-file history entry; never persisted.
+    #[serde(skip)]
+    note: Option<(String, String)>,
 }
 #[derive(Debug, Default, Deserialize)]
 pub struct ProjectPatch {
@@ -115,6 +100,10 @@ pub struct ManuscriptStore {
     storage: Arc<OpendalFileStorage>,
     root: String,
     lock: std::sync::Arc<tokio::sync::Mutex<()>>,
+    /// (project, asset blob id) → git object, so unchanged assets are not
+    /// re-hashed on every commit.
+    git_blobs:
+        std::sync::Arc<std::sync::Mutex<std::collections::HashMap<(String, String), git2::Oid>>>,
 }
 
 /// Portable, relative project paths, safe for compiler materialization on every platform.
@@ -166,12 +155,11 @@ impl ManuscriptStore {
                 project: project.clone(),
                 assets: vec![],
                 files: vec![],
-                proposals: vec![],
-                comments: vec![],
             },
             history: vec![],
             asset_data: Default::default(),
             asset_versions: Default::default(),
+            note: None,
         };
         put(
             &mut state,
@@ -214,6 +202,7 @@ impl ManuscriptStore {
         if let Some(ids) = patch.article_ids {
             state.detail.project.article_ids = ids;
         }
+        state.note = Some(("human".into(), "Update project settings".into()));
         self.persist(v, &mut state).await?;
         Ok(state.detail.project)
     }
@@ -293,157 +282,6 @@ impl ManuscriptStore {
         )?;
         self.persist(v, &mut state).await?;
         Ok(file)
-    }
-    pub async fn propose(
-        &self,
-        id: &str,
-        path: &str,
-        content: &str,
-        base_revision: u64,
-        summary: &str,
-        author: &str,
-    ) -> Result<Proposal> {
-        validate_path(path)?;
-        validate_content(content)?;
-        let _guard = self.lock.lock().await;
-        let (v, mut state) = self.load(id).await?;
-        let file = state
-            .detail
-            .files
-            .iter()
-            .find(|f| f.path == path)
-            .ok_or(Error::NotFound)?;
-        if file.revision != base_revision {
-            return Err(Error::Conflict);
-        }
-        let proposal = Proposal {
-            id: uid(),
-            path: path.into(),
-            base_revision,
-            original: file.content.clone(),
-            proposed: content.into(),
-            status: "pending".into(),
-            author: author.into(),
-            summary: summary.into(),
-            created_at: now(),
-        };
-        state.detail.proposals.push(proposal.clone());
-        self.persist(v, &mut state).await?;
-        Ok(proposal)
-    }
-    pub async fn resolve_proposal(
-        &self,
-        id: &str,
-        proposal_id: &str,
-        accept: bool,
-    ) -> Result<Proposal> {
-        let _guard = self.lock.lock().await;
-        let (v, mut state) = self.load(id).await?;
-        let index = state
-            .detail
-            .proposals
-            .iter()
-            .position(|p| p.id == proposal_id)
-            .ok_or(Error::NotFound)?;
-        let proposal = state.detail.proposals[index].clone();
-        if proposal.status != "pending" {
-            return Err(Error::Conflict);
-        }
-        if accept {
-            put(
-                &mut state,
-                &proposal.path,
-                &proposal.proposed,
-                proposal.base_revision,
-                &proposal.author,
-                &format!(
-                    "Human accepted proposal {}: {}",
-                    proposal.id, proposal.summary
-                ),
-            )?;
-        }
-        state.detail.proposals[index].status = if accept { "accepted" } else { "rejected" }.into();
-        let result = state.detail.proposals[index].clone();
-        self.persist(v, &mut state).await?;
-        Ok(result)
-    }
-    pub async fn add_comment(
-        &self,
-        id: &str,
-        path: &str,
-        start_line: usize,
-        end_line: usize,
-        body: &str,
-        author: &str,
-    ) -> Result<Comment> {
-        self.add_comment_at_revision(id, path, start_line, end_line, body, author, None)
-            .await
-    }
-    pub async fn add_comment_at_revision(
-        &self,
-        id: &str,
-        path: &str,
-        start_line: usize,
-        end_line: usize,
-        body: &str,
-        author: &str,
-        expected_revision: Option<u64>,
-    ) -> Result<Comment> {
-        if body.trim().is_empty() || body.len() > 32_000 {
-            return Err(Error::Invalid("comment must contain 1–32000 bytes".into()));
-        }
-        let _guard = self.lock.lock().await;
-        let (v, mut state) = self.load(id).await?;
-        let file = state
-            .detail
-            .files
-            .iter()
-            .find(|f| f.path == path)
-            .ok_or(Error::NotFound)?;
-        if expected_revision.is_some_and(|r| r != file.revision) {
-            return Err(Error::Conflict);
-        }
-        if start_line == 0
-            || end_line < start_line
-            || end_line > file.content.lines().count().max(1)
-        {
-            return Err(Error::Invalid(
-                "comment line range is outside the file".into(),
-            ));
-        }
-        let comment = Comment {
-            id: uid(),
-            path: path.into(),
-            start_line,
-            end_line,
-            body: body.into(),
-            author: author.into(),
-            resolved: false,
-            created_at: now(),
-            revision: file.revision,
-        };
-        state.detail.comments.push(comment.clone());
-        self.persist(v, &mut state).await?;
-        Ok(comment)
-    }
-    pub async fn resolve_comment(
-        &self,
-        id: &str,
-        comment_id: &str,
-        resolved: bool,
-    ) -> Result<Comment> {
-        let _guard = self.lock.lock().await;
-        let (v, mut state) = self.load(id).await?;
-        let comment = state
-            .detail
-            .comments
-            .iter_mut()
-            .find(|c| c.id == comment_id)
-            .ok_or(Error::NotFound)?;
-        comment.resolved = resolved;
-        let result = comment.clone();
-        self.persist(v, &mut state).await?;
-        Ok(result)
     }
 }
 fn put(
@@ -541,73 +379,21 @@ pub struct Build {
     pub diagnostics: Vec<serde_json::Value>,
     pub source_revisions: std::collections::BTreeMap<String, u64>,
     pub created_at: String,
-}
-impl ManuscriptStore {
-    /// Save bibliography bindings and generated source as a single mutation.
-    pub async fn sync_references(
-        &self,
-        id: &str,
-        article_ids: Vec<String>,
-        content: &str,
-        expected_revision: u64,
-    ) -> Result<File> {
-        let _guard = self.lock.lock().await;
-        let (v, mut state) = self.load(id).await?;
-        let file = put(
-            &mut state,
-            "references.bib",
-            content,
-            expected_revision,
-            "human",
-            "Synchronize library references",
-        )?;
-        state.detail.project.article_ids = article_ids;
-        self.persist(v, &mut state).await?;
-        Ok(file)
-    }
+    /// A SyncTeX map was stored with this build, so the PDF can be aligned
+    /// with the source.
+    #[serde(default)]
+    pub synctex: bool,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     #[tokio::test]
-    async fn stale_agent_proposal_cannot_overwrite_human_edit() {
-        let store = ManuscriptStore::open_in_memory().await.unwrap();
-        let p = store.create_project("Paper").await.unwrap();
-        let proposal = store
-            .propose(&p.id, "main.tex", "Agent draft", 1, "Rewrite", "agent:test")
-            .await
-            .unwrap();
-        store
-            .save_file(&p.id, "main.tex", "Human draft", 1, "human", "Edit")
-            .await
-            .unwrap();
-        assert!(matches!(
-            store.resolve_proposal(&p.id, &proposal.id, true).await,
-            Err(Error::Conflict)
-        ));
-        let detail = store.detail(&p.id).await.unwrap();
-        assert_eq!(
-            detail
-                .files
-                .iter()
-                .find(|f| f.path == "main.tex")
-                .unwrap()
-                .content,
-            "Human draft"
-        );
-        assert_eq!(detail.proposals[0].status, "pending");
-    }
-    #[tokio::test]
     async fn accept_restore_and_recreate_preserve_monotonic_history() {
         let store = ManuscriptStore::open_in_memory().await.unwrap();
         let p = store.create_project("Paper").await.unwrap();
-        let proposal = store
-            .propose(&p.id, "main.tex", "New source", 1, "Rewrite", "agent:test")
-            .await
-            .unwrap();
         store
-            .resolve_proposal(&p.id, &proposal.id, true)
+            .save_file(&p.id, "main.tex", "New source", 1, "human", "Rewrite")
             .await
             .unwrap();
         let restored = store.restore(&p.id, "main.tex", 1, 2).await.unwrap();
@@ -654,6 +440,7 @@ mod tests {
                 diagnostics: vec![],
                 source_revisions: Default::default(),
                 created_at: now(),
+                synctex: false,
             };
             store
                 .save_build(&id, &b, Some(b"%PDF".to_vec()))
@@ -851,6 +638,7 @@ impl ManuscriptStore {
         self.write_blob(&blob_id, data).await?;
         state.asset_data.insert(path.into(), blob_id);
         state.asset_versions.insert(path.into(), revision);
+        state.note = Some(("human".into(), format!("Upload {path}")));
         state.detail.assets.retain(|a| a.path != path);
         state.detail.assets.push(asset.clone());
         self.persist(v, &mut state).await?;
@@ -870,6 +658,7 @@ impl ManuscriptStore {
         }
         state.detail.assets.retain(|a| a.path != path);
         state.asset_data.remove(path);
+        state.note = Some(("human".into(), format!("Delete {path}")));
         self.persist(v, &mut state).await
     }
     pub async fn asset_bytes(&self, id: &str, path: &str) -> Result<Vec<u8>> {

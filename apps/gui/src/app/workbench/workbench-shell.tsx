@@ -102,8 +102,9 @@ function AgentWorkspaceHost({ path, visible, runtime, onSpawn }: { path: string;
       draft={runtime.drafts[path] ?? ""} busy={runtime.sendingPaths[path] ? "send" : runtime.busy === "send" ? null : runtime.busy}
       onDraftChange={value => runtime.setDraftFor(path, value)} onSendMessage={context => {
         const attached = parseContextMessage(context ?? "")?.resources ?? [];
-        const resource = binding.getResource();
-        return runtime.sendMessageTo(path, resource ? serializeContext([...attached, resource]) : context);
+        const bound = binding.getResource();
+        const extras = [...(bound ? [bound] : []), ...binding.getSelectionResources()];
+        return runtime.sendMessageTo(path, extras.length ? serializeContext([...attached, ...extras]) : context);
       }}
       onCancel={() => void gatewayRequest("POST", `/agents/${path}/cancel`).catch(cause => window.alert(String(cause)))}
       onCompact={() => void gatewayRequest("POST", `/agents/${path}/compact`).catch(cause => window.alert(String(cause)))}

@@ -303,15 +303,27 @@ impl ModelEditorState {
             }
             Ok(ModelDraft {
                 model_name: model_name.to_string(),
-                context_length: Self::parse_u64(self.context_length.text(), &t!("tui.modelEditor.ctxLength"))?,
-                max_output_tokens: Self::parse_u64(self.max_output_tokens.text(), &t!("tui.modelEditor.maxOutput"))?,
+                context_length: Self::parse_u64(
+                    self.context_length.text(),
+                    &t!("tui.modelEditor.ctxLength"),
+                )?,
+                max_output_tokens: Self::parse_u64(
+                    self.max_output_tokens.text(),
+                    &t!("tui.modelEditor.maxOutput"),
+                )?,
                 vision_ability: self.vision,
                 supports_function_calling: self.function_calling,
                 supports_streaming: self.streaming,
                 supports_thinking: self.thinking,
                 thinking_enabled: self.thinking_enabled,
-                input_token_price: Self::parse_price(self.input_price.text(), &t!("tui.modelEditor.inputPrice"))?,
-                output_token_price: Self::parse_price(self.output_price.text(), &t!("tui.modelEditor.outputPrice"))?,
+                input_token_price: Self::parse_price(
+                    self.input_price.text(),
+                    &t!("tui.modelEditor.inputPrice"),
+                )?,
+                output_token_price: Self::parse_price(
+                    self.output_price.text(),
+                    &t!("tui.modelEditor.outputPrice"),
+                )?,
             })
         })();
 
@@ -351,8 +363,7 @@ impl StatefulWidget for ModelEditorWidget {
                 ),
             ]))
             .title_bottom(
-                Line::from(t!("tui.modelEditor.footer").to_string())
-                    .alignment(Alignment::Center),
+                Line::from(t!("tui.modelEditor.footer").to_string()).alignment(Alignment::Center),
             );
         let inner = block.inner(area);
         Clear.render(area, buf);
@@ -510,15 +521,30 @@ impl StatefulWidget for ModelEditorWidget {
             .render(target, buf);
         };
 
-        render_bool(7, ModelField::Vision, &t!("tui.modelEditor.vision"), state.vision);
+        render_bool(
+            7,
+            ModelField::Vision,
+            &t!("tui.modelEditor.vision"),
+            state.vision,
+        );
         render_bool(
             8,
             ModelField::FunctionCalling,
             &t!("tui.modelEditor.functionCalling"),
             state.function_calling,
         );
-        render_bool(9, ModelField::Streaming, &t!("tui.modelEditor.streaming"), state.streaming);
-        render_bool(10, ModelField::Thinking, &t!("tui.modelEditor.thinking"), state.thinking);
+        render_bool(
+            9,
+            ModelField::Streaming,
+            &t!("tui.modelEditor.streaming"),
+            state.streaming,
+        );
+        render_bool(
+            10,
+            ModelField::Thinking,
+            &t!("tui.modelEditor.thinking"),
+            state.thinking,
+        );
         render_bool(
             11,
             ModelField::ThinkingEnabled,

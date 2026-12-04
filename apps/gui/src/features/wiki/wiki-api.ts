@@ -4,6 +4,8 @@ import i18n from "@/i18n";
 
 import type {
   AttachmentMeta,
+  DemoAttachmentResponse,
+  DemoSourceResponse,
   EntrySummary,
   RecycleItem,
   SearchHit,
@@ -195,6 +197,21 @@ export async function detachAttachment(entryId: string, attachmentId: string): P
     "DELETE",
     `/wiki/entries/${encodeURIComponent(entryId)}/attachments/${encodeURIComponent(attachmentId)}`,
   );
+}
+
+export function getWikiDemo(entryId: string, attachmentId: string): Promise<DemoSourceResponse> {
+  return get(`/wiki/entries/${encodeURIComponent(entryId)}/attachments/${encodeURIComponent(attachmentId)}/demo`);
+}
+
+export async function saveWikiDemo(
+  entryId: string,
+  filename: string,
+  source: string,
+  previousAttachmentId?: string,
+): Promise<DemoAttachmentResponse> {
+  return await gatewayRequest("POST", `/wiki/entries/${encodeURIComponent(entryId)}/demos`, {
+    filename, source, previous_attachment_id: previousAttachmentId,
+  }) as DemoAttachmentResponse;
 }
 
 export function formatTime(unix?: number | null): string {

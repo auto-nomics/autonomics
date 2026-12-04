@@ -260,5 +260,19 @@
     "figureRenderFailed": "Could not render figure. View it in the original PDF.",
     "enlargeAria": "Enlarge image",
     "clickToEnlarge": "Click to enlarge"
+  },
+  "attachmentViewer": {
+    "openFailed": "This attachment could not be opened: {{error}}",
+    "retry": "Retry",
+    "download": "Save a copy",
+    "noPreview": "This file type has no inline preview.",
+    "pdfInReader": "Open PDF attachments in the reader.",
+    "imageHint": "Scroll to zoom · Drag to pan · Double-click to toggle 100%",
+    "emptyTable": "This file has no rows to show.",
+    "tableShape": "{{rows}} rows · {{columns}} columns",
+    "tableTruncated": "Showing the first {{shown}} of {{total}} rows",
+    "textShape": "{{lines}} lines · {{bytes}} bytes",
+    "textTruncated": "Preview truncated at 1 MB",
+    "mediaHint": "Playback only; nothing is sent anywhere."
   }
 }

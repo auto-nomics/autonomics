@@ -2,10 +2,10 @@
 use super::*;
 
 #[derive(Serialize, Deserialize)]
-struct Head {
-    protocol: u32,
-    generation: i64,
-    snapshot: String,
+pub(super) struct Head {
+    pub(super) protocol: u32,
+    pub(super) generation: i64,
+    pub(super) snapshot: String,
 }
 impl ManuscriptStore {
     /// Open a standalone local VFS rooted at the supplied directory.
@@ -24,9 +24,10 @@ impl ManuscriptStore {
             storage,
             root: root.trim_end_matches('/').into(),
             lock: Default::default(),
+            git_blobs: Default::default(),
         })
     }
-    fn project_dir(&self, id: &str) -> Result<String> {
+    pub(super) fn project_dir(&self, id: &str) -> Result<String> {
         validate_path(id)?;
         if id.contains('/') {
             return Err(Error::Invalid(
@@ -46,7 +47,7 @@ impl ManuscriptStore {
         self.storage.write_bytes(path, bytes).await?;
         Ok(())
     }
-    async fn head(&self, id: &str) -> Result<(Vec<u8>, Head)> {
+    pub(super) async fn head(&self, id: &str) -> Result<(Vec<u8>, Head)> {
         let bytes = self
             .read(&format!("{}/project.json", self.project_dir(id)?))
             .await?;
@@ -131,7 +132,19 @@ impl ManuscriptStore {
         {
             return Err(Error::Conflict);
         }
+        self.record_commit(state, &project).await;
         Ok(())
+    }
+    /// The snapshot the project currently points to. Callers hand it back when
+    /// restoring a whole project, so a concurrent save is not overwritten.
+    pub async fn head_snapshot(&self, id: &str) -> Result<String> {
+        Ok(self.head(id).await?.1.snapshot)
+    }
+    /// Whether the project's history is also kept as a git repository.
+    pub async fn has_git_history(&self, id: &str) -> Result<bool> {
+        Ok(self
+            .git_path(&self.project_dir(id)?)
+            .is_some_and(|path| path.join("HEAD").exists()))
     }
     pub(super) async fn insert_project(&self, state: &Stored) -> Result<()> {
         self.commit(None, 1, state).await
@@ -205,6 +218,18 @@ impl ManuscriptStore {
         build: &Build,
         pdf: Option<Vec<u8>>,
     ) -> Result<()> {
+        self.save_build_with_synctex(project_id, build, pdf, None)
+            .await
+    }
+    /// Persist a build together with its PDF and, when the engine produced
+    /// one, the gzipped SyncTeX map that links source lines to PDF positions.
+    pub async fn save_build_with_synctex(
+        &self,
+        project_id: &str,
+        build: &Build,
+        pdf: Option<Vec<u8>>,
+        synctex: Option<&[u8]>,
+    ) -> Result<()> {
         self.head(project_id).await?;
         validate_path(&build.id)?;
         if build.id.contains('/') {
@@ -214,6 +239,10 @@ impl ManuscriptStore {
         let dir = format!("{project}/builds/{}", build.id);
         if let Some(pdf) = pdf {
             self.write(&format!("{dir}/output.pdf"), pdf).await?;
+        }
+        if let Some(synctex) = synctex {
+            self.write(&format!("{dir}/output.synctex.gz"), synctex.to_vec())
+                .await?;
         }
         self.write(&format!("{dir}/compile.log"), build.log.as_bytes().to_vec())
             .await?;
@@ -251,6 +280,20 @@ impl ManuscriptStore {
         }
         self.read(&format!(
             "{}/builds/{build_id}/output.pdf",
+            self.project_dir(project_id)?
+        ))
+        .await
+    }
+    /// The gzipped SyncTeX map stored with a build; absent for builds made
+    /// before maps were kept, or when the engine could not produce one.
+    pub async fn build_synctex(&self, project_id: &str, build_id: &str) -> Result<Vec<u8>> {
+        self.head(project_id).await?;
+        validate_path(build_id)?;
+        if build_id.contains('/') {
+            return Err(Error::Invalid("invalid build ID".into()));
+        }
+        self.read(&format!(
+            "{}/builds/{build_id}/output.synctex.gz",
             self.project_dir(project_id)?
         ))
         .await

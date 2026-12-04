@@ -9,7 +9,7 @@
  *   bridge so wiki UI can open tabs without importing the workbench.
  */
 
-import { lazy, Suspense, useCallback, useEffect } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef } from "react";
 import i18n from "@/i18n";
 import { ArrowLeft, ArrowRight, Bot, Compass, FileText, FolderCode, GitFork, Library, ListChecks, Network, NotebookText, Presentation, Rss, Server, Settings } from "lucide-react";
 import type { BibliographyWorkspace } from "@/features/bibliography";
@@ -35,6 +35,7 @@ import { HpcJobsEditorView } from "@/features/hpc";
 import { leafName } from "@/features/agent";
 import { registerEditorKind, editorKind, type EditorContext } from "./editor-registry";
 import { registerReaderEditorKind } from "./editors/reader-editor";
+import { registerAttachmentViewerEditorKind } from "./editors/attachment-viewer-editor";
 import { setAgentSlot } from "./agent-slot-registry";
 import {
   getWorkbenchState,
@@ -70,14 +71,37 @@ function BibliographyEditorBody({ editor }: EditorContext) {
   const active = allGroups(groups).some(([, group]) => group.activeId === editor.id);
   const focused = useActiveEditorContext().editor?.id === editor.id;
   const externalSidebar = desktop || workspace === "subscriptions";
+  // Whether the user opened this manuscript's sidebar panel. It survives focus
+  // changes, so coming back to the tab does not fold the panel away.
+  const panelOpened = useRef(false);
+  const showsOwnPanel = () => {
+    const current = getWorkbenchState();
+    return current.sidebar.container === "bibliography" && !current.sidebar.collapsed;
+  };
+  const openOwnPanel = () => {
+    setContainer("bibliography");
+    setSidebarCollapsed(false);
+  };
   useEffect(() => {
     if (!focused || workspace !== "manuscripts") return;
+    if (panelOpened.current) {
+      openOwnPanel();
+      return;
+    }
+    // No panel in use: give the manuscript the full width while it is focused.
     const previous = getWorkbenchState().sidebar.collapsed;
     setSidebarCollapsed(true);
     return () => {
       if (getWorkbenchState().sidebar.collapsed) setSidebarCollapsed(previous);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focused, workspace]);
+  useEffect(() => {
+    // Follow what the user does while focused: folding the sidebar or switching
+    // it to another container closes the panel; opening it again reopens it.
+    if (!focused || workspace !== "manuscripts") return;
+    panelOpened.current = showsOwnPanel();
+  });
   useEffect(() => {
     if (!focused || (workspace !== "library" && workspace !== "subscriptions")) return;
     setContainer("bibliography");
@@ -85,7 +109,7 @@ function BibliographyEditorBody({ editor }: EditorContext) {
   }, [focused, workspace]);
   return (
     <section aria-label={i18n.t("workbench:bibViews.workspaceAria")} className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <BibliographyView workspace={workspace} active={active} focusArticleId={focusArticleId} focusNonce={focusNonce} sidebarSlot={focused && externalSidebar ? sidebarSlot : null} externalSidebar={externalSidebar} onOpenSidebar={() => { setContainer("bibliography"); setSidebarCollapsed(false); activateEditorById(editor.id); }} />
+      <BibliographyView workspace={workspace} active={active} focusArticleId={focusArticleId} focusNonce={focusNonce} sidebarSlot={focused && externalSidebar ? sidebarSlot : null} externalSidebar={externalSidebar} onOpenSidebar={() => { panelOpened.current = true; openOwnPanel(); activateEditorById(editor.id); }} />
     </section>
   );
 }
@@ -169,7 +193,7 @@ function stateOf(editor: EditorContext["editor"]): WikiEntryEditorState {
   };
 }
 
-function WikiEntryEditorBody({ editor }: EditorContext) {
+function WikiEntryEditorBody({ editor, tab }: EditorContext) {
   const entryId = String(editor.params.entryId ?? "");
   const focused = useActiveEditorContext().editor?.id === editor.id;
   useEffect(() => {
@@ -178,11 +202,13 @@ function WikiEntryEditorBody({ editor }: EditorContext) {
   const state = stateOf(editor);
   const current = state.stack[state.cursor] ?? { kind: "entry" as const, entryId, title: state.title };
 
-  // Keep the tab title current: resolve once per entry id change.
+  // Keep the tab title current across initial open, in-tab navigation, and history steps.
   useEffect(() => {
+    if (current.title) tab?.setTitle(current.title);
     let cancelled = false;
-    void resolveTitleCached(entryId).then((title) => {
+    void resolveTitleCached(current.entryId).then((title) => {
       if (cancelled || !title) return;
+      tab?.setTitle(title);
       const snapshot = stateOf(editor);
       if (snapshot.title === title) return;
       patchEditorState(editor.id, { ...snapshot, title });
@@ -191,7 +217,7 @@ function WikiEntryEditorBody({ editor }: EditorContext) {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entryId]);
+  }, [current.entryId, current.title, tab]);
 
   const push = useCallback((nextId: string, title?: string) => {
     if (nextId === current.entryId) return;
@@ -466,6 +492,9 @@ export function registerWorkbenchEditorKinds(): void {
   // Reader editor kind lives in editors/reader-editor.tsx (registers its
   // opener bridge too).
   registerReaderEditorKind();
+  // Non-PDF attachments (images, tables, media, arbitrary files) open in the
+  // attachment viewer kind.
+  registerAttachmentViewerEditorKind();
 
   registerEditorKind({
     kind: "dag",

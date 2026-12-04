@@ -44,6 +44,7 @@ sha2.workspace = true
 text-embedding = { path = "../text-embedding" }
 bib-base = { path = "../bib-base" }
 manuscript-core = { path = "../manuscript-core" }
+apply-patch = { path = "../apply-patch" }
 ppt-base = { path = "../ppt-base", features = ["vfs"] }
 tokio = { workspace = true }
 tokio-util = "0.7"

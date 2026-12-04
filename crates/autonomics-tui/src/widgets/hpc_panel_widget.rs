@@ -1,5 +1,6 @@
 //! Compute panel for remote enrollment, target configuration, and job inspection.
 
+use i18n::t;
 use ratatui::{
     buffer::Buffer,
     layout::{Constraint, Layout, Rect},
@@ -7,7 +8,6 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, Borders, Paragraph, StatefulWidgetRef, Widget},
 };
-use i18n::t;
 
 use crate::theme;
 
@@ -469,10 +469,7 @@ impl HpcPanelState {
                 .bytes()
                 .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
         {
-            return Err((
-                0,
-                t!("tui.hpc.errIdChars").to_string(),
-            ));
+            return Err((0, t!("tui.hpc.errIdChars").to_string()));
         }
         if self
             .dashboard_targets
@@ -491,24 +488,21 @@ impl HpcPanelState {
         }
         let data_alias = settings_index("data_ssh_host");
         if !value(data_alias).is_empty() && value(DATA_ROOT).is_empty() {
-            return Err((
-                DATA_ROOT,
-                t!("tui.hpc.errDataAliasNeedsRoot").to_string(),
-            ));
+            return Err((DATA_ROOT, t!("tui.hpc.errDataAliasNeedsRoot").to_string()));
         }
 
         let container_runtime = serde_json::from_str::<serde_json::Value>(value(CONTAINER_RUNTIME))
-            .map_err(|_| {
-                (
-                    CONTAINER_RUNTIME,
-                    t!("tui.hpc.errRuntimeJson").to_string(),
-                )
-            })?;
+            .map_err(|_| (CONTAINER_RUNTIME, t!("tui.hpc.errRuntimeJson").to_string()))?;
         let runtime_type = if kind == "ssh" { "podman" } else { "sif" };
         if container_runtime["type"] != runtime_type {
             return Err((
                 CONTAINER_RUNTIME,
-                t!("tui.hpc.errRuntimeType", kind = kind, runtime = runtime_type).to_string(),
+                t!(
+                    "tui.hpc.errRuntimeType",
+                    kind = kind,
+                    runtime = runtime_type
+                )
+                .to_string(),
             ));
         }
 
@@ -809,8 +803,7 @@ impl HpcPanelState {
             KeyCode::Enter => match self.tab {
                 HpcTab::Config => {
                     if !self.target_editable {
-                        self.status =
-                            Some(t!("tui.hpc.selectToEdit").to_string());
+                        self.status = Some(t!("tui.hpc.selectToEdit").to_string());
                         return None;
                     }
                     let def = &FIELD_DEFS[self.selected_field];
@@ -1049,12 +1042,15 @@ impl HpcPanelState {
                     && (key.code == KeyCode::Char('d') || ctrl) =>
             {
                 self.dashboard_confirm_delete = true;
-                self.status = Some(format!("{}", t!(
+                self.status = Some(format!(
+                    "{}",
+                    t!(
                         "tui.hpc.deleteConfirm",
                         name = self.dashboard_targets[self.selected_target]["id"]
                             .as_str()
                             .unwrap_or("?")
-                    )));
+                    )
+                ));
             }
             KeyCode::Char('x') if !self.dashboard_editing => {
                 return self
@@ -1411,10 +1407,17 @@ impl HpcPanelWidget {
         } else {
             if !state.dashboard_editing {
                 if let Some(source) = state.dashboard_draft["data_source"]["id"].as_str() {
-                    form.push(Line::from(t!("tui.hpc.dataSource", source = source).to_string()));
+                    form.push(Line::from(
+                        t!("tui.hpc.dataSource", source = source).to_string(),
+                    ));
                 }
             }
-            let labels: [String; 4] = [t!("tui.hpc.fId").to_string(), t!("tui.hpc.fName").to_string(), t!("tui.hpc.fBackend").to_string(), t!("tui.hpc.fEnabled").to_string()];
+            let labels: [String; 4] = [
+                t!("tui.hpc.fId").to_string(),
+                t!("tui.hpc.fName").to_string(),
+                t!("tui.hpc.fBackend").to_string(),
+                t!("tui.hpc.fEnabled").to_string(),
+            ];
             for i in state.dashboard_visible_fields() {
                 let value = &state.dashboard_fields[i];
                 let label: String = if i < 4 {
@@ -1508,14 +1511,15 @@ impl HpcPanelWidget {
         theme: &crate::theme::Theme,
     ) {
         if !state.target_editable {
-            lines.push(Line::from(
-                t!("tui.hpc.selectToEdit").to_string(),
-            ));
+            lines.push(Line::from(t!("tui.hpc.selectToEdit").to_string()));
             return;
         }
         lines.push(Line::from(format!(
             "{}",
-            t!("tui.hpc.targetLabel", id = state.target_id.as_deref().unwrap_or("?"))
+            t!(
+                "tui.hpc.targetLabel",
+                id = state.target_id.as_deref().unwrap_or("?")
+            )
         )));
         for (index, def) in FIELD_DEFS.iter().enumerate() {
             let value = state
