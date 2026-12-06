@@ -68,7 +68,6 @@ pub fn isolate_runtime_paths(config: &mut RuntimeConfig, data_dir: PathBuf, stat
     config.agent_db = state_dir.join("agents.db");
     config.knowledge_db_path = state_dir.join("knowledge.db");
     config.wiki_db_path = state_dir.join("wiki.db");
-    config.deck_db_path = state_dir.join("deck.db");
     config.dag_history_db = state_dir.join("dag_history.db");
     config.bib_db_path = state_dir.join("bib.db");
     config.app_db_path = state_dir.join("app.db");
@@ -312,14 +311,12 @@ async fn start_model_gateway(
     let bib_shared = state.infra.bib.as_ref().clone();
     let wiki_shared = state.infra.wiki.clone();
     crate::hub::spawn_wiki_event_bridge(state.hub.clone(), (*wiki_shared).clone());
-    let deck_shared = state.infra.deck.clone();
     let token = uuid::Uuid::new_v4().simple().to_string();
     let router = router_with_bib(
         state,
         token.clone(),
         bib_shared,
         wiki_shared,
-        deck_shared,
         visualization::Store::open(config.app_db_path.with_file_name("visualizations.sqlite"))
             .unwrap(),
         None,

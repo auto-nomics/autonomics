@@ -53,9 +53,6 @@ registerCommands("shell", [
     setContainer("wiki");
     setContainerView("wiki", "browse");
   } },
-  { id: "workbench.open-decks", title: i18n.t("workbench:commands.openDecks"), category: "go", keywords: "deck slides ppt presentation 幻灯片 演示", run: () => {
-    setContainer("decks");
-  } },
   { id: "workbench.open-wiki-graph", title: i18n.t("workbench:commands.openWikiGraph"), category: "go", keywords: "wiki graph 知识图谱 关系", run: () => { setContainerView("wiki", "graph"); setContainer("wiki"); setSidebarCollapsed(false); } },
   { id: "workbench.open-agents", title: i18n.t("workbench:commands.openAgents"), category: "go", keywords: "agents overview chat", run: () => {
     setContainer("agents");

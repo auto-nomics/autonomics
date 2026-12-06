@@ -11,7 +11,7 @@
 
 import { lazy, Suspense, useCallback, useEffect, useRef } from "react";
 import i18n from "@/i18n";
-import { ArrowLeft, ArrowRight, Bot, Compass, FileText, FolderCode, GitFork, Library, ListChecks, Network, NotebookText, Presentation, Rss, Server, Settings } from "lucide-react";
+import { ArrowLeft, ArrowRight, Bot, Compass, FileText, FolderCode, GitFork, Library, ListChecks, Network, NotebookText, Rss, Server, Settings } from "lucide-react";
 import type { BibliographyWorkspace } from "@/features/bibliography";
 import { BibliographyView } from "@/features/bibliography";
 import { useBibliographySidebarSlot } from "@/features/bibliography/sidebar-slot";
@@ -24,8 +24,6 @@ import {
   registerWikiOpener,
   resolveTitleCached,
 } from "@/features/wiki/wiki-state";
-import { DeckEditorBody, registerDeckOpener } from "@/features/deck";
-import { getDeckDocument } from "@/features/deck/deck-document";
 import { findWikiDocument } from "@/features/wiki/wiki-document";
 import { getEntryDemoDiagnostics } from "@/features/wiki/demo-diagnostics";
 import { boundedContextText, editorContextSnapshot } from "./editor-context-snapshots";
@@ -47,11 +45,9 @@ import {
   closeEditor,
   allGroups,
   openWikiEntryEditor,
-  openDeckEditor,
   patchEditorState,
   useWorkbenchState,
   type WikiEntryEditorState,
-  type DeckEditorState,
 } from "./workbench-store";
 import { useActiveEditorContext } from "./active-editor-context";
 import { useWorkbenchRuntime } from "./runtime-context";
@@ -112,21 +108,6 @@ function BibliographyEditorBody({ editor }: EditorContext) {
     <section aria-label={i18n.t("workbench:bibViews.workspaceAria")} className="flex min-h-0 min-w-0 flex-1 flex-col">
       <BibliographyView workspace={workspace} active={active} focusArticleId={focusArticleId} focusNonce={focusNonce} sidebarSlot={focused && externalSidebar ? sidebarSlot : null} externalSidebar={externalSidebar} onOpenSidebar={() => { panelOpened.current = true; openOwnPanel(); activateEditorById(editor.id); }} />
     </section>
-  );
-}
-
-function DeckEditorBodyWrapper({ editor }: EditorContext) {
-  const deckId = String(editor.params.deckId ?? "");
-  const start = Number(editor.state && (editor.state as DeckEditorState).slideNo) || undefined;
-  return (
-    <DeckEditorBody
-      deckId={deckId}
-      startSlide={start}
-      onSlideSeen={(no) => {
-        const snapshot = (editor.state as DeckEditorState | null) ?? { title: "" };
-        patchEditorState(editor.id, { ...snapshot, slideNo: no });
-      }}
-    />
   );
 }
 
@@ -387,39 +368,6 @@ export function registerWorkbenchEditorKinds(): void {
     commands: (editor) => [
       { id: "wiki-entry.close", title: i18n.t("workbench:commands.closeWikiEntry"), run: () => closeEditor(editor.id) },
     ],
-  });
-  registerEditorKind({
-    kind: "deck",
-    resource: editor => `deck:${editor.params.deckId}`,
-    supportsMultipleViews: true,
-    confirmLeave: (editor) => {
-      const id = String(editor.params.deckId ?? "");
-      const others = allGroups(getWorkbenchState().groups).flatMap(([, group]) => group.editors).some(item => item.id !== editor.id && item.kind === "deck" && item.params.deckId === id);
-      if (others) return false;
-      const document = getDeckDocument(id);
-      const snapshot = document.getSnapshot();
-      if (snapshot.saving) return true;
-      if (snapshot.source === null || snapshot.source === snapshot.savedSource) return false;
-      if (!window.confirm(i18n.t("workbench:editorKinds.deckDirty"))) return true;
-      document.discardSource();
-      return false;
-    },
-    agentContext: (editor) => ({ deckId: String(editor.params.deckId ?? ""), title: (editor.state as DeckEditorState | null)?.title ?? "", slideNo: (editor.state as DeckEditorState | null)?.slideNo ?? null }),
-    title: (editor) => {
-      const state = editor.state as DeckEditorState | null;
-      return state?.title || i18n.t("workbench:editorKinds.untitledDeck");
-    },
-    name: (editor) => String(editor.params.deckId ?? ""),
-    icon: () => Presentation,
-    body: DeckEditorBodyWrapper,
-    mount: "keep-alive",
-    commands: (editor) => [
-      { id: "deck.close", title: i18n.t("workbench:commands.closeDeck"), run: () => closeEditor(editor.id) },
-    ],
-  });
-  // Deck opener bridge: features open deck tabs without the workbench.
-  registerDeckOpener((deckId, options) => {
-    openDeckEditor(deckId, { title: options.title, slideNo: options.slideNo, forceNew: options.forceNew });
   });
   registerEditorKind({
     kind: "wiki-graph",

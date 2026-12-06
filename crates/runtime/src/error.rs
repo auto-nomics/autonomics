@@ -28,9 +28,6 @@ pub enum Error {
     #[error("bibliography init failed: {0}")]
     Bib(#[from] bib_base::Error),
 
-    #[error("slide-deck engine init failed: {0}")]
-    Deck(#[from] ppt_base::Error),
-
     /// Another process already holds the single-writer lock for this
     /// state directory (`<state_dir>/runtime.lock`). The second instance
     /// must not open the shared databases; see [`crate::instance_lock`].

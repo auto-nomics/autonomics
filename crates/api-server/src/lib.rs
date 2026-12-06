@@ -8,7 +8,6 @@
 pub mod bib;
 pub mod bib_openapi;
 mod cache_control;
-pub mod deck;
 mod discovery;
 mod rss;
 pub mod server;

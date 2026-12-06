@@ -3,8 +3,7 @@
   "identifier": "default",
   "description": "Application window permissions",
   "windows": [
-    "main",
-    "deck-presenter-*"
+    "main"
   ],
   "permissions": [
     "core:default",

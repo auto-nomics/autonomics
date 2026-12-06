@@ -108,9 +108,6 @@ pub struct SharedInfra {
     /// `file_storage` 的 `wiki-attachments` 虚拟目录)。无条件启用:
     /// 每个 agent 挂读组工具,REST 端点始终可用。
     pub wiki: Arc<WikiHandle>,
-    /// Slide-deck engine write actor (store + blob areas + exporter),
-    /// opened **once** per process. Deck 是写作交付物,与 writing 同一能力门控。
-    pub deck: Arc<ppt_base::DeckHandle>,
     pub visualization_db: std::path::PathBuf,
     /// The tokio runtime handle (for spawning agent tasks).
     pub runtime_handle: tokio::runtime::Handle,
@@ -330,7 +327,6 @@ impl SharedInfra {
         let memory = open_memory(config).await?;
         let bib = open_bibliography(config, &file_storage).await?;
         let wiki = open_wiki(config, &file_storage).await?;
-        let deck = open_deck(config, &file_storage, &bib).await?;
 
         tracing::info!("SharedInfra::open: all infrastructure ready");
 
@@ -366,7 +362,6 @@ impl SharedInfra {
             bib,
             memory,
             wiki,
-            deck,
             visualization_db: config.app_db_path.with_file_name("visualizations.sqlite"),
             runtime_handle: tokio::runtime::Handle::current(),
             host_control: None,
@@ -657,10 +652,6 @@ impl SharedInfra {
                 agent_path.as_str(),
             ));
 
-            // Slide decks are writing deliverables: same capability gate.
-            tools.extend(ppt_base::tools::deck_all_registrations(
-                (*self.deck).clone(),
-            ));
         }
 
         tools.extend(visualization_tools::bioart_registrations(
@@ -1095,41 +1086,6 @@ async fn open_bibliography(
     );
     bib_base::nodes::set_shared_bib(bib.clone());
     Ok(bib)
-}
-
-/// Open the slide-deck engine (deck.db + blob areas). Export pipeline
-/// starts as NullExporter; the Chromium exporter swaps in when the
-/// headless-browser export lands.
-async fn open_deck(
-    config: &RuntimeConfig,
-    file_storage: &Arc<OpendalFileStorage>,
-    bib: &Arc<bib_base::BibShared>,
-) -> Result<Arc<ppt_base::DeckHandle>> {
-    let deck_db_path = config.deck_db_path.clone();
-    tracing::info!(
-        "SharedInfra::open: opening deck db at {}",
-        deck_db_path.display()
-    );
-    let assets = ppt_base::assets::BlobArea::on_vfs((**file_storage).clone(), "deck-assets");
-    let exports = ppt_base::assets::BlobArea::on_vfs((**file_storage).clone(), "deck-exports");
-    // The print page lives on this daemon's own loopback API; the same
-    // env resolution as the gateway bind address keeps them consistent.
-    let api_addr =
-        std::env::var("AUTONOMICS_HTTP_API_ADDR").unwrap_or_else(|_| "127.0.0.1:8765".to_string());
-    let origin = format!("http://{api_addr}");
-    let options = browser_use::BrowserOptions::default();
-    let exporter: std::sync::Arc<dyn ppt_base::DeckExporter> =
-        std::sync::Arc::new(ppt_base::export::chromium::ChromiumExporter { origin, options });
-    let deck = Arc::new(
-        ppt_base::DeckShared::open_with(&deck_db_path.to_string_lossy(), assets, exports, exporter)
-            .await?
-            .with_bib(Some(bib.bib.clone()))
-            .with_vfs(Some(file_storage.clone()))
-            .with_queue(),
-    );
-    // Post-write aesthetics diagnostics (render-tier via the same exporter).
-    deck.start_diagnostics_worker();
-    Ok(Arc::new(ppt_base::DeckHandle::spawn(deck)))
 }
 
 /// Runtime adapter that lets PluginStore refresh node factories without

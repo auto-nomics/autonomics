@@ -30,8 +30,6 @@ tracing.workspace = true
 uuid = { version = "1.23", features = ["v4"] }
 vfs = { path = "../vfs" }
 wiki = { path = "../wiki", features = ["vfs", "schema"] }
-ppt-base = { path = "../ppt-base", features = ["vfs"] }
-ppt-types = { path = "../ppt-types" }
 
 [dev-dependencies]
 syn = { version = "2", features = ["full", "visit"] }

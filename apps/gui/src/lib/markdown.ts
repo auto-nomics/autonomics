@@ -252,11 +252,10 @@ const SANITIZE = {
 /**
  * Rendering moved to Comark (`lib/comark-markdown` base, agent and wiki
  * pipelines in their features); this module keeps the marked factory for
- * two remaining consumers:
+ * one remaining consumer:
  *
  *  - `wikiLexer` — the block editor's lossless block splitter needs each
  *    block's raw source fragment; Comark's AST does not preserve it.
- *  - `createMarkdownPipeline` — the deck feature builds on the factory.
  */
 
 /** Block-lexer access for the wiki block editor (lossless splitting). */

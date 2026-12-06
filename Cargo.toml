@@ -116,8 +116,6 @@ members = [
   "crates/text-embedding",
   "crates/browser-use",
   "crates/wiki",
-  "crates/ppt-types",
-  "crates/ppt-base",
   "crates/research-protocol",
 ]
 resolver = "3"

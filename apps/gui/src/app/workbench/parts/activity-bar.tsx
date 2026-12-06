@@ -6,7 +6,7 @@
  */
 
 import { useTranslation } from "react-i18next";
-import { BookOpen, FileText, Bot, Compass, FolderCode, FolderTree, Presentation, Library, LogOut, Monitor, Moon, PanelBottom, PanelLeft, Rss, Search, Settings, Sun } from "lucide-react";
+import { BookOpen, FileText, Bot, Compass, FolderCode, FolderTree, Library, LogOut, Monitor, Moon, PanelBottom, PanelLeft, Rss, Search, Settings, Sun } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -80,7 +80,6 @@ export function ActivityBar(props: {
   const activeWorkspace = activeEditor?.kind === "bibliography" ? (activeEditor.params.workspace ?? "library") : null;
   const bibActive = !collapsed && state.sidebar.container === "bibliography" && (activeWorkspace === "library" || activeWorkspace === null);
   const wikiActive = !collapsed && state.sidebar.container === "wiki";
-  const decksActive = !collapsed && state.sidebar.container === "decks";
   const agentsActive = !collapsed && state.sidebar.container === "agents";
   const vfsActive = !collapsed && state.sidebar.container === "vfs";
   const pendingNotices = state.panel.unreadNotices > 0 && (!state.panel.visible || state.panel.tab !== "notices");
@@ -108,13 +107,6 @@ export function ActivityBar(props: {
           active={wikiActive}
           onClick={() => containerClick("wiki")}
         />
-        <RailButton
-          label={t("views.decks")}
-          title={t("activityBar.decksTitle")}
-          icon={Presentation}
-          active={decksActive}
-          onClick={() => containerClick("decks")}
-        />
         <RailButton label={t("views.projects")} title={t("views.projects")} icon={FolderCode} active={!collapsed && state.sidebar.container === "projects"} onClick={() => containerClick("projects")} />
         <RailButton
           label={t("activityBar.vfsLabel")}
@@ -130,7 +122,7 @@ export function ActivityBar(props: {
           active={agentsActive}
           onClick={() => containerClick("agents")}
         />
-        {views.filter(view => !["bibliography", "wiki", "decks", "projects", "vfs", "agents"].includes(view.id)).map(view => <RailButton key={view.id} label={view.title} title={view.title} icon={view.icon ?? Library} active={!collapsed && state.sidebar.container === view.id} onClick={() => {
+        {views.filter(view => !["bibliography", "wiki", "projects", "vfs", "agents"].includes(view.id)).map(view => <RailButton key={view.id} label={view.title} title={view.title} icon={view.icon ?? Library} active={!collapsed && state.sidebar.container === view.id} onClick={() => {
           const location = workbenchViewLocation(view.id, viewLayout);
           moveWorkbenchView(view.id, location);
           if (location === "panel") setPanelVisible(true);

@@ -52,8 +52,8 @@ export const comarkBaseComponents = {
   // pipeline produced, so view CSS and copy handlers carry over. Only
   // markdown fences (a `language` attr on the pre node) get the shell;
   // raw `<pre>` passthrough keeps its own markup and classes verbatim
-  // (e.g. the deck engine's `<pre><code class="language-mermaid">`
-  // holders that the lazy mermaid renderer scans for).
+  // (e.g. `<pre><code class="language-mermaid">` holders that the lazy
+  // mermaid renderer scans for).
   pre: async ([, attrs, codeNode]: ElementNode) => {
     const codeAttrs = Array.isArray(codeNode) && codeNode[1] && typeof codeNode[1] === "object" ? codeNode[1] : {};
     if (attrs?.language === undefined) {

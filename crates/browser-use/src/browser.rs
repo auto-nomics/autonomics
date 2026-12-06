@@ -544,8 +544,7 @@ impl Tab {
     }
 
     /// Capture a screenshot with explicit params (clip region,
-    /// capture-beyond-viewport, scale) — the deck exporter renders
-    /// slides at exact canvas dimensions this way.
+    /// capture-beyond-viewport, scale).
     pub async fn screenshot_with(
         &self,
         params: chromiumoxide::page::ScreenshotParams,

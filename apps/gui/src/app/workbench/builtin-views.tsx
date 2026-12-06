@@ -8,7 +8,6 @@ import type { BibliographyWorkspace } from "@/features/bibliography";
 import { setBibliographySidebarSlot } from "@/features/bibliography/sidebar-slot";
 import { WikiSidebarView } from "@/features/wiki/wiki-sidebar-view";
 import { VfsSidebar } from "@/features/vfs";
-import { DeckSidebarView } from "@/features/deck/deck-sidebar-view";
 import { Button } from "@/components/ui/button";
 import { AgentSidebar } from "./parts/agent-sidebar";
 import { openEditor, setContainerView, useWorkbenchState } from "./workbench-store";
@@ -77,22 +76,11 @@ function VfsView() {
 
 }
 
-function DecksView() {
-
-    return (
-      <div role="group" aria-label={i18n.t("workbench:views.decks")} className="flex min-h-0 flex-1 flex-col">
-        <DeckSidebarView />
-      </div>
-    );
-
-}
-
 function registerBuiltinViewTitles(): void {
 registerWorkbenchView({ id: "bibliography", title: i18n.t("workbench:views.bibliography"), defaultLocation: "primarySidebar", body: BibliographyView });
 registerWorkbenchView({ id: "projects", title: i18n.t("workbench:views.projects"), defaultLocation: "primarySidebar", body: ProjectsView });
 registerWorkbenchView({ id: "wiki", title: i18n.t("workbench:views.wiki"), defaultLocation: "primarySidebar", body: WikiView });
 registerWorkbenchView({ id: "vfs", title: i18n.t("workbench:views.vfs"), defaultLocation: "primarySidebar", body: VfsView });
-registerWorkbenchView({ id: "decks", title: i18n.t("workbench:views.decks"), defaultLocation: "primarySidebar", body: DecksView });
 registerWorkbenchView({ id: "agents", title: i18n.t("workbench:views.agents"), defaultLocation: "primarySidebar", body: ({ onSpawn }) => <AgentSidebar onSpawn={onSpawn} /> });
 registerWorkbenchView({ id: "canvases", title: i18n.t("workbench:views.canvases"), icon: PencilRuler, defaultLocation: "primarySidebar", body: CanvasSidebar });
 }

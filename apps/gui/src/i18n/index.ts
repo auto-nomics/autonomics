@@ -16,8 +16,6 @@ import zhBibliography from "./locales/zh/bibliography.json";
 import enBibliography from "./locales/en/bibliography.json";
 import zhCanvas from "./locales/zh/canvas.json";
 import enCanvas from "./locales/en/canvas.json";
-import zhDeck from "./locales/zh/deck.json";
-import enDeck from "./locales/en/deck.json";
 import zhDiscovery from "./locales/zh/discovery.json";
 import enDiscovery from "./locales/en/discovery.json";
 import zhReader from "./locales/zh/reader.json";
@@ -44,7 +42,6 @@ export const resources = {
     agent: zhAgent,
     bibliography: zhBibliography,
     canvas: zhCanvas,
-    deck: zhDeck,
     discovery: zhDiscovery,
     reader: zhReader,
     wiki: zhWiki,
@@ -60,7 +57,6 @@ export const resources = {
     agent: enAgent,
     bibliography: enBibliography,
     canvas: enCanvas,
-    deck: enDeck,
     discovery: enDiscovery,
     reader: enReader,
     wiki: enWiki,
