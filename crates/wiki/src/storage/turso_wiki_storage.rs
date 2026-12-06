@@ -37,7 +37,7 @@ use super::types::{
     WikiIndexStorage, WikiSearchStorage,
 };
 use crate::markdown::{LinkKind, Parser};
-use crate::search::{bm25_term, idf, tokenize};
+use crate::search::{bm25_term, idf, rerank_with_title_overlap, tokenize};
 use sha2::{Digest, Sha256};
 
 /// `IN (...)` 查询单块的参数上限(SQLite 系绑定变量上限 999;80 与
@@ -758,16 +758,16 @@ impl WikiSearchStorage for TursoWikiStorage {
             return Ok(Vec::new());
         }
 
-        // 候选元数据:文档长度 + mtime(时间窗在此过滤)。
+        // 候选元数据:文档长度 + mtime + title(时间窗在此过滤,title 用于重叠重排)。
         let candidates: Vec<String> = tf.keys().cloned().collect();
-        let mut meta: HashMap<String, (i64, i64)> = HashMap::new(); // id -> (mtime, length)
+        let mut meta: HashMap<String, (i64, i64, String)> = HashMap::new(); // id -> (mtime, length, title)
         for chunk in candidates.chunks(IN_CHUNK) {
             let placeholders = (1..=chunk.len())
                 .map(|position| format!("?{position}"))
                 .collect::<Vec<_>>()
                 .join(", ");
             let sql = format!(
-                "SELECT e.id, e.mtime, d.length FROM entries e \
+                "SELECT e.id, e.mtime, d.length, e.title FROM entries e \
                  JOIN search_docs d ON d.entry_id = e.id \
                  WHERE e.id IN ({placeholders}) AND e.deleted_at IS NULL"
             );
@@ -778,10 +778,11 @@ impl WikiSearchStorage for TursoWikiStorage {
                 let entry_id = text_col(&row, 0)?;
                 let mtime = int_col(&row, 1)?;
                 let length = int_col(&row, 2)?;
+                let title = text_col(&row, 3)?;
                 let since_ok = filter.mtime_since.is_none_or(|s| mtime >= s);
                 let until_ok = filter.mtime_until.is_none_or(|u| mtime <= u);
                 if since_ok && until_ok {
-                    meta.insert(entry_id, (mtime, length));
+                    meta.insert(entry_id, (mtime, length, title));
                 }
             }
         }
@@ -826,19 +827,20 @@ impl WikiSearchStorage for TursoWikiStorage {
             meta.retain(|id, _| tag_hits.get(id).is_some_and(|&n| n >= wanted.len()));
         }
 
-        // BM25 打分:score(d) = Σ_t idf(t) · tf 部分。
+        // BM25 打分 + 标题字符重叠度重排。
         let mut hits: Vec<SearchHit> = tf
             .into_iter()
             .filter_map(|(entry_id, term_tf)| {
-                let &(_mtime, dl) = meta.get(&entry_id)?;
+                let (_mtime, dl, title) = meta.get(&entry_id)?;
                 let mut score = 0.0_f64;
                 for term in &terms {
                     let Some(&count) = term_tf.get(term) else {
                         continue;
                     };
                     let df = df.get(term).copied().unwrap_or(0);
-                    score += idf(n_docs, df) * bm25_term(count, dl, avgdl);
+                    score += idf(n_docs, df) * bm25_term(count, *dl, avgdl);
                 }
+                let score = rerank_with_title_overlap(score, query, title);
                 (score > 0.0).then_some(SearchHit { entry_id, score })
             })
             .collect();

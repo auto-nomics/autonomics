@@ -194,23 +194,7 @@
     "fields": "{{count}} 个字段",
     "collectionCount": "{{count}} 个 {{collection}}"
   },
-  "mathVisualization": {
-    "defaultTitle": "交互式数学图",
-    "preparing": "正在生成交互图…",
-    "plot": "{{title}}的坐标图",
-    "reset": "重置",
-    "undefined": "未定义",
-    "source": "查看绘图规格",
-    "legacySource": "查看旧版可视化源码",
-    "lineError": "第 {{line}} 行。{{detail}}",
-    "errors": {
-      "size": "此可视化超出支持的大小。",
-      "axis": "坐标轴需要两个递增的有限数值作为边界。",
-      "aspect": "使用 aspect equal 让两个坐标轴采用相同比例。",
-      "slider": "请检查滑块名称、范围、步长和初始值。",
-      "expression": "请检查表达式，并在引用滑块前先声明它。",
-      "statement": "无法识别这条绘图语句。",
-      "empty": "请添加要显示的曲线、标记点或计算值。"
-    }
+  "legacyVisualizationSource": {
+    "legacySource": "查看旧版可视化源码"
   }
 }

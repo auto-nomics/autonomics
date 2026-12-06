@@ -83,8 +83,12 @@ mod tests {
             .build_tooluse_guidance()
             .parse();
         assert!(prompt.contains("## Intelligent UI"));
-        assert!(prompt.contains("```mathviz\n"));
-        assert!(prompt.contains("readout"));
+        assert!(prompt.contains("```wiki-demo\n"));
+        assert!(prompt.contains("`@autonomics/agent-demo`"));
+        assert!(prompt.contains("`animejs`"));
+        // The inline plot syntax is gone: every interactive figure is a
+        // stored demonstration attachment.
+        assert!(!prompt.contains("mathviz"));
         assert!(!prompt.contains("show_visualization"));
         assert!(!prompt.contains("```generative-ui"));
         assert!(
@@ -133,6 +137,8 @@ mod tests {
             with_wiki.contains("Hand off entry-ready text, not a work log"),
             "{with_wiki}"
         );
-        assert!(with_wiki.contains("`mathviz` block"));
+        assert!(with_wiki.contains("`wiki-demo` block"));
+        assert!(with_wiki.contains("#### Designing demonstrations"));
+        assert!(!with_wiki.contains("mathviz"));
     }
 }

@@ -27,6 +27,7 @@ import {
 import { DeckEditorBody, registerDeckOpener } from "@/features/deck";
 import { getDeckDocument } from "@/features/deck/deck-document";
 import { findWikiDocument } from "@/features/wiki/wiki-document";
+import { getEntryDemoDiagnostics } from "@/features/wiki/demo-diagnostics";
 import { boundedContextText, editorContextSnapshot } from "./editor-context-snapshots";
 import { PluginManager } from "@/features/plugins/plugin-manager";
 import { VfsFileEditorBody } from "@/features/vfs";
@@ -346,8 +347,10 @@ export function registerWorkbenchEditorKinds(): void {
       const entryId = current?.entryId ?? String(editor.params.entryId ?? "");
       const document = findWikiDocument(entryId);
       const title = document?.state.entry.title || current?.title || state.title;
+      const demoDiagnostics = getEntryDemoDiagnostics(entryId);
       return { title, entryId, mode: state.mode,
         ...(document ? boundedContextText(document.state.content) : {}),
+        ...(demoDiagnostics.length ? { demoDiagnostics: JSON.stringify(demoDiagnostics) } : {}),
         scope: document ? "知识词条当前内容，包含未保存的修改（最多 24000 字符）" : "知识词条标识与阅读状态",
       };
     },

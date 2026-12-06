@@ -26,7 +26,6 @@ import type {
 } from "@/types";
 import { formatTokenUsage } from "@/lib/token-format";
 import type { DisplaySettings } from "@/features/agent";
-import { readLegacyMathVisualization } from "@/features/agent/math-visualization/spec";
 
 type MessageMap = Record<string, ChatItem[]>;
 type RawMessageMap = Record<string, BackendMessage[]>;
@@ -146,8 +145,7 @@ function convertMessage(message: any): ChatItem[] {
             ? ""
             : JSON.stringify(content);
       const item = makeItem("tool", `${block.is_error ? "ERR" : "OK"} ${resultText}`, "tool_result");
-      const legacyVisualization = block.is_error ? undefined : readLegacyMathVisualization(resultText);
-      output.push(legacyVisualization ? { ...item, legacyVisualization } : item);
+      output.push(item);
     }
   }
   pushText();

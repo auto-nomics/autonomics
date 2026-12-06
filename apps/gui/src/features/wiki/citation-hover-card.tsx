@@ -1,11 +1,34 @@
 import { useEffect, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { Check, Loader2, Quote } from "lucide-react";
 import { toast } from "sonner";
 import { HoverCard, HoverCardContent } from "@/components/ui/hover-card";
 import { openBibRecordEditor } from "@/features/bibliography/bib-record-opener";
-import { gatewayRequestOptional } from "@/gateway";
+import { gatewayRequest, gatewayRequestOptional } from "@/gateway";
 import type { BibArticle, BibDetail } from "@/types";
 import { CITATION_MARK } from "./citations";
+
+async function copyText(text: string): Promise<void> {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {
+      // Fall through to execCommand when Clipboard API is unavailable.
+    }
+  }
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.style.position = "fixed";
+  area.style.top = "-9999px";
+  area.style.opacity = "0";
+  document.body.appendChild(area);
+  area.select();
+  const ok = typeof document.execCommand === "function" && document.execCommand("copy");
+  area.remove();
+  if (!ok) throw new Error("Clipboard unavailable");
+}
 
 function formatAuthors(authors: BibArticle["authors"]): string {
   const names = (authors ?? []).map(({ name, last_name, fore_name }) => {
@@ -31,6 +54,8 @@ function CitationRecord({ citekey, number, load, open }: {
   open: (article: BibArticle) => void;
 }) {
   const [record, setRecord] = useState<RecordState>();
+  const [copying, setCopying] = useState(false);
+  const [copied, setCopied] = useState(false);
   useEffect(() => {
     let active = true;
     void load(citekey).then(
@@ -47,6 +72,29 @@ function CitationRecord({ citekey, number, load, open }: {
   const authors = formatAuthors(article.authors);
   const publication = [article.journal, article.year].filter(Boolean).join(" · ");
   const identifiers = (article.identifiers ?? []).filter(({ kind, value }) => kind && value).slice(0, 3);
+  const handleCopyBibtex = async () => {
+    if (copying) return;
+    setCopying(true);
+    try {
+      const response = (await gatewayRequest(
+        "GET",
+        `/bib/export?format=bibtex&ids=${encodeURIComponent(article.id)}`,
+      )) as { export?: string } | null;
+      const bibtex = response?.export?.trim() ?? "";
+      if (!bibtex) {
+        toast.error("该文献没有可用的 BibTeX。");
+        return;
+      }
+      await copyText(bibtex);
+      setCopied(true);
+      toast.success("已复制 BibTeX 到剪贴板。");
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      toast.error("无法复制 BibTeX 到剪贴板。");
+    } finally {
+      setCopying(false);
+    }
+  };
   return (
     <div className="space-y-1 px-3 py-2.5">
       <button type="button" className="block text-left font-medium leading-snug text-primary hover:underline"
@@ -58,7 +106,26 @@ function CitationRecord({ citekey, number, load, open }: {
       {identifiers.length > 0 && <p className="break-all font-mono text-[11px] text-muted-foreground">
         {identifiers.map(({ kind, value }) => `${kind.toUpperCase()} ${value}`).join(" · ")}
       </p>}
-      <p className="break-all font-mono text-[11px] text-muted-foreground">@{citekey}</p>
+      <div className="flex items-center justify-between gap-2">
+        <p className="min-w-0 break-all font-mono text-[11px] text-muted-foreground">@{citekey}</p>
+        <button
+          type="button"
+          className="grid size-6 shrink-0 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
+          aria-label={`复制 ${citekey} 的 BibTeX`}
+          aria-busy={copying}
+          title="复制 BibTeX"
+          disabled={copying}
+          // Keep focus on the card: a focused control that is removed on blur
+          // makes the hover card collapse.
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={(event) => {
+            event.stopPropagation();
+            void handleCopyBibtex();
+          }}
+        >
+          {copying ? <Loader2 className="size-3.5 animate-spin" /> : copied ? <Check className="size-3.5 text-emerald-500" /> : <Quote className="size-3.5" />}
+        </button>
+      </div>
     </div>
   );
 }
@@ -129,7 +196,10 @@ export function attachCitationHoverCards(container: HTMLElement): () => void {
           positionMethod="fixed"
           onPointerEnter={() => clearTimeout(timer)}
           onPointerLeave={() => { if (!popup?.contains(document.activeElement)) closeLater(); }}
-          onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget) && event.relatedTarget !== anchor) hide(); }}
+          onBlur={event => {
+            if (event.relatedTarget === null && popup?.matches(":hover")) return;
+            if (!event.currentTarget.contains(event.relatedTarget) && event.relatedTarget !== anchor) hide();
+          }}
         >
           {keys.map((key, index) => <CitationRecord key={key} citekey={key} number={firstNumber + index} load={load} open={openRecord} />)}
         </HoverCardContent>

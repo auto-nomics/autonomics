@@ -14,7 +14,7 @@ import { attachWikiDocumentLayout } from "./vditor-layout";
 import { observeWikiEditorLinks } from "./vditor-wikilinks";
 import { openContentLink } from "./external-links";
 import { wikiMarkdownForVditor } from "./vditor-markdown";
-import { WikiVisualBlocks } from "./math-blocks";
+import { WikiVisualBlocks } from "./demo-blocks";
 
 type ImageUpload = { token: string; file: File; error?: string };
 type EditingMode = ReturnType<Vditor["getCurrentMode"]>;

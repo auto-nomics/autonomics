@@ -11,17 +11,6 @@ const savedDemoId = 'e2666ff7-a305-456e-8f4e-a7733b7bc2f0';
 const revisedDemoId = 'f2666ff7-a305-456e-8f4e-a7733b7bc2f0';
 const target = { id: 'c2666ff7-a305-456e-8f4e-a7733b7bc2f0', title: '相关词条', content: '关联说明', alias: [], tags: [], ctime: 1, mtime: 1 };
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNQaHjwHwAExAKAc00zmAAAAABJRU5ErkJggg==', 'base64');
-const plot = [
-  '```mathviz',
-  'title "切线与导数"',
-  'slider a -2 2 0.1 1 "切点横坐标"',
-  'curve "抛物线" = x^2',
-  'curve "切线" = 2*a*(x-a)+a^2',
-  'point "切点" = a, a^2',
-  'readout "斜率" = 2*a',
-  '```',
-].join('\n');
-const invalidPlot = ['```mathviz', 'title "语法错误示例"', 'curve "错误公式" = window.alert(1)', '```'].join('\n');
 const demoFence = (id, title) => ['```wiki-demo', 'wiki-demo://' + owner + '/' + id, 'title ' + title, '```'].join('\n');
 const demoSource = [
   'import { useDemo, Demo, Plot, Readout } from "@autonomics/agent-demo";',
@@ -41,7 +30,7 @@ const initial = [
   '括号公式 \\(a^2+b^2=c^2\\)。`\\(literal\\)`', '', '\\[', '\\sum_{i=1}^n i', '\\]', '',
   '```typescript', 'const answer = 42;', '// [[代码块字面量]]', '```', '',
   '```mermaid', 'graph LR', '  A-->B', '```', '',
-  '试着拖动切点。', '', plot, '', invalidPlot, '', demoFence(demoId, '原始演示'), '', '组件之后的正文。', '',
+  '试着拖动切点。', '', demoFence(demoId, '原始演示'), '', '组件之后的正文。', '',
   `![原有图片](wiki-attach://${owner}/${image})`, '', '最后一段', '',
 ].join('\n');
 const entry = { id: owner, title: '编辑器迁移', content: initial, alias: [], tags: [], ctime: 1, mtime: 1 };
@@ -153,16 +142,11 @@ try {
   assert.ok(entry.content.includes('[[相关词条]]') && entry.content.includes('[[相关词条|别名显示]]'), entry.content);
   assert.ok(entry.content.includes(`wiki-attach://${owner}/${image}`), entry.content);
   assert.ok(!entry.content.includes('blob:') && !entry.content.includes('/attachments/'), entry.content);
-  assert.ok(entry.content.includes(plot), 'the component survives a save from rich editing');
-  const readingPlot = first().locator('.wiki-md').getByRole('figure', { name: '切线与导数' });
-  await readingPlot.getByRole('img', { name: '切线与导数的坐标图' }).waitFor();
-  await readingPlot.getByRole('slider', { name: '切点横坐标' }).press('ArrowRight');
-  await readingPlot.locator('dd').getByText('2.2', { exact: true }).waitFor();
+  assert.ok(entry.content.includes(demoFence(demoId, '原始演示')), 'the demo block survives a save from rich editing');
   await first().locator('.wiki-md').getByText('组件之后的正文。', { exact: true }).waitFor();
-  assert.match(await first().getByRole('region', { name: '语法错误示例' }).getByRole('alert').innerText(), /第 2 行/);
   const demo = first().locator('.wiki-md').getByRole('region', { name: '原始演示' });
-  assert.equal(await demo.locator('iframe').count(), 0, 'a stored demo is inert until opened');
-  await demo.getByRole('button', { name: '运行演示' }).click();
+  // Demos start automatically when the entry is opened.
+  await demo.frameLocator('iframe').frameLocator('iframe').getByRole('heading', { name: '演示里的图' }).waitFor();
   const frame = demo.frameLocator('iframe').frameLocator('iframe');
   await frame.getByRole('heading', { name: '演示里的图' }).waitFor();
   assert.equal(await frame.locator('.ad-readout strong').innerText(), '2');
@@ -202,13 +186,11 @@ try {
   assert.ok(columns[1].x >= columns[0].x + columns[0].width - 1, 'source and preview sit side by side');
   assert.ok((await source.inputValue()).includes('所见即所得编辑验证'));
   const preEditSource = await source.inputValue();
-  const previewPlot = preview.getByRole('figure', { name: '切线与导数' });
-  await previewPlot.getByRole('slider', { name: '切点横坐标' }).press('ArrowLeft');
-  await previewPlot.locator('dd').getByText('1.8', { exact: true }).waitFor();
-  assert.equal(await source.inputValue(), preEditSource, 'using the slider does not change Markdown');
-  await preview.getByRole('region', { name: '原始演示' }).getByRole('button', { name: '运行演示' }).waitFor();
-  await source.fill(preEditSource.replace('0.1 1 "切点横坐标"', '0.1 0.5 "切点横坐标"') + '\n\n双列实时预览验证');
-  await previewPlot.locator('dd').getByText('1', { exact: true }).waitFor();
+  // The sandbox reports its steps to the host, which renders a step picker.
+  await preview.getByRole('region', { name: '原始演示' }).getByRole('combobox').selectOption('1');
+  assert.equal(await source.inputValue(), preEditSource, 'using the demo does not change Markdown');
+  await preview.getByRole('region', { name: '原始演示' }).locator('iframe').waitFor();
+  await source.fill(preEditSource + '\n\n双列实时预览验证');
   await preview.getByText('双列实时预览验证', { exact: true }).waitFor();
   await mode('ir');
   await editor().getByText('双列实时预览验证', { exact: true }).waitFor();
@@ -223,8 +205,7 @@ try {
   assert.ok(entry.content.includes('E=mc^2') && entry.content.includes('\\int_0^1 x^2 dx'), entry.content);
   assert.ok(entry.content.includes('$a^2+b^2=c^2$') && entry.content.includes('\\sum_{i=1}^n i'), entry.content);
   assert.ok(entry.content.includes('`\\(literal\\)`'), 'math-like code stays literal');
-  assert.ok(entry.content.includes(plot.replace('0.1 1 "切点横坐标"', '0.1 0.5 "切点横坐标"')));
-  await readingPlot.locator('dd').getByText('1', { exact: true }).waitFor();
+  assert.ok(entry.content.includes(demoFence(demoId, '原始演示')));
 
   await first().getByTitle('编辑模式', { exact: true }).click();
   await editor().press('Control+End');
@@ -318,7 +299,6 @@ try {
   await page.waitForFunction(id => document.querySelector('[role="dialog"] textarea[readonly]')?.value.includes(id), revisedDemoId);
   assert.equal(demos.get(revisedDemoId).source, revisedSource);
   await page.keyboard.press('Escape');
-  await newDemo.getByRole('button', { name: '运行演示' }).click();
   await newDemo.frameLocator('iframe').frameLocator('iframe').getByRole('heading', { name: '演示里的图' }).waitFor();
   await newDemo.getByRole('button', { name: '停止演示' }).click();
 

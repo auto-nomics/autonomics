@@ -38,7 +38,6 @@ export type ChatItem = {
   text: string;
   usage?: string;
   kind?: "thinking" | "tool_call" | "tool_result";
-  legacyVisualization?: { title: string; spec: string };
   /** Provenance kind of a system-side item — absent for user/assistant turns. */
   origin?: "system" | "agent";
   /** Authoring agent path when origin === "agent". */

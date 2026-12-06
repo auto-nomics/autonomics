@@ -14,8 +14,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { extractWikiTargets, useWikiMarkdown } from "./markdown";
-import { WikiVisualBlocks } from "./math-blocks";
+import { WikiVisualBlocks } from "./demo-blocks";
 import { attachCitationHoverCards } from "./citation-hover-card";
+import { attachWikilinkHoverCards } from "./wikilink-hover-card";
 import { attachSelectionSend } from "./selection-send";
 import { useContextBasket } from "@/features/context/context-basket";
 import { openContentLink } from "./external-links";
@@ -183,6 +184,12 @@ export function ReadingView({
     if (!container) return;
     return attachCitationHoverCards(container);
   }, [html]);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    return attachWikilinkHoverCards(container, { onOpenEntry, onMissingLink });
+  }, [html, onOpenEntry, onMissingLink]);
 
   // Selecting a passage offers "发送到 Agent": it joins the context basket
   // and is attached to the active agent's next message.

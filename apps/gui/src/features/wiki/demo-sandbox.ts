@@ -21,9 +21,22 @@ export async function buildDemoDocument(source: string): Promise<string> {
     production: true,
   });
   const invocation = "window.runWikiDemo(function(require,module,exports){\n" + code.replace(/^#![^\n]*\n/, "") + "\n});";
-  const inner = head + "<style>body{margin:0;padding:16px;background:#0b1620;color:#eef5fa;font-family:system-ui,sans-serif;color-scheme:dark}*{box-sizing:border-box}" +
+  const diagnosticProbe =
+    `(()=>{const send=(text)=>{if(!text)return;parent.postMessage({channel:"${sandboxChannel}",type:"console-error",payload:String(text).slice(0,1000)},"*");};` +
+    `const orig=console.error.bind(console);` +
+    `console.error=(...args)=>{try{send(args.map(a=>a instanceof Error?(a.stack||a.message):typeof a==="string"?a:JSON.stringify(a)).join(" "));}catch{}orig(...args);};` +
+    `addEventListener("error",e=>send(e.error?.stack||e.message||"Runtime error"));` +
+    `addEventListener("unhandledrejection",e=>send(e.reason?.stack||e.reason?.message||String(e.reason||"Unhandled rejection")));})();`;
+  const resizeProbe =
+    `(()=>{let last=0;const report=()=>{const root=document.getElementById("demo-root");` +
+    `const h=Math.ceil(root?root.getBoundingClientRect().height:document.body.getBoundingClientRect().height);` +
+    `if(h>0&&Math.abs(h-last)>=2){last=h;parent.postMessage({channel:"${sandboxChannel}",type:"resize",payload:h},"*");}};` +
+    `const ro=new ResizeObserver(report);` +
+    `const root=document.getElementById("demo-root");if(root)ro.observe(root);else ro.observe(document.body);` +
+    `addEventListener("load",report);requestAnimationFrame(report);})();`;
+  const inner = head + "<style>html,body{margin:0;padding:0;overflow:hidden;scrollbar-width:none;background:transparent}html::-webkit-scrollbar,body::-webkit-scrollbar{display:none}body{color:#eef5fa;font-family:system-ui,sans-serif;color-scheme:dark}*{box-sizing:border-box}#demo-root>*{border-radius:0!important;border:0!important;box-shadow:none!important}" +
     runtime.style.replace(/<\/style/gi, "<\\/style") +
-    '</style><body><div id="demo-root"></div><script>for(const code of [' + literal(runtime.script) + "," + literal(invocation) +
+    '</style><body><div id="demo-root"></div><script>for(const code of [' + literal(diagnosticProbe) + "," + literal(runtime.script) + "," + literal(invocation) + "," + literal(resizeProbe) +
     "]){const script=document.createElement('script');script.textContent=code;document.body.append(script)}</script>";
   return head + '<style>html,body{margin:0;height:100%;overflow:hidden}iframe{display:block;width:100%;height:100%;border:0}</style>' +
     '<iframe title="Demo document" sandbox="allow-scripts"></iframe><script>' +

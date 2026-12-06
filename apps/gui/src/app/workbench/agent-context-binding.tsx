@@ -71,24 +71,25 @@ export function useAgentContextBinding() {
       return (
         <div
           key={selection.editorId}
-          className="flex min-w-0 max-w-64 items-center gap-0.5 rounded-md border border-border/70 bg-secondary/70 pl-1.5 pr-0.5 text-xs"
+          className="flex min-w-0 max-w-64 items-center gap-0.5 overflow-hidden rounded-md border border-border/70 bg-secondary/70 pl-1.5 pr-0.5 text-xs"
           data-agent-tracked-selection={selection.editorId}
         >
           <button
             type="button"
-            className="flex min-w-0 flex-1 items-center gap-1.5 py-0.5 text-left hover:text-foreground"
+            className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden py-0.5 text-left hover:text-foreground"
             aria-label={t("contextBinding.selectionPreviewAria")}
             title={t("contextBinding.selectionChipTitle", { title: selection.editorTitle, count: selection.text.length })}
             onClick={() => setPreviewSelection(selection)}
           >
             <TextSelect className="size-3 shrink-0 text-primary" />
-            <span className="shrink-0 font-medium text-foreground">{selection.editorTitle}</span>
-            <span className="min-w-0 truncate text-muted-foreground">“{snippet}”</span>
+            <span className="max-w-24 shrink truncate font-medium text-foreground">{selection.editorTitle}</span>
+            <span className="min-w-0 flex-1 truncate text-muted-foreground">“{snippet}”</span>
             <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">({selection.text.length})</span>
           </button>
           <Button
             size="icon-xs"
             variant="ghost"
+            className="shrink-0"
             aria-label={t("contextBinding.clearSelectionAria")}
             title={t("contextBinding.clearSelectionAria")}
             onClick={() => clearEditorSelection(selection.editorId)}

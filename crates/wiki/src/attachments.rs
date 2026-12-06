@@ -6,6 +6,34 @@ pub const MAX_IMAGE_BYTES: usize = 50 * 1024 * 1024;
 pub const MAX_DEMO_BYTES: usize = 256 * 1024;
 pub const DEMO_MIME: &str = "application/vnd.autonomics.demo+tsx";
 
+const ALLOWED_DEMO_IMPORTS: &[&str] = &[
+    "react",
+    "react/jsx-runtime",
+    "@autonomics/agent-demo",
+    "d3",
+    "animejs",
+];
+
+fn extract_import_specifier(line: &str) -> Option<&str> {
+    let trimmed = line.trim_start();
+    if !trimmed.starts_with("import ") && !trimmed.starts_with("import\"") && !trimmed.starts_with("import'") {
+        return None;
+    }
+    // `import "mod"` or `import ... from "mod"`
+    let rest = if let Some(idx) = trimmed.find(" from ") {
+        trimmed[idx + 6..].trim_start()
+    } else {
+        trimmed["import".len()..].trim_start()
+    };
+    let quote = rest.as_bytes().first().copied()?;
+    if quote != b'"' && quote != b'\'' {
+        return None;
+    }
+    let after = &rest[1..];
+    let end = after.find(quote as char)?;
+    Some(&after[..end])
+}
+
 pub fn validate_demo(filename: &str, source: &str) -> Result<()> {
     if source.trim().is_empty() || source.len() > MAX_DEMO_BYTES {
         return Err(Error::InvalidAttachment(
@@ -22,6 +50,20 @@ pub fn validate_demo(filename: &str, source: &str) -> Result<()> {
         return Err(Error::InvalidAttachment(
             "演示文件名须使用 .tsx 扩展名".into(),
         ));
+    }
+    if !source.contains("export default") && !source.contains("as default") {
+        return Err(Error::InvalidAttachment(
+            "演示模块缺少默认导出 (export default)".into(),
+        ));
+    }
+    for line in source.lines() {
+        if let Some(specifier) = extract_import_specifier(line)
+            && !ALLOWED_DEMO_IMPORTS.contains(&specifier)
+        {
+            return Err(Error::InvalidAttachment(format!(
+                "不允许的导入模块 '{specifier}'；仅允许导入: react, @autonomics/agent-demo, d3, animejs"
+            )));
+        }
     }
     Ok(())
 }

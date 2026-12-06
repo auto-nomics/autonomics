@@ -9,6 +9,7 @@
 //! 打分用 BM25Okapi:k1=1.2、b=0.75(与 text-embedding 的 BM25 默认
 //! 一致),idf = ln(1 + (N-df+0.5)/(df+0.5)) 恒正。
 
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use jieba_rs::Jieba;
@@ -19,6 +20,8 @@ static JIEBA: LazyLock<Jieba> = LazyLock::new(Jieba::new);
 pub const K1: f64 = 1.2;
 /// BM25 长度归一化强度。
 pub const B: f64 = 0.75;
+/// 标题字符重叠重排序权重。
+pub const TITLE_OVERLAP_WEIGHT: f64 = 1.5;
 
 /// Han 区段判定;范围与 bib-base `search_analyzer::is_han` 相同。
 fn is_han(ch: char) -> bool {
@@ -93,6 +96,64 @@ pub fn bm25_term(tf: i64, doc_len: i64, avgdl: f64) -> f64 {
     let dl = doc_len as f64;
     let avgdl = avgdl.max(1e-9);
     tf * (K1 + 1.0) / (tf + K1 * (1.0 - B + B * dl / avgdl))
+}
+
+/// 仅保留字母/数字/汉字并小写化,用于跨中英文与标点差异的标题字符重叠计算。
+fn normalized_chars(text: &str) -> String {
+    text.chars()
+        .filter(|ch| ch.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// 计算检索串与词条标题的字符重叠得分,范围 `[0.0, 2.0]`:
+/// - 字符多重集 Dice 系数 ∈ `[0.0, 1.0]`(对词序与插词鲁棒);
+/// - 连续子串包含加成 ∈ `[0.0, 0.6]`(按较短/较长字符比缩放);
+/// - 归一化后完全相等加成 `0.4`。
+pub fn title_overlap_score(query: &str, title: &str) -> f64 {
+    let q = normalized_chars(query);
+    let t = normalized_chars(title);
+    if q.is_empty() || t.is_empty() {
+        return 0.0;
+    }
+
+    let mut q_counts: HashMap<char, usize> = HashMap::new();
+    let mut q_len = 0usize;
+    for ch in q.chars() {
+        *q_counts.entry(ch).or_insert(0) += 1;
+        q_len += 1;
+    }
+
+    let mut common = 0usize;
+    let mut t_len = 0usize;
+    for ch in t.chars() {
+        t_len += 1;
+        if let Some(count) = q_counts.get_mut(&ch)
+            && *count > 0
+        {
+            *count -= 1;
+            common += 1;
+        }
+    }
+
+    let dice = (2.0 * common as f64) / ((q_len + t_len) as f64);
+    let substring = if t.contains(&q) || q.contains(&t) {
+        0.6 * (q_len.min(t_len) as f64) / (q_len.max(t_len) as f64)
+    } else {
+        0.0
+    };
+    let exact = if q == t { 0.4 } else { 0.0 };
+
+    dice + substring + exact
+}
+
+/// 将 BM25 基础得分与标题字符重叠度融合重排序。
+/// 无标题重叠时保持原始 BM25 分不变;重叠越高提升越明显。
+pub fn rerank_with_title_overlap(bm25_score: f64, query: &str, title: &str) -> f64 {
+    if bm25_score <= 0.0 {
+        return bm25_score;
+    }
+    bm25_score * (1.0 + TITLE_OVERLAP_WEIGHT * title_overlap_score(query, title))
 }
 
 #[cfg(test)]
@@ -185,5 +246,28 @@ mod tests {
         let t2 = bm25_term(2, 100, 100.0);
         assert!(t2 > t1);
         assert!(t2 < 2.0 * t1);
+    }
+
+    #[test]
+    fn title_overlap_ranks_exact_over_substring_over_partial_over_none() {
+        let exact = title_overlap_score("MAGMA", "MAGMA");
+        let sub = title_overlap_score("MAGMA", "MAGMA 基因集分析");
+        let partial = title_overlap_score("MAGMA 分析", "竞争性基因集分析");
+        let none = title_overlap_score("MAGMA", "线性回归");
+
+        assert!((exact - 2.0).abs() < 1e-9);
+        assert!(exact > sub);
+        assert!(sub > partial);
+        assert!(partial > none);
+        assert_eq!(none, 0.0);
+    }
+
+    #[test]
+    fn rerank_preserves_bm25_when_title_has_no_overlap() {
+        assert_eq!(rerank_with_title_overlap(3.5, "GWAS", "线性回归"), 3.5);
+        assert!(
+            rerank_with_title_overlap(2.0, "DESeq2", "DESeq2")
+                > rerank_with_title_overlap(3.0, "DESeq2", "转录组差异表达综述")
+        );
     }
 }

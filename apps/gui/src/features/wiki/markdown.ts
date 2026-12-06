@@ -140,7 +140,7 @@ function wikiComponents(entryId?: string) {
     ...comarkBaseComponents,
     pre: (node: ElementNode) => {
       const language = String(node[1].language ?? "").toLowerCase();
-      return language === "mathviz" || language === "wiki-demo"
+      return language === "wiki-demo"
         ? `<pre><code class="language-${language}">${escapeHtml(textContent(node))}</code></pre>`
         : comarkBaseComponents.pre(node);
     },

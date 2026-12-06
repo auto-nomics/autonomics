@@ -1,11 +1,10 @@
 import { useLayoutEffect, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { MathVisualizationBlock } from "@/features/agent/math-visualization/view";
 import { WikiDemoBlock } from "./demo-attachment";
 
-const codeSelector = 'pre > code:is([class~="language-mathviz" i], [class~="language-wiki-demo" i])';
+const codeSelector = 'pre > code[class~="language-wiki-demo" i]';
 
-type MountedBlock = { host: HTMLElement; source: string; demo: boolean; key: number; wasHidden: boolean };
+type MountedBlock = { host: HTMLElement; source: string; key: number; wasHidden: boolean };
 
 export function WikiVisualBlocks({ root, splitPreview = false }: {
   root: RefObject<HTMLElement | null>;
@@ -27,10 +26,9 @@ export function WikiVisualBlocks({ root, splitPreview = false }: {
       for (const code of container.querySelectorAll(codeSelector)) {
         const pre = code.parentElement!;
         const source = code.textContent ?? "";
-        const demo = code.matches('[class~="language-wiki-demo" i]');
         const previous = mounts.get(pre);
         if (previous && previous.host.previousSibling === pre) {
-          next.set(pre, source === previous.source && demo === previous.demo ? previous : { ...previous, source, demo });
+          next.set(pre, source === previous.source ? previous : { ...previous, source });
           continue;
         }
         if (previous) detach(pre, previous);
@@ -40,7 +38,7 @@ export function WikiVisualBlocks({ root, splitPreview = false }: {
         pre.after(host);
         const wasHidden = pre.hidden;
         pre.hidden = true;
-        next.set(pre, { host, source, demo, key: ++key, wasHidden });
+        next.set(pre, { host, source, key: ++key, wasHidden });
       }
       const previous = Array.from(mounts.values());
       const current = Array.from(next.values());
@@ -68,7 +66,5 @@ export function WikiVisualBlocks({ root, splitPreview = false }: {
     };
   }, [root, splitPreview]);
 
-  return blocks.map(({ host, source, demo, key }) => createPortal(
-    demo ? <WikiDemoBlock source={source} /> : <MathVisualizationBlock source={source} />, host, key,
-  ));
+  return blocks.map(({ host, source, key }) => createPortal(<WikiDemoBlock source={source} />, host, key));
 }

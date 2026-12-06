@@ -135,7 +135,11 @@ export function DemoAttachment({ reference, title }: { reference: DemoReference;
   const { t } = useTranslation("wiki");
   const [editing, setEditing] = useState(false);
   return <>
-    <DemoPlayer title={title} loadSource={async () => (await getWikiDemo(reference.entryId, reference.attachmentId)).source}
+    <DemoPlayer
+      title={title}
+      entryId={reference.entryId}
+      attachmentId={reference.attachmentId}
+      loadSource={async () => (await getWikiDemo(reference.entryId, reference.attachmentId)).source}
       actions={<Button size="xs" variant="ghost" onClick={() => setEditing(true)}>{t("demo.viewSource")}</Button>} />
     {editing && <DemoEditorDialog {...reference} onClose={() => setEditing(false)} />}
   </>;
