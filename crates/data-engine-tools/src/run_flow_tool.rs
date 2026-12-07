@@ -99,6 +99,7 @@ fn build_flow_report_json(report: &data_engine::workflow::FlowRunReport) -> Valu
     serde_json::json!({
         "ok": report.ok,
         "run_id": report.run_id,
+        "snapshot_id": report.snapshot_id,
         "audit_persisted": report.audit_persisted,
         "cancelled": report.cancelled,
         "artifacts": report.instances.iter().filter(|record| !record.outputs.is_empty() || record.execution.is_some()).take(10).map(|record| {

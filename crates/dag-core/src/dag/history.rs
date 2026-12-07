@@ -65,8 +65,7 @@ pub struct RunRecord {
     pub id: String,
     /// Lineage label the engine recorded, e.g. `"flow"`.
     pub ref_name: String,
-    /// Legacy column: snapshot id of the executed manifest. Flow runs store
-    /// `None`; historical node-graph rows may still carry an id.
+    /// Immutable snapshot of the executed graph, when available.
     pub snapshot_id: Option<String>,
     /// Content hash of the executed definition (for flows: the canonical
     /// JSON hash of the authored graph).
@@ -99,6 +98,16 @@ pub struct FlowVersion {
     pub message: String,
     pub created_at: String,
     pub content_hash: String,
+}
+
+/// A named workspace owned by one agent.
+#[derive(Debug, Clone, Serialize)]
+pub struct FlowRef {
+    pub name: String,
+    #[serde(skip)]
+    pub workspace_id: String,
+    #[serde(skip)]
+    pub seed_graph: String,
 }
 
 // ── history store ─────────────────────────────────────────────────────────────
@@ -260,6 +269,20 @@ impl DagHistory {
                 );
                 CREATE INDEX IF NOT EXISTS idx_flow_versions_agent
                     ON flow_versions(agent_id, created_at, id);
+                CREATE INDEX IF NOT EXISTS idx_flow_versions_hash
+                    ON flow_versions(agent_id, content_hash, created_at, id);
+
+                CREATE TABLE IF NOT EXISTS flow_refs (
+                    agent_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    workspace_id TEXT NOT NULL UNIQUE,
+                    seed_graph TEXT NOT NULL,
+                    PRIMARY KEY(agent_id, name)
+                );
+                CREATE TABLE IF NOT EXISTS flow_active_refs (
+                    agent_id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL
+                );
 
                 CREATE TABLE IF NOT EXISTS flow_resume_cache (
                     agent_id   TEXT PRIMARY KEY,
@@ -373,6 +396,126 @@ impl DagHistory {
         }
     }
 
+    pub async fn create_flow_ref(
+        &self,
+        agent_id: &str,
+        reference: &FlowRef,
+    ) -> Result<(), DagError> {
+        self.conn.execute(
+            "INSERT INTO flow_refs (agent_id, name, workspace_id, seed_graph) VALUES (?1, ?2, ?3, ?4)",
+            params_from_iter([
+                Value::Text(agent_id.to_owned()), Value::Text(reference.name.clone()),
+                Value::Text(reference.workspace_id.clone()), Value::Text(reference.seed_graph.clone()),
+            ]),
+        ).await.map_err(|e| DagError::History(format!("create flow ref '{}': {e}", reference.name)))?;
+        Ok(())
+    }
+
+    pub async fn list_flow_refs(&self, agent_id: &str) -> Result<Vec<String>, DagError> {
+        let mut rows = self
+            .conn
+            .query(
+                "SELECT name FROM flow_refs WHERE agent_id = ?1 ORDER BY name",
+                params_from_iter([Value::Text(agent_id.to_owned())]),
+            )
+            .await
+            .map_err(|e| DagError::History(format!("list flow refs: {e}")))?;
+        let mut refs = Vec::new();
+        while let Some(row) = rows
+            .next()
+            .await
+            .map_err(|e| DagError::History(format!("read flow ref: {e}")))?
+        {
+            refs.push(text_value(&row, 0)?);
+        }
+        Ok(refs)
+    }
+
+    pub async fn get_flow_ref(
+        &self,
+        agent_id: &str,
+        name: &str,
+    ) -> Result<Option<FlowRef>, DagError> {
+        let mut rows = self
+            .conn
+            .query(
+                "SELECT workspace_id, seed_graph FROM flow_refs WHERE agent_id = ?1 AND name = ?2",
+                params_from_iter([
+                    Value::Text(agent_id.to_owned()),
+                    Value::Text(name.to_owned()),
+                ]),
+            )
+            .await
+            .map_err(|e| DagError::History(format!("get flow ref: {e}")))?;
+        rows.next()
+            .await
+            .map_err(|e| DagError::History(format!("read flow ref: {e}")))?
+            .map(|row| {
+                Ok(FlowRef {
+                    name: name.to_owned(),
+                    workspace_id: text_value(&row, 0)?,
+                    seed_graph: text_value(&row, 1)?,
+                })
+            })
+            .transpose()
+    }
+
+    pub async fn active_flow_ref(&self, agent_id: &str) -> Result<Option<String>, DagError> {
+        let mut rows = self
+            .conn
+            .query(
+                "SELECT name FROM flow_active_refs WHERE agent_id = ?1",
+                params_from_iter([Value::Text(agent_id.to_owned())]),
+            )
+            .await
+            .map_err(|e| DagError::History(format!("load active flow ref: {e}")))?;
+        rows.next()
+            .await
+            .map_err(|e| DagError::History(format!("read active flow ref: {e}")))?
+            .map(|row| text_value(&row, 0))
+            .transpose()
+    }
+
+    pub async fn set_active_flow_ref(&self, agent_id: &str, name: &str) -> Result<(), DagError> {
+        self.conn
+            .execute(
+                "INSERT INTO flow_active_refs (agent_id, name) VALUES (?1, ?2)
+             ON CONFLICT(agent_id) DO UPDATE SET name = excluded.name",
+                params_from_iter([
+                    Value::Text(agent_id.to_owned()),
+                    Value::Text(name.to_owned()),
+                ]),
+            )
+            .await
+            .map_err(|e| DagError::History(format!("set active flow ref: {e}")))?;
+        Ok(())
+    }
+
+    /// Locate a snapshot for the graph an agent is about to execute.
+    pub async fn find_flow_snapshot(
+        &self,
+        workspace_id: &str,
+        hash: &str,
+    ) -> Result<Option<String>, DagError> {
+        let mut rows = self
+            .conn
+            .query(
+                "SELECT id FROM flow_versions WHERE agent_id = ?1 AND content_hash = ?2
+             ORDER BY created_at DESC, id DESC LIMIT 1",
+                params_from_iter([
+                    Value::Text(workspace_id.to_owned()),
+                    Value::Text(hash.to_owned()),
+                ]),
+            )
+            .await
+            .map_err(|e| DagError::History(format!("find flow snapshot: {e}")))?;
+        rows.next()
+            .await
+            .map_err(|e| DagError::History(format!("read flow snapshot: {e}")))?
+            .map(|row| text_value(&row, 0))
+            .transpose()
+    }
+
     /// Load the run cache belonging to a single agent session.
     pub async fn load_flow_cache(&self, agent_id: &str) -> Result<Option<String>, DagError> {
         let mut rows = self
@@ -478,10 +621,11 @@ impl DagHistory {
         &self,
         agent_id: &str,
         manifest_hash: &str,
+        ref_name: &str,
     ) -> Result<Option<RunRecord>, DagError> {
         let mut rows = self.conn.query(
-            "SELECT id, ref_name, snapshot_id, manifest_hash, trigger_source, started_at, finished_at, ok, cancelled, error, message, engine_version, source_revision, run_report_json FROM runs WHERE ref_name = 'flow' AND trigger_source = ?1 AND manifest_hash = ?2 ORDER BY started_at DESC, rowid DESC LIMIT 1",
-            params_from_iter([Value::Text(format!("agent:{agent_id}")), Value::Text(manifest_hash.to_owned())]),
+            "SELECT id, ref_name, snapshot_id, manifest_hash, trigger_source, started_at, finished_at, ok, cancelled, error, message, engine_version, source_revision, run_report_json FROM runs WHERE ref_name = ?3 AND trigger_source = ?1 AND manifest_hash = ?2 ORDER BY started_at DESC, rowid DESC LIMIT 1",
+            params_from_iter([Value::Text(format!("agent:{agent_id}")), Value::Text(manifest_hash.to_owned()), Value::Text(ref_name.to_owned())]),
         ).await.map_err(|e| DagError::History(format!("latest flow run query: {e}")))?;
         match rows.next().await {
             Ok(Some(row)) => Ok(Some(row_to_run(&row)?)),
@@ -779,12 +923,12 @@ mod tests {
         history.record_run(&run).await.unwrap();
 
         let miss = history
-            .latest_flow_run("someone-else", "flowhash")
+            .latest_flow_run("someone-else", "flowhash", "flow")
             .await
             .unwrap();
         assert!(miss.is_none());
         let hit = history
-            .latest_flow_run("researcher", "flowhash")
+            .latest_flow_run("researcher", "flowhash", "flow")
             .await
             .unwrap();
         assert_eq!(hit.unwrap().id, "111");

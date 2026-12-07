@@ -181,7 +181,7 @@ impl NodeFilter {
                   produced this output, from which inputs, with which image'."
 )]
 pub struct DagRunsLogInput {
-    /// Ref name to filter by (e.g. "main"). If omitted, spans all refs.
+    /// Recorded ref label to filter by (e.g. "flow" for main or "flow:experiment"). If omitted, spans all refs.
     pub ref_name: Option<String>,
     /// Maximum number of runs to return when listing (default 20).
     pub limit: Option<usize>,

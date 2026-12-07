@@ -289,12 +289,15 @@ mod tests {
             ))
             .build()
             .unwrap();
-        let error = engine()
+        let report = engine()
             .flow_runner()
             .run(&flow, &FlowOptions::default(), None)
             .await
-            .unwrap_err();
-        assert!(error.to_string().contains("no_such_kind"), "{error}");
+            .unwrap();
+        assert!(!report.ok);
+        let instance = &report.instances[0];
+        assert_eq!(instance.attempts, 0);
+        assert!(instance.error.as_deref().unwrap().contains("no_such_kind"));
     }
 
     #[tokio::test]

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use chrono::{SecondsFormat, Utc};
-use dag_core::dag::history::{DagHistory, FlowVersion};
+use dag_core::dag::history::{DagHistory, FlowRef, FlowVersion};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -26,11 +26,19 @@ pub enum FlowVersionAction {
     Diff { id: String, to: Option<String> },
     /// Replace this agent's current graph with a saved version.
     Restore { id: String },
+    /// List named workspaces and the active ref.
+    Refs,
+    /// Create a ref, empty by default or seeded from a saved version of the active ref.
+    Branch { name: String, from: Option<String> },
+    /// Switch to a different ref and load its working graph.
+    Switch { name: String },
 }
 
 pub(super) async fn execute(
     engine: &DataEngine,
     agent_id: &str,
+    workspace_id: &str,
+    active_ref: &str,
     action: FlowVersionAction,
 ) -> Result<Value> {
     let history = engine.history().ok_or_else(|| {
@@ -53,7 +61,7 @@ pub(super) async fn execute(
             };
             let encoded = serde_json::to_string(&flow).map_err(json_error)?;
             history
-                .store_flow_version(agent_id, &version, &encoded)
+                .store_flow_version(workspace_id, &version, &encoded)
                 .await?;
             Ok(json!({ "version": version }))
         }
@@ -61,7 +69,7 @@ pub(super) async fn execute(
             let limit = limit.unwrap_or(20).clamp(1, 100);
             let offset = offset.unwrap_or_default();
             let mut versions = history
-                .list_flow_versions(agent_id, limit + 1, offset)
+                .list_flow_versions(workspace_id, limit + 1, offset)
                 .await?;
             let next_offset = offset
                 .checked_add(limit)
@@ -70,13 +78,13 @@ pub(super) async fn execute(
             Ok(json!({ "versions": versions, "next_offset": next_offset }))
         }
         FlowVersionAction::Show { id } => {
-            let (version, flow) = load(history, agent_id, &id).await?;
+            let (version, flow) = load(history, workspace_id, &id).await?;
             Ok(json!({ "version": version, "graph": flow }))
         }
         FlowVersionAction::Diff { id, to } => {
-            let (_, before) = load(history, agent_id, &id).await?;
+            let (_, before) = load(history, workspace_id, &id).await?;
             let after = match &to {
-                Some(target) => load(history, agent_id, target).await?.1,
+                Some(target) => load(history, workspace_id, target).await?.1,
                 None => serde_json::to_value(current()).map_err(json_error)?,
             };
             Ok(json!({
@@ -90,11 +98,39 @@ pub(super) async fn execute(
             }))
         }
         FlowVersionAction::Restore { id } => {
-            let (version, flow) = load(history, agent_id, &id).await?;
+            let (version, flow) = load(history, workspace_id, &id).await?;
             let flow = serde_json::from_value(flow).map_err(json_error)?;
-            AgentEngineActor::install_flow(engine, agent_id, flow).await?;
+            AgentEngineActor::install_flow(engine, workspace_id, flow).await?;
             Ok(json!({ "restored": true, "version": version }))
         }
+        FlowVersionAction::Refs => {
+            let mut refs = vec!["main".to_owned()];
+            refs.extend(history.list_flow_refs(agent_id).await?);
+            Ok(json!({ "active": active_ref, "refs": refs }))
+        }
+        FlowVersionAction::Branch { name, from } => {
+            if name == "main" || name.is_empty() || name.chars().any(char::is_control) {
+                return Err(Error::Custom("expected a new, nonempty ref name".into()));
+            }
+            let graph = match from {
+                Some(id) => load(history, workspace_id, &id).await?.1,
+                None => {
+                    serde_json::to_value(crate::workflow::FlowGraph::empty()).map_err(json_error)?
+                }
+            };
+            history
+                .create_flow_ref(
+                    agent_id,
+                    &FlowRef {
+                        name: name.clone(),
+                        workspace_id: format!("flow-ref:{}", uuid::Uuid::new_v4()),
+                        seed_graph: graph.to_string(),
+                    },
+                )
+                .await?;
+            Ok(json!({ "created": name, "active": active_ref }))
+        }
+        FlowVersionAction::Switch { .. } => unreachable!("the actor switches workspaces"),
     }
 }
 
@@ -145,4 +181,27 @@ fn diff(before: &Value, after: &Value) -> Value {
 
 fn json_error(error: serde_json::Error) -> Error {
     Error::Custom(format!("invalid flow version graph: {error}"))
+}
+
+/// Save an execution snapshot only when this graph has no saved version yet.
+pub(super) async fn snapshot(
+    history: &DagHistory,
+    workspace_id: &str,
+    flow: &crate::workflow::FlowGraph,
+    hash: &str,
+) -> Result<String> {
+    if let Some(id) = history.find_flow_snapshot(workspace_id, hash).await? {
+        return Ok(id);
+    }
+    let version = FlowVersion {
+        id: uuid::Uuid::new_v4().to_string(),
+        message: "Execution snapshot".into(),
+        created_at: Utc::now().to_rfc3339_opts(SecondsFormat::Nanos, true),
+        content_hash: hash.to_owned(),
+    };
+    let json = serde_json::to_string(flow).map_err(json_error)?;
+    history
+        .store_flow_version(workspace_id, &version, &json)
+        .await?;
+    Ok(version.id)
 }

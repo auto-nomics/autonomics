@@ -134,6 +134,12 @@ impl GraphApi {
                 for operation in &self.state.operations {
                     match operation {
                         GraphEditOp::RemoveNode { id: node, .. } if node == &id => incoming.clear(),
+                        GraphEditOp::RemoveNode {
+                            id: node,
+                            cascade: true,
+                        } => {
+                            incoming.retain(|(from, ..)| from != node);
+                        }
                         GraphEditOp::AddEdge {
                             from,
                             from_port,
@@ -242,7 +248,7 @@ impl GraphApi {
                 Ok(Value::Null)
             }
             "remove_node" => {
-                let cascade = options(args, 1)?.unwrap_or(false);
+                let cascade = options(args, 1)?.unwrap_or(true);
                 let (id,) = decode(args)?;
                 self.stage(vec![GraphEditOp::RemoveNode { id, cascade }])?;
                 Ok(Value::Null)

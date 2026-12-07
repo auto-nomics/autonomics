@@ -1483,6 +1483,8 @@ impl FlowScheduler {
         let mut function_tasks = JoinSet::new();
         let mut function_pending = VecDeque::<(String, u8, Option<NodeValue>, bool)>::new();
         let mut sequences = BTreeMap::<String, usize>::new();
+        let mut skipped = BTreeSet::new();
+        let mut branch_tokens = BTreeMap::<String, CancellationToken>::new();
         let mut combine_state = CombineState::new();
         let mut combine_pending = BTreeMap::<String, PendingCombine>::new();
         let mut join_state = BTreeMap::<String, BTreeMap<String, JoinRows>>::new();
@@ -1526,6 +1528,14 @@ impl FlowScheduler {
         };
         let loop_result: Result<(), Error> = async {
         loop {
+            if !skipped.is_empty() {
+                join_pending.retain(|name, _| !skipped.contains(name));
+                combine_pending.retain(|name, _| !skipped.contains(name));
+                group_pending.retain(|name, _| !skipped.contains(name));
+                flat_map_pending.retain(|name, _| !skipped.contains(name));
+                transpose_pending.retain(|name, _| !skipped.contains(name));
+                function_pending.retain(|(name, ..)| !skipped.contains(name));
+            }
             if !token.is_cancelled() {
                 let names: Vec<_> = join_pending.keys().cloned().collect();
                 for name in names {
@@ -2579,15 +2589,38 @@ impl FlowScheduler {
                     })
                     .collect();
                 let item = inputs.first().map(|i| json_value(&i.data));
-                let spec = if let Some(item) = &item {
-                    render_spec(&process.spec, item)?
-                } else {
-                    process.spec.clone()
+                let preparation: Result<_, Error> = (|| {
+                    let spec = if let Some(item) = &item {
+                        render_spec(&process.spec, item)?
+                    } else {
+                        process.spec.clone()
+                    };
+                    let node = (self.node_builder)(&process.kind, spec.clone())?;
+                    coerce_file_inputs(&mut inputs, node.as_ref());
+                    node.prepare_task_inputs(&mut inputs)
+                        .map_err(|e| Error::Execution(format!("input binding for `{}`: {e}", process.id)))?;
+                    Ok((spec, node))
+                })();
+                let (spec, node) = match preparation {
+                    Ok(prepared) => prepared,
+                    Err(error) => {
+                        let ignored = process.error_strategy.mode == ErrorMode::Ignore;
+                        if !ignored {
+                            failed = true;
+                            skip_failed_dependents(graph, &mut flow, &process.id, &mut skipped, &branch_tokens, &mut records, self.live_view.as_ref());
+                        }
+                        flow.finish(&process.id).map_err(Error::Execution)?;
+                        if let Some(view) = &self.live_view {
+                            view.status(&process.id, RuntimeStatus::Failed);
+                        }
+                        records.push(InstanceRecord {
+                            execution: None, id, process: process.id.clone(), item_key: Some(key),
+                            status: RuntimeStatus::Failed, reused: false, ignored, attempts: 0,
+                            outputs: BTreeMap::new(), error: Some(error.to_string()), elapsed_ms: 0,
+                        });
+                        continue;
+                    }
                 };
-                let node = (self.node_builder)(&process.kind, spec.clone())?;
-                coerce_file_inputs(&mut inputs, node.as_ref());
-                node.prepare_task_inputs(&mut inputs)
-                    .map_err(|e| Error::Execution(format!("input binding for `{}`: {e}", process.id)))?;
                 let fingerprint = if cache.is_some() && node.allows_cache_reuse() {
                     let dependency = node
                         .cache_dependency_state(&self.engine_ctx, &inputs)
@@ -2717,7 +2750,8 @@ impl FlowScheduler {
                 };
                 let ctx = Arc::clone(&self.engine_ctx);
                 let executor = Arc::clone(&executor);
-                let task_cancel = token.child_token();
+                let task_cancel = branch_tokens.entry(process.id.clone())
+                    .or_insert_with(|| token.child_token()).child_token();
                 let strategy = process.error_strategy.clone();
                 let process_name = process.id.clone();
                 let tx = event_tx.clone();
@@ -2830,6 +2864,10 @@ impl FlowScheduler {
                 joined = function_tasks.join_next(), if !function_tasks.is_empty() => {
                     let (name, result) = joined.ok_or_else(|| Error::Execution("missing channel function task".into()))?
                         .map_err(|e| Error::Execution(format!("channel function failed: {e}")))?;
+                    if skipped.contains(&name) {
+                        flow.finish(&name).map_err(Error::Execution)?;
+                        continue;
+                    }
                     match result.map_err(Error::Execution)? {
                         FunctionResult::Item(value) => function_pending.push_back((name, 0, value, false)),
                         FunctionResult::Branch(result) => match result {
@@ -2892,6 +2930,12 @@ impl FlowScheduler {
                 joined = tasks.join_next(), if !tasks.is_empty() => {
                     let (id, process, key, fingerprint, mode, attempts, result) = joined.ok_or_else(|| Error::Execution("missing task".into()))?.map_err(|e| Error::Execution(e.to_string()))?;
                     running.remove(&id);
+                    let unconfirmed = matches!(&result, JobResult::Failed { error, .. }
+                        if error.to_string().contains("remote_stop_unconfirmed"));
+                    if skipped.contains(&process) && !unconfirmed {
+                        flow.finish(&process).map_err(Error::Execution)?;
+                        continue;
+                    }
                     let execution = match &result {
                         JobResult::Success { details, .. } | JobResult::Failed { details, .. } => details.clone(),
                     };
@@ -2927,8 +2971,15 @@ impl FlowScheduler {
                             if let (Some(fingerprint), Some(cache)) = (fingerprint.as_ref(), cache.as_deref_mut()) {
                                 cache.invalidate(&process, Some(fingerprint));
                             }
-                            let ignored = mode == ErrorMode::Ignore && !error.to_string().contains("remote_stop_unconfirmed");
-                            if !ignored { failed = true; token.cancel(); }
+                            let ignored = mode == ErrorMode::Ignore && !unconfirmed;
+                            if !ignored {
+                                failed = true;
+                                if unconfirmed {
+                                    token.cancel();
+                                } else {
+                                    skip_failed_dependents(graph, &mut flow, &process, &mut skipped, &branch_tokens, &mut records, self.live_view.as_ref());
+                                }
+                            }
                             (RuntimeStatus::Failed, BTreeMap::new(), Some(error.to_string()), duration, ignored)
                         }
                     };
@@ -3046,11 +3097,13 @@ impl FlowScheduler {
             p.reused += usize::from(r.reused);
             p.failed += usize::from(r.status == RuntimeStatus::Failed);
             p.cancelled += usize::from(r.status == RuntimeStatus::Cancelled);
+            p.skipped += usize::from(r.status == RuntimeStatus::Skipped);
             p.ignored += usize::from(r.ignored);
             p.summed_elapsed_ms += r.elapsed_ms;
         }
         Ok(FlowRunReport {
             run_id: None,
+            snapshot_id: None,
             audit_persisted: false,
             ok: !failed && !token.is_cancelled(),
             cancelled: caller_token.is_cancelled(),
@@ -3058,6 +3111,48 @@ impl FlowScheduler {
             processes,
             instances: records,
         })
+    }
+}
+
+/// Keep a failed branch from activating downstream work while siblings drain.
+fn skip_failed_dependents(
+    graph: &FlowGraph,
+    flow: &mut Dataflow<NodeValue>,
+    origin: &str,
+    skipped: &mut BTreeSet<String>,
+    branch_tokens: &BTreeMap<String, CancellationToken>,
+    records: &mut Vec<InstanceRecord>,
+    live_view: Option<&dag_core::dag::live::LiveDagView>,
+) {
+    let mut pending = vec![origin.to_owned()];
+    while let Some(producer) = pending.pop() {
+        for wire in graph.wires().iter().filter(|wire| wire.from == producer) {
+            let process = &wire.to;
+            if !skipped.insert(process.clone()) {
+                continue;
+            }
+            pending.push(process.clone());
+            flow.skip_process(process);
+            if let Some(token) = branch_tokens.get(process) {
+                token.cancel();
+            }
+            if let Some(view) = live_view {
+                view.status(process, RuntimeStatus::Skipped);
+            }
+            records.push(InstanceRecord {
+                execution: None,
+                id: InstanceId::new(process, None),
+                process: process.clone(),
+                item_key: None,
+                status: RuntimeStatus::Skipped,
+                reused: false,
+                ignored: false,
+                attempts: 0,
+                outputs: BTreeMap::new(),
+                error: Some(format!("upstream process `{origin}` failed")),
+                elapsed_ms: 0,
+            });
+        }
     }
 }
 

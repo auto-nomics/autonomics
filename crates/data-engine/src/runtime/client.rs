@@ -291,6 +291,29 @@ impl DataEngineClient {
         .await
     }
 
+    pub async fn get_output(&self, id: String, port: u8) -> Result<(String, crate::NodeValue)> {
+        let (reply, rx) = tokio::sync::oneshot::channel();
+        self.request(DataEngineCmd::GetOutput { id, port, reply }, rx)
+            .await
+    }
+
+    pub async fn export_flow_run(
+        &self,
+        run_id: String,
+        out_dir: String,
+    ) -> Result<serde_json::Value> {
+        let (reply, rx) = tokio::sync::oneshot::channel();
+        self.request(
+            DataEngineCmd::ExportFlowRun {
+                run_id,
+                out_dir,
+                reply,
+            },
+            rx,
+        )
+        .await
+    }
+
     /// Read the session's current authored flow.
     pub async fn get_flow(&self) -> Result<crate::workflow::FlowGraph> {
         let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();

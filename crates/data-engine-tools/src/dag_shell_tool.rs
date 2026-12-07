@@ -11,8 +11,8 @@ use std::sync::Arc;
     description = "Edit the session flow transactionally with JavaScript. Use from_path(id, pattern, options), \
                    from_file_pairs(id, pattern, options), from_list(id, values), and channel_value(id, value) \
                    to create sources. Use process(id, kind, spec, {inputs: [channel, ...]}), output(id), \
-                   bind_inputs(id, [channel, ...]), update_node, and remove_node(id, cascade). Pass true \
-                   as cascade to remove the node and its incident wires in one edit. Graph functions are \
+                   bind_inputs(id, [channel, ...]), update_node, and remove_node(id, cascade). Incident wires are removed by default. Pass false to require the node to be disconnected. \
+                   Graph functions are \
                    synchronous. Use a final expression to return JSON. Wrap channel callbacks with channel_function(fn, captures), and refer to \
                    saved values through captures inside fn. Call commit() to validate edits atomically. \
                    dry_run previews a commit. Queries read the starting graph. timeout_ms limits the edit \
@@ -218,16 +218,18 @@ script = "cat \"$reads\" > /work/out.txt"
         let (client, _handle) = data_engine::runtime::spawn_with_engine(engine);
         let edit = client.run_dag_shell(script, false, None).await.unwrap();
         assert!(edit.ok, "{:?}", edit.error);
-        let error = client
+        let report = client
             .run_flow(None, data_engine::flow::FlowOptions::default())
             .await
-            .expect_err("one input file cannot satisfy arity 2");
-        assert!(
-            error
-                .to_string()
-                .contains("incorrect number of input files"),
-            "{error}"
-        );
+            .unwrap();
+        assert!(!report.ok);
+        assert_eq!(report.processes["check"].skipped, 1);
+        assert!(report.instances.iter().any(|instance| {
+            instance
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("incorrect number of input files"))
+        }));
     }
 
     #[tokio::test]
@@ -240,11 +242,18 @@ script = "cat \"$reads\" > /work/out.txt"
             .await
             .unwrap();
         assert!(edit.ok, "{:?}", edit.error);
-        let error = client
+        let report = client
             .run_flow(None, data_engine::flow::FlowOptions::default())
             .await
-            .expect_err("the default registry intentionally excludes the R script node");
-        assert!(error.to_string().contains("r_script"), "{error}");
+            .unwrap();
+        assert!(!report.ok);
+        assert!(
+            report.instances[0]
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("r_script")
+        );
     }
 
     #[tokio::test]

@@ -10,7 +10,7 @@ use crate::ExecError;
 
 #[tool(
     name = "dag_version",
-    description = "Manage saved versions of this agent's DAG. Use commit with message to save the current graph.                   Use list with optional limit and offset to discover version IDs. Use show with id to inspect                   a version, or diff with id and optional to to compare it with the current graph or a saved version.                   Use restore with id to replace the current graph. Save work you want to keep before restoring."
+    description = "Manage isolated DAG workspaces and immutable snapshots. Use refs to see the active workspace, branch with name to create an empty workspace (optional from seeds it from an active workspace version), and switch with name to open it. On the active ref, use commit with message, list with optional limit and offset, show with id, diff with id and optional to, or restore with id. DAG runs also save execution snapshots."
 )]
 pub struct DagVersionInput {
     #[serde(flatten)]
@@ -146,5 +146,144 @@ mod tests {
         let flow = manager.client_for_agent("author").get_flow().await.unwrap();
         assert!(flow.process("first").is_some());
         assert!(flow.process("second").is_none());
+    }
+    #[tokio::test]
+    async fn branch_workspace_and_execution_snapshot_survive_actor_eviction() {
+        let directory = tempfile::tempdir().unwrap();
+        let storage = Arc::new(vfs::OpendalFileStorage::new_temp());
+        let history = DagHistory::open_in_memory().await.unwrap();
+        let manager = DataEngineManager::with_policy_and_roots(
+            DataEngine::builder()
+                .register_opendal_fs(storage.clone())
+                .unwrap()
+                .build()
+                .with_history(history.clone()),
+            directory.path().join("work"),
+            directory.path().join("receipts"),
+        );
+        let client = Arc::new(manager.client_for_agent("author"));
+        let tool = DagVersionTool::new(client.clone());
+        let main = client
+            .run_dag_shell(
+                "node('main_node', 'echo', {}); commit();".into(),
+                false,
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(main.applied, "{:?}", main.error);
+        let version = execute(&tool, json!({"action":"commit","message":"main"})).await;
+        let main_id = &version["version"]["id"];
+        execute(
+            &tool,
+            json!({"action":"branch","name":"seeded","from":main_id}),
+        )
+        .await;
+        execute(&tool, json!({"action":"switch","name":"seeded"})).await;
+        assert!(
+            client
+                .get_flow()
+                .await
+                .unwrap()
+                .process("main_node")
+                .is_some()
+        );
+        execute(&tool, json!({"action":"branch","name":"experiment"})).await;
+        execute(&tool, json!({"action":"switch","name":"experiment"})).await;
+        assert!(client.get_flow().await.unwrap().processes().is_empty());
+        let edit = client.run_dag_shell(
+            "node('query', 'sql', {sql_query: 'SELECT 42 AS answer'}); node('extra', 'sql', {sql_query: 'SELECT * FROM port_0'}); edge('query', 0, 'extra', 0); commit();".into(),
+            false, None
+        ).await.unwrap();
+        assert!(edit.applied, "{:?}", edit.error);
+        let edit = client
+            .run_dag_shell("remove_node('extra'); commit();".into(), false, None)
+            .await
+            .unwrap();
+        assert!(edit.applied, "{:?}", edit.error);
+        assert!(client.get_flow().await.unwrap().wires().is_empty());
+        let report = client.run_flow(None, Default::default()).await.unwrap();
+        assert!(report.ok, "{:?}", report.instances);
+        let snapshot = report.snapshot_id.unwrap();
+        let run_id = report.run_id.unwrap();
+        assert_eq!(
+            history.get_run(&run_id).await.unwrap().unwrap().ref_name,
+            "flow:experiment"
+        );
+        let version = execute(&tool, json!({"action":"show","id":snapshot})).await;
+        assert_eq!(version["graph"]["processes"][0]["id"], "query");
+        let result = crate::get_output_tool::GetOutputTool(client.clone())
+            .execute(json!({"id":"query"}))
+            .await
+            .unwrap();
+        let ToolResultContent::Json(output) = result.content else {
+            panic!("expected JSON output")
+        };
+        assert_eq!(output["items"], json!([{"answer":42}]));
+        crate::dag_export_run_tool::DagExportRunTool(client.clone())
+            .execute(json!({"run_id":run_id,"out_dir":"local:///exports"}))
+            .await
+            .unwrap();
+        let metadata: Value = serde_json::from_slice(
+            &storage
+                .read_bytes(&format!("/exports/{run_id}/ro-crate-metadata.json"))
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(
+            metadata["@graph"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["@type"] == "CreateAction"
+                    && entry["name"] == report.instances[0].id.as_str())
+        );
+        assert_eq!(
+            manager.evict_idle_actors(std::time::Duration::ZERO).await,
+            1
+        );
+        let client = Arc::new(manager.client_for_agent("author"));
+        let tool = DagVersionTool::new(client.clone());
+        assert_eq!(
+            execute(&tool, json!({"action":"refs"})).await["active"],
+            "experiment"
+        );
+        assert!(client.get_flow().await.unwrap().process("query").is_some());
+        execute(&tool, json!({"action":"switch","name":"main"})).await;
+        assert!(
+            client
+                .get_flow()
+                .await
+                .unwrap()
+                .process("main_node")
+                .is_some()
+        );
+        assert!(client.get_flow().await.unwrap().process("query").is_none());
+        assert!(
+            tool.execute(json!({"action":"show","id":snapshot}))
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn sql_failure_leaves_independent_processes_unaffected() {
+        let (client, _handle) =
+            data_engine::runtime::spawn_with_engine(DataEngine::builder().build());
+        let edit = client.run_dag_shell(
+            "node('bad_sql', 'sql', {sql_query: 'SELECT nonexistent FROM (SELECT 1 AS present)'}); node('downstream', 'sql', {sql_query: 'SELECT * FROM port_0'}); edge('bad_sql', 0, 'downstream', 0); for (let i = 0; i < 4; i++) node('ok_' + i, 'sql', {sql_query: 'SELECT 42 AS answer'}); commit();"
+                .into(),
+            false,
+            None,
+        ).await.unwrap();
+        assert!(edit.applied, "{:?}", edit.error);
+        let report = client.run_flow(None, Default::default()).await.unwrap();
+        assert!(!report.ok && !report.cancelled);
+        assert_eq!(report.processes["bad_sql"].failed, 1);
+        assert_eq!(report.processes["downstream"].skipped, 1);
+        for i in 0..4 {
+            assert_eq!(report.processes[&format!("ok_{i}")].succeeded, 1);
+        }
     }
 }

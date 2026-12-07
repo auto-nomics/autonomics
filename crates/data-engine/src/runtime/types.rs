@@ -27,6 +27,16 @@ pub enum DataEngineCmd {
         action: super::FlowVersionAction,
         reply: oneshot::Sender<EngineResult<serde_json::Value>>,
     },
+    GetOutput {
+        id: String,
+        port: u8,
+        reply: oneshot::Sender<EngineResult<(String, crate::NodeValue)>>,
+    },
+    ExportFlowRun {
+        run_id: String,
+        out_dir: String,
+        reply: oneshot::Sender<EngineResult<serde_json::Value>>,
+    },
     GetFlow {
         reply: oneshot::Sender<EngineResult<crate::workflow::FlowGraph>>,
     },

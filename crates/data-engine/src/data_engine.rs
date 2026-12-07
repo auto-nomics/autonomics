@@ -45,6 +45,9 @@ pub struct DataEngine {
     /// GUI / gateway). `None` until the session runs a flow.
     pub(crate) flow_report:
         std::sync::Arc<std::sync::RwLock<Option<crate::flow::FlowRunReportSummary>>>,
+    /// Typed outputs of the most recent run, tied to the authored graph hash.
+    pub(crate) flow_outputs:
+        Arc<std::sync::RwLock<Option<(String, Vec<crate::workflow::InstanceRecord>)>>>,
     /// Optional run-audit store. Flow runs record a [`RunRecord`] per
     /// invocation, and the session's flow + instance cache are persisted here
     /// so a restarted agent restores its workspace.
@@ -212,6 +215,7 @@ impl DataEngine {
             flow_cache: std::default::Default::default(),
             flow: std::sync::Arc::new(std::sync::RwLock::new(crate::workflow::FlowGraph::empty())),
             flow_report: std::sync::Arc::new(std::sync::RwLock::new(None)),
+            flow_outputs: Default::default(),
             history: None,
             history_ref: "main".to_string(),
         }
@@ -504,6 +508,7 @@ impl DataEngine {
             flow_cache: std::default::Default::default(),
             flow: std::sync::Arc::new(std::sync::RwLock::new(crate::workflow::FlowGraph::empty())),
             flow_report: std::sync::Arc::new(std::sync::RwLock::new(None)),
+            flow_outputs: Default::default(),
             history: self.history.clone(),
             history_ref: "main".to_string(),
         }

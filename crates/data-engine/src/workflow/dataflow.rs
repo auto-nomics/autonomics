@@ -1092,6 +1092,22 @@ impl<T: Clone> Dataflow<T> {
         self.close_output(process)
     }
 
+    /// Detach skipped processes and discard their buffered inputs and collects.
+    /// Existing activations still finish their accounting, with outputs detached.
+    pub(crate) fn skip_process(&mut self, process: &str) {
+        let state = self.processes.get_mut(process).expect("validated process");
+        state.closed = true;
+        state.inputs.discard();
+        for connection in self
+            .connections
+            .iter_mut()
+            .filter(|wire| wire.to == process || wire.from == process)
+        {
+            connection.abandoned = true;
+            connection.collect = None;
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn buffered_for(&self, process: &str) -> usize {
         self.processes[process].inputs.buffered_len()

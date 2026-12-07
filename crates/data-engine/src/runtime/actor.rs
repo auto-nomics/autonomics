@@ -21,6 +21,8 @@ use crate::runtime::types::{DataEngineCmd, EngineMsg};
 
 pub(super) struct AgentEngineActor {
     agent_id: String,
+    workspace_id: String,
+    active_ref: String,
     engine: Arc<tokio::sync::Mutex<DataEngine>>,
     live_view: crate::dag::live::LiveDagView,
     live_valid: Arc<AtomicBool>,
@@ -55,6 +57,8 @@ impl AgentEngineActor {
     ) -> Self {
         let engine = template.new_isolated_engine().with_history_ref(history_ref);
         Self {
+            workspace_id: agent_id.clone(),
+            active_ref: "main".to_owned(),
             agent_id,
             engine: Arc::new(tokio::sync::Mutex::new(engine)),
             live_view,
@@ -67,9 +71,25 @@ impl AgentEngineActor {
     }
 
     pub(super) async fn run(mut self) {
-        Self::restore_flow_cache(&self.engine, &self.agent_id).await;
-        Self::restore_flow_workspace(&self.engine, &self.agent_id).await;
-        Self::restore_flow_report(&self.engine, &self.agent_id).await;
+        let history = self.engine.lock().await.history.clone();
+        let active = match history {
+            Some(history) => history.active_flow_ref(&self.agent_id).await,
+            None => Ok(None),
+        };
+        if let Ok(Some(name)) = active {
+            if name != "main" {
+                if let Err(error) = self.switch_flow_ref(name, false).await {
+                    tracing::warn!(agent_id = %self.agent_id, %error, "could not restore active DAG ref");
+                }
+            }
+        } else if let Err(error) = active {
+            tracing::warn!(agent_id = %self.agent_id, %error, "could not read active DAG ref");
+        }
+        if self.active_ref == "main" {
+            Self::restore_flow_cache(&self.engine, &self.workspace_id).await;
+            Self::restore_flow_workspace(&self.engine, &self.workspace_id).await;
+            Self::restore_flow_report(&self.engine, &self.agent_id, "flow").await;
+        }
         while let Some(msg) = self.rx.recv().await {
             if let Err(panic) = AssertUnwindSafe(self.handle(msg)).catch_unwind().await {
                 tracing::error!(
@@ -83,6 +103,71 @@ impl AgentEngineActor {
             }
         }
         tracing::debug!(agent_id = %self.agent_id, "engine actor exited");
+    }
+
+    fn audit_ref(name: &str) -> String {
+        if name == "main" {
+            "flow".into()
+        } else {
+            format!("flow:{name}")
+        }
+    }
+
+    async fn switch_flow_ref(
+        &mut self,
+        name: String,
+        persist: bool,
+    ) -> crate::error::Result<serde_json::Value> {
+        use crate::error::Error;
+        let engine = self.engine.lock().await;
+        let history = engine
+            .history
+            .as_ref()
+            .ok_or_else(|| Error::Custom("DAG history is disabled".into()))?;
+        let (workspace_id, seed) = if name == "main" {
+            (self.agent_id.clone(), None)
+        } else {
+            let reference = history
+                .get_flow_ref(&self.agent_id, &name)
+                .await?
+                .ok_or_else(|| Error::Custom(format!("DAG ref '{name}' was not found")))?;
+            (reference.workspace_id, Some(reference.seed_graph))
+        };
+        let flow = match history.load_flow_workspace(&workspace_id).await?.or(seed) {
+            Some(graph) => {
+                serde_json::from_str(&graph).map_err(|error| Error::Custom(error.to_string()))?
+            }
+            None => crate::workflow::FlowGraph::empty(),
+        };
+        crate::workflow::dataflow::Dataflow::<()>::new(&flow).map_err(Error::Custom)?;
+        let cache = history
+            .load_flow_cache(&workspace_id)
+            .await?
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .and_then(crate::workflow::InstanceCache::from_json)
+            .unwrap_or_default();
+        if persist {
+            history.set_active_flow_ref(&self.agent_id, &name).await?;
+        }
+        *engine.flow.write().expect("flow lock") = flow;
+        *engine.flow_cache.lock().await = cache;
+        *engine.flow_report.write().expect("flow report lock") = None;
+        engine
+            .flow_outputs
+            .write()
+            .expect("flow outputs lock")
+            .take();
+        drop(engine);
+        self.workspace_id = workspace_id;
+        self.active_ref = name;
+        self.live_valid.store(false, Ordering::SeqCst);
+        Self::restore_flow_report(
+            &self.engine,
+            &self.agent_id,
+            &Self::audit_ref(&self.active_ref),
+        )
+        .await;
+        Ok(serde_json::json!({"active": self.active_ref}))
     }
 
     async fn restore_flow_cache(engine: &tokio::sync::Mutex<DataEngine>, agent_id: &str) {
@@ -131,13 +216,17 @@ impl AgentEngineActor {
         }
     }
 
-    async fn restore_flow_report(engine: &tokio::sync::Mutex<DataEngine>, agent_id: &str) {
+    async fn restore_flow_report(
+        engine: &tokio::sync::Mutex<DataEngine>,
+        agent_id: &str,
+        ref_name: &str,
+    ) {
         let engine = engine.lock().await;
         let Some(history) = &engine.history else {
             return;
         };
         let hash = flow_content_hash(&engine.flow.read().expect("flow lock"));
-        match history.latest_flow_run(agent_id, &hash).await {
+        match history.latest_flow_run(agent_id, &hash, ref_name).await {
             Ok(Some(run)) => {
                 if let Some(json) = run.run_report_json {
                     match serde_json::from_str::<crate::flow::FlowRunReportSummary>(&json) {
@@ -198,7 +287,51 @@ impl AgentEngineActor {
         Ok(())
     }
 
-    async fn handle(&self, msg: EngineMsg) {
+    async fn get_output(
+        &self,
+        id: &str,
+        port: u8,
+    ) -> crate::error::Result<(String, crate::NodeValue)> {
+        use crate::error::Error;
+        if self.running.load(Ordering::SeqCst) {
+            return Err(Error::Custom(
+                "wait for the flow run to finish before reading outputs".into(),
+            ));
+        }
+        let engine = self.engine.lock().await;
+        let hash = flow_content_hash(&engine.flow.read().expect("flow lock"));
+        let outputs = engine.flow_outputs.read().expect("flow outputs lock");
+        let (_, records) = outputs
+            .as_ref()
+            .filter(|(output_hash, _)| output_hash == &hash)
+            .ok_or_else(|| {
+                Error::Custom("no outputs for the current graph; run it first".into())
+            })?;
+        let record = if let Some(record) = records.iter().find(|record| record.id.as_str() == id) {
+            record
+        } else {
+            let mut matches = records.iter().filter(|record| {
+                record.process.as_str() == id && record.outputs.contains_key(&port)
+            });
+            let record = matches
+                .next()
+                .ok_or_else(|| Error::Custom(format!("no output for {id} port {port}")))?;
+            if matches.next().is_some() {
+                return Err(Error::Custom(format!(
+                    "multiple instances of {id} produced port {port}; specify an instance ID"
+                )));
+            }
+            record
+        };
+        let value = record
+            .outputs
+            .get(&port)
+            .cloned()
+            .ok_or_else(|| Error::Custom(format!("no output for {id} port {port}")))?;
+        Ok((record.id.as_str().to_owned(), value))
+    }
+
+    async fn handle(&mut self, msg: EngineMsg) {
         let EngineMsg { cmd } = msg;
 
         // Any idle command may change the engine; invalidate the last run's
@@ -212,6 +345,8 @@ impl AgentEngineActor {
                     | DataEngineCmd::GetNode { .. }
                     | DataEngineCmd::NodeExists { .. }
                     | DataEngineCmd::FlowVersion { .. }
+                    | DataEngineCmd::GetOutput { .. }
+                    | DataEngineCmd::ExportFlowRun { .. }
             )
         {
             self.live_valid.store(false, Ordering::SeqCst);
@@ -227,19 +362,50 @@ impl AgentEngineActor {
                     return;
                 }
                 let engine = self.engine.lock().await;
-                let result = Self::install_flow(&engine, &self.agent_id, flow).await;
+                let result = Self::install_flow(&engine, &self.workspace_id, flow).await;
                 let _ = reply.send(result);
             }
+            DataEngineCmd::GetOutput { id, port, reply } => {
+                let _ = reply.send(self.get_output(&id, port).await);
+            }
+            DataEngineCmd::ExportFlowRun {
+                run_id,
+                out_dir,
+                reply,
+            } => {
+                let engine = self.engine.lock().await;
+                let _ = reply.send(
+                    super::run_export::export(&engine, &self.agent_id, &run_id, &out_dir).await,
+                );
+            }
             DataEngineCmd::FlowVersion { action, reply } => {
-                let restore = matches!(&action, super::FlowVersionAction::Restore { .. });
+                let restore = matches!(
+                    &action,
+                    super::FlowVersionAction::Restore { .. }
+                        | super::FlowVersionAction::Switch { .. }
+                );
                 if restore && self.running.load(Ordering::SeqCst) {
                     let _ = reply.send(Err(crate::error::Error::Custom(
                         "a flow is running; wait before restoring a version".into(),
                     )));
                     return;
                 }
-                let engine = self.engine.lock().await;
-                let result = super::flow_version::execute(&engine, &self.agent_id, action).await;
+                let result = match action {
+                    super::FlowVersionAction::Switch { name } => {
+                        self.switch_flow_ref(name, true).await
+                    }
+                    action => {
+                        let engine = self.engine.lock().await;
+                        super::flow_version::execute(
+                            &engine,
+                            &self.agent_id,
+                            &self.workspace_id,
+                            &self.active_ref,
+                            action,
+                        )
+                        .await
+                    }
+                };
                 if restore && result.is_ok() {
                     self.live_valid.store(false, Ordering::SeqCst);
                 }
@@ -290,6 +456,8 @@ impl AgentEngineActor {
                 let live_valid = Arc::clone(&self.live_valid);
                 let running = Arc::clone(&self.running);
                 let agent_id = self.agent_id.clone();
+                let workspace_id = self.workspace_id.clone();
+                let audit_ref = Self::audit_ref(&self.active_ref);
                 tokio::spawn(async move {
                     let (runner, flow, history, flow_cache) = {
                         let engine = engine.lock().await;
@@ -304,7 +472,8 @@ impl AgentEngineActor {
                                     return;
                                 }
                                 if let Err(error) =
-                                    Self::persist_flow_workspace(&engine, &agent_id, &flow).await
+                                    Self::persist_flow_workspace(&engine, &workspace_id, &flow)
+                                        .await
                                 {
                                     let _ = reply.send(Err(error));
                                     running.store(false, Ordering::SeqCst);
@@ -331,6 +500,11 @@ impl AgentEngineActor {
                             }
                         };
                         *engine.flow_report.write().expect("flow report lock") = None;
+                        engine
+                            .flow_outputs
+                            .write()
+                            .expect("flow outputs lock")
+                            .take();
                         (
                             engine.flow_runner().with_live_view(live_view.clone()),
                             flow,
@@ -344,6 +518,24 @@ impl AgentEngineActor {
                     live_valid.store(true, Ordering::SeqCst);
                     let started_at = chrono::Utc::now().to_rfc3339();
                     let trigger = Some(format!("agent:{agent_id}"));
+                    let manifest_hash = flow_content_hash(&flow);
+                    let snapshot_id = match &history {
+                        Some(history) => match super::flow_version::snapshot(
+                            history,
+                            &workspace_id,
+                            &flow,
+                            &manifest_hash,
+                        )
+                        .await
+                        {
+                            Ok(id) => Some(id),
+                            Err(error) => {
+                                tracing::warn!(%error, "DAG execution snapshot could not be persisted");
+                                None
+                            }
+                        },
+                        None => None,
+                    };
                     let mut result =
                         AssertUnwindSafe(runner.run(&flow, &options, Some(cancel_token.clone())))
                             .catch_unwind()
@@ -386,6 +578,8 @@ impl AgentEngineActor {
                         let engine = engine_for_report.lock().await;
                         *engine.flow_report.write().expect("flow report lock") =
                             Some(crate::flow::FlowRunReportSummary::from(report));
+                        *engine.flow_outputs.write().expect("flow outputs lock") =
+                            Some((manifest_hash.clone(), report.instances.clone()));
                     }
                     if result.is_err() {
                         live_view.cancel();
@@ -395,7 +589,9 @@ impl AgentEngineActor {
                             let cache = flow_cache.lock().await;
                             cache.to_json().to_string()
                         };
-                        if let Err(error) = history.store_flow_cache(&agent_id, &cache_json).await {
+                        if let Err(error) =
+                            history.store_flow_cache(&workspace_id, &cache_json).await
+                        {
                             tracing::warn!(agent_id, %error, "flow cache could not be persisted");
                         }
                     }
@@ -405,14 +601,15 @@ impl AgentEngineActor {
                         let run_id = live_run_id;
                         if let Ok(report) = &mut result {
                             report.run_id = Some(run_id.clone());
+                            report.snapshot_id = snapshot_id.clone();
                             report.audit_persisted = true;
                         }
                         let report = result.as_ref().ok();
                         let record = dag_core::dag::history::RunRecord {
                             id: run_id,
-                            ref_name: "flow".into(),
-                            snapshot_id: None,
-                            manifest_hash: flow_content_hash(&flow),
+                            ref_name: audit_ref,
+                            snapshot_id,
+                            manifest_hash,
                             trigger: trigger.clone(),
                             started_at: started_at.clone(),
                             finished_at: chrono::Utc::now().to_rfc3339(),
@@ -425,11 +622,15 @@ impl AgentEngineActor {
                             message: Some("stage-model flow run".into()),
                             engine_version: dag_core::engine_version().to_string(),
                             source_revision: dag_core::source_revision().to_string(),
-                            run_report_json: report.and_then(|report| {
-                                let mut json = serde_json::to_value(report).ok()?;
+                            run_report_json: (|| {
+                                let mut json = if let Some(report) = report {
+                                    serde_json::to_value(report).ok()?
+                                } else {
+                                    serde_json::json!({"nodes": [], "processes": {}, "ok": false, "cancelled": cancel_token.is_cancelled(), "error": result.as_ref().err().map(ToString::to_string)})
+                                };
                                 json["flow"] = serde_json::to_value(&flow).ok()?;
                                 serde_json::to_string(&json).ok()
-                            }),
+                            })(),
                         };
                         if let Err(error) = history.record_run(&record).await {
                             if let Ok(report) = &mut result {
@@ -482,7 +683,7 @@ impl AgentEngineActor {
                 if outcome.applied {
                     let flow = engine.flow.read().expect("flow lock").clone();
                     if let Err(error) =
-                        Self::persist_flow_workspace(&engine, &self.agent_id, &flow).await
+                        Self::persist_flow_workspace(&engine, &self.workspace_id, &flow).await
                     {
                         *engine.flow.write().expect("flow lock") = old;
                         let _ = reply.send(Err(error));
@@ -517,7 +718,7 @@ impl AgentEngineActor {
                 let res = if let Some((from_port, to_port)) = ports {
                     Self::apply_flow_edit(
                         &engine,
-                        &self.agent_id,
+                        &self.workspace_id,
                         crate::dag_shell::GraphEditOp::AddEdge {
                             from,
                             from_port,
@@ -554,7 +755,7 @@ impl AgentEngineActor {
                 let _ = reply.send(
                     Self::apply_flow_edit(
                         &engine,
-                        &self.agent_id,
+                        &self.workspace_id,
                         crate::dag_shell::GraphEditOp::RemoveEdge {
                             from,
                             from_port,
@@ -591,7 +792,7 @@ impl AgentEngineActor {
                     Ok(()) => {
                         Self::apply_flow_edit(
                             &engine,
-                            &self.agent_id,
+                            &self.workspace_id,
                             crate::dag_shell::GraphEditOp::AddNode { id, kind, spec },
                         )
                         .await
@@ -630,7 +831,7 @@ impl AgentEngineActor {
                     Ok(()) => {
                         Self::apply_flow_edit(
                             &engine,
-                            &self.agent_id,
+                            &self.workspace_id,
                             crate::dag_shell::GraphEditOp::UpdateNode { id, spec },
                         )
                         .await
@@ -654,7 +855,7 @@ impl AgentEngineActor {
                 let _ = reply.send(
                     Self::apply_flow_edit(
                         &engine,
-                        &self.agent_id,
+                        &self.workspace_id,
                         crate::dag_shell::GraphEditOp::RemoveNode { id, cascade: true },
                     )
                     .await,
@@ -901,16 +1102,23 @@ mod tests {
             ))
             .build()
             .unwrap();
-        let error = client
+        let report = client
             .run_flow(Some(graph), crate::flow::FlowOptions::default())
             .await
-            .unwrap_err();
-        assert!(error.to_string().contains("missing_kind"));
+            .unwrap();
+        assert!(!report.ok && report.audit_persisted);
         let runs = history.list_runs(10, Some("flow")).await.unwrap();
         assert_eq!(runs.len(), 1);
         assert!(!runs[0].ok && !runs[0].cancelled);
-        assert!(runs[0].error.as_deref().unwrap().contains("missing_kind"));
-        assert!(runs[0].run_report_json.is_none());
+        assert_eq!(runs[0].snapshot_id, report.snapshot_id);
+        assert!(runs[0].snapshot_id.is_some());
+        assert!(
+            runs[0]
+                .run_report_json
+                .as_deref()
+                .unwrap()
+                .contains("missing_kind")
+        );
     }
 
     #[tokio::test]

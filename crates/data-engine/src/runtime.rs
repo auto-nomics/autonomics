@@ -35,6 +35,7 @@ mod actor;
 mod client;
 mod flow_version;
 mod manager;
+mod run_export;
 
 pub mod error;
 pub mod storage;

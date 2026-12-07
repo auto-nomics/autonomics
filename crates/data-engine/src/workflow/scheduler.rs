@@ -127,6 +127,7 @@ pub struct ProcessRunSummary {
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct FlowRunReport {
     pub run_id: Option<String>,
+    pub snapshot_id: Option<String>,
     pub audit_persisted: bool,
     /// True when every materialized instance ended `Success` (vacuously true
     /// for a run whose fanouts resolved to zero items — matching the "no
@@ -1917,25 +1918,29 @@ mod tests {
         assert!(!caller.is_cancelled());
     }
 
-    struct FailingAndWaitingExecutor {
-        ready: Arc<tokio::sync::Barrier>,
-        cancelled: Arc<std::sync::atomic::AtomicBool>,
-    }
+    struct BranchFailureExecutor(Arc<tokio::sync::Barrier>);
+
     #[async_trait::async_trait]
-    impl TaskExecutor for FailingAndWaitingExecutor {
+    impl TaskExecutor for BranchFailureExecutor {
         fn name(&self) -> &'static str {
-            "failure-and-wait"
+            "branch-failure"
         }
+
         async fn run(&self, execution: TaskExecution) -> JobResult {
-            self.ready.wait().await;
-            if execution.submission.spec.logical_node.as_deref() != Some("fail") {
-                execution.cancellation.cancelled().await;
-                self.cancelled
-                    .store(true, std::sync::atomic::Ordering::SeqCst);
+            self.0.wait().await;
+            let id = execution.submission.spec.id;
+            if execution.submission.spec.logical_node.as_deref() == Some("fail") {
+                return JobResult::Failed {
+                    id,
+                    error: DagError::Schedule("SQL schema mismatch".into()),
+                    duration: std::time::Duration::ZERO,
+                    details: None,
+                };
             }
-            JobResult::Failed {
-                id: execution.submission.spec.id,
-                error: DagError::Schedule("failed".into()),
+            assert!(!execution.cancellation.is_cancelled());
+            JobResult::Success {
+                id,
+                outputs: dag_core::dag::PortOutputs::new(),
                 duration: std::time::Duration::ZERO,
                 details: None,
             }
@@ -1943,25 +1948,32 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fatal_task_failure_notifies_running_peers_without_cancelling_caller() {
-        let graph = FlowGraphBuilder::default()
+    async fn failed_process_skips_dependents_and_four_independent_processes_succeed() {
+        let builder = FlowGraphBuilder::default()
             .source(Source::items("s", vec![serde_json::json!("item")]))
             .process(Process::new("fail", "echo", serde_json::json!({})))
-            .process(Process::new("wait", "echo", serde_json::json!({})))
+            .process(Process::new("dependent", "echo", serde_json::json!({})))
             .wire(Wire::direct("s", 0, "fail", 0))
-            .wire(Wire::direct("s", 0, "wait", 0))
+            .wire(Wire::direct("fail", 0, "dependent", 0));
+        let graph = (0..4)
+            .fold(builder, |builder, i| {
+                let name = format!("independent-{i}");
+                builder
+                    .process(Process::new(&name, "echo", serde_json::json!({})))
+                    .wire(Wire::direct("s", 0, &name, 0))
+            })
             .build()
             .unwrap();
-        let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let executor = FailingAndWaitingExecutor {
-            ready: Arc::new(tokio::sync::Barrier::new(2)),
-            cancelled: Arc::clone(&cancelled),
-        };
-        let scheduler =
-            FlowScheduler::new(Arc::new(executor), Arc::new(EchoNode::build), engine_ctx());
+        let scheduler = FlowScheduler::new(
+            Arc::new(BranchFailureExecutor(Arc::new(tokio::sync::Barrier::new(
+                5,
+            )))),
+            Arc::new(EchoNode::build),
+            engine_ctx(),
+        );
         let caller = CancellationToken::new();
         let config = FlowRunConfig {
-            max_concurrency: 2,
+            max_concurrency: 8,
             resume: false,
         };
         let report = tokio::time::timeout(
@@ -1972,21 +1984,13 @@ mod tests {
         .unwrap()
         .unwrap();
         assert!(!report.ok);
-        assert_eq!(report.processes["fail"].failed, 1);
-        assert!(
-            !report.cancelled,
-            "internal failure is distinct from user cancellation"
-        );
-        assert_eq!(report.processes["wait"].cancelled, 1);
-        assert_eq!(report.processes["wait"].total, 1);
-        assert!(
-            report
-                .instances
-                .iter()
-                .any(|r| r.process == "wait" && r.status == RuntimeStatus::Cancelled)
-        );
-        assert!(cancelled.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(!report.cancelled);
         assert!(!caller.is_cancelled());
+        assert_eq!(report.processes["fail"].failed, 1);
+        assert_eq!(report.processes["dependent"].skipped, 1);
+        for i in 0..4 {
+            assert_eq!(report.processes[&format!("independent-{i}")].succeeded, 1);
+        }
     }
 
     #[tokio::test]
