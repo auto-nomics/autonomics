@@ -1,597 +1,136 @@
-use std::sync::Arc;
-use std::time::{Duration, Instant};
-
 use super::*;
+use crate::node_registry::registry::NodeRegistry;
+use dag_core::value::{ChannelValue, FileFingerprint, FileRef, NodeValue};
+use serde_json::json;
+use std::sync::Arc;
 
 fn sandbox() -> (Arc<NodeRegistry>, DagShellSnapshot) {
     let engine = crate::data_engine::DataEngine::builder().build();
-    let registry = Arc::clone(engine.node_registry());
     let flow = crate::workflow::FlowGraph::empty();
-    let snapshot = DagShellSnapshot::from_flow(&flow);
-    (registry, snapshot)
+    (engine.node_registry, DagShellSnapshot::from_flow(&flow))
 }
 
 fn eval(script: &str) -> Result<ScriptExecution, DagShellError> {
     let (registry, snapshot) = sandbox();
-    execute_script(script, Duration::from_millis(1000), &snapshot, &registry)
-}
-
-fn result_json(script: &str) -> serde_json::Value {
-    let execution = eval(script).expect("script should evaluate");
-    serde_json::from_str(&execution.result).expect("result should be JSON")
+    execute_script(script, Duration::from_secs(1), &snapshot, &registry)
 }
 
 #[test]
-fn file_channel_type_option_survives_shell_translation() {
-    for source in ["from_path", "from_file_pairs"] {
-        let script = format!("{source}('input', 'data/*', type='dir')\ncommit()\n");
-        let execution = eval(&script).unwrap();
-        let GraphEditOp::AddNode { spec, .. } = &execution.operations[0] else {
-            panic!("expected source");
-        };
-        assert_eq!(spec["pathType"], "dir");
-        let parsed: crate::workflow::SourceSpec = serde_json::from_value(spec.clone()).unwrap();
-        assert!(matches!(
-            parsed,
-            crate::workflow::SourceSpec::Glob {
-                path_type: crate::workflow::model::PathType::Dir,
-                ..
-            } | crate::workflow::SourceSpec::FilePairs {
-                path_type: crate::workflow::model::PathType::Dir,
-                ..
-            }
-        ));
-        let bad = format!("{source}('input', 'data/*', type='device')\ncommit()\n");
-        assert!(eval(&bad).is_err());
-    }
-}
-
-#[test]
-fn channel_function_uses_captures_and_cannot_edit_graph() {
-    let (registry, snapshot) = sandbox();
-    let captures = serde_json::json!({"factor": 3})
-        .as_object()
-        .unwrap()
-        .clone();
-    let result = interp::run_pure_function(
-        "def transform(item):\n    return item * factor\n",
-        &captures,
-        &[serde_json::json!(7)],
-        &snapshot,
-        &registry,
+fn commits_staged_edits_against_starting_snapshot() {
+    let result = eval(
+        r#"
+        for (const name of ["a", "b"]) node(name, "echo", {});
+        edge("a", 0, "b", 0);
+        const existedAtStart = has_node("a");
+        commit();
+        existedAtStart;
+    "#,
     )
     .unwrap();
-    assert_eq!(result, serde_json::json!(21));
-    let error = interp::run_pure_function(
-        "def transform(item):\n    commit()\n    return item\n",
-        &captures,
-        &[serde_json::json!(7)],
-        &snapshot,
-        &registry,
+    assert_eq!(result.operations.len(), 3);
+    assert!(result.committed);
+    assert_eq!(result.result, "false");
+}
+
+#[test]
+fn rejected_host_calls_cannot_commit_partial_edits() {
+    let failure = eval(
+        r#"
+        node("a", "echo", {});
+        try { edge("a", 999, "b", 0); } catch {}
+        try { commit(); } catch {}
+    "#,
     )
     .unwrap_err();
-    assert!(error.message.contains("graph operations are not available"));
+    assert_eq!(failure.code, "runtime_error");
+    assert!(eval("commit();\nnode(\"x\", \"echo\", {});\n").is_err());
 }
 
 #[test]
-fn channel_function_preserves_file_metadata_when_returned() {
-    use dag_core::value::{FileFingerprint, FileRef, NodeValue};
-    let (registry, snapshot) = sandbox();
-    let input = NodeValue::File(FileRef {
-        domain: Default::default(),
-        path: "/tmp/sample.fastq".into(),
-        format: Some("fastq".into()),
-        fingerprint: Some(FileFingerprint {
-            size: 5,
-            mtime_ns: 10,
-            content_hash: Some("hash".into()),
-            immutable_remote: false,
-        }),
-    });
-    let output = interp::run_pure_node_function(
-        "def identity(item):\n    return item\n",
-        &serde_json::Map::new(),
-        None,
-        Some(&input),
-        None,
-        &snapshot,
-        &registry,
-    )
-    .unwrap();
-    let NodeValue::File(file) = output else {
-        panic!("expected a file")
-    };
-    assert_eq!(file.path, "/tmp/sample.fastq");
-    assert_eq!(file.format.as_deref(), Some("fastq"));
+fn bounds_scripts_api_operations_and_results() {
+    assert_eq!(normalize_timeout(None).unwrap(), Duration::from_secs(1));
+    assert!(normalize_timeout(Some(0)).is_err());
+    assert!(normalize_timeout(Some(5_001)).is_err());
     assert_eq!(
-        file.fingerprint.unwrap().content_hash.as_deref(),
-        Some("hash")
-    );
-}
-
-#[test]
-fn channel_function_preserves_file_sets_and_their_fingerprints() {
-    use dag_core::value::{FileFingerprint, FileRef, NodeValue};
-    let (registry, snapshot) = sandbox();
-    let fingerprint = FileFingerprint {
-        size: 5,
-        mtime_ns: 10,
-        content_hash: Some("hash".into()),
-        immutable_remote: false,
-    };
-    let input = NodeValue::FileSet(vec![FileRef {
-        domain: Default::default(),
-        path: "/tmp/sample.fastq".into(),
-        format: Some("fastq".into()),
-        fingerprint: Some(fingerprint.clone()),
-    }]);
-    let output = interp::run_pure_node_function(
-        "def copy(item):\n    return item[:]\n",
-        &serde_json::Map::new(),
-        None,
-        Some(&input),
-        None,
-        &snapshot,
-        &registry,
-    )
-    .unwrap();
-    let NodeValue::FileSet(files) = output else {
-        panic!("expected a file set")
-    };
-    assert_eq!(files.len(), 1);
-    assert_eq!(files[0].fingerprint.as_ref(), Some(&fingerprint));
-}
-
-#[test]
-fn node_spec_persists_a_channel_function_and_its_captures() {
-    let script = "factor = 3\ndef transform(item):\n    return item * factor\nnode('mapped', 'channel', {'operator': 'map', 'function': transform})\ncommit()\n";
-    let execution = eval(script).unwrap();
-    let GraphEditOp::AddNode { spec, .. } = &execution.operations[0] else {
-        panic!("expected node")
-    };
-    let function = &spec["function"]["__dag_shell_function__"];
-    assert_eq!(function["captures"]["factor"], 3);
-    let (registry, snapshot) = sandbox();
-    let result = interp::run_pure_function(
-        function["source"].as_str().unwrap(),
-        function["captures"].as_object().unwrap(),
-        &[serde_json::json!(7)],
-        &snapshot,
-        &registry,
-    )
-    .unwrap();
-    assert_eq!(result, serde_json::json!(21));
-}
-
-#[test]
-fn timeout_is_normalized() {
-    assert_eq!(
-        normalize_timeout(None).unwrap(),
-        Duration::from_millis(DEFAULT_TIMEOUT_MS)
+        eval(&" ".repeat(MAX_SCRIPT_BYTES + 1)).unwrap_err().code,
+        "script_too_large"
     );
     assert_eq!(
-        normalize_timeout(Some(0)).unwrap_err().code,
-        "invalid_operation"
-    );
-    assert_eq!(
-        normalize_timeout(Some(MAX_TIMEOUT_MS + 1))
+        eval("for (let i = 0; i < 1001; i++) has_node('x');")
             .unwrap_err()
             .code,
-        "invalid_operation"
+        "limit_exceeded"
+    );
+    assert_eq!(
+        eval("'x'.repeat(17_000);").unwrap_err().code,
+        "limit_exceeded"
+    );
+    assert_eq!(
+        eval("new Array(10001).fill(0);").unwrap_err().code,
+        "limit_exceeded"
     );
 }
 
 #[test]
-fn rejects_oversized_script_before_compilation() {
-    let engine = crate::data_engine::DataEngine::builder().build();
-    let registry = Arc::clone(engine.node_registry());
-    let snapshot = DagShellSnapshot::from_flow(&crate::workflow::FlowGraph::empty());
-    let script = "x".repeat(MAX_SCRIPT_BYTES + 1);
-    let error =
-        execute_script(&script, Duration::from_millis(10), &snapshot, &registry).unwrap_err();
-    assert_eq!(error.code, "script_too_large");
-}
-
-#[test]
-fn times_out_unbounded_scripts() {
+fn interrupts_a_loop_and_keeps_host_access_explicit() {
     let (registry, snapshot) = sandbox();
-    let started = Instant::now();
-    let error = execute_script(
-        "while True:\n    pass\n",
-        Duration::ZERO,
+    let result = execute_script(
+        "while (true) {}",
+        Duration::from_millis(20),
         &snapshot,
         &registry,
-    )
-    .unwrap_err();
-    assert_eq!(error.code, "timeout");
-    assert!(started.elapsed() < Duration::from_secs(2));
+    );
+    assert_eq!(result.unwrap_err().code, "timeout");
+    assert!(eval("import 'os';").is_err());
+    assert_eq!(eval("typeof fetch").unwrap().result, "\"undefined\"");
 }
 
 #[test]
-fn limits_deep_recursion() {
-    let (registry, snapshot) = sandbox();
-    let error = execute_script(
+fn stores_and_invokes_js_channel_functions_with_explicit_captures() {
+    let edit = eval(
         r#"
-def recurse(n):
-    recurse(n + 1)
-
-recurse(0)
-"#,
-        Duration::from_millis(100),
-        &snapshot,
-        &registry,
-    )
-    .unwrap_err();
-    assert_eq!(error.code, "limit_exceeded");
-    assert!(error.message.contains("recursion"));
-}
-
-#[test]
-fn parse_errors_carry_source_position() {
-    let (registry, snapshot) = sandbox();
-    let error = execute_script(
-        "x = = 1\ncommit()\n",
-        Duration::from_millis(100),
-        &snapshot,
-        &registry,
-    )
-    .unwrap_err();
-    assert_eq!(error.code, "parse_error");
-    assert_eq!(error.line, Some(1));
-    assert!(error.column.unwrap_or_default() > 0);
-}
-
-#[test]
-fn unregistered_host_functions_are_unavailable() {
-    let (registry, snapshot) = sandbox();
-    let error = execute_script(
-        r#"read_file("/etc/passwd")"#,
-        Duration::from_millis(100),
-        &snapshot,
-        &registry,
-    )
-    .unwrap_err();
-    assert_eq!(error.code, "runtime_error");
-    assert!(error.message.contains("read_file"));
-    assert!(error.message.contains("not defined"));
-}
-
-#[test]
-fn module_imports_are_disabled() {
-    let (registry, snapshot) = sandbox();
-    let error = execute_script(
-        "import anything as secret\n",
-        Duration::from_millis(100),
-        &snapshot,
-        &registry,
-    )
-    .unwrap_err();
-    assert_eq!(error.code, "parse_error");
-    assert!(error.message.contains("import"));
-}
-
-#[test]
-fn statement_whitelist_rejects_unreachable_constructs() {
-    for script in [
-        "if False:\n    import os\n",
-        "class Wrapper:\n    pass\n",
-        "try:\n    pass\nexcept Exception:\n    pass\n",
-        "with open('/tmp/x') as handle:\n    pass\n",
-        "assert False\n",
-        "raise ValueError('x')\n",
-        "x: int = 1\n",
-    ] {
-        let (registry, snapshot) = sandbox();
-        let error =
-            execute_script(script, Duration::from_millis(100), &snapshot, &registry).unwrap_err();
-        assert_eq!(error.code, "parse_error", "script: {script}");
-    }
-}
-
-#[test]
-fn expression_depth_is_bounded() {
-    let (registry, snapshot) = sandbox();
-    let script = format!("{}1{}", "(".repeat(128), ")".repeat(128));
-    let error =
-        execute_script(&script, Duration::from_millis(100), &snapshot, &registry).unwrap_err();
-    assert!(matches!(
-        error.code.as_str(),
-        "parse_error" | "limit_exceeded"
-    ));
-}
-
-#[test]
-fn array_size_is_bounded() {
-    let (registry, snapshot) = sandbox();
-    let error = execute_script(
-        r#"
-values = []
-for value in range(10001):
-    values.append(value)
-values
-"#,
-        Duration::from_millis(5000),
-        &snapshot,
-        &registry,
-    )
-    .unwrap_err();
-    assert_eq!(error.code, "limit_exceeded");
-}
-
-#[test]
-fn map_size_is_bounded() {
-    let (registry, snapshot) = sandbox();
-    let error = execute_script(
-        r#"
-values = {}
-for value in range(10002):
-    values[str(value)] = value
-values
-"#,
-        Duration::from_millis(1000),
-        &snapshot,
-        &registry,
-    )
-    .unwrap_err();
-    assert_eq!(error.code, "limit_exceeded");
-}
-
-#[test]
-fn oversized_maps_cannot_be_staged() {
-    let (registry, snapshot) = sandbox();
-    let error = execute_script(
-        r#"
-values = {}
-for value in range(10002):
-    values[str(value)] = value
-node("oversized", "echo", values)
-commit()
-"#,
-        Duration::from_millis(5000),
-        &snapshot,
-        &registry,
-    )
-    .unwrap_err();
-    assert_eq!(error.code, "limit_exceeded");
-}
-
-#[test]
-fn api_operation_count_is_bounded() {
-    let (registry, snapshot) = sandbox();
-    let error = execute_script(
-        r#"
-for value in range(1002):
-    node("node_" + str(value), "echo", {})
-"#,
-        Duration::from_millis(1000),
-        &snapshot,
-        &registry,
-    )
-    .unwrap_err();
-    assert_eq!(error.code, "limit_exceeded");
-}
-
-#[test]
-fn queries_use_the_execution_start_snapshot() {
-    let engine = crate::data_engine::DataEngine::builder().build();
-    let registry = Arc::clone(engine.node_registry());
-    let flow = crate::workflow::FlowGraph::builder()
-        .process(crate::workflow::model::Process::new(
-            "source",
-            "echo",
-            serde_json::json!({}),
-        ))
-        .build()
-        .unwrap();
-    let snapshot = DagShellSnapshot::from_flow(&flow);
-    let execution = execute_script(
-        r#"
-observed = [has_node("source"), has_node("staged"), graph_summary()["node_count"]]
-node("staged", "echo", {})
-commit()
-observed
-"#,
-        Duration::from_millis(100),
-        &snapshot,
-        &registry,
+        node("filtered", "channel", {
+            operator: "filter",
+            function: channel_function(x => x > captures.threshold, {threshold: 3}),
+        });
+        commit();
+    "#,
     )
     .unwrap();
-    let observed: serde_json::Value = serde_json::from_str(&execution.result).unwrap();
-    assert_eq!(observed, serde_json::json!([true, false, 1]));
-}
-
-// ── Interpreter semantics ──────────────────────────────────────────────────
-
-#[test]
-fn arithmetic_and_precedence() {
-    assert_eq!(result_json("2 + 3 * 4"), serde_json::json!(14));
-    assert_eq!(result_json("7 / 2"), serde_json::json!(3.5));
-    assert_eq!(result_json("7 // 2"), serde_json::json!(3));
-    assert_eq!(result_json("-7 % 3"), serde_json::json!(2));
-    assert_eq!(result_json("2 ** 10"), serde_json::json!(1024));
-    assert_eq!(result_json("(1 + 2) * 3"), serde_json::json!(9));
+    let GraphEditOp::AddNode { spec, .. } = &edit.operations[0] else {
+        panic!("expected process");
+    };
+    let input = NodeValue::Channel(ChannelValue {
+        items: vec![json!(4)],
+    });
+    let result = run_channel_function(&spec["function"], Some(&input), None).unwrap();
+    assert_eq!(result.as_channel().unwrap().items, vec![json!(true)]);
+    let impure = json!({"__dag_shell_function__":{"source":"x => commit()", "captures": {}}});
+    assert!(run_channel_function(&impure, Some(&input), None).is_err());
 }
 
 #[test]
-fn strings_and_f_strings() {
-    let script = r#"
-parts = []
-for i in range(3):
-    parts.append(f"node_{i}")
-"-".join(parts)
-"#;
+fn channel_functions_preserve_files_and_file_sets() {
+    let function = json!({"__dag_shell_function__":{"source":"x => x", "captures": {}}});
+    let mut file = FileRef::new("local://data/a.csv", Some("csv".into()));
+    file.fingerprint = Some(FileFingerprint {
+        size: 12,
+        mtime_ns: 34,
+        content_hash: Some("hash".into()),
+        immutable_remote: false,
+    });
+    let input = NodeValue::File(file.clone());
+    let result = run_channel_function(&function, Some(&input), None).unwrap();
     assert_eq!(
-        result_json(script),
-        serde_json::json!("node_0-node_1-node_2")
+        serde_json::to_value(result.as_file().unwrap()).unwrap(),
+        json!(file)
     );
-    assert_eq!(
-        result_json(r#""a,b,c".split(",")"#),
-        serde_json::json!(["a", "b", "c"])
-    );
-    assert_eq!(
-        result_json(r#"f"{1 + 1}={bool(2)}""#),
-        serde_json::json!("2=True")
-    );
-    assert_eq!(
-        result_json(r#""Hello".lower() + '!'"#),
-        serde_json::json!("hello!")
-    );
-}
-
-#[test]
-fn comprehensions_and_generators() {
-    assert_eq!(
-        result_json("[str(x) for x in range(3)]"),
-        serde_json::json!(["0", "1", "2"])
-    );
-    assert_eq!(
-        result_json(r#"{k: len(k) for k in ["a", "bb"]}"#),
-        serde_json::json!({"a": 1, "bb": 2})
-    );
-    assert_eq!(
-        result_json("sum(x for x in range(4))"),
-        serde_json::json!(6)
-    );
-    assert_eq!(
-        result_json("[x * y for x in range(2) for y in range(2)]"),
-        serde_json::json!([0, 0, 0, 1])
-    );
-}
-
-#[test]
-fn functions_with_defaults_and_kwargs() {
-    let script = r#"
-def add(a, b=2):
-    return a + b
-
-[add(1), add(1, b=5), add(1, 10)]
-"#;
-    assert_eq!(result_json(script), serde_json::json!([3, 6, 11]));
-}
-
-#[test]
-fn unpacking_indices_and_slices() {
-    assert_eq!(
-        result_json("a, b = [1, 2]\n[b, a]"),
-        serde_json::json!([2, 1])
-    );
-    assert_eq!(result_json(r#""hello"[-1]"#), serde_json::json!("o"));
-    assert_eq!(result_json("[1, 2, 3][::-1]"), serde_json::json!([3, 2, 1]));
-    assert_eq!(result_json(r#""hello"[1:4]"#), serde_json::json!("ell"));
-    assert_eq!(result_json("{}.get('x', 7)"), serde_json::json!(7));
-}
-
-#[test]
-fn comparisons_and_logic() {
-    assert_eq!(result_json("0 < 2 < 3"), serde_json::json!(true));
-    assert_eq!(result_json("1 < 0 < 3"), serde_json::json!(false));
-    assert_eq!(result_json(r#"None or "d""#), serde_json::json!("d"));
-    assert_eq!(result_json("x = None\nx is None"), serde_json::json!(true));
-    assert_eq!(result_json(r#""ell" in "hello""#), serde_json::json!(true));
-    assert_eq!(result_json("2 in range(3)"), serde_json::json!(true));
-    assert_eq!(result_json("not []"), serde_json::json!(true));
-}
-
-#[test]
-fn walrus_and_tuple_iteration() {
-    assert_eq!(result_json("(n := 5) + n"), serde_json::json!(10));
-    assert_eq!(
-        result_json(
-            "total = 0\nfor key, value in [(\"a\", 1), (\"b\", 2)]:\n    total += value\ntotal"
-        ),
-        serde_json::json!(3)
-    );
-    assert_eq!(
-        result_json("list(enumerate(['a', 'b'], start=1))"),
-        serde_json::json!([[1, "a"], [2, "b"]])
-    );
-}
-
-#[test]
-fn unsupported_expressions_fail_cleanly() {
-    for script in [
-        "{1, 2}",
-        "[1, 2] | [3]",
-        "lambda x: x",
-        "'%d' % 5",
-        "f'{x:>8}'",
-        "__import__('os')",
-        "().__class__",
-    ] {
-        let error = eval(script).unwrap_err();
-        assert!(
-            matches!(error.code.as_str(), "runtime_error" | "limit_exceeded"),
-            "script `{script}`: {}",
-            error.message
-        );
-    }
-}
-
-#[test]
-fn unhashable_dict_keys_are_rejected() {
-    let error = eval("{[1]: 2}").unwrap_err();
-    assert_eq!(error.code, "runtime_error");
-    assert!(error.message.contains("list"));
-}
-
-#[test]
-fn staged_loop_build_matches_previous_contract() {
-    let (registry, snapshot) = sandbox();
-    let execution = execute_script(
-        r#"
-for sample in ["a", "b"]:
-    node("echo_" + sample, "echo", {})
-edge("echo_a", 0, "echo_b", 0)
-commit()
-"done"
-"#,
-        Duration::from_millis(1000),
-        &snapshot,
-        &registry,
-    )
-    .unwrap();
-    assert_eq!(execution.operations.len(), 3);
-    assert!(execution.committed);
-    assert_eq!(execution.result, "\"done\"");
-}
-
-#[test]
-fn staging_after_commit_is_rejected() {
-    let error = eval("commit()\nnode(\"x\", \"echo\", {})\n").unwrap_err();
-    assert_eq!(error.code, "runtime_error");
-    assert!(error.message.contains("commit() was already called"));
-}
-
-#[test]
-fn kwargs_cascade_unifies_overloads() {
-    let (registry, snapshot) = sandbox();
-    let execution = execute_script(
-        r#"
-node("a", "echo", {})
-node("b", "echo", {})
-commit()
-"#,
-        Duration::from_millis(1000),
-        &snapshot,
-        &registry,
-    )
-    .unwrap();
-    assert_eq!(execution.operations.len(), 2);
-
-    let removal = execute_script(
-        r#"
-remove_node("a", cascade=False)
-remove_node("b", cascade=True)
-commit()
-"#,
-        Duration::from_millis(1000),
-        &snapshot,
-        &registry,
-    )
-    .unwrap();
-    let traces = operation_traces(&removal.operations);
-    assert_eq!(traces[0].cascade, None);
-    assert_eq!(traces[1].cascade, Some(true));
+    let input = NodeValue::FileSet(vec![file]);
+    let result = run_channel_function(&function, Some(&input), None).unwrap();
+    assert_eq!(result.as_file_set().unwrap().len(), 1);
+    let empty = NodeValue::FileSet(Vec::new());
+    let result = run_channel_function(&function, Some(&empty), None).unwrap();
+    assert!(result.as_file_set().unwrap().is_empty());
 }
 
 #[cfg(feature = "bundle-sql")]
@@ -599,7 +138,7 @@ commit()
 async fn shell_binds_variadic_sql_inputs_on_create_and_rebind() {
     use crate::data_engine::DataEngine;
     let (client, _handle) = crate::runtime::spawn_with_engine(DataEngine::builder().build());
-    let script = "left = process('left', 'core/sql', {'sql_query':'SELECT 2 AS value'})\nright = process('right', 'core/sql', {'sql_query':'SELECT 3 AS value'})\nprocess('join', 'core/sql', {'sql_query':'SELECT a.value * 10 + b.value AS total FROM port_0 a CROSS JOIN port_1 b'}, inputs=[left, right])\ncommit()\n";
+    let script = "let left = process(\"left\", \"core/sql\", {\"sql_query\": \"SELECT 2 AS value\"});\nlet right = process(\"right\", \"core/sql\", {\"sql_query\": \"SELECT 3 AS value\"});\nprocess(\"join\", \"core/sql\", {\"sql_query\": \"SELECT a.value * 10 + b.value AS total FROM port_0 a CROSS JOIN port_1 b\"}, {inputs: [left, right]});\ncommit();\n";
     let edit = client
         .run_dag_shell(script.into(), false, None)
         .await
@@ -628,7 +167,7 @@ async fn shell_binds_variadic_sql_inputs_on_create_and_rebind() {
     );
     let edit = client
         .run_dag_shell(
-            "bind_inputs('join', [output('right'), output('left')])\ncommit()\n".into(),
+            "bind_inputs(\"join\", [output(\"right\"), output(\"left\")]);\ncommit();\n".into(),
             false,
             None,
         )
@@ -673,7 +212,7 @@ async fn shell_binds_variadic_sql_inputs_on_create_and_rebind() {
             .value(0),
         32
     );
-    let rejected = client.run_dag_shell("process('bad', 'table_transpose', {'id_column':'value'}, inputs=[output('left'), output('right')])\ncommit()\n".into(), false, None).await.unwrap();
+    let rejected = client.run_dag_shell("process(\"bad\", \"table_transpose\", {\"id_column\": \"value\"}, {inputs: [output(\"left\"), output(\"right\")]});\ncommit();\n".into(), false, None).await.unwrap();
     assert!(!rejected.applied);
     assert!(
         rejected

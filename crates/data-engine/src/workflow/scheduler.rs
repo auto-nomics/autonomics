@@ -1057,7 +1057,7 @@ mod tests {
     async fn first_function_stops_open_source_after_match() {
         let graph = FlowGraphBuilder::default()
             .source(Source::items("s", vec![]))
-            .process(Process::new("first", "channel", serde_json::json!({"operator":"first", "criteria":{"__dag_shell_function__":{"source":"def f(x): return x", "captures":{}}}})))
+            .process(Process::new("first", "channel", serde_json::json!({"operator":"first", "criteria":{"__dag_shell_function__":{"source":"(x) => x", "captures":{}}}})))
             .wire(Wire::direct("s", 0, "first", 0)).build().unwrap();
         let (sender, reader) = tokio::sync::mpsc::channel(2);
         sender.send(Ok(serde_json::json!(1))).await.unwrap();
@@ -1092,7 +1092,7 @@ mod tests {
     async fn until_emits_prior_items_and_detaches_an_open_source() {
         let graph = FlowGraphBuilder::default()
             .source(Source::items("s", vec![]))
-            .process(Process::new("until", "channel", serde_json::json!({"operator":"until", "function":{"__dag_shell_function__":{"source":"def f(x): return x == 2", "captures":{}}}})))
+            .process(Process::new("until", "channel", serde_json::json!({"operator":"until", "function":{"__dag_shell_function__":{"source":"(x) => x === 2", "captures":{}}}})))
             .process(Process::new("sink", "inspect_list", serde_json::json!({})))
             .wire(Wire::direct("s", 0, "until", 0)).wire(Wire::direct("until", 0, "sink", 0)).build().unwrap();
         let (sender, reader) = tokio::sync::mpsc::channel(4);
@@ -2816,7 +2816,8 @@ mod tests {
     }
     #[tokio::test]
     async fn channel_functions_preserve_input_order_when_first_evaluation_is_slow() {
-        let function = serde_json::json!({"__dag_shell_function__":{"source":"def f(x): return x", "captures":{}}});
+        let function =
+            serde_json::json!({"__dag_shell_function__":{"source":"(x) => x", "captures":{}}});
         for spec in [
             serde_json::json!({"operator":"map", "function":function}),
             serde_json::json!({"operator":"filter", "function":function}),
@@ -2879,7 +2880,7 @@ mod tests {
         for (items, expected, calls) in [(vec![], 42, 1), (vec![serde_json::json!(7)], 7, 0)] {
             let graph = FlowGraphBuilder::default()
                 .source(Source::items("s", items))
-                .process(Process::new("default", "channel", serde_json::json!({"operator":"if_empty", "value":{"__dag_shell_function__":{"source":"def f(): return 42", "captures":{}}}})))
+                .process(Process::new("default", "channel", serde_json::json!({"operator":"if_empty", "value":{"__dag_shell_function__":{"source":"() => 42", "captures":{}}}})))
                 .process(Process::new("sink", "inspect_list", serde_json::json!({})))
                 .wire(Wire::direct("s", 0, "default", 0)).wire(Wire::direct("default", 0, "sink", 0)).build().unwrap();
             let builder: NodeBuilder = Arc::new(move |_, _| {
@@ -2910,7 +2911,8 @@ mod tests {
 
     #[tokio::test]
     async fn first_and_count_accept_function_predicates() {
-        let predicate = serde_json::json!({"__dag_shell_function__":{"source":"def f(x): return x", "captures":{}}});
+        let predicate =
+            serde_json::json!({"__dag_shell_function__":{"source":"(x) => x", "captures":{}}});
         let graph = FlowGraphBuilder::default()
             .source(Source::items(
                 "s",
@@ -2973,7 +2975,7 @@ mod tests {
     async fn dataflow_flat_map_function_expands_with_backpressure() {
         let graph = FlowGraphBuilder::default()
             .source(Source::items("s", vec![serde_json::json!(1)]))
-            .process(Process::new("flat", "channel", serde_json::json!({"operator":"flat_map", "function":{"__dag_shell_function__":{"source":"def f(x): return x", "captures":{}}}})))
+            .process(Process::new("flat", "channel", serde_json::json!({"operator":"flat_map", "function":{"__dag_shell_function__":{"source":"(x) => x", "captures":{}}}})))
             .process(Process::new("list", "channel", serde_json::json!({"operator":"to_list"})))
             .process(Process::new("sink", "inspect_list", serde_json::json!({})))
             .wire(Wire::direct("s", 0, "flat", 0))
@@ -3009,7 +3011,7 @@ mod tests {
     async fn dataflow_filter_function_preserves_matching_input() {
         let graph = FlowGraphBuilder::default()
             .source(Source::items("s", vec![serde_json::json!(1), serde_json::json!(2)]))
-            .process(Process::new("filter", "channel", serde_json::json!({"operator":"filter", "function":{"__dag_shell_function__":{"source":"def f(x): return x", "captures":{}}}})))
+            .process(Process::new("filter", "channel", serde_json::json!({"operator":"filter", "function":{"__dag_shell_function__":{"source":"(x) => x", "captures":{}}}})))
             .process(Process::new("sink", "inspect_list", serde_json::json!({})))
             .wire(Wire::direct("s", 0, "filter", 0))
             .wire(Wire::direct("filter", 0, "sink", 0))
@@ -3040,7 +3042,7 @@ mod tests {
 
     #[tokio::test]
     async fn channel_functions_do_not_block_independent_processes() {
-        let spec = serde_json::json!({"operator":"map", "function":{"__dag_shell_function__":{"source":"def f(x): return x", "captures":{}}}});
+        let spec = serde_json::json!({"operator":"map", "function":{"__dag_shell_function__":{"source":"(x) => x", "captures":{}}}});
         let graph = FlowGraphBuilder::default()
             .source(Source::items("a", vec![serde_json::json!(1)]))
             .source(Source::items("b", vec![serde_json::json!(1)]))
@@ -3100,7 +3102,7 @@ mod tests {
     async fn dataflow_map_executes_persisted_function_and_skips_null() {
         let graph = FlowGraphBuilder::default()
             .source(Source::items("s", vec![serde_json::json!(1), serde_json::json!(2)]))
-            .process(Process::new("map", "channel", serde_json::json!({"operator":"map", "function":{"__dag_shell_function__":{"source":"def transform(x): return x", "captures":{}}}})))
+            .process(Process::new("map", "channel", serde_json::json!({"operator":"map", "function":{"__dag_shell_function__":{"source":"(x) => x", "captures":{}}}})))
             .process(Process::new("sink", "inspect_list", serde_json::json!({})))
             .wire(Wire::direct("s", 0, "map", 0))
             .wire(Wire::direct("map", 0, "sink", 0))

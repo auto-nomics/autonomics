@@ -405,7 +405,7 @@ impl ServerHandler for McpTools {
                 "Autonomics data-engine face: discover DAG node factories, \
                  inspect specs/ports/docs, build and run flows. Use \
                  `list_node_factories` / `get_node_spec` to explore, \
-                 `set_flow` / `view_flow` to edit, `run_flow` to execute. \
+                 `dag_shell` to edit, `view_flow` to inspect, `dag_version` to manage saved versions, and `run_flow` to execute. \
                  Outputs live in the VFS: read them via `resources/read` \
                  with a `local://` URI, discover paths via `resources/list`.",
             )

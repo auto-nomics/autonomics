@@ -25,7 +25,7 @@ const MAX_ERROR_CHARS: usize = 300;
 )]
 pub struct RunFlowInput {
     /// The authored flow graph (processes + wires arrays). Omit to run the
-    /// flow already stored for this session (see set_flow); passing a graph
+    /// flow already stored for this session; passing a graph
     /// replaces the stored flow and runs it in one step.
     #[serde(default)]
     pub flow: Option<Value>,

@@ -460,12 +460,20 @@ mod tests {
         );
         let client = manager.client_for_agent("shell-agent");
         let outcome = client
-            .run_dag_shell("from_list('reads', ['a'])\ncommit()".into(), false, None)
+            .run_dag_shell(
+                "from_list(\"reads\", [\"a\"]);\ncommit();\n".into(),
+                false,
+                None,
+            )
             .await
             .unwrap();
         assert!(outcome.applied);
         let dry = client
-            .run_dag_shell("from_list('preview', ['b'])\ncommit()".into(), true, None)
+            .run_dag_shell(
+                "from_list(\"preview\", [\"b\"]);\ncommit();\n".into(),
+                true,
+                None,
+            )
             .await
             .unwrap();
         assert!(dry.ok && !dry.applied);
@@ -478,7 +486,11 @@ mod tests {
         assert!(restored.source("reads").is_some());
         assert!(restored.source("preview").is_none());
         let changed = reopened
-            .run_dag_shell("from_list('extra', ['c'])\ncommit()".into(), false, None)
+            .run_dag_shell(
+                "from_list(\"extra\", [\"c\"]);\ncommit();\n".into(),
+                false,
+                None,
+            )
             .await
             .unwrap();
         assert!(changed.applied);

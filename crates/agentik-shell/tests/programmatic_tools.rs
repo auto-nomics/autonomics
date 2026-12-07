@@ -1,3 +1,5 @@
+#![cfg(feature = "agent-tools")]
+
 use std::sync::Arc;
 use std::time::Duration;
 

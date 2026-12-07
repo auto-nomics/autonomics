@@ -195,7 +195,7 @@
     "lastRunCancelled": "last run cancelled",
     "processViewHint": "process view — instances are run-scoped and do not expand this graph",
     "loading": "loading flow…",
-    "noFlow": "no flow set for this session — the agent builds one with set_flow",
+    "noFlow": "This session has no flow. Build one with dag_shell or restore a saved version.",
     "run": {
       "total": "{{count}} total",
       "ok": "{{count}} ok",

@@ -23,6 +23,10 @@ pub enum DataEngineCmd {
         flow: crate::workflow::FlowGraph,
         reply: oneshot::Sender<EngineResult<()>>,
     },
+    FlowVersion {
+        action: super::FlowVersionAction,
+        reply: oneshot::Sender<EngineResult<serde_json::Value>>,
+    },
     GetFlow {
         reply: oneshot::Sender<EngineResult<crate::workflow::FlowGraph>>,
     },

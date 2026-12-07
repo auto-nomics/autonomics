@@ -92,6 +92,15 @@ pub struct RunRecord {
     pub run_report_json: Option<String>,
 }
 
+/// Metadata for an immutable version of an authored flow.
+#[derive(Debug, Clone, Serialize)]
+pub struct FlowVersion {
+    pub id: String,
+    pub message: String,
+    pub created_at: String,
+    pub content_hash: String,
+}
+
 // ── history store ─────────────────────────────────────────────────────────────
 
 /// Owns the Turso connection and provides all run-record / flow-persistence
@@ -241,6 +250,17 @@ impl DagHistory {
                     flow_json TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS flow_versions (
+                    id TEXT PRIMARY KEY,
+                    agent_id TEXT NOT NULL,
+                    message TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    content_hash TEXT NOT NULL,
+                    flow_json TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_flow_versions_agent
+                    ON flow_versions(agent_id, created_at, id);
+
                 CREATE TABLE IF NOT EXISTS flow_resume_cache (
                     agent_id   TEXT PRIMARY KEY,
                     cache_json TEXT NOT NULL
@@ -280,6 +300,77 @@ impl DagHistory {
             params_from_iter([Value::Text(agent_id.to_owned()), Value::Text(flow_json.to_owned())]),
         ).await.map_err(|e| DagError::History(format!("store flow workspace: {e}")))?;
         Ok(())
+    }
+
+    pub async fn store_flow_version(
+        &self,
+        agent_id: &str,
+        version: &FlowVersion,
+        flow_json: &str,
+    ) -> Result<(), DagError> {
+        self.conn.execute(
+            "INSERT INTO flow_versions (id, agent_id, message, created_at, content_hash, flow_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params_from_iter([
+                Value::Text(version.id.clone()),
+                Value::Text(agent_id.to_owned()),
+                Value::Text(version.message.clone()),
+                Value::Text(version.created_at.clone()),
+                Value::Text(version.content_hash.clone()),
+                Value::Text(flow_json.to_owned()),
+            ]),
+        ).await.map_err(|e| DagError::History(format!("store flow version: {e}")))?;
+        Ok(())
+    }
+
+    pub async fn list_flow_versions(
+        &self,
+        agent_id: &str,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<FlowVersion>, DagError> {
+        let mut rows = self.conn.query(
+            "SELECT id, message, created_at, content_hash FROM flow_versions WHERE agent_id = ?1
+             ORDER BY created_at DESC, id DESC LIMIT ?2 OFFSET ?3",
+            params_from_iter([
+                Value::Text(agent_id.to_owned()),
+                Value::Integer(i64::from(limit)),
+                Value::Integer(i64::from(offset)),
+            ]),
+        ).await.map_err(|e| DagError::History(format!("list flow versions: {e}")))?;
+        let mut versions = Vec::new();
+        while let Some(row) = rows
+            .next()
+            .await
+            .map_err(|e| DagError::History(format!("read flow version: {e}")))?
+        {
+            versions.push(row_to_flow_version(&row)?);
+        }
+        Ok(versions)
+    }
+
+    pub async fn get_flow_version(
+        &self,
+        agent_id: &str,
+        id: &str,
+    ) -> Result<Option<(FlowVersion, String)>, DagError> {
+        let mut rows = self
+            .conn
+            .query(
+                "SELECT id, message, created_at, content_hash, flow_json FROM flow_versions
+             WHERE agent_id = ?1 AND id = ?2",
+                params_from_iter([Value::Text(agent_id.to_owned()), Value::Text(id.to_owned())]),
+            )
+            .await
+            .map_err(|e| DagError::History(format!("get flow version: {e}")))?;
+        match rows
+            .next()
+            .await
+            .map_err(|e| DagError::History(format!("read flow version: {e}")))?
+        {
+            Some(row) => Ok(Some((row_to_flow_version(&row)?, text_value(&row, 4)?))),
+            None => Ok(None),
+        }
     }
 
     /// Load the run cache belonging to a single agent session.
@@ -419,6 +510,15 @@ impl DagHistory {
             Err(e) => Err(DagError::History(format!("get_run row: {e}"))),
         }
     }
+}
+
+fn row_to_flow_version(row: &turso::Row) -> Result<FlowVersion, DagError> {
+    Ok(FlowVersion {
+        id: text_value(row, 0)?,
+        message: text_value(row, 1)?,
+        created_at: text_value(row, 2)?,
+        content_hash: text_value(row, 3)?,
+    })
 }
 
 /// Extract a TEXT column as `String`.

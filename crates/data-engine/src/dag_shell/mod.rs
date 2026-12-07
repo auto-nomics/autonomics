@@ -1,100 +1,27 @@
-//! Sandboxed Python-syntax orchestration for transactional DAG edits.
-//!
-//! Scripts are parsed with [`rustpython_parser`] and evaluated by the
-//! tree-walking interpreter in [`interp`]. The interpreter only understands the
-//! constructs it implements plus the explicitly registered graph functions in
-//! [`api`]; file, network, environment, and process access do not exist in the
-//! evaluation surface. Scripts see an immutable snapshot of the DAG and stage
-//! graph operations; nothing touches the live DAG until `commit()` succeeds and
-//! the staged batch validates against a candidate clone.
+//! JavaScript execution against a snapshot of the authored DAG.
 
 mod api;
-mod interp;
+mod channel;
+mod execution;
+
+pub(crate) use channel::run_channel_function;
+pub(crate) use execution::execute_script;
+use execution::validate_json;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::Serialize;
 
-use crate::node_registry::registry::NodeRegistry;
-
 pub const MAX_SCRIPT_BYTES: usize = 64 * 1024;
 pub const MAX_API_OPERATIONS: usize = 1_000;
-/// Interpreter operation budget (statements + expression nodes).
-pub const MAX_SCRIPT_OPERATIONS: u64 = 100_000;
-pub const MAX_CALL_LEVELS: usize = 64;
 pub const MAX_ARRAY_SIZE: usize = 10_000;
 pub const MAX_MAP_SIZE: usize = 10_000;
 pub const MAX_STRING_SIZE: usize = 64 * 1024;
-/// Maximum bracket nesting before parsing; also bounds runtime value depth.
 pub const MAX_EXPRESSION_DEPTH: usize = 64;
-/// Maximum leading whitespace of a top-level statement line, in columns.
-/// Bounds statement nesting for the parser and the recursive validator walk.
-pub const MAX_INDENTATION: usize = 256;
 pub const DEFAULT_TIMEOUT_MS: u64 = 1_000;
 pub const MAX_TIMEOUT_MS: u64 = 5_000;
 pub const MAX_RESULT_BYTES: usize = 16 * 1024;
-
-/// Stack for the evaluation thread. Bounds recursion of the recursive-descent
-/// parser, the validator walk, and the tree-walking evaluator for deeply
-/// left-nested expressions (e.g. `1+1+1+...`), which are not bracket-nested.
-const EVAL_THREAD_STACK: usize = 64 * 1024 * 1024;
-
-pub(crate) fn run_channel_function(
-    function: &serde_json::Value,
-    input: Option<&dag_core::value::NodeValue>,
-    snapshot: &DagShellSnapshot,
-    registry: &Arc<NodeRegistry>,
-) -> Result<dag_core::value::NodeValue, String> {
-    run_channel_function_with_inputs(function, input, None, snapshot, registry)
-}
-
-pub(crate) fn run_channel_function_with_inputs(
-    function: &serde_json::Value,
-    input: Option<&dag_core::value::NodeValue>,
-    second_input: Option<&dag_core::value::NodeValue>,
-    snapshot: &DagShellSnapshot,
-    registry: &Arc<NodeRegistry>,
-) -> Result<dag_core::value::NodeValue, String> {
-    let value = function
-        .get("__dag_shell_function__")
-        .and_then(|v| v.as_object())
-        .ok_or("invalid channel function")?;
-    let source = value
-        .get("source")
-        .and_then(|v| v.as_str())
-        .ok_or("missing channel function source")?
-        .to_owned();
-    let captures = value
-        .get("captures")
-        .and_then(|v| v.as_object())
-        .ok_or("missing channel function captures")?
-        .clone();
-    let functions = value.get("functions").cloned();
-    let input = input.cloned();
-    let second_input = second_input.cloned();
-    let snapshot = snapshot.clone();
-    let registry = Arc::clone(registry);
-    std::thread::Builder::new()
-        .name("dag-shell-channel".into())
-        .stack_size(EVAL_THREAD_STACK)
-        .spawn(move || {
-            interp::run_pure_node_function(
-                &source,
-                &captures,
-                functions.as_ref(),
-                input.as_ref(),
-                second_input.as_ref(),
-                &snapshot,
-                &registry,
-            )
-        })
-        .map_err(|e| format!("cannot start channel function: {e}"))?
-        .join()
-        .map_err(|_| "channel function thread panicked".to_string())?
-        .map_err(|e| format!("channel function: {}", e.message))
-}
 
 #[derive(Debug, Clone)]
 pub enum GraphEditOp {
@@ -287,53 +214,6 @@ pub fn normalize_timeout(timeout_ms: Option<u64>) -> Result<Duration, DagShellEr
         ));
     }
     Ok(Duration::from_millis(millis))
-}
-
-pub(crate) fn execute_script(
-    script: &str,
-    timeout: Duration,
-    snapshot: &DagShellSnapshot,
-    registry: &Arc<NodeRegistry>,
-) -> Result<ScriptExecution, DagShellError> {
-    if script.len() > MAX_SCRIPT_BYTES {
-        return Err(error(
-            "script_too_large",
-            format!("script exceeds {MAX_SCRIPT_BYTES} bytes"),
-            None,
-            None,
-        ));
-    }
-
-    interp::prescan_source(script)?;
-
-    // Parse, validate, and evaluate on a dedicated thread with a large stack:
-    // left-nested expression chains (`1+1+1+...`) are not bracket-nested, so
-    // their recursion depth is bounded only by the script size limit.
-    let script = script.to_string();
-    let snapshot = Arc::new(snapshot.clone());
-    let registry = Arc::clone(registry);
-    let started = Instant::now();
-    let spawned = std::thread::Builder::new()
-        .name("dag-shell-eval".into())
-        .stack_size(EVAL_THREAD_STACK)
-        .spawn(move || interp::run(&script, started, timeout, &snapshot, &registry));
-    match spawned {
-        Ok(handle) => match handle.join() {
-            Ok(result) => result,
-            Err(panic) => Err(error(
-                "runtime_error",
-                format!("script panicked: {panic:?}"),
-                None,
-                None,
-            )),
-        },
-        Err(spawn_error) => Err(error(
-            "runtime_error",
-            format!("cannot spawn script evaluation thread: {spawn_error}"),
-            None,
-            None,
-        )),
-    }
 }
 
 fn error(

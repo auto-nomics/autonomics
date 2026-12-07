@@ -195,7 +195,7 @@
     "lastRunCancelled": "上次运行已取消",
     "processViewHint": "进程视图 — 实例按运行划分，不会展开此图",
     "loading": "正在加载 flow…",
-    "noFlow": "此会话未设置 flow — agent 会通过 set_flow 构建一个",
+    "noFlow": "此会话还没有 DAG。可以通过 dag_shell 构建，或恢复已保存的版本。",
     "run": {
       "total": "共 {{count}}",
       "ok": "{{count}} 成功",

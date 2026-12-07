@@ -171,6 +171,21 @@ impl AgentEngineActor {
         Ok(())
     }
 
+    pub(super) async fn install_flow(
+        engine: &DataEngine,
+        agent_id: &str,
+        flow: crate::workflow::FlowGraph,
+    ) -> crate::error::Result<()> {
+        crate::workflow::dataflow::Dataflow::<()>::new(&flow)
+            .map_err(crate::error::Error::Custom)?;
+        Self::persist_flow_workspace(engine, agent_id, &flow).await?;
+        if flow_content_hash(&engine.flow.read().expect("flow lock")) != flow_content_hash(&flow) {
+            *engine.flow_report.write().expect("flow report lock") = None;
+        }
+        *engine.flow.write().expect("flow lock") = flow;
+        Ok(())
+    }
+
     async fn apply_flow_edit(
         engine: &DataEngine,
         agent_id: &str,
@@ -196,6 +211,7 @@ impl AgentEngineActor {
                     | DataEngineCmd::GetNodeStatus { .. }
                     | DataEngineCmd::GetNode { .. }
                     | DataEngineCmd::NodeExists { .. }
+                    | DataEngineCmd::FlowVersion { .. }
             )
         {
             self.live_valid.store(false, Ordering::SeqCst);
@@ -211,23 +227,22 @@ impl AgentEngineActor {
                     return;
                 }
                 let engine = self.engine.lock().await;
-                let result = match crate::workflow::dataflow::Dataflow::<()>::new(&flow) {
-                    Err(error) => Err(crate::error::Error::Custom(error)),
-                    Ok(_) => {
-                        match Self::persist_flow_workspace(&engine, &self.agent_id, &flow).await {
-                            Ok(()) => {
-                                if flow_content_hash(&engine.flow.read().expect("flow lock"))
-                                    != flow_content_hash(&flow)
-                                {
-                                    *engine.flow_report.write().expect("flow report lock") = None;
-                                }
-                                *engine.flow.write().expect("flow lock") = flow;
-                                Ok(())
-                            }
-                            Err(error) => Err(error),
-                        }
-                    }
-                };
+                let result = Self::install_flow(&engine, &self.agent_id, flow).await;
+                let _ = reply.send(result);
+            }
+            DataEngineCmd::FlowVersion { action, reply } => {
+                let restore = matches!(&action, super::FlowVersionAction::Restore { .. });
+                if restore && self.running.load(Ordering::SeqCst) {
+                    let _ = reply.send(Err(crate::error::Error::Custom(
+                        "a flow is running; wait before restoring a version".into(),
+                    )));
+                    return;
+                }
+                let engine = self.engine.lock().await;
+                let result = super::flow_version::execute(&engine, &self.agent_id, action).await;
+                if restore && result.is_ok() {
+                    self.live_valid.store(false, Ordering::SeqCst);
+                }
                 let _ = reply.send(result);
             }
             DataEngineCmd::GetFlow { reply } => {
@@ -307,7 +322,7 @@ impl AgentEngineActor {
                                 let stored = engine.flow.read().expect("flow lock").clone();
                                 if stored.is_empty() {
                                     let _ = reply.send(Err(crate::error::Error::Custom(
-                                        "no flow is set for this session; pass `flow` or call set_flow first".to_string(),
+                                        "no flow is set for this session; build one with dag_shell, restore a saved version, or pass `flow`".to_string(),
                                     )));
                                     running.store(false, Ordering::SeqCst);
                                     return;
@@ -780,7 +795,7 @@ impl AgentEngineActor {
 
 /// Stable content hash of an authored flow, used as the run record's
 /// manifest identity (canonical JSON of the serialized graph).
-fn flow_content_hash(flow: &crate::workflow::FlowGraph) -> String {
+pub(super) fn flow_content_hash(flow: &crate::workflow::FlowGraph) -> String {
     use sha2::{Digest, Sha256};
     let bytes = serde_json::to_vec(flow).unwrap_or_default();
     format!("{:x}", Sha256::digest(bytes))
@@ -921,7 +936,11 @@ mod tests {
         assert!(summary.ok);
         assert_eq!(summary.processes["hello"].succeeded, 1);
         let preview = client
-            .run_dag_shell("node('more', 'echo', {})\ncommit()".into(), true, None)
+            .run_dag_shell(
+                "node(\"more\", \"echo\", {});\ncommit();\n".into(),
+                true,
+                None,
+            )
             .await
             .unwrap();
         assert!(preview.ok && !preview.applied);
@@ -929,7 +948,11 @@ mod tests {
         client.set_flow(graph).await.unwrap();
         assert!(client.get_flow_view().await.unwrap().last_run.is_some());
         let edit = client
-            .run_dag_shell("node('more', 'echo', {})\ncommit()".into(), false, None)
+            .run_dag_shell(
+                "node(\"more\", \"echo\", {});\ncommit();\n".into(),
+                false,
+                None,
+            )
             .await
             .unwrap();
         assert!(edit.applied);

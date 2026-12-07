@@ -1,11 +1,12 @@
 mod dag_runs_log_tool;
 mod dag_shell_tool;
-mod flow_edit_tool;
+mod dag_version_tool;
 mod get_node_doc_tool;
 mod get_node_ports_tool;
 mod get_node_spec_tool;
 mod list_node_factories_tool;
 mod run_flow_tool;
+mod view_flow_tool;
 
 use std::sync::Arc;
 
@@ -61,8 +62,7 @@ impl From<ExecError> for ToolError {
 /// Build the default set of data-engine DAG tools.
 ///
 /// Each tool sends commands to the [`DataEngineClient`] actor and awaits
-/// replies via oneshot channels. Graph mutation is centralized in the
-/// transactional `dag_shell` tool.
+/// replies via oneshot channels. Use `dag_shell` for incremental edits and `dag_version` for authored history.
 pub fn registrations(client: Arc<DataEngineClient>) -> Vec<ToolRegistration> {
     vec![
         // ── node discovery ────────────────────────────────────────────────
@@ -72,13 +72,12 @@ pub fn registrations(client: Arc<DataEngineClient>) -> Vec<ToolRegistration> {
         ToolRegistration::from(get_node_spec_tool::GetNodeSpecTool::new(client.clone())),
         ToolRegistration::from(get_node_ports_tool::GetNodePortsTool::new(client.clone())),
         ToolRegistration::from(get_node_doc_tool::GetNodeDocTool::new(client.clone())),
+        // ── Authored graph ─────────────────────────────────────────────────
         ToolRegistration::from(dag_shell_tool::DagShellTool::new(client.clone())),
-        // ── DAG building ──────────────────────────────────────────────────
-        // ── DAG execution & inspection ────────────────────────────────────
+        ToolRegistration::from(view_flow_tool::ViewFlowTool::new(client.clone())),
+        ToolRegistration::from(dag_version_tool::DagVersionTool::new(client.clone())),
+        // ── Execution and run history ──────────────────────────────────────
         ToolRegistration::from(run_flow_tool::RunFlowTool::new(client.clone())),
-        ToolRegistration::from(flow_edit_tool::SetFlowTool::new(client.clone())),
-        ToolRegistration::from(flow_edit_tool::ViewFlowTool::new(client.clone())),
-        // ── history / ref management ──────────────────────────────────────
         ToolRegistration::from(dag_runs_log_tool::DagRunsLogTool::new(client.clone())),
     ]
 }

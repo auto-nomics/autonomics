@@ -275,6 +275,22 @@ impl DataEngineClient {
         .await
     }
 
+    /// Manage immutable versions of this agent's authored flow.
+    pub async fn flow_version(
+        &self,
+        action: super::FlowVersionAction,
+    ) -> Result<serde_json::Value> {
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        self.request(
+            DataEngineCmd::FlowVersion {
+                action,
+                reply: reply_tx,
+            },
+            reply_rx,
+        )
+        .await
+    }
+
     /// Read the session's current authored flow.
     pub async fn get_flow(&self) -> Result<crate::workflow::FlowGraph> {
         let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();

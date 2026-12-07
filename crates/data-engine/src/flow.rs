@@ -72,7 +72,6 @@ impl From<&FlowRunReport> for FlowRunReportSummary {
 pub struct FlowRunner {
     scheduler: FlowScheduler,
     storage: Option<Arc<OpendalFileStorage>>,
-    registry: Arc<crate::node_registry::NodeRegistry>,
     /// Cross-run instance results, shared with every other runner this
     /// session assembles. Each isolated agent has its own cache.
     cache: Arc<tokio::sync::Mutex<InstanceCache>>,
@@ -101,7 +100,6 @@ impl DataEngine {
                 Arc::new(self.engine_ctx.clone()),
             ),
             storage: self.engine_ctx.opendal.clone(),
-            registry: Arc::clone(&self.node_registry),
             cache: Arc::clone(&self.flow_cache),
         }
     }
@@ -193,28 +191,12 @@ impl FlowRunner {
         options: &FlowOptions,
         cancel: Option<CancellationToken>,
     ) -> Result<FlowRunReport, crate::error::Error> {
-        let snapshot = crate::dag_shell::DagShellSnapshot::from_flow(flow);
-        let unary_registry = Arc::clone(&self.registry);
-        let unary_snapshot = snapshot.clone();
-        let channel_function: crate::workflow::ChannelFunction =
-            Arc::new(move |function, input| {
-                crate::dag_shell::run_channel_function(
-                    function,
-                    input,
-                    &unary_snapshot,
-                    &unary_registry,
-                )
-            });
-        let binary_registry = Arc::clone(&self.registry);
+        let channel_function: crate::workflow::ChannelFunction = Arc::new(|function, input| {
+            crate::dag_shell::run_channel_function(function, input, None)
+        });
         let binary_function: crate::workflow::ChannelBinaryFunction =
-            Arc::new(move |function, first, second| {
-                crate::dag_shell::run_channel_function_with_inputs(
-                    function,
-                    Some(first),
-                    Some(second),
-                    &snapshot,
-                    &binary_registry,
-                )
+            Arc::new(|function, first, second| {
+                crate::dag_shell::run_channel_function(function, Some(first), Some(second))
             });
         let streams = stream_sources_with_functions(
             flow,

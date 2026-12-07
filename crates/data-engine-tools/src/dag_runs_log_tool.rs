@@ -9,8 +9,7 @@ use serde_json::Value;
 
 use crate::ExecError;
 
-/// `dag_export_run` resolves a non-exact id against the most recent 1000
-/// records, so listing prefixes must be unique within that same window.
+/// Listing prefixes must be unique within the run-ID resolution window.
 const RUN_RESOLVE_POOL_LIMIT: usize = 1_000;
 const RUN_ID_PREFIX_MIN: usize = 12;
 
@@ -160,8 +159,8 @@ impl NodeFilter {
     name = "dag_runs_log",
     description = "Query the execution audit trail of the data engine. \
                   Every DAG execution leaves one append-only run record: \
-                  who triggered it, when, which snapshot (DAG definition) it \
-                  ran, the engine version + git revision, and the full \
+                  who triggered it, when, the graph's manifest hash, the \
+                  engine version + git revision, and the available \
                   per-node report (container image digest, exit code, \
                   input bindings, persisted stdout/stderr logs, etc.). \
                   Without run_id: list recent runs newest-first (leave the \
@@ -177,8 +176,7 @@ impl NodeFilter {
                   container image / exit code / logs; `view=ports`, \
                   `view=inputs`, `view=schema` for a single sub-shape; \
                   `view=summary` for the run-level aggregate; `view=full` \
-                  for the untruncated per-node report. Run ids shown here \
-                  are what dag_export_run accepts. \
+                  for the untruncated per-node report and recorded flow. \
                   Use this to answer audit questions such as 'which run \
                   produced this output, from which inputs, with which image'."
 )]

@@ -33,6 +33,7 @@
 
 mod actor;
 mod client;
+mod flow_version;
 mod manager;
 
 pub mod error;
@@ -40,5 +41,6 @@ pub mod storage;
 pub mod types;
 
 pub use client::{CancelOnDropReceiver, DataEngineClient};
+pub use flow_version::FlowVersionAction;
 pub use manager::{DataEngineManager, spawn_with_engine};
 pub use storage::{AgentActivityTracker, ArtifactEntry, RunAwareCleanReport, StorageCoordinator};

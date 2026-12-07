@@ -3,6 +3,9 @@
 pub mod error;
 mod json;
 mod shell;
+mod sync;
 
 pub use error::{Error, Result};
 pub use shell::{AsyncHostFn, Limits, Outcome, Shell};
+
+pub use sync::eval_sync;

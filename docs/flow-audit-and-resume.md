@@ -2,12 +2,14 @@
 
 DAG Shell 的 `from_path(id, pattern)` 枚举文件并向下游投递文件引用；
 `channel_value(id, value)` 和 `from_list(id, values)` 传递所给的值，字符串不会自动变成文件。
-节点需要文件输入时，用 `from_path` 的返回 channel 绑定 `process(..., inputs=[channel])`。
+节点需要文件输入时，用 `from_path` 的返回值绑定 `process(id, kind, spec, {inputs: [channel]})`。
 多个输出按节点注册表定义的命名输出选择后绑定下游；不根据文件名猜测上下游关系。
 
 运行时默认启用 `enable_dag_history`，历史数据库使用 `dag_history_db`。
 启用后若创建目录或打开数据库失败，启动会报出路径和错误，不再静默禁用历史功能。
 显式关闭历史功能时，仍可以在同一存活会话中复用内存缓存，但跨重启恢复和审计查询不可用。
+
+启用历史库后，可以用 `dag_version` 管理图定义的版本。使用 `commit` 保存当前图，`list` 查看版本，`show` 读取版本图，`diff` 比较版本，`restore` 恢复已保存的图。版本按 agent 隔离，运行审计仍通过 `dag_runs_log` 查询。
 
 `run_flow` 返回 `run_id`、`audit_persisted`、按 process 汇总的状态及有限的产物路径预览。
 `audit_persisted=false` 表示本次运行没有成功保存审计记录，不能据此声称历史记录已可查询。

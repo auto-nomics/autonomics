@@ -122,7 +122,7 @@ fn collect_flow_lines(view: &FlowView, theme: &crate::theme::Theme, lines: &mut 
 
     if view.flow.is_empty() {
         lines.push(Line::from(Span::styled(
-            "no flow set for this session — the agent builds one via set_flow",
+            "This session has no flow. Build one with dag_shell or restore a saved version.",
             Style::default().fg(theme.text_dim),
         )));
         return;
