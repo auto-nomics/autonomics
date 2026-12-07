@@ -9,6 +9,7 @@
 //! applies.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -99,10 +100,80 @@ pub async fn local_images(program: &str) -> Result<LocalImages, ContainerRuntime
 }
 
 /// Inventory the same explicit private backend used for actual DAG containers.
+///
+/// One stale-state repair is automatic: after an unclean shutdown Podman
+/// refuses every command against a runroot it could not reset itself (see
+/// [`is_unhandled_reboot_error`]). The runroot holds only volatile state —
+/// locks, sockets, mount tracks, per-container scratch — so it is removed
+/// and the inventory retried once. Image layers and container rootfs live
+/// in the storage root and are never touched.
 pub async fn local_images_with_config(
     config: &PodmanConfig,
 ) -> Result<LocalImages, ContainerRuntimeError> {
+    let first = match local_images_command(config.async_command(), &config.program).await {
+        Ok(local) => return Ok(local),
+        Err(error) => error,
+    };
+    if !is_unhandled_reboot_error(&first.to_string()) {
+        return Err(first);
+    }
+    match remove_stale_runroot(config) {
+        Ok(Some(run_root)) => {
+            tracing::warn!(
+                run_root = %run_root.display(),
+                "podman runroot left behind by an unhandled reboot; removed it, retrying"
+            );
+        }
+        Ok(None) => return Err(first),
+        Err(error) => {
+            return Err(ContainerRuntimeError::Invalid(format!(
+                "{first}; removing the stale runroot failed: {error}"
+            )));
+        }
+    }
     local_images_command(config.async_command(), &config.program).await
+}
+
+/// Whether a Podman failure is the "system rebooted without cleaning the
+/// runroot" refusal. Podman resets a runroot whose cached boot ID is stale
+/// itself, but only when it can delete it; when it cannot, every command
+/// against that store exits 125 with this message until the runroot is
+/// removed by hand.
+pub fn is_unhandled_reboot_error(message: &str) -> bool {
+    message.contains("boot ID differs from cached boot ID")
+}
+
+/// Remove the private runroot named by `config`, after the reboot refusal.
+///
+/// Deliberately conservative about what may be deleted:
+///
+/// * only a runroot this runtime owns (`run_root` explicitly configured) —
+///   never Podman's ambient default store under `$XDG_DATA_HOME`;
+/// * only when it is neither `/` nor an ancestor of the storage root, so a
+///   mis-wired configuration cannot take image layers with it.
+///
+/// Returns the removed path, or `None` when the config qualifies for none
+/// of the above (the original error then stands, with Podman's own hint).
+pub fn remove_stale_runroot(config: &PodmanConfig) -> Result<Option<PathBuf>, std::io::Error> {
+    let Some(run_root) = &config.run_root else {
+        return Ok(None);
+    };
+    let run_root = run_root.as_path();
+    let unsafe_target = run_root.components().count() <= 1
+        || config
+            .storage_root
+            .as_deref()
+            .is_some_and(|storage| storage.starts_with(run_root));
+    if unsafe_target {
+        return Ok(None);
+    }
+    match std::fs::remove_dir_all(run_root) {
+        Ok(()) => Ok(Some(run_root.to_path_buf())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Ok(Some(run_root.to_path_buf()))
+        }
+        Err(error) => Err(error),
+    }
 }
 
 async fn local_images_command(
@@ -542,6 +613,87 @@ mod tests {
             pull.extend(["pull".to_owned(), reference.clone()]);
             assert_eq!(&calls[calls.len() - 2..], &[inventory, pull]);
         }
+    }
+
+    /// A runroot Podman could not reset after an unhandled reboot is
+    /// removed and the inventory retried once: the runroot's stale
+    /// contents are gone, the storage root beside it is untouched, and
+    /// Podman was invoked exactly twice.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn unhandled_reboot_removes_the_stale_runroot_and_retries() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir().unwrap();
+        let log = directory.path().join("argv.jsonl");
+        let program = directory.path().join("fake-podman");
+        let body = format!(
+            "#!/usr/bin/python3\nimport json,sys\nwith open({:?}, 'a') as f: f.write(json.dumps(sys.argv[1:])+'\\n')\nprint(json.dumps([]))\n",
+            log.to_string_lossy()
+        );
+        std::fs::write(&program, body).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let infra = crate::ContainerExecutionInfra::for_state_dir_with_storage_driver(
+            directory.path(),
+            crate::podman::PrivateStorageDriver::Overlay,
+        )
+        .unwrap();
+        let mut config = infra.config.clone();
+        config.program = program.to_string_lossy().into_owned();
+
+        let run_root = config.run_root.clone().unwrap();
+        let storage_root = config.storage_root.clone().unwrap();
+        let stale = run_root.join("libpod-tmp/alive");
+        std::fs::create_dir_all(&stale).unwrap();
+        std::fs::create_dir_all(&storage_root).unwrap();
+        std::fs::write(storage_root.join("layer"), "kept").unwrap();
+
+        // The first invocation is Podman's reboot refusal; every later
+        // one lists an empty store.
+        std::fs::write(
+            &program,
+            format!(
+                "#!/usr/bin/python3\nimport json,os,sys\nwith open({:?}, 'a') as f: f.write(json.dumps(sys.argv[1:])+'\\n')\nif os.path.exists({:?}):\n sys.stderr.write('Error: current system boot ID differs from cached boot ID; an unhandled reboot has occurred. Please delete directories')\n sys.exit(125)\nprint(json.dumps([]))\n",
+                log.to_string_lossy(),
+                stale.to_string_lossy()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        let listed = local_images_with_config(&config).await.unwrap();
+        assert!(listed.is_empty());
+        assert!(!run_root.join("libpod-tmp/alive").exists());
+        assert_eq!(
+            std::fs::read_to_string(storage_root.join("layer")).unwrap(),
+            "kept"
+        );
+        let calls = std::fs::read_to_string(&log).unwrap().lines().count();
+        assert_eq!(calls, 2, "one refusal, one retry");
+    }
+
+    /// The repair never touches a runroot the runtime does not own, nor one
+    /// that contains the storage root; and only the reboot refusal triggers it.
+    #[cfg(unix)]
+    #[test]
+    fn unhandled_reboot_refuses_unowned_or_unsafe_runroots() {
+        let mut unowned = PodmanConfig::for_state_dir_with_storage_driver(
+            Path::new("/nonexistent-state"),
+            crate::podman::PrivateStorageDriver::Overlay,
+        );
+        unowned.run_root = None;
+        assert_eq!(remove_stale_runroot(&unowned).unwrap(), None);
+
+        let mut nested = PodmanConfig::for_state_dir_with_storage_driver(
+            Path::new("/nonexistent-state"),
+            crate::podman::PrivateStorageDriver::Overlay,
+        );
+        nested.storage_root = Some(nested.run_root.clone().unwrap().join("storage"));
+        assert_eq!(remove_stale_runroot(&nested).unwrap(), None);
+
+        assert!(is_unhandled_reboot_error(
+            "`podman images` failed with status 125: Error: current system boot ID differs from cached boot ID"
+        ));
+        assert!(!is_unhandled_reboot_error("Error: no such image"));
     }
 
     /// Progress pull relays podman's stderr lines as they arrive and keeps
