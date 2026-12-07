@@ -16,7 +16,10 @@ const ALLOWED_DEMO_IMPORTS: &[&str] = &[
 
 fn extract_import_specifier(line: &str) -> Option<&str> {
     let trimmed = line.trim_start();
-    if !trimmed.starts_with("import ") && !trimmed.starts_with("import\"") && !trimmed.starts_with("import'") {
+    if !trimmed.starts_with("import ")
+        && !trimmed.starts_with("import\"")
+        && !trimmed.starts_with("import'")
+    {
         return None;
     }
     // `import "mod"` or `import ... from "mod"`

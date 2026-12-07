@@ -678,7 +678,6 @@ impl SharedInfra {
                 self.bib.bib.clone(),
                 agent_path.as_str(),
             ));
-
         }
 
         tools.extend(visualization_tools::bioart_registrations(
