@@ -564,7 +564,7 @@ impl SharedInfra {
         // other agent's DAG.
         let engine_client = self.engine_manager.client_for_agent(agent_path.as_str());
 
-        let mut tools: Vec<ToolRegistration> = Vec::new();
+        let mut tools = vec![agentik_shell::tools::registration()];
         tools.push(crate::compute::tools::readiness_registration(
             self.compute.clone(),
             self.engine_manager.clone(),

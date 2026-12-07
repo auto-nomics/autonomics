@@ -208,6 +208,7 @@ mod spawn_tests {
     use std::sync::Arc;
 
     use agentik_core::profile::{AgentKind, AgentProfileConfig};
+    use agentik_core::tools::{ToolRegistry, Toolset};
     use agentik_sdk::model::Model;
     use arc_swap::ArcSwapOption;
 
@@ -215,7 +216,7 @@ mod spawn_tests {
     use crate::host::RuntimeHost;
 
     #[tokio::test]
-    async fn wiki_citekey_resolver_is_registered_once() {
+    async fn profile_registers_js_and_wiki_citekey_resolver_once() {
         let dir = tempfile::tempdir().unwrap();
         let host = RuntimeHost::open(&config(&dir)).await.unwrap();
 
@@ -227,12 +228,28 @@ mod spawn_tests {
             assert_eq!(
                 tools
                     .iter()
+                    .filter(|tool| tool.definition.name == "js")
+                    .count(),
+                1,
+                "{} should expose the JavaScript entrypoint",
+                kind.name()
+            );
+            assert_eq!(
+                tools
+                    .iter()
                     .filter(|tool| tool.definition.name == "bib_resolve_citekeys")
                     .count(),
                 1,
                 "{} should be able to resolve wiki citations",
                 kind.name()
             );
+
+            let mut registry = ToolRegistry::new();
+            registry.register_all(tools).unwrap();
+            let toolset = Toolset::from_registry(Arc::new(registry), None);
+            let model_tools = toolset.model_tools();
+            assert_eq!(model_tools.len(), 1);
+            assert_eq!(model_tools[0].name, "js");
         }
     }
 
