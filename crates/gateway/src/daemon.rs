@@ -151,8 +151,11 @@ pub async fn run_daemon(
     let model_slot = models.model_slot();
     host.set_model(model_slot.clone());
     // Virtual-actor activation resolves per-agent `preferred_model`
-    // specs through the model actor (token rotation included).
+    // specs (a model or a strategy group) through the model actor.
     host.set_model_resolver(models.clone());
+    // Agents without their own selection share the default's router slot,
+    // so making a strategy group the default reaches all of them.
+    host.set_default_router(models.router_slot());
     // Install the startup default model before any agent activates —
     // preference-less identities inherit this slot.
     models.activate_default().await;

@@ -125,6 +125,145 @@ pub(crate) async fn put_active_model(
     Ok(StatusCode::NO_CONTENT)
 }
 
+// ── strategy groups ──────────────────────────────────────────────────
+
+fn group_request(
+    req: SaveModelGroupRequest,
+    id: Option<String>,
+) -> GatewayResult<runtime::model_bootstrap::GroupRow> {
+    let strategy =
+        runtime::model_bootstrap::GroupStrategy::parse(&req.strategy).ok_or_else(|| {
+            GatewayError::Message(format!(
+                "unknown strategy `{}`; expected `failover` or `weighted`",
+                req.strategy
+            ))
+        })?;
+    Ok(runtime::model_bootstrap::GroupRow {
+        id: id.unwrap_or_default(),
+        name: req.name,
+        strategy,
+        members: req
+            .members
+            .into_iter()
+            .enumerate()
+            .map(
+                |(position, member)| runtime::model_bootstrap::GroupMemberRow {
+                    position: position as u32,
+                    provider_name: member.provider_name,
+                    model_name: member.model_name,
+                    weight: member.weight,
+                },
+            )
+            .collect(),
+        created_at: 0,
+        updated_at: 0,
+    })
+}
+
+#[utoipa::path(post, path = "/api/v1/model-config/groups", tag = "model-config", request_body = SaveModelGroupRequest, responses((status = 201, description = "Group created", body = ModelGroupView), (status = 400, description = "Invalid group or an unresolvable member"), (status = 409, description = "A group with that name exists")))]
+pub(crate) async fn create_group(
+    State(state): State<GatewayState>,
+    Json(req): Json<SaveModelGroupRequest>,
+) -> GatewayResult<(StatusCode, Json<ModelGroupView>)> {
+    let group = state
+        .models
+        .save_group(group_request(req, None)?)
+        .await
+        .map_err(|message| {
+            if message.contains("already exists") {
+                GatewayError::Status(StatusCode::CONFLICT, message)
+            } else {
+                GatewayError::Message(message)
+            }
+        })?;
+    Ok((StatusCode::CREATED, Json(group.into())))
+}
+
+#[utoipa::path(put, path = "/api/v1/model-config/groups/{id}", tag = "model-config", request_body = SaveModelGroupRequest, responses((status = 200, description = "Group replaced", body = ModelGroupView), (status = 400, description = "Invalid group or an unresolvable member"), (status = 404, description = "Group does not exist"), (status = 409, description = "A group with that name exists")))]
+pub(crate) async fn replace_group(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+    Json(req): Json<SaveModelGroupRequest>,
+) -> GatewayResult<Json<ModelGroupView>> {
+    if !state
+        .models
+        .groups()
+        .await
+        .map_err(|e| GatewayError::Status(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .iter()
+        .any(|group| group.row.id == id)
+    {
+        return Err(GatewayError::Status(
+            StatusCode::NOT_FOUND,
+            format!("model group `{id}` does not exist"),
+        ));
+    }
+    let group = state
+        .models
+        .save_group(group_request(req, Some(id))?)
+        .await
+        .map_err(|message| {
+            if message.contains("already exists") {
+                GatewayError::Status(StatusCode::CONFLICT, message)
+            } else {
+                GatewayError::Message(message)
+            }
+        })?;
+    Ok(Json(group.into()))
+}
+
+/// Deleting a group that something still selects is a conflict: the
+/// selection would otherwise fail at the next turn. The response names
+/// every reference so the user can re-point them first.
+async fn group_references(state: &GatewayState, spec: &str) -> GatewayResult<Vec<String>> {
+    let mut references = Vec::new();
+    let catalog = state
+        .models
+        .catalog()
+        .await
+        .map_err(|e| GatewayError::Status(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    if catalog.active_model.as_deref() == Some(spec) {
+        references.push("the global default model".to_string());
+    }
+    for record in state
+        .infra
+        .storage
+        .list_agents()
+        .await
+        .map_err(|e| GatewayError::Status(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    {
+        let config = agentik_core::AgentProfileConfig::from_json(&record.config_json);
+        if config.preferred_model.as_deref() == Some(spec) {
+            references.push(format!("agent `{}`", record.name));
+        }
+    }
+    Ok(references)
+}
+
+#[utoipa::path(delete, path = "/api/v1/model-config/groups/{id}", tag = "model-config", responses((status = 204, description = "Group removed"), (status = 409, description = "The group is still selected")))]
+pub(crate) async fn delete_group(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+) -> GatewayResult<StatusCode> {
+    let spec = format!("{}{id}", runtime::model_bootstrap::GROUP_SPEC_PREFIX);
+    let references = group_references(&state, &spec).await?;
+    if !references.is_empty() {
+        return Err(GatewayError::Status(
+            StatusCode::CONFLICT,
+            format!(
+                "model group `{id}` is still selected by {}",
+                references.join(", ")
+            ),
+        ));
+    }
+    state
+        .models
+        .delete_group(&id)
+        .await
+        .map_err(|e| GatewayError::Status(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 #[utoipa::path(post, path = "/api/v1/model-config/chatgpt/login", tag = "model-config", responses((status = 200, body = ChatgptLoginStart), (status = 400, description = "Login could not start")))]
 pub(crate) async fn chatgpt_login(
     State(state): State<GatewayState>,

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Search } from "lucide-react";
-import { AgentStatusIcon, EFFORT_OPTIONS, effortLabel, leafName, modelShortLabel, statusLabel } from "@/features/agent";
+import { AgentStatusIcon, EFFORT_OPTIONS, effortLabel, leafName, modelPillLabel, statusLabel } from "@/features/agent";
 import { ContextMenu, ContextMenuCheckboxItem, ContextMenuContent, ContextMenuItem, ContextMenuShortcut, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { Input } from "@/components/ui/input";
@@ -49,7 +49,9 @@ export function AgentListPanel({ runtime, active }: { runtime: AgentRuntime; act
         {shown.map(path => {
           const status = runtime.statuses[path] ?? "idle";
           const modelSpec = runtime.agents.find(agent => agent.path === path)?.model;
-          const modelShort = modelShortLabel(modelSpec);
+          const modelInfo = runtime.agentModels[path];
+          const group = runtime.modelGroups.find(entry => entry.name === modelInfo?.group) ?? null;
+          const modelShort = modelPillLabel(modelSpec, group?.name);
           const effort = runtime.agentEfforts[path];
           const effortText = effort === undefined ? "…" : effort === null ? t("agentList.unsupported") : effortLabel(effort);
           const effortShort = effort === undefined ? "…" : effort === null ? t("agentList.noneShort") : effortLabel(effort);
@@ -72,6 +74,8 @@ export function AgentListPanel({ runtime, active }: { runtime: AgentRuntime; act
               <p className="mt-1 flex items-center gap-1.5 text-[11px] text-muted-foreground"><AgentStatusIcon status={status} />{statusLabel(status)}</p>
               <div className="mt-1.5 space-y-0.5 border-t pt-1.5 text-[11px] text-muted-foreground">
                 <p>{t("agentList.model")}<span className="font-mono text-foreground">{modelSpec ?? "—"}</span></p>
+                {group && <p data-agent-group="">{t("agentList.group")}<span className="font-mono text-foreground">{group.name}</span></p>}
+                {group?.name && modelInfo?.switch_reason && <p data-agent-switch-reason="">{t("agentList.switchReason")}{modelInfo.switch_reason}</p>}
                 <p>{t("agentList.effort")}{effortText}</p>
               </div>
             </HoverCardContent>
@@ -81,14 +85,26 @@ export function AgentListPanel({ runtime, active }: { runtime: AgentRuntime; act
                   <ContextMenuSubTrigger>{t("agentList.model")}{modelShort ?? "—"}</ContextMenuSubTrigger>
                   <ContextMenuSubContent className="max-h-72 overflow-y-auto">
                     {catalogError ? <ContextMenuItem disabled>{t("agentList.catalogFailed")}</ContextMenuItem>
-                      : !runtime.modelCatalog.length ? <ContextMenuItem disabled>{t("agentList.catalogEmpty")}</ContextMenuItem>
-                        : runtime.modelCatalog.map(model => {
+                      : !runtime.modelCatalog.length && !runtime.modelGroups.length ? <ContextMenuItem disabled>{t("agentList.catalogEmpty")}</ContextMenuItem>
+                      : <>
+                        {runtime.modelGroups.map(entry => {
+                          // Strategy groups first; a group is checked by name
+                          // because the agent's row shows its current member.
+                          const spec = `group:${entry.id}`;
+                          const active = entry.name === modelInfo?.group;
+                          return <ContextMenuCheckboxItem key={spec} data-model-option={spec} checked={active} closeOnClick onClick={() => { if (!active) void runtime.setAgentModel(path, spec); }}>
+                            <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+                            <ContextMenuShortcut>{t("agentList.groupShortcut", { count: entry.members.length })}</ContextMenuShortcut>
+                          </ContextMenuCheckboxItem>;
+                        })}
+                        {runtime.modelCatalog.map(model => {
                           const spec = `${model.provider_name}:${model.model_name}`;
-                          return <ContextMenuCheckboxItem key={spec} checked={spec === modelSpec} closeOnClick onClick={() => { if (spec !== modelSpec) void runtime.setAgentModel(path, spec); }}>
+                          return <ContextMenuCheckboxItem key={spec} data-model-option={spec} checked={spec === modelSpec} closeOnClick onClick={() => { if (spec !== modelSpec) void runtime.setAgentModel(path, spec); }}>
                             <span className="min-w-0 flex-1 truncate">{model.model_name}</span>
                             <ContextMenuShortcut>{model.provider_name}</ContextMenuShortcut>
                           </ContextMenuCheckboxItem>;
                         })}
+                      </>}
                   </ContextMenuSubContent>
                 </ContextMenuSub>
                 <ContextMenuSub>

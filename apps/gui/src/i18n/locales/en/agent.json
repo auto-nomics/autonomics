@@ -72,7 +72,8 @@
   "modelPicker": {
     "placeholder": "Search models, Enter to switch, Esc to close",
     "loadFailed": "Failed to load model catalog: {{error}}",
-    "empty": "The model catalog is empty — add models in Settings → Models first"
+    "empty": "The model catalog is empty — add models in Settings → Models first",
+    "groupsLabel": "Strategy groups"
   },
   "composer": {
     "placeholder": "Type a message…",
@@ -196,5 +197,28 @@
   },
   "legacyVisualizationSource": {
     "legacySource": "View source of an older visualization"
+  },
+  "generative": {
+    "renderFailed": "Interactive UI failed to render.",
+    "showRaw": "Show raw content",
+    "loading": "Loading interactive UI…"
+  },
+  "drawing": {
+    "iframeTitle": "Interactive drawing",
+    "sectionAria": "Interactive explanation",
+    "drawing": "Drawing interactive figure…",
+    "supplementing": "Filling in graphics and interactions…",
+    "loadTimeout": "Timed out loading the drawing, please retry.",
+    "runFailed": "The drawing did not run to completion: {{error}}",
+    "preparing": "Preparing interactive figure…",
+    "parseFailed": "Could not parse the drawing reply: {{error}}"
+  },
+  "modelGroup": {
+    "groupsLabel": "Strategy groups",
+    "groupMembers_one": "{{count}} model",
+    "groupMembers_other": "{{count}} models",
+    "onGroup": "Group {{group}} · {{model}}",
+    "groupTitle": "Group {{group}}, currently on {{model}}. {{reason}}",
+    "switched": "Switched member: {{reason}}"
   }
 }

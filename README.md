@@ -311,7 +311,7 @@ cargo run -p autonomics -- run "Summarize recent GWAS meta-analyses of BMI." --j
 
 ### Configure the runtime
 
-Model providers are configured in the TUI (Select model) or through the gateway's model-config API and stored in the application database. Built-in provider presets include Aliyun Bailian, DeepSeek, MiMo, MiniMax, Moonshot, OpenAI/ChatGPT, OpenRouter, SenseNova, StepFun, and Z.ai, and custom Anthropic-compatible endpoints are supported. Models are selected per agent as `provider:model`.
+Model providers are configured in the TUI (Select model) or through the gateway's model-config API and stored in the application database. Built-in provider presets include Aliyun Bailian, DeepSeek, MiMo, MiniMax, Moonshot, OpenAI/ChatGPT, OpenRouter, SenseNova, StepFun, and Z.ai, and custom Anthropic-compatible endpoints are supported. Models are selected per agent as `provider:model`, or as a named strategy group (`group:<id>`) that routes several models by ordered fallback or weighted split — see [the design note](docs/design/model-strategy-groups.md).
 
 Scientific API credentials must be present in the process environment. The repository includes a direnv wrapper that exports `.env`; otherwise, export the variables in your shell or service definition. Use [`.env.example`](.env.example) as the template, and provide only the credentials for services you use. Common examples include:
 

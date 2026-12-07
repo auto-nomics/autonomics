@@ -29,6 +29,11 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use agentik_core::model_router::set_router;
+
+use crate::model_bootstrap::{GroupMemberRow, GroupRow, ModelSelection, parse_selection};
+use crate::model_pool::{Cooldowns, PoolRouter};
+
 use agentik_sdk::model::{Model, ModelInfo, ProviderType};
 use agentik_sdk::provider::ollama::OllamaProvider;
 use agentik_sdk::provider::openai::OpenaiProvider;
@@ -82,6 +87,91 @@ pub struct ModelCatalogData {
     pub active_model: Option<String>,
     /// Health of the openai ChatGPT subscription token, when present.
     pub openai_token: Option<OpenaiTokenHealth>,
+    /// Strategy groups, each member annotated with whether it resolves
+    /// against the current catalogue.
+    pub groups: Vec<GroupData>,
+}
+
+/// A strategy group as the catalogue shows it.
+#[derive(Debug, Clone, Default)]
+pub struct GroupData {
+    pub row: GroupRow,
+    /// Per member, same order as `row.members`.
+    pub health: Vec<MemberHealth>,
+}
+
+/// Whether a stored member still resolves to a usable model.
+#[derive(Debug, Clone, Default)]
+pub struct MemberHealth {
+    pub resolvable: bool,
+    /// Why not, when `resolvable` is `false`.
+    pub reason: Option<String>,
+}
+
+/// A group with every member resolved to a concrete [`Model`]. Built on
+/// demand by the worker — a turn's snapshot, never cached, so group edits
+/// and catalogue refreshes apply on the next turn.
+#[derive(Clone)]
+pub struct GroupRuntime {
+    pub id: String,
+    pub name: String,
+    pub strategy: crate::model_bootstrap::GroupStrategy,
+    /// Resolvable members in failover order. Unresolvable ones are skipped.
+    pub members: Vec<ResolvedMember>,
+}
+
+#[derive(Clone)]
+pub struct ResolvedMember {
+    pub provider_name: String,
+    pub model_name: String,
+    pub weight: u32,
+    pub model: Model,
+}
+
+impl ResolvedMember {
+    pub fn spec(&self) -> String {
+        format!("{}:{}", self.provider_name, self.model_name)
+    }
+}
+
+/// What a model-selection string resolves to for an agent: one concrete
+/// model, or a strategy group (router plus a stand-in model that fills
+/// the agent's model slot for non-turn consumers such as compaction).
+#[derive(Clone)]
+pub enum ModelBinding {
+    Model(Model),
+    Group {
+        group_id: String,
+        group_name: String,
+        placeholder: Model,
+        router: Arc<dyn agentik_core::model_router::ModelRouter>,
+    },
+}
+
+impl ModelBinding {
+    /// The concrete model for the agent's model slot.
+    pub fn placeholder(&self) -> Model {
+        match self {
+            Self::Model(model) => model.clone(),
+            Self::Group { placeholder, .. } => placeholder.clone(),
+        }
+    }
+
+    /// The group's name, when this binding is a strategy group.
+    pub fn group_name(&self) -> Option<&str> {
+        match self {
+            Self::Model(_) => None,
+            Self::Group { group_name, .. } => Some(group_name),
+        }
+    }
+
+    /// The router, when this binding is a strategy group.
+    pub fn router(&self) -> Option<Arc<dyn agentik_core::model_router::ModelRouter>> {
+        match self {
+            Self::Model(_) => None,
+            Self::Group { router, .. } => Some(Arc::clone(router)),
+        }
+    }
 }
 
 /// Application-owned Ollama embedding settings. The persisted JSON is
@@ -156,6 +246,18 @@ enum ModelCommand {
         params: DeleteModelParams,
         reply: oneshot::Sender<StorageResult<()>>,
     },
+    SaveGroup {
+        group: GroupRow,
+        reply: oneshot::Sender<std::result::Result<GroupData, String>>,
+    },
+    DeleteGroup {
+        id: String,
+        reply: oneshot::Sender<StorageResult<()>>,
+    },
+    LoadGroup {
+        id: String,
+        reply: oneshot::Sender<std::result::Result<GroupRuntime, String>>,
+    },
     PutSetting {
         key: String,
         value: String,
@@ -219,6 +321,13 @@ pub struct ModelHandle {
     /// writer; everyone else reads it lock-free (every LLM request
     /// snapshots it).
     slot: Arc<ArcSwapOption<Model>>,
+    /// Router of the daemon-wide default, when the default is a strategy
+    /// group. Shared with every agent spawned without its own selection,
+    /// like `slot`.
+    router_slot: Arc<agentik_core::model_router::RouterSlot>,
+    /// Per-(provider, model) cooldowns shared by every router in the
+    /// process: a rate-limited model is avoided by all agents.
+    cooldowns: Arc<Cooldowns>,
 }
 
 impl ModelHandle {
@@ -226,11 +335,27 @@ impl ModelHandle {
         tx: mpsc::Sender<ModelCommand>,
         dropped: Arc<AtomicU64>,
         slot: Arc<ArcSwapOption<Model>>,
+        router_slot: Arc<agentik_core::model_router::RouterSlot>,
+        cooldowns: Arc<Cooldowns>,
     ) -> Self {
-        Self { tx, dropped, slot }
+        Self {
+            tx,
+            dropped,
+            slot,
+            router_slot,
+            cooldowns,
+        }
     }
+
+    /// The default-selection router slot (empty while the default is a
+    /// single model).
+    pub fn router_slot(&self) -> Arc<agentik_core::model_router::RouterSlot> {
+        Arc::clone(&self.router_slot)
+    }
+
     /// The default model slot shared with every agent spawned without a
-    /// model-specific override.
+    /// model-specific override. For a group default it holds the group's
+    /// first member as a stand-in.
     pub fn model_slot(&self) -> Arc<ArcSwapOption<Model>> {
         Arc::clone(&self.slot)
     }
@@ -263,7 +388,8 @@ impl ModelHandle {
 
     /// Validate, persist, and activate the default model for newly
     /// spawned agents — atomically in one mailbox turn. Publishes a
-    /// `ModelChanged` event on success.
+    /// `ModelChanged` event on success. Returns the model installed in
+    /// the slot (a group's stand-in member).
     pub async fn set_active_model(&self, spec: &str) -> std::result::Result<Model, String> {
         self.call(|reply| ModelCommand::SetActiveModel {
             spec: spec.to_string(),
@@ -274,14 +400,59 @@ impl ModelHandle {
     }
 
     /// Resolve and install the daemon-startup default model from the
-    /// settings table. Returns the built model, or `None` when no model
-    /// is configured / resolvable (callers treat that as "run without a
-    /// model"). No event is published — this runs before the HTTP
-    /// server exists.
+    /// settings table. Returns the model installed in the slot, or `None`
+    /// when no model is configured / resolvable (callers treat that as
+    /// "run without a model"). No event is published — this runs before
+    /// the HTTP server exists.
     pub async fn activate_default(&self) -> Option<Model> {
         self.call(|reply| ModelCommand::ActivateDefault { reply })
             .await
             .flatten()
+    }
+
+    /// Resolve a selection string — `provider:model` or `group:<id>` —
+    /// into what an agent runs on.
+    pub async fn bind(&self, selection: &str) -> std::result::Result<ModelBinding, String> {
+        match parse_selection(selection) {
+            ModelSelection::Group(id) => {
+                let group = self.load_group(&id).await?;
+                bind_group(self, group, &self.cooldowns)
+            }
+            ModelSelection::Model(_) => self.resolve(selection).await.map(ModelBinding::Model),
+        }
+    }
+
+    /// The strategy groups in the catalogue.
+    pub async fn groups(&self) -> StorageResult<Vec<GroupData>> {
+        Ok(self.catalog().await?.groups)
+    }
+
+    /// Validate, persist, and return a strategy group. Members must each
+    /// resolve against the current catalogue; positions follow list order.
+    pub async fn save_group(&self, group: GroupRow) -> std::result::Result<GroupData, String> {
+        self.call(|reply| ModelCommand::SaveGroup { group, reply })
+            .await
+            .ok_or_else(|| WORKER_GONE.to_string())?
+    }
+
+    /// Delete a strategy group (no-op with `Ok(())` when it does not exist).
+    pub async fn delete_group(&self, id: &str) -> StorageResult<()> {
+        self.call(|reply| ModelCommand::DeleteGroup {
+            id: id.to_string(),
+            reply,
+        })
+        .await
+        .ok_or_else(|| ModelStorageError::Message(WORKER_GONE.to_string()))?
+    }
+
+    /// The group's turn snapshot: members resolved to concrete models.
+    pub async fn load_group(&self, id: &str) -> std::result::Result<GroupRuntime, String> {
+        self.call(|reply| ModelCommand::LoadGroup {
+            id: id.to_string(),
+            reply,
+        })
+        .await
+        .ok_or_else(|| WORKER_GONE.to_string())?
     }
 
     /// Insert or update a provider row (credentials + base URL).
@@ -405,6 +576,30 @@ impl ModelHandle {
     }
 }
 
+/// Turn a resolved group into the binding an agent runs on: a router over
+/// its members, plus the first member as the slot's stand-in model.
+fn bind_group(
+    handle: &ModelHandle,
+    group: GroupRuntime,
+    cooldowns: &Arc<Cooldowns>,
+) -> std::result::Result<ModelBinding, String> {
+    let placeholder = group
+        .members
+        .first()
+        .map(|member| member.model.clone())
+        .ok_or_else(|| format!("group `{}` has no usable member", group.name))?;
+    Ok(ModelBinding::Group {
+        group_id: group.id.clone(),
+        group_name: group.name.clone(),
+        placeholder,
+        router: Arc::new(PoolRouter::new(
+            handle.clone(),
+            group.id,
+            Arc::clone(cooldowns),
+        )),
+    })
+}
+
 /// Reply-carrying call failed because the worker task is gone.
 const WORKER_GONE: &str = "model worker is not running";
 
@@ -428,23 +623,39 @@ pub fn start(
     // unbounded memory.
     let (tx, rx) = mpsc::channel::<ModelCommand>(64);
     let slot = Arc::new(ArcSwapOption::empty());
+    let router_slot: Arc<agentik_core::model_router::RouterSlot> = Arc::new(ArcSwapOption::empty());
+    let cooldowns = Arc::new(Cooldowns::default());
+    let handle = ModelHandle::new(
+        tx.clone(),
+        Arc::new(AtomicU64::new(0)),
+        Arc::clone(&slot),
+        Arc::clone(&router_slot),
+        Arc::clone(&cooldowns),
+    );
     let worker = ModelWorker {
-        tx: tx.clone(),
+        tx,
+        handle: handle.clone(),
         storage,
         events,
-        slot: Arc::clone(&slot),
+        slot,
+        router_slot,
+        cooldowns,
         login_in_flight: false,
     };
     tokio::spawn(worker.run(rx));
-    ModelHandle::new(tx, Arc::new(AtomicU64::new(0)), slot)
+    handle
 }
 
 /// The worker itself. All fields are owned by the worker task.
 struct ModelWorker {
     tx: mpsc::Sender<ModelCommand>,
+    /// A handle back into this worker, for routers the worker creates.
+    handle: ModelHandle,
     storage: Arc<dyn ModelStorage>,
     events: mpsc::UnboundedSender<ModelEvent>,
     slot: Arc<ArcSwapOption<Model>>,
+    router_slot: Arc<agentik_core::model_router::RouterSlot>,
+    cooldowns: Arc<Cooldowns>,
     login_in_flight: bool,
 }
 
@@ -478,6 +689,15 @@ impl ModelWorker {
             }
             ModelCommand::DeleteModel { params, reply } => {
                 let _ = reply.send(self.storage.delete_model(&params).await);
+            }
+            ModelCommand::SaveGroup { group, reply } => {
+                let _ = reply.send(self.save_group(group).await);
+            }
+            ModelCommand::DeleteGroup { id, reply } => {
+                let _ = reply.send(self.storage.delete_group(&id).await.map(|_| ()));
+            }
+            ModelCommand::LoadGroup { id, reply } => {
+                let _ = reply.send(self.load_group(&id).await);
             }
             ModelCommand::PutSetting { key, value, reply } => {
                 let _ = reply.send(self.storage.put_setting(&key, &value).await);
@@ -538,12 +758,23 @@ impl ModelWorker {
         let Some((provider_name, model_name)) = spec.rsplit_once(':') else {
             return Err(Self::unavailable(spec));
         };
+        self.resolve_parts(provider_name, model_name).await
+    }
+
+    /// Resolve one `(provider, model)` pair — the form group members are
+    /// stored in, which needs no colon splitting.
+    async fn resolve_parts(
+        &self,
+        provider_name: &str,
+        model_name: &str,
+    ) -> std::result::Result<Model, String> {
+        let spec = format!("{provider_name}:{model_name}");
         let auth = self
             .storage
             .provider_auth(provider_name)
             .await
             .map_err(|e: ModelStorageError| e.to_string())?
-            .ok_or_else(|| Self::unavailable(spec))?;
+            .ok_or_else(|| Self::unavailable(&spec))?;
         let db_model = self
             .storage
             .find_model(provider_name, model_name)
@@ -551,7 +782,115 @@ impl ModelWorker {
             .map_err(|e: ModelStorageError| e.to_string())?;
         resolve_from_parts(provider_name, model_name, &auth, db_model)
             .map(|model| self.attach_refresh_callback(model))
-            .ok_or_else(|| Self::unavailable(spec))
+            .ok_or_else(|| Self::unavailable(&spec))
+    }
+
+    // ── strategy groups ────────────────────────────────────────────
+
+    /// Resolve every member of a group, skipping the ones that no longer
+    /// resolve (a preset removed by a catalogue refresh, a deleted row).
+    async fn load_group(&self, id: &str) -> std::result::Result<GroupRuntime, String> {
+        let row = self
+            .storage
+            .groups()
+            .await
+            .map_err(|e: ModelStorageError| e.to_string())?
+            .into_iter()
+            .find(|group| group.id == id)
+            .ok_or_else(|| format!("model group `{id}` does not exist"))?;
+        let mut members = Vec::new();
+        for member in &row.members {
+            match self
+                .resolve_parts(&member.provider_name, &member.model_name)
+                .await
+            {
+                Ok(model) => members.push(ResolvedMember {
+                    provider_name: member.provider_name.clone(),
+                    model_name: member.model_name.clone(),
+                    weight: member.weight,
+                    model,
+                }),
+                Err(reason) => tracing::warn!(
+                    group = %row.name,
+                    member = %member.spec(),
+                    %reason,
+                    "strategy group member is not resolvable; skipping it"
+                ),
+            }
+        }
+        Ok(GroupRuntime {
+            id: row.id,
+            name: row.name,
+            strategy: row.strategy,
+            members,
+        })
+    }
+
+    /// The catalogue view of one group: the stored row plus each member's
+    /// resolution status.
+    async fn group_data(&self, row: GroupRow) -> GroupData {
+        let mut health = Vec::with_capacity(row.members.len());
+        for member in &row.members {
+            health.push(
+                match self
+                    .resolve_parts(&member.provider_name, &member.model_name)
+                    .await
+                {
+                    Ok(_) => MemberHealth {
+                        resolvable: true,
+                        reason: None,
+                    },
+                    Err(reason) => MemberHealth {
+                        resolvable: false,
+                        reason: Some(reason),
+                    },
+                },
+            );
+        }
+        GroupData { row, health }
+    }
+
+    /// Persist a group after checking it against the live catalogue: every
+    /// member must resolve, so a group is never saved in a state where a
+    /// turn would skip a member the user just picked.
+    async fn save_group(&self, mut group: GroupRow) -> std::result::Result<GroupData, String> {
+        group.name = group.name.trim().to_string();
+        for (position, member) in group.members.iter_mut().enumerate() {
+            member.position = position as u32;
+            member.provider_name = member.provider_name.trim().to_string();
+            member.model_name = member.model_name.trim().to_string();
+        }
+        for member in &group.members {
+            if let Err(reason) = self
+                .resolve_parts(&member.provider_name, &member.model_name)
+                .await
+            {
+                return Err(format!("member `{}`: {reason}", member.spec()));
+            }
+        }
+        let existing = self
+            .storage
+            .groups()
+            .await
+            .map_err(|e: ModelStorageError| e.to_string())?;
+        if group.id.trim().is_empty() {
+            group.id = uuid::Uuid::new_v4().to_string();
+            group.created_at = chrono::Utc::now().timestamp_millis();
+        }
+        if let Some(other) = existing
+            .iter()
+            .find(|other| other.name == group.name && other.id != group.id)
+        {
+            return Err(format!("a group named `{}` already exists", other.name));
+        }
+        self.storage
+            .save_group(&group)
+            .await
+            .map_err(|e: ModelStorageError| match e {
+                ModelStorageError::Message(message) => message,
+                other => other.to_string(),
+            })?;
+        Ok(self.group_data(group).await)
     }
 
     /// Attach the ChatGPT token-rotation callback: a refreshed blob JSON
@@ -572,32 +911,58 @@ impl ModelWorker {
         })
     }
 
-    async fn set_active_model(&self, spec: &str) -> std::result::Result<Model, String> {
-        let model = self.resolve(spec).await?;
+    /// See [`ModelHandle::bind`]; the worker binds inside its own turn so
+    /// `set_active_selection` stays atomic.
+    async fn bind(&self, selection: &str) -> std::result::Result<ModelBinding, String> {
+        match parse_selection(selection) {
+            ModelSelection::Group(id) => {
+                let group = self.load_group(&id).await?;
+                bind_group(&self.handle, group, &self.cooldowns)
+            }
+            ModelSelection::Model(_) => self.resolve(selection).await.map(ModelBinding::Model),
+        }
+    }
+
+    /// Make `selection` (a model spec or `group:<id>`) the daemon default:
+    /// persist it, install the model slot (a group's first member stands
+    /// in) and the default router slot, then publish the change.
+    async fn set_active_selection(
+        &self,
+        selection: &str,
+    ) -> std::result::Result<ModelBinding, String> {
+        let binding = self.bind(selection).await?;
         self.storage
-            .set_active_model(spec)
+            .set_active_model(selection)
             .await
             .map_err(|e: ModelStorageError| e.to_string())?;
-        // Slot first, event second: a frontend reloading on the event
+        // Slots first, event second: a frontend reloading on the event
         // always observes the new default already installed.
-        self.slot.store(Some(Arc::new(model.clone())));
+        self.slot.store(Some(Arc::new(binding.placeholder())));
+        set_router(&self.router_slot, binding.router());
         self.publish(ModelEvent::ModelChanged {
-            spec: Some(spec.to_string()),
+            spec: Some(selection.to_string()),
             reason: "set_default".to_string(),
         });
-        Ok(model)
+        Ok(binding)
+    }
+
+    async fn set_active_model(&self, spec: &str) -> std::result::Result<Model, String> {
+        self.set_active_selection(spec)
+            .await
+            .map(|binding| binding.placeholder())
     }
 
     async fn activate_default(&self) -> Option<Model> {
-        let spec = self.storage.active_model_spec().await.ok()??;
-        match self.resolve(&spec).await {
-            Ok(model) => {
-                self.slot.store(Some(Arc::new(model.clone())));
-                Some(model)
+        let selection = self.storage.active_model_spec().await.ok()??;
+        match self.bind(&selection).await {
+            Ok(binding) => {
+                self.slot.store(Some(Arc::new(binding.placeholder())));
+                set_router(&self.router_slot, binding.router());
+                Some(binding.placeholder())
             }
             // Unresolvable startup model: run without a model, as before.
             Err(e) => {
-                tracing::warn!(spec = %spec, error = %e, "startup default model unresolvable");
+                tracing::warn!(spec = %selection, error = %e, "startup default model unresolvable");
                 None
             }
         }
@@ -622,11 +987,16 @@ impl ModelWorker {
                 }),
             None => None,
         };
+        let mut groups = Vec::new();
+        for row in self.storage.groups().await? {
+            groups.push(self.group_data(row).await);
+        }
         Ok(ModelCatalogData {
             providers,
             models,
             active_model,
             openai_token,
+            groups,
         })
     }
 

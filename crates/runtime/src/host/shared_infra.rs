@@ -12,7 +12,7 @@ use agentik_core::memory::{
 };
 use agentik_core::profile::{AgentKind, AgentProfileConfig};
 use agentik_core::storage::AgentStorage;
-use arc_swap::ArcSwapOption;
+use arc_swap::{ArcSwap, ArcSwapOption};
 use browser_use::{BrowserOptions, BrowserSession};
 use container_runtime::ContainerExecutionInfra;
 use data_engine::dag::DagHistory;
@@ -115,6 +115,10 @@ pub struct SharedInfra {
     /// available. When `Some`, spawned agents receive host management tools
     /// (spawn_agent, delegate_to, etc.).
     pub host_control: Option<crate::control::HostControl>,
+    /// Router of the daemon-wide default selection, when it is a strategy
+    /// group. Agents spawned without their own selection share whatever
+    /// slot is current here.
+    pub default_router: Arc<ArcSwap<agentik_core::model_router::RouterSlot>>,
     /// Per-agent Chromium session cache. `Weak` entries so the agent's
     /// tool list owns the strong Arc and browser process dies with the
     /// agent — see [`BrowserPool`].
@@ -365,6 +369,7 @@ impl SharedInfra {
             visualization_db: config.app_db_path.with_file_name("visualizations.sqlite"),
             runtime_handle: tokio::runtime::Handle::current(),
             host_control: None,
+            default_router: Arc::new(ArcSwap::from_pointee(ArcSwapOption::empty())),
             browsers: Arc::new(tokio::sync::Mutex::new(BrowserPool::default())),
             browser_options_template: browser_options,
             slurm_config: resolved_config.slurm.clone(),
@@ -382,18 +387,34 @@ impl SharedInfra {
         agent_path: &agentik_types::AgentPath,
         config: &AgentProfileConfig,
         global_model: Arc<ArcSwapOption<agentik_sdk::model::Model>>,
-        model_override: Option<agentik_sdk::model::Model>,
+        model_override: Option<crate::model_actor::ModelBinding>,
     ) -> Result<super::AgentHandle> {
         let kind = config.kind;
         let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel();
         let cancel_token = tokio_util::sync::CancellationToken::new();
 
-        let model = match model_override {
-            Some(m) => Arc::new(ArcSwapOption::from_pointee(Some(m))),
-            None => Arc::new(ArcSwapOption::from_pointee(
+        // Every agent gets a private model slot. The router slot is
+        // private for an explicit selection and the shared default slot
+        // otherwise, so retargeting the default reaches those agents.
+        let group = model_override
+            .as_ref()
+            .and_then(|binding| binding.group_name().map(str::to_string));
+        let (model, router) = match model_override {
+            Some(crate::model_actor::ModelBinding::Model(model)) => {
+                let router = Arc::new(ArcSwapOption::empty());
+                (Some(model), router)
+            }
+            Some(binding @ crate::model_actor::ModelBinding::Group { .. }) => {
+                let router = Arc::new(ArcSwapOption::empty());
+                agentik_core::model_router::set_router(&router, binding.router());
+                (Some(binding.placeholder()), router)
+            }
+            None => (
                 global_model.load_full().as_deref().cloned(),
-            )),
+                Arc::clone(&self.default_router.load_full()),
+            ),
         };
+        let model = Arc::new(ArcSwapOption::from_pointee(model));
 
         let tool_list = self.tools_from_profile(agent_path, kind).await?;
 
@@ -412,6 +433,7 @@ impl SharedInfra {
 
         let mut builder = Agent::builder()
             .with_model(model.clone())
+            .with_router(router)
             .with_agent_event_tx(event_tx)
             .with_path(agent_path.clone())
             .with_config_json(config_json)
@@ -444,6 +466,8 @@ impl SharedInfra {
         self.hpc_notifications
             .register(agent_id, internal_tx.clone());
         let model_handle = agent.model_handle().clone();
+        let router_handle = agent.router_handle().clone();
+        let route_cell = agent.route_cell();
 
         // Wrap `agent.run()` in catch_unwind so a panic inside the agent
         // loop (e.g. a bug in compact, tool execution, or message handling)
@@ -466,6 +490,9 @@ impl SharedInfra {
             agent_task,
             cancel_token,
             model: model_handle,
+            router: router_handle,
+            route: route_cell,
+            group,
             memory,
         })
     }

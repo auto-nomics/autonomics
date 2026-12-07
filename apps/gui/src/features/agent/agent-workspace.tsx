@@ -22,7 +22,7 @@ import { openResourceLink } from "./resource-links";
 import { attachCitationHoverCards } from "@/features/wiki/citation-hover-card";
 import { useAgentMarkdown } from "./agent-markdown";
 import { IntelligentResponse } from "./intelligent-response";
-import type { AgentInfo, ChatItem, CompactionView, ModelRow, QueuedMessage, StoredAgent } from "@/types";
+import type { AgentInfo, AgentModelInfo, ChatItem, CompactionView, ModelGroup, ModelRow, QueuedMessage, StoredAgent } from "@/types";
 import { Button } from "@/components/ui/button";
 import {
   Command,
@@ -498,6 +498,10 @@ export type AgentWorkspaceProps = {
   busy: string | null;
   /** Cached catalog rows (all providers) for the composer model switcher. */
   modelCatalog: ModelRow[];
+  /** Strategy groups for the same switcher. */
+  modelGroups: ModelGroup[];
+  /** Group / switch reason of the active agent, once read. */
+  modelInfo?: AgentModelInfo | null;
   /** Fetches the catalog once; the switcher awaits it before opening so
    *  the list never shows a stale empty state. */
   onLoadModelCatalog: () => Promise<void>;
@@ -559,6 +563,8 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
     draft,
     busy,
     modelCatalog,
+    modelGroups,
+    modelInfo,
   } = props;
 
   // Off-document container that keeps the workspace subtree mounted while
@@ -923,6 +929,8 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
             status={statuses[activeAgent]}
             currentModelSpec={activeInfo?.model ?? null}
             modelCatalog={modelCatalog}
+            modelGroups={modelGroups}
+            modelInfo={modelInfo}
             onLoadModelCatalog={props.onLoadModelCatalog}
             onChangeModel={props.onChangeModel}
             agentEffort={props.agentEffort}

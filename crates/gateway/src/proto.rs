@@ -289,10 +289,14 @@ pub struct ModelCatalog {
     pub providers: Vec<ProviderRow>,
     #[schema(schema_with = opaque_object)]
     pub models: Vec<ModelRow>,
-    /// Active default model as `provider_name:model_name`.
+    /// Active default selection: `provider_name:model_name`, or
+    /// `group:<id>` when a strategy group is the default.
     pub active_model: Option<String>,
     /// Health of the openai ChatGPT subscription token, when present.
     pub openai_token: Option<OpenaiTokenState>,
+    /// Strategy groups, empty on a freshly upgraded database.
+    #[serde(default)]
+    pub groups: Vec<ModelGroupView>,
 }
 
 impl From<ModelCatalogData> for ModelCatalog {
@@ -305,8 +309,98 @@ impl From<ModelCatalogData> for ModelCatalog {
                 present: t.present,
                 expired: t.expired,
             }),
+            groups: data.groups.into_iter().map(ModelGroupView::from).collect(),
         }
     }
+}
+
+/// A named strategy group: several models routed as one selection.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ModelGroupView {
+    /// Stable id; selections reference the group as `group:<id>`.
+    pub id: String,
+    pub name: String,
+    /// `failover` (ordered primary/backup) or `weighted`.
+    pub strategy: String,
+    /// Members in failover order.
+    pub members: Vec<ModelGroupMemberView>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl From<runtime::model_actor::GroupData> for ModelGroupView {
+    fn from(data: runtime::model_actor::GroupData) -> Self {
+        Self {
+            id: data.row.id.clone(),
+            name: data.row.name.clone(),
+            strategy: data.row.strategy.as_str().to_string(),
+            members: data
+                .row
+                .members
+                .iter()
+                .cloned()
+                .zip(data.health.iter().cloned())
+                .map(|(member, health)| ModelGroupMemberView {
+                    position: member.position,
+                    provider_name: member.provider_name,
+                    model_name: member.model_name,
+                    weight: member.weight,
+                    resolvable: health.resolvable,
+                    reason: health.reason,
+                })
+                .collect(),
+            created_at: data.row.created_at,
+            updated_at: data.row.updated_at,
+        }
+    }
+}
+
+/// One model in a strategy group.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ModelGroupMemberView {
+    /// Zero-based; the failover order.
+    pub position: u32,
+    pub provider_name: String,
+    pub model_name: String,
+    /// Relative weight for the `weighted` strategy.
+    pub weight: u32,
+    /// Whether the member still resolves against the current catalogue.
+    /// `false` after a catalogue refresh or a deletion removed its model;
+    /// the runtime skips such members.
+    pub resolvable: bool,
+    /// Why the member does not resolve, when it does not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl ModelGroupMemberView {
+    /// The `provider_name:model_name` selection string of this member.
+    pub fn spec(&self) -> String {
+        format!("{}:{}", self.provider_name, self.model_name)
+    }
+}
+
+/// `POST /api/v1/model-config/groups` and
+/// `PUT /api/v1/model-config/groups/{id}` — create or replace a group.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct SaveModelGroupRequest {
+    pub name: String,
+    /// `failover` or `weighted`.
+    pub strategy: String,
+    pub members: Vec<SaveModelGroupMember>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct SaveModelGroupMember {
+    pub provider_name: String,
+    pub model_name: String,
+    /// Defaults to 1; must be positive.
+    #[serde(default = "default_member_weight")]
+    pub weight: u32,
+}
+
+fn default_member_weight() -> u32 {
+    1
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, utoipa::ToSchema)]
@@ -361,6 +455,7 @@ pub struct DeliverMessageRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct SetAgentModelRequest {
+    /// `provider:model`, or `group:<id>` to run the agent on a strategy group.
     pub spec: String,
 }
 
@@ -390,9 +485,17 @@ pub struct BrowserMonitorView {
 
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct AgentModelInfoView {
-    /// The agent's current model as a `provider:model` spec.
+    /// The `provider:model` serving the agent's requests. For an agent on
+    /// a strategy group this is the member its current turn runs on.
     pub model: String,
     pub context_length: u64,
+    /// Name of the strategy group the agent is configured with, when it
+    /// runs on one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// For a group: why the current member replaced the previous one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switch_reason: Option<String>,
     /// The reasoning effort this agent's next request would send
     /// (`low | medium | high | …`), absent when the model has no
     /// thinking support.

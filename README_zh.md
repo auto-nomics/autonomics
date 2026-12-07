@@ -287,7 +287,7 @@ cargo run -p autonomics -- run "总结最近关于 BMI 的 GWAS meta 分析。" 
 
 ### 配置运行时
 
-模型服务商在 TUI（Select model）或经 gateway 的 model-config API 配置，存储在应用数据库中。内置服务商预设包括 Aliyun Bailian、DeepSeek、MiMo、MiniMax、Moonshot、OpenAI/ChatGPT、OpenRouter、SenseNova、StepFun 与 Z.ai，也支持自定义 Anthropic 兼容端点。模型按智能体以 `provider:model` 选择。
+模型服务商在 TUI（Select model）或经 gateway 的 model-config API 配置，存储在应用数据库中。内置服务商预设包括 Aliyun Bailian、DeepSeek、MiMo、MiniMax、Moonshot、OpenAI/ChatGPT、OpenRouter、SenseNova、StepFun 与 Z.ai，也支持自定义 Anthropic 兼容端点。模型按智能体以 `provider:model` 选择，也可以选一个可命名的策略组（`group:<id>`），把多个模型按顺序主备或加权分流路由——见[设计说明](docs/design/model-strategy-groups.md)。
 
 科研 API 凭据必须存在于进程环境中。仓库附带导出 `.env` 的 direnv 包装；否则请在 shell 或服务定义中导出变量。以 [`.env.example`](.env.example) 为模板，只为你使用的服务提供凭据。常见示例：
 

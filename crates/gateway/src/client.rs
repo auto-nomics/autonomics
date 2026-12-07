@@ -485,6 +485,41 @@ impl GatewayClient {
             .await
     }
 
+    /// Create a strategy group. Every member must resolve against the
+    /// current catalogue.
+    pub async fn create_model_group(
+        &self,
+        request: &SaveModelGroupRequest,
+    ) -> Result<ModelGroupView> {
+        self.request(reqwest::Method::POST, "/model-config/groups", Some(request))
+            .await
+    }
+
+    /// Replace a strategy group's name, strategy and members.
+    pub async fn replace_model_group(
+        &self,
+        id: &str,
+        request: &SaveModelGroupRequest,
+    ) -> Result<ModelGroupView> {
+        self.request(
+            reqwest::Method::PUT,
+            &format!("/model-config/groups/{}", encode_segment(id)),
+            Some(request),
+        )
+        .await
+    }
+
+    /// Delete a strategy group. A group still selected by the global
+    /// default or by an agent is refused with an error naming them.
+    pub async fn delete_model_group(&self, id: &str) -> Result<()> {
+        self.fire(
+            reqwest::Method::DELETE,
+            &format!("/model-config/groups/{}", encode_segment(id)),
+            None::<&serde_json::Value>,
+        )
+        .await
+    }
+
     /// Validate, persist, and activate the default model. On success the
     /// daemon broadcasts `ModelChanged`.
     pub async fn set_active_model(&self, spec: &str) -> Result<()> {

@@ -81,6 +81,11 @@ pub fn api_router(state: GatewayState) -> Router {
             "/model-config/active-model",
             put(model_config::put_active_model),
         )
+        .route("/model-config/groups", post(model_config::create_group))
+        .route(
+            "/model-config/groups/{id}",
+            put(model_config::replace_group).delete(model_config::delete_group),
+        )
         .route(
             "/model-config/chatgpt/login",
             post(model_config::chatgpt_login),

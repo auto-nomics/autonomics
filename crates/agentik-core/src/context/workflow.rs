@@ -20,6 +20,10 @@ use uuid::Uuid;
 use crate::agent::InternalEvent;
 use crate::context::ContextProvider;
 use crate::error::{AgentError, Result, Retryable};
+use crate::model_router::{
+    ModelRouter, RequestNeeds, RouteFailure, RouteInfo, RouteRequest, RouteUnavailable,
+    SwitchReason, TurnRoute, missing_capability,
+};
 use crate::prompt::system_prompt_builder;
 use crate::supervise::spawn_safe;
 use crate::tools::task_runtime::{TaskStatus, TaskStore};
@@ -55,6 +59,9 @@ impl Context {
     ///   wait_watcher's wake message) falls back to the id stashed by a
     ///   `Pause`-closed turn, keeping the wake turn attributable.
     pub(crate) fn begin_turn(&mut self, delegation_id: Option<Uuid>) {
+        // Each user turn selects a group member afresh; the tool loop
+        // inside the turn then stays on that member.
+        self.route = None;
         let delegation_id = delegation_id.or(self.resume_delegation_id.take());
         let turn = match self.turn.as_mut() {
             // Still inside the turn that a `Waiting` pause interrupted.
@@ -653,21 +660,15 @@ impl Context {
         // process the results. If the context has grown past the auto-compact
         // threshold, compact *now* to prevent an overflow on the next request.
         if !toolcalls.is_empty() {
-            let context_length = self
-                .core
-                .model
-                .load()
-                .as_ref()
-                .map(|m| m.model_info.context_length)
-                .unwrap_or(0);
+            // Size the window by the member this turn runs on, not the
+            // slot's placeholder: a group's members may differ.
+            let model = self.effective_model()?;
+            let context_length = model.model_info.context_length;
             let conversation_msgs = self.render_context()?;
             if self
                 .token_budget
                 .should_compact(&conversation_msgs, context_length)
             {
-                let model = self.core.model.load_full().ok_or_else(|| {
-                    AgentError::MissingConfig("no active model configured".into())
-                })?;
                 let used_pct = self
                     .token_budget
                     .context_fill_pct(&conversation_msgs, context_length);
@@ -694,20 +695,93 @@ impl Context {
     /// phase. Retrying the whole workflow after a later failure could execute
     /// tools twice, while retrying here only repeats the LLM request.
     /// Each attempt rebuilds fresh state inside `request`.
+    ///
+    /// With a strategy-group router installed the same loop does failover:
+    /// a recoverable failure moves the request to a member not yet tried in
+    /// this inference, and every upstream attempt — on any member — draws
+    /// from the one `max_retries` budget.
     async fn request_with_retries(&mut self) -> Result<Message> {
         let max_retries: u32 = self.core.config.max_retries.try_into().unwrap_or(u32::MAX);
         let mut attempts_used = 0u32;
+        let router_slot = self.core.router.load_full();
+        // `&dyn` borrowed from the snapshot taken above.
+        let router: Option<&dyn ModelRouter> = router_slot
+            .as_ref()
+            .map(|handle| &**handle as &dyn ModelRouter);
+        let mut tried: Vec<String> = Vec::new();
 
         loop {
-            match self.request().await {
+            let model = if let Some(router) = router {
+                match self.select_route(router, &tried).await {
+                    Ok(model) => model,
+                    Err(unavailable) => {
+                        // Every eligible member is cooling down. Waiting can
+                        // only help while the budget lasts and a cooldown is
+                        // what blocks us.
+                        let Some(wait) = unavailable.earliest_retry else {
+                            return Err(AgentError::MissingConfig(unavailable.message));
+                        };
+                        if attempts_used >= max_retries {
+                            return Err(AgentError::MissingConfig(format!(
+                                "{} ({} of {} attempts used)",
+                                unavailable.message, attempts_used, max_retries
+                            )));
+                        }
+                        tracing::warn!(
+                            group = %self.route_group_label(),
+                            wait_secs = wait.as_secs(),
+                            "all group members are cooling down; waiting"
+                        );
+                        self.core.send_event(AgentEvent::RetryableError {
+                            message: unavailable.message,
+                            attempt: attempts_used,
+                            max_retries,
+                        });
+                        self.wait_out_backoff(
+                            Duration::from_secs(MAX_RETRY_BACKOFF_SECS).min(wait),
+                        )
+                        .await?;
+                        // A new round over the same members.
+                        tried.clear();
+                        self.set_lifecycle(agentik_types::AgentLifecycleStatus::Requesting);
+                        continue;
+                    }
+                }
+            } else {
+                self.effective_model()?
+            };
+            let member = self.route.as_ref().map(|route| route.member.clone());
+
+            match self.request(&model).await {
                 Ok(response) => return Ok(response),
                 Err(e) if attempts_used < max_retries && is_retryable_api_request(&e) => {
                     attempts_used += 1;
+                    self.core.send_event(AgentEvent::RetryableError {
+                        message: match &member {
+                            // Name the member: the next one may answer.
+                            Some(member) => format!("{member}: {e}"),
+                            None => format!("{e}"),
+                        },
+                        attempt: attempts_used,
+                        max_retries,
+                    });
+
+                    if let (Some(router), Some(member)) = (router, member.as_deref()) {
+                        // Cooling the member is the router's call (it may be
+                        // shared with other agents); this inference must not
+                        // pick it again regardless.
+                        if let AgentError::ApiRequestError(api) = &e {
+                            router.report_failure(&RouteFailure::of(member, api)).await;
+                        }
+                        tried.push(member.to_string());
+                        self.set_lifecycle(agentik_types::AgentLifecycleStatus::Requesting);
+                        continue;
+                    }
+
                     let backoff_secs = 1u64
                         .checked_shl((attempts_used - 1).min(u32::BITS - 1))
                         .unwrap_or(u64::MAX)
                         .min(MAX_RETRY_BACKOFF_SECS);
-
                     tracing::warn!(
                         error = %e,
                         attempt = attempts_used,
@@ -715,25 +789,116 @@ impl Context {
                         backoff_secs,
                         "retrying retryable API request error"
                     );
-                    self.core.send_event(AgentEvent::RetryableError {
-                        message: format!("{e}"),
-                        attempt: attempts_used,
-                        max_retries,
-                    });
-
-                    tokio::select! {
-                        biased;
-                        _ = self.cancel_token.cancelled() => {
-                            return Err(AgentError::Cancelled);
-                        }
-                        _ = tokio::time::sleep(Duration::from_secs(backoff_secs)) => {}
-                    }
-
+                    self.wait_out_backoff(Duration::from_secs(backoff_secs))
+                        .await?;
                     self.set_lifecycle(agentik_types::AgentLifecycleStatus::Requesting);
                 }
                 Err(e) => return Err(e),
             }
         }
+    }
+
+    /// Block for `wait`, unless the user cancels first.
+    async fn wait_out_backoff(&mut self, wait: Duration) -> Result<()> {
+        tokio::select! {
+            biased;
+            _ = self.cancel_token.cancelled() => Err(AgentError::Cancelled),
+            _ = tokio::time::sleep(wait) => Ok(()),
+        }
+    }
+
+    fn route_group_label(&self) -> String {
+        self.route
+            .as_ref()
+            .map(|route| route.group_name.clone())
+            .unwrap_or_default()
+    }
+
+    /// What the next request will ask of the model.
+    fn request_needs(&self) -> RequestNeeds {
+        RequestNeeds {
+            tool_count: self.toolset.tools().len(),
+            image_count: self
+                .messages
+                .iter()
+                .map(|message| {
+                    message
+                        .content
+                        .iter()
+                        .filter(|block| matches!(block, ContentBlock::Image { .. }))
+                        .count()
+                })
+                .sum(),
+            input_tokens: self.token_budget.current_total(),
+        }
+    }
+
+    /// The member for the next attempt of this inference.
+    ///
+    /// The turn's member is reused without asking the router as long as
+    /// nothing failed and it still qualifies for the request — so a tool
+    /// loop stays on one member and costs one selection per turn. New
+    /// input that raises the requirements (an image arrives, the context
+    /// outgrows the window) re-checks here and moves the turn if needed.
+    async fn select_route(
+        &mut self,
+        router: &dyn ModelRouter,
+        tried: &[String],
+    ) -> std::result::Result<Arc<agentik_sdk::model::Model>, RouteUnavailable> {
+        let needs = self.request_needs();
+        let ineligible = self.route.as_ref().and_then(|route| {
+            missing_capability(&route.model, &needs)
+                .map(|requirement| (requirement, route.member.clone()))
+        });
+        if tried.is_empty() && ineligible.is_none() {
+            // Invariant: `route` is set whenever `ineligible` is `None`.
+            if let Some(route) = &self.route {
+                return Ok(Arc::clone(&route.model));
+            }
+        }
+
+        let decision = router
+            .select(RouteRequest {
+                needs,
+                sticky: ineligible.as_ref().map(|(_, member)| member.as_str()),
+                tried,
+            })
+            .await?;
+        let reason = SwitchReason::for_request(
+            self.route.is_some(),
+            !tried.is_empty(),
+            ineligible.as_ref().map(|(requirement, _)| *requirement),
+        );
+        let attempt = tried.len() as u32 + 1;
+        self.route_seq += 1;
+        let info = &decision.model.model_info;
+        self.core.route.store(Some(Arc::new(RouteInfo {
+            group_id: decision.group_id,
+            group_name: decision.group_name.clone(),
+            member: decision.member.clone(),
+            reason: reason.detail(),
+            attempt,
+            seq: self.route_seq,
+            context_length: info.context_length,
+            supports_thinking: info.supports_thinking,
+            thinking_required: info.thinking_required,
+            thinking_enabled: info.thinking_enabled,
+        })));
+        tracing::info!(
+            group = %decision.group_name,
+            member = %decision.member,
+            reason = %reason,
+            attempt,
+            "strategy group routed the request"
+        );
+        self.route = Some(TurnRoute {
+            group_name: decision.group_name,
+            member: decision.member,
+            model: Arc::new(decision.model),
+        });
+        Ok(Arc::clone(
+            &self.route.as_ref().expect("route was just set").model,
+        ))
     }
 
     /// The agent's current model with the per-agent runtime settings
@@ -742,11 +907,15 @@ impl Context {
     /// chosen effort (next request picks it up — the hot-reload
     /// semantics of the runtime-config cell).
     pub(super) fn effective_model(&self) -> Result<Arc<agentik_sdk::model::Model>> {
-        let model = self
-            .core
-            .model
-            .load_full()
-            .ok_or_else(|| AgentError::MissingConfig("no active model configured".into()))?;
+        // A turn pinned to a group member runs on that member, not on the
+        // slot's placeholder.
+        let model =
+            match self.route.as_ref() {
+                Some(route) => Arc::clone(&route.model),
+                None => self.core.model.load_full().ok_or_else(|| {
+                    AgentError::MissingConfig("no active model configured".into())
+                })?,
+            };
         let effort = self
             .core
             .memory
@@ -758,11 +927,10 @@ impl Context {
         })
     }
 
-    async fn request(&mut self) -> Result<Message> {
+    /// One attempt of one inference, on `model`.
+    async fn request(&mut self, model: &Arc<agentik_sdk::model::Model>) -> Result<Message> {
         let span = span!(Level::TRACE, "API Request");
         let _enter = span.enter();
-
-        let model = self.effective_model()?;
 
         let conversation_msgs = self.render_context()?;
         if self
@@ -812,6 +980,11 @@ impl Context {
         // System prompt is passed via params.system (top-level field),
         // NOT mixed into messages — avoids same-role coalescing.
         let system = self.pending_system_prompt.take();
+        // Whether this inference has published anything downstream. Once it
+        // has, a broken stream ends the request: retrying would append a
+        // second answer after fragments every observer already rendered.
+        let mut published = false;
+        let mut stream_error: Option<AnthropicError> = None;
         let mut stream = tokio::select! {
             r = model.request_stream_with_system(context, &all_tools, system) => r?,
             _ = self.cancel_token.cancelled() => {
@@ -844,12 +1017,23 @@ impl Context {
                     }
                     _ => {
                         tracing::warn!("stream event error: {e}; breaking stream loop");
+                        stream_error = Some(e);
                         break;
                     }
                 },
             };
 
             if let Some(agent_event) = AgentEvent::from_stream_event(&stream_event) {
+                // Any content block start or delta — text, reasoning, or a
+                // tool-call fragment — counts as published.
+                if matches!(
+                    agent_event,
+                    AgentEvent::ContentBlockStart { .. }
+                        | AgentEvent::TextDelta(_)
+                        | AgentEvent::ThinkingDelta(_)
+                ) {
+                    published = true;
+                }
                 if matches!(
                     agent_event,
                     AgentEvent::TextDelta(_) | AgentEvent::ThinkingDelta(_)
@@ -861,15 +1045,40 @@ impl Context {
         }
         tracing::info!("stream loop exited, awaiting final_message");
 
-        let response =
-            tokio::time::timeout(std::time::Duration::from_secs(5), stream.final_message())
-                .await
-                .map_err(|e| AgentError::WorkflowFailed {
-                    iteration: 0,
-                    error: Box::new(AgentError::MissingConfig(format!(
-                        "final_message() timed out: {e}"
-                    ))),
-                })??;
+        let final_message =
+            tokio::time::timeout(std::time::Duration::from_secs(5), stream.final_message()).await;
+        let response = match final_message {
+            Ok(Ok(response)) => response,
+            // Nothing was published: the attempt is indistinguishable from
+            // one that never started, so the error is retryable as before.
+            outcome if !published => {
+                return Err(match outcome {
+                    Err(e) => AgentError::WorkflowFailed {
+                        iteration: 0,
+                        error: Box::new(AgentError::MissingConfig(format!(
+                            "final_message() timed out: {e}"
+                        ))),
+                    },
+                    Ok(Err(e)) => AgentError::ApiRequestError(e),
+                    // Unreachable here: the first arm returned that value.
+                    Ok(Ok(_)) => unreachable!("a finished message is the success arm"),
+                });
+            }
+            // The stream broke (or stalled) after publishing.
+            outcome => {
+                return Err(AgentError::StreamInterrupted {
+                    reason: stream_error
+                        .map(|e| e.to_string())
+                        .or_else(|| match outcome {
+                            Ok(Err(e)) => Some(e.to_string()),
+                            _ => None,
+                        })
+                        .unwrap_or_else(|| {
+                            "the stream did not finish within 5s of its last event".to_string()
+                        }),
+                });
+            }
+        };
 
         tracing::debug!(summary = response.log_summary(), "LLM response");
 
@@ -1310,6 +1519,8 @@ mod tests {
             path: agentik_types::AgentPath::root(),
             config_json: serde_json::json!({}),
             model: Arc::new(arc_swap::ArcSwapOption::from_pointee(Some(model))),
+            router: Arc::new(arc_swap::ArcSwapOption::empty()),
+            route: Arc::new(arc_swap::ArcSwapOption::empty()),
             config: AgentConfig::default(),
             storage: None,
             context_provider: None,
@@ -1443,6 +1654,8 @@ mod tests {
             path: agentik_types::AgentPath::root(),
             config_json: serde_json::json!({}),
             model: Arc::new(arc_swap::ArcSwapOption::from_pointee(Some(model))),
+            router: Arc::new(arc_swap::ArcSwapOption::empty()),
+            route: Arc::new(arc_swap::ArcSwapOption::empty()),
             config: AgentConfig::default(),
             storage: None,
             context_provider: None,
@@ -1541,6 +1754,8 @@ mod tests {
             path: agentik_types::AgentPath::root(),
             config_json: serde_json::json!({}),
             model: Arc::new(arc_swap::ArcSwapOption::from_pointee(Some(model))),
+            router: Arc::new(arc_swap::ArcSwapOption::empty()),
+            route: Arc::new(arc_swap::ArcSwapOption::empty()),
             config: AgentConfig::default(),
             storage: None,
             context_provider: None,
@@ -1622,6 +1837,8 @@ mod tests {
             path: agentik_types::AgentPath::root(),
             config_json: serde_json::json!({}),
             model: Arc::new(arc_swap::ArcSwapOption::from_pointee(Some(model))),
+            router: Arc::new(arc_swap::ArcSwapOption::empty()),
+            route: Arc::new(arc_swap::ArcSwapOption::empty()),
             config: AgentConfig::default(),
             storage: None,
             context_provider: None,
@@ -1711,6 +1928,8 @@ mod tests {
             path: agentik_types::AgentPath::root(),
             config_json: serde_json::json!({}),
             model: Arc::new(arc_swap::ArcSwapOption::from_pointee(Some(model))),
+            router: Arc::new(arc_swap::ArcSwapOption::empty()),
+            route: Arc::new(arc_swap::ArcSwapOption::empty()),
             config: AgentConfig::default(),
             storage: None,
             context_provider: None,
@@ -1753,7 +1972,7 @@ mod tests {
 
     /// Shared fixture: an `AgentCore` whose event channel drains into
     /// `tx`, so turn lifecycle events are observable.
-    fn turn_test_shared_with(
+    pub(super) fn turn_test_shared_with(
         model: agentik_sdk::model::Model,
         tx: tokio::sync::mpsc::UnboundedSender<AgentEvent>,
         tool_registry: crate::tools::ToolRegistry,
@@ -1764,6 +1983,8 @@ mod tests {
             path: agentik_types::AgentPath::root(),
             config_json: serde_json::json!({}),
             model: Arc::new(arc_swap::ArcSwapOption::from_pointee(Some(model))),
+            router: Arc::new(arc_swap::ArcSwapOption::empty()),
+            route: Arc::new(arc_swap::ArcSwapOption::empty()),
             config: AgentConfig::default(),
             storage: None,
             context_provider: None,
@@ -2114,5 +2335,641 @@ mod tests {
 
         // Cleanup: the watcher we spawned is cancelled with the session.
         cancel.cancel();
+    }
+}
+
+/// Strategy-group routing in the request loop: one member per turn, the
+/// tool loop stays on it, recoverable failures fail over within the
+/// `max_retries` budget, and a stream that breaks after publishing ends
+/// the inference instead of retrying.
+#[cfg(test)]
+mod route_tests {
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    use super::tests::turn_test_shared_with;
+    use super::*;
+    use crate::agent::AgentConfig;
+    use crate::model_router::{RouteDecision, RouteUnavailable, SwitchReason, set_router};
+    use crate::testing::dummy_model_info;
+    use agentik_sdk::AgentMessageExt;
+    use agentik_sdk::provider::client::MockApiClient;
+    use agentik_sdk::streaming::MessageStream;
+    use agentik_sdk::types::messages::ImageSource;
+    use agentik_sdk::types::{ContentBlockDelta, MessageStreamEvent};
+    use agentik_types::TurnExecutionStatus;
+
+    /// One scripted attempt: the stream events, then either the final
+    /// message or the error that ends the stream.
+    type Attempt = (
+        Vec<MessageStreamEvent>,
+        std::result::Result<Message, AnthropicError>,
+    );
+
+    fn text_attempt(text: &str) -> Attempt {
+        (Vec::new(), Ok(Message::assistant_text(text)))
+    }
+
+    fn failure(status: u16) -> Attempt {
+        (
+            Vec::new(),
+            Err(AnthropicError::from_status(status, "upstream".into())),
+        )
+    }
+
+    /// A model answering with `attempts` in order and counting its calls.
+    fn attempt_model(
+        name: &'static str,
+        attempts: Vec<Attempt>,
+    ) -> (agentik_sdk::model::Model, Arc<AtomicUsize>) {
+        let mut info = dummy_model_info(name);
+        info.context_length = 0; // unknown window: no compaction in these tests
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut mock = MockApiClient::new();
+        let remaining = Mutex::new(attempts.into_iter().collect::<VecDeque<_>>());
+        let counter = Arc::clone(&calls);
+        mock.expect_request_stream_with_system()
+            .times(0..)
+            .returning(move |_, _, _, _| {
+                counter.fetch_add(1, Ordering::SeqCst);
+                let (events, outcome) = remaining
+                    .lock()
+                    .unwrap()
+                    .pop_front()
+                    .expect("the model was called more times than its script allows");
+                Ok(match outcome {
+                    Ok(message) => MessageStream::from_events(events, message),
+                    Err(error) => MessageStream::from_events_then_error(events, error),
+                })
+            });
+        (agentik_sdk::model::Model::with_client(info, mock), calls)
+    }
+
+    fn member(
+        member: &str,
+        model: agentik_sdk::model::Model,
+    ) -> (String, agentik_sdk::model::Model) {
+        (member.to_string(), model)
+    }
+
+    /// A two-member "顺序主备" router with a per-member cooldown: a member
+    /// reported failed is never offered again, and `select` returns the
+    /// first member that is neither excluded nor cooling.
+    struct TestRouter {
+        members: Vec<(String, agentik_sdk::model::Model)>,
+        selects: Mutex<Vec<(Option<String>, Vec<String>)>>,
+        failures: Mutex<Vec<String>>,
+        earliest_retry: Duration,
+        /// Fires whenever a failure is reported.
+        failed: tokio::sync::Notify,
+    }
+
+    impl TestRouter {
+        fn new(
+            members: Vec<(String, agentik_sdk::model::Model)>,
+            earliest_retry: Duration,
+        ) -> Arc<Self> {
+            Arc::new(Self {
+                members,
+                selects: Mutex::new(Vec::new()),
+                failures: Mutex::new(Vec::new()),
+                earliest_retry,
+                failed: tokio::sync::Notify::new(),
+            })
+        }
+
+        fn select_count(&self) -> usize {
+            self.selects.lock().unwrap().len()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ModelRouter for TestRouter {
+        async fn select(
+            &self,
+            request: RouteRequest<'_>,
+        ) -> std::result::Result<RouteDecision, RouteUnavailable> {
+            let tried: Vec<String> = request.tried.to_vec();
+            let failed = self.failures.lock().unwrap().clone();
+            self.selects
+                .lock()
+                .unwrap()
+                .push((request.sticky.map(str::to_string), tried.clone()));
+            self.members
+                .iter()
+                .find(|(name, model)| {
+                    Some(name.as_str()) != request.sticky
+                        && !tried.contains(name)
+                        && !failed.contains(name)
+                        && missing_capability(model, &request.needs).is_none()
+                })
+                .map(|(name, model)| RouteDecision {
+                    model: model.clone(),
+                    group_id: "g1".into(),
+                    group_name: "test-group".into(),
+                    member: name.clone(),
+                })
+                .ok_or_else(|| RouteUnavailable {
+                    message: format!(
+                        "no member of group `test-group` is available (tried: {})",
+                        tried.join(", ")
+                    ),
+                    earliest_retry: Some(self.earliest_retry),
+                })
+        }
+
+        async fn report_failure(&self, failure: &RouteFailure) {
+            self.failures.lock().unwrap().push(failure.member.clone());
+            self.failed.notify_one();
+        }
+    }
+
+    fn shared_with_router(
+        model: agentik_sdk::model::Model,
+        tx: tokio::sync::mpsc::UnboundedSender<AgentEvent>,
+        router: Arc<dyn ModelRouter>,
+    ) -> Arc<super::super::AgentCore> {
+        let mut registry = crate::tools::ToolRegistry::new();
+        registry
+            .register_all(crate::tools::task_registrations(Arc::new(
+                tokio::sync::RwLock::new(crate::tools::TaskStore::new()),
+            )))
+            .unwrap();
+        let shared = turn_test_shared_with(model, tx, registry, None);
+        set_router(&shared.router, Some(router));
+        shared
+    }
+
+    fn drain(rx: &mut UnboundedReceiver<AgentEvent>) -> Vec<AgentEvent> {
+        let mut out = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            out.push(event);
+        }
+        out
+    }
+
+    fn count(events: &[AgentEvent], matches: impl Fn(&AgentEvent) -> bool) -> usize {
+        events.iter().filter(|event| matches(event)).count()
+    }
+
+    async fn run_turn(session: &mut Context) {
+        let (internal_tx, mut internal_rx) = tokio::sync::mpsc::unbounded_channel();
+        session
+            .run_context(&internal_tx, &mut internal_rx, None)
+            .await;
+    }
+
+    /// Primary answers 429 → the backup takes over inside the same
+    /// inference, runs the tool, and stays for the follow-up request.
+    #[tokio::test]
+    async fn failover_moves_to_the_next_member_which_then_runs_the_tool_loop() {
+        let (primary_model, primary_calls) = attempt_model("primary", vec![failure(429)]);
+        let (backup_model, backup_calls) = attempt_model(
+            "backup",
+            vec![
+                (
+                    Vec::new(),
+                    Ok(Message::assistant_tool_use(
+                        "call_1",
+                        "view_task_status",
+                        serde_json::json!({"task": 1}),
+                    )),
+                ),
+                text_attempt("done"),
+            ],
+        );
+        let router = TestRouter::new(
+            vec![
+                member("p:primary", primary_model),
+                member("p:backup", backup_model),
+            ],
+            Duration::from_secs(30),
+        );
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let shared = shared_with_router(attempt_model("slot", vec![]).0, tx, router.clone());
+        let mut session = Context::new_for_tests(shared, agentik_types::AgentPath::root());
+        session.remember(Message::user("go")).unwrap();
+
+        run_turn(&mut session).await;
+
+        assert_eq!(primary_calls.load(Ordering::SeqCst), 1);
+        // One inference failed over + the follow-up after the tool result.
+        assert_eq!(backup_calls.load(Ordering::SeqCst), 2);
+        let events = drain(&mut rx);
+        assert_eq!(
+            count(&events, |event| matches!(
+                event,
+                AgentEvent::ToolResult { .. }
+            )),
+            1,
+            "the tool must run exactly once"
+        );
+        assert_eq!(
+            count(
+                &events,
+                |event| matches!(event, AgentEvent::LlmResponse(text) if text == "done")
+            ),
+            1
+        );
+        assert_eq!(router.failures.lock().unwrap().as_slice(), ["p:primary"]);
+        assert_eq!(
+            router.select_count(),
+            2,
+            "one selection per attempt, none per tool round"
+        );
+        assert_eq!(
+            router.selects.lock().unwrap()[1],
+            (None, vec!["p:primary".to_string()]),
+            "the failed member is excluded through `tried`"
+        );
+        let route = session
+            .core
+            .route
+            .load_full()
+            .expect("a route was recorded");
+        assert_eq!(route.member, "p:backup");
+        assert_eq!(route.reason, SwitchReason::Failover.detail());
+        assert_eq!(route.attempt, 2);
+        assert_eq!(session.telemetry.turn_count, 1);
+    }
+
+    /// Within a turn the tool loop never asks the router again; the next
+    /// user turn selects afresh.
+    #[tokio::test]
+    async fn tool_loop_keeps_one_member_and_the_next_turn_selects_again() {
+        let (model, calls) = attempt_model(
+            "a",
+            vec![
+                (
+                    Vec::new(),
+                    Ok(Message::assistant_tool_use(
+                        "call_1",
+                        "view_task_status",
+                        serde_json::json!({"task": 1}),
+                    )),
+                ),
+                text_attempt("first turn"),
+                text_attempt("second turn"),
+            ],
+        );
+        let router = TestRouter::new(vec![member("p:a", model)], Duration::from_secs(30));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let shared = shared_with_router(attempt_model("slot", vec![]).0, tx, router.clone());
+        let mut session = Context::new_for_tests(shared, agentik_types::AgentPath::root());
+
+        session.remember(Message::user("go")).unwrap();
+        run_turn(&mut session).await;
+        assert_eq!(calls.load(Ordering::SeqCst), 2, "tool call + follow-up");
+        assert_eq!(router.select_count(), 1, "one selection for the whole turn");
+        let route = session.core.route.load_full().unwrap();
+        assert_eq!(route.reason, SwitchReason::Initial.detail());
+        assert_eq!(route.attempt, 1);
+
+        session.remember(Message::user("again")).unwrap();
+        run_turn(&mut session).await;
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        assert_eq!(router.select_count(), 2, "a new turn selects again");
+        let events = drain(&mut rx);
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(
+                    event,
+                    AgentEvent::TurnCompleted {
+                        status: TurnExecutionStatus::Completed,
+                        ..
+                    }
+                ))
+                .count(),
+            2,
+            "both turns complete"
+        );
+    }
+
+    /// Every upstream attempt, on any member, draws from `max_retries`:
+    /// once the budget is gone (or every member is cooling with no retry
+    /// left worth waiting for) the request fails with a diagnosable error.
+    #[tokio::test]
+    async fn all_members_failing_is_bounded_by_the_retry_budget() {
+        let max_retries = AgentConfig::default().max_retries;
+        let (primary_model, primary_calls) =
+            attempt_model("primary", vec![failure(429); max_retries + 1]);
+        let (backup_model, backup_calls) =
+            attempt_model("backup", vec![failure(503); max_retries + 1]);
+        let router = TestRouter::new(
+            vec![
+                member("p:primary", primary_model),
+                member("p:backup", backup_model),
+            ],
+            Duration::from_millis(1),
+        );
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let shared = shared_with_router(attempt_model("slot", vec![]).0, tx, router.clone());
+        let mut session = Context::new_for_tests(shared, agentik_types::AgentPath::root());
+        session.remember(Message::user("go")).unwrap();
+
+        let (internal_tx, _internal_rx) = tokio::sync::mpsc::unbounded_channel();
+        let outcome = session.agent_workflow(&internal_tx, None).await;
+        let error = outcome.expect_err("every member failed");
+        let message = error.to_string();
+        assert!(
+            message.contains("test-group") && message.contains("attempts used"),
+            "the error must name the group and the spent budget: {message}"
+        );
+        let total = primary_calls.load(Ordering::SeqCst) + backup_calls.load(Ordering::SeqCst);
+        // The unrouted loop allows the first attempt plus `max_retries`
+        // retries; failover inside one inference spends the same budget,
+        // and stops early once every member is cooling rather than waiting
+        // out a cooldown for a last attempt the budget would still allow.
+        assert!(
+            (2..=max_retries).contains(&total),
+            "upstream attempts must stay within the retry budget, got {total}"
+        );
+        assert_eq!(
+            total, max_retries,
+            "a fully failing group spends the whole budget"
+        );
+    }
+
+    /// Cancelling while every member is cooling down stops the wait.
+    #[tokio::test]
+    async fn cancel_during_the_cooldown_wait_ends_the_request() {
+        let (primary_model, primary_calls) = attempt_model("primary", vec![failure(429)]);
+        let (backup_model, backup_calls) = attempt_model("backup", vec![failure(429)]);
+        let router = TestRouter::new(
+            vec![
+                member("p:primary", primary_model),
+                member("p:backup", backup_model),
+            ],
+            Duration::from_secs(600),
+        );
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let shared = shared_with_router(attempt_model("slot", vec![]).0, tx, router.clone());
+        let mut session = Context::new_for_tests(shared, agentik_types::AgentPath::root());
+        session.remember(Message::user("go")).unwrap();
+
+        let cancel_token = session.cancel_token.clone();
+        let runner = tokio::spawn(async move {
+            let (internal_tx, mut internal_rx) = tokio::sync::mpsc::unbounded_channel();
+            session
+                .run_context(&internal_tx, &mut internal_rx, None)
+                .await;
+        });
+        // Both members failed → the loop is parked on the cooldown wait.
+        for _ in 0..2 {
+            router.failed.notified().await;
+        }
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(
+            !runner.is_finished(),
+            "the request waits for a cooldown instead of failing fast"
+        );
+        cancel_token.cancel();
+        tokio::time::timeout(Duration::from_secs(5), runner)
+            .await
+            .expect("cancel must end the wait")
+            .unwrap();
+        assert_eq!(primary_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(backup_calls.load(Ordering::SeqCst), 1);
+    }
+
+    /// A stream that drops after publishing text ends the inference: no
+    /// retry on the same model, no failover, one answer on the wire.
+    #[tokio::test]
+    async fn stream_break_after_output_is_not_retried_or_failed_over() {
+        let partial = vec![MessageStreamEvent::ContentBlockDelta {
+            index: 0,
+            delta: ContentBlockDelta::TextDelta {
+                text: "partial".into(),
+            },
+        }];
+        let (primary_model, primary_calls) = attempt_model(
+            "primary",
+            vec![
+                (
+                    partial,
+                    Err(AnthropicError::StreamError("connection reset".into())),
+                ),
+                text_attempt("must not be requested"),
+            ],
+        );
+        let (backup_model, backup_calls) =
+            attempt_model("backup", vec![text_attempt("must not be requested")]);
+        let router = TestRouter::new(
+            vec![
+                member("p:primary", primary_model),
+                member("p:backup", backup_model),
+            ],
+            Duration::from_secs(30),
+        );
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let shared = shared_with_router(attempt_model("slot", vec![]).0, tx, router.clone());
+        let mut session = Context::new_for_tests(shared, agentik_types::AgentPath::root());
+        session.remember(Message::user("go")).unwrap();
+
+        let (internal_tx, _internal_rx) = tokio::sync::mpsc::unbounded_channel();
+        let error = session.agent_workflow(&internal_tx, None).await;
+        assert!(
+            matches!(error, Err(AgentError::StreamInterrupted { .. })),
+            "a published stream must end the request, got {error:?}"
+        );
+        assert_eq!(primary_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(backup_calls.load(Ordering::SeqCst), 0);
+        assert!(router.failures.lock().unwrap().is_empty());
+        let events = drain(&mut rx);
+        assert_eq!(
+            count(
+                &events,
+                |event| matches!(event, AgentEvent::TextDelta(text) if text == "partial")
+            ),
+            1,
+            "exactly one partial answer reaches observers"
+        );
+        assert_eq!(
+            count(&events, |event| matches!(
+                event,
+                AgentEvent::RetryableError { .. }
+            )),
+            0
+        );
+    }
+
+    /// The same boundary without a router: a plain model that drops after
+    /// publishing is not retried either (it used to answer twice).
+    #[tokio::test]
+    async fn plain_model_stream_break_after_output_is_not_retried() {
+        let partial = vec![MessageStreamEvent::ContentBlockDelta {
+            index: 0,
+            delta: ContentBlockDelta::TextDelta {
+                text: "partial".into(),
+            },
+        }];
+        let (model, calls) = attempt_model(
+            "plain",
+            vec![
+                (
+                    partial,
+                    Err(AnthropicError::StreamError("connection reset".into())),
+                ),
+                text_attempt("must not be requested"),
+            ],
+        );
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut registry = crate::tools::ToolRegistry::new();
+        registry
+            .register_all(crate::tools::task_registrations(Arc::new(
+                tokio::sync::RwLock::new(crate::tools::TaskStore::new()),
+            )))
+            .unwrap();
+        let shared = turn_test_shared_with(model, tx, registry, None);
+        let mut session = Context::new_for_tests(shared, agentik_types::AgentPath::root());
+        session.remember(Message::user("go")).unwrap();
+
+        let (internal_tx, _internal_rx) = tokio::sync::mpsc::unbounded_channel();
+        let error = session.agent_workflow(&internal_tx, None).await;
+        assert!(
+            matches!(error, Err(AgentError::StreamInterrupted { .. })),
+            "{error:?}"
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    /// A stream that breaks before anything was published is indistinguishable
+    /// from a failed request: the member is cooled and the backup answers.
+    #[tokio::test]
+    async fn stream_break_before_output_fails_over() {
+        let (primary_model, primary_calls) = attempt_model(
+            "primary",
+            vec![(
+                Vec::new(),
+                Err(AnthropicError::StreamError("stream stalled".into())),
+            )],
+        );
+        let (backup_model, backup_calls) =
+            attempt_model("backup", vec![text_attempt("from backup")]);
+        let router = TestRouter::new(
+            vec![
+                member("p:primary", primary_model),
+                member("p:backup", backup_model),
+            ],
+            Duration::from_secs(30),
+        );
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let shared = shared_with_router(attempt_model("slot", vec![]).0, tx, router.clone());
+        let mut session = Context::new_for_tests(shared, agentik_types::AgentPath::root());
+        session.remember(Message::user("go")).unwrap();
+
+        run_turn(&mut session).await;
+        assert_eq!(primary_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(backup_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(router.failures.lock().unwrap().as_slice(), ["p:primary"]);
+        let events = drain(&mut rx);
+        assert_eq!(
+            count(
+                &events,
+                |event| matches!(event, AgentEvent::LlmResponse(text) if text == "from backup")
+            ),
+            1
+        );
+    }
+
+    /// New input that raises the requirements moves the turn off a member
+    /// that no longer qualifies.
+    #[tokio::test]
+    async fn new_input_the_member_cannot_serve_moves_the_turn() {
+        let (mut primary_info, mut backup_info) =
+            (dummy_model_info("primary"), dummy_model_info("backup"));
+        primary_info.vision_ability = false;
+        primary_info.context_length = 0;
+        let (primary_calls, backup_calls) =
+            (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        backup_info.context_length = 0;
+        let mut primary = MockApiClient::new();
+        let calls = Arc::clone(&primary_calls);
+        primary
+            .expect_request_stream_with_system()
+            .times(1)
+            .returning(move |_, _, _, _| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(MessageStream::from_events(
+                    Vec::new(),
+                    Message::assistant_text("no vision"),
+                ))
+            });
+        let mut backup = MockApiClient::new();
+        let calls = Arc::clone(&backup_calls);
+        backup
+            .expect_request_stream_with_system()
+            .times(1)
+            .returning(move |_, _, _, _| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(MessageStream::from_events(
+                    Vec::new(),
+                    Message::assistant_text("saw the image"),
+                ))
+            });
+        let primary_model = agentik_sdk::model::Model::with_client(primary_info, primary);
+        let backup_model = agentik_sdk::model::Model::with_client(backup_info, backup);
+        let router = TestRouter::new(
+            vec![
+                member("p:primary", primary_model),
+                member("p:backup", backup_model),
+            ],
+            Duration::from_secs(30),
+        );
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let shared = shared_with_router(attempt_model("slot", vec![]).0, tx, router.clone());
+        let mut session = Context::new_for_tests(shared, agentik_types::AgentPath::root());
+
+        session.remember(Message::user("go")).unwrap();
+        let (internal_tx, _internal_rx) = tokio::sync::mpsc::unbounded_channel();
+        session.agent_workflow(&internal_tx, None).await.unwrap();
+        assert_eq!(session.core.route.load_full().unwrap().member, "p:primary");
+        assert_eq!(router.select_count(), 1);
+
+        // Still the same turn: the member is sticky until new input carries
+        // a requirement it cannot serve.
+        session
+            .remember(Message::user_blocks(vec![
+                ContentBlock::Image {
+                    source: ImageSource::Base64 {
+                        media_type: "image/png".into(),
+                        data: "AA==".into(),
+                    },
+                },
+                ContentBlock::Text {
+                    text: "what is this?".into(),
+                },
+            ]))
+            .unwrap();
+        session.agent_workflow(&internal_tx, None).await.unwrap();
+
+        assert_eq!(primary_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(backup_calls.load(Ordering::SeqCst), 1);
+        let route = session.core.route.load_full().unwrap();
+        assert_eq!(route.member, "p:backup");
+        assert_eq!(
+            route.reason,
+            SwitchReason::Ineligible {
+                requirement: "vision"
+            }
+            .detail()
+        );
+        let (sticky, tried) = &router.selects.lock().unwrap()[1];
+        assert_eq!(sticky.as_deref(), Some("p:primary"));
+        assert!(
+            tried.is_empty(),
+            "the primary did not fail — it stopped qualifying"
+        );
+        let events = drain(&mut rx);
+        assert_eq!(
+            count(
+                &events,
+                |event| matches!(event, AgentEvent::LlmResponse(text) if text == "saw the image")
+            ),
+            1
+        );
     }
 }

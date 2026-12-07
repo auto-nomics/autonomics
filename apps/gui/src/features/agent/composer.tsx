@@ -13,8 +13,9 @@ import {
   Cpu,
   GitFork,
   Square,
+  Layers,
 } from "lucide-react";
-import type { ModelRow } from "@/types";
+import type { AgentModelInfo, ModelGroup, ModelRow } from "@/types";
 import { Button } from "@/components/ui/button";
 import {
   Command,
@@ -52,6 +53,13 @@ export function modelShortLabel(spec: string | null | undefined) {
   return spec ? (spec.split(":").filter(Boolean).pop() ?? spec) : null;
 }
 
+/** What the composer shows for the agent's model: `group · member` when a
+ *  strategy group is configured, else the plain model. */
+export function modelPillLabel(spec: string | null | undefined, group: string | null | undefined) {
+  const member = modelShortLabel(spec);
+  return group ? `${group} · ${member ?? "?"}` : member;
+}
+
 /** Lifecycle states that mean "no turn in flight" — anything else keeps
  *  the composer's send button in cancel mode with the status ring. */
 const TERMINAL_LIFECYCLE = new Set([
@@ -78,6 +86,10 @@ export type AgentComposerProps = {
   currentModelSpec: string | null;
   /** Cached catalog rows (all providers) for the composer model switcher. */
   modelCatalog: ModelRow[];
+  /** Strategy groups, listed above the models in the switcher. */
+  modelGroups: ModelGroup[];
+  /** Group and switch reason from `GET /agents/{name}/model`, once read. */
+  modelInfo?: AgentModelInfo | null;
   /** Fetches the catalog once; the switcher awaits it before opening so
    *  the list never shows a stale empty state. */
   onLoadModelCatalog: () => Promise<void>;
@@ -131,7 +143,9 @@ export function AgentComposer(props: AgentComposerProps) {
     !turnActive && (lifecycle.includes("cancel") || lifecycle.includes("abort"));
   const tone = agentStatusTone(status);
   const running = statusLabel(status);
-  const currentModelShort = modelShortLabel(props.currentModelSpec);
+  const currentGroup = props.modelGroups.find(group => group.name === props.modelInfo?.group) ?? null;
+  const currentModelShort = modelPillLabel(props.currentModelSpec, currentGroup?.name);
+  const switchReason = currentGroup ? props.modelInfo?.switch_reason ?? null : null;
 
   const toggleModelPicker = async () => {
     if (modelPickerOpen) {
@@ -222,6 +236,30 @@ export function AgentComposer(props: AgentComposerProps) {
                       {t("modelPicker.empty")}
                     </div>
                   )}
+                  {props.modelGroups.length > 0 && <CommandGroup heading={t("modelPicker.groupsLabel")}>
+                    {props.modelGroups.map((group) => {
+                      const spec = `group:${group.id}`;
+                      const active = group.name === props.modelInfo?.group;
+                      return (
+                        <CommandItem
+                          key={spec}
+                          value={`${t("modelPicker.groupsLabel")} ${group.name}`}
+                          data-checked={active ? "true" : undefined}
+                          data-model-option={spec}
+                          onSelect={() => {
+                            setModelPickerOpen(false);
+                            if (!active) void props.onChangeModel(activeAgent, spec);
+                          }}
+                        >
+                          <Layers className="size-3.5 shrink-0 text-muted-foreground" />
+                          <span className="min-w-0 flex-1 truncate">{group.name}</span>
+                          <span className="shrink-0 pl-2 text-xs text-muted-foreground">
+                            {t("modelGroup.groupMembers", { count: group.members.length })}
+                          </span>
+                        </CommandItem>
+                      );
+                    })}
+                  </CommandGroup>}
                   <CommandGroup>
                     {props.modelCatalog.map((model) => {
                       const spec = `${model.provider_name}:${model.model_name}`;
@@ -230,6 +268,7 @@ export function AgentComposer(props: AgentComposerProps) {
                         <CommandItem
                           key={spec}
                           value={`${model.model_name} ${model.provider_name}`}
+                          data-model-option={spec}
                           data-checked={active ? "true" : undefined}
                           onSelect={() => {
                             setModelPickerOpen(false);
@@ -379,16 +418,25 @@ export function AgentComposer(props: AgentComposerProps) {
             onClick={() => void toggleModelPicker()}
             aria-expanded={modelPickerOpen}
             aria-label={t("composer.switchModel")}
-            title={props.currentModelSpec ? t("composer.currentModelTitle", { spec: props.currentModelSpec }) : t("composer.chooseModel")}
+            title={currentGroup
+              ? t("modelGroup.groupTitle", { group: currentGroup.name, model: props.currentModelSpec ?? "?", reason: switchReason ? t("modelGroup.switched", { reason: switchReason }) : "" })
+              : props.currentModelSpec ? t("composer.currentModelTitle", { spec: props.currentModelSpec }) : t("composer.chooseModel")}
             className={cn(
               "flex max-w-[45%] shrink-0 items-center gap-1 rounded-md border border-transparent px-1.5 py-0.5 transition hover:border-border hover:bg-background",
               modelPickerOpen && "border-border bg-background",
             )}
           >
             <Cpu className="size-3 shrink-0" />
-            <span className="truncate">{currentModelShort ?? t("composer.chooseModel")}</span>
+            <span className="truncate" data-testid="composer-model-label">{currentModelShort ?? t("composer.chooseModel")}</span>
             <ChevronDown className={cn("size-3 shrink-0 transition-transform", modelPickerOpen && "rotate-180")} />
           </button>
+          {/* Why the strategy group changed member this turn — outside the
+              pill, which truncates, so the reason stays readable. */}
+          {switchReason && (
+            <span data-model-switch-reason="" className="min-w-0 truncate rounded bg-secondary px-1.5 py-0.5 text-[10px] text-secondary-foreground" title={switchReason}>
+              {t("modelGroup.switched", { reason: switchReason })}
+            </span>
+          )}
           <button
             type="button"
             data-composer-popover=""

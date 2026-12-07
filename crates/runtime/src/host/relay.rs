@@ -23,7 +23,7 @@ pub(super) enum AgentCommand {
     Shutdown,
     Cancel,
     ListContexts,
-    SetModel(Model),
+    SetModel(crate::model_actor::ModelBinding),
     Compact,
 }
 
@@ -51,6 +51,15 @@ pub(super) struct AgentEntry {
     /// Allows querying and hot-swapping the model without direct
     /// access to the moved AgentHandle.
     pub(super) model: Arc<ArcSwapOption<Model>>,
+    /// The agent's published route (group member of the current turn).
+    pub(super) route: Arc<agentik_core::model_router::RouteCell>,
+    /// Name of the strategy group the agent is configured with. Set when
+    /// the binding is applied — before any turn runs — so status readers
+    /// can name the group from the start.
+    pub(super) group: Option<String>,
+    /// Last `RouteInfo::seq` observed on `route`; a change is announced as
+    /// `AgentModelChanged`.
+    pub(super) observed_route_seq: u64,
     /// Shared memory backend — same Arc as the agent's runtime.
     pub(super) memory: Arc<MemoryBackend>,
     /// Set when the host enqueues an inbound message but the target agent has
@@ -95,6 +104,8 @@ impl RuntimeHost {
         let agent_id = handle.agent_id;
         let relay_name = path.as_str().to_string();
         let model = handle.model.clone(); // Clone Arc before moving handle
+        let route = handle.route.clone();
+        let group = handle.group.clone();
         let memory = Arc::clone(&handle.memory);
         let mut info = info;
         info.agent_id = Some(agent_id);
@@ -125,6 +136,9 @@ impl RuntimeHost {
                 last_event: info.last_event.clone(),
                 info: info.clone(),
                 model,
+                route,
+                group,
+                observed_route_seq: 0,
                 memory,
                 inbound_pending: Arc::new(AtomicBool::new(false)),
                 idle_since: Some(std::time::Instant::now()),
@@ -336,8 +350,8 @@ impl AgentRelay {
                     Some(AgentCommand::ListContexts) => {
                         self.handle.list_contexts();
                     }
-                    Some(AgentCommand::SetModel(model)) => {
-                        self.handle.set_model(model);
+                    Some(AgentCommand::SetModel(binding)) => {
+                        self.handle.set_binding(binding);
                     }
                     Some(AgentCommand::Compact) => {
                         self.handle.compact();

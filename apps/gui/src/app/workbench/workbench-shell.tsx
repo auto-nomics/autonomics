@@ -108,7 +108,7 @@ function AgentWorkspaceHost({ path, visible, runtime, onSpawn }: { path: string;
       }}
       onCancel={() => void gatewayRequest("POST", `/agents/${path}/cancel`).catch(cause => window.alert(String(cause)))}
       onCompact={() => void gatewayRequest("POST", `/agents/${path}/compact`).catch(cause => window.alert(String(cause)))}
-      modelCatalog={runtime.modelCatalog} onLoadModelCatalog={runtime.loadModelCatalog} onChangeModel={runtime.setAgentModel}
+      modelCatalog={runtime.modelCatalog} modelGroups={runtime.modelGroups} modelInfo={runtime.agentModels[path]} onLoadModelCatalog={runtime.loadModelCatalog} onChangeModel={runtime.setAgentModel}
       agentEffort={runtime.agentEfforts[path]} onRefreshEffort={refreshEffort} onChangeEffort={runtime.setAgentEffort}
       onSelectAgent={select} openTabs={runtime.openTabs} onCloseAgent={runtime.closeTab} onSpawn={onSpawn}
       storedAgents={runtime.storedAgents} onSearchStoredAgents={query => void runtime.refreshStoredAgents(query)}

@@ -179,8 +179,8 @@ impl RuntimeHost {
             }
 
             // ── Model management ──
-            HostCommand::SetAgentModel { name, model } => {
-                self.handle_set_agent_model(name, model);
+            HostCommand::SetAgentModel { name, binding } => {
+                self.handle_set_agent_model(name, binding);
             }
             HostCommand::SetAgentRuntimeConfig {
                 name,

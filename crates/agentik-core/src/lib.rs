@@ -4,6 +4,7 @@ pub mod context;
 pub mod error;
 pub mod lifecycle;
 pub mod memory;
+pub mod model_router;
 // pub mod process; // TODO: process module lives in runtime
 pub mod profile;
 pub mod prompt;

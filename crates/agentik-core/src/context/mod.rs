@@ -205,6 +205,12 @@ pub struct Context {
     /// [`TurnExecutionStatus::Pause`]; the next `begin_turn` re-adopts it so
     /// the wake turn stays attributable to the pending delegation.
     pub(crate) resume_delegation_id: Option<Uuid>,
+    /// The group member this turn is pinned to. `None` without a router
+    /// or before the turn's first request; reset by `begin_turn` so each
+    /// user turn selects afresh and the tool loop inside it stays put.
+    pub(crate) route: Option<crate::model_router::TurnRoute>,
+    /// Monotonic counter stamping every route change (see `RouteInfo::seq`).
+    pub(crate) route_seq: u64,
 
     /// System prompt set by `build_context` and consumed by `request`.
     /// Kept separate from `messages` so the sanitizer never sees it
@@ -267,6 +273,8 @@ impl Context {
             cancel_token: CancellationToken::new(),
             active_wait_watchers: HashMap::new(),
             resume_delegation_id: None,
+            route: None,
+            route_seq: 0,
             pending_system_prompt: None,
             plan,
             turn: None,

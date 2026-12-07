@@ -17,6 +17,7 @@ pub mod instance_lock;
 pub mod manuscript_tools;
 pub mod model_actor;
 pub mod model_bootstrap;
+pub mod model_pool;
 pub mod tools;
 
 pub use config::slurm::SlurmSiteProfile;

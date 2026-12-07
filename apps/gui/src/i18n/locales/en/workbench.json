@@ -183,7 +183,10 @@
     "openAgent": "Open agent {{path}} ({{status}})",
     "catalogFailed": "Failed to load model catalog",
     "catalogEmpty": "Model catalog is empty — add models in Settings → Models",
-    "effortUnsupported": "The current model does not support thinking"
+    "effortUnsupported": "The current model does not support thinking",
+    "group": "Group: ",
+    "switchReason": "Member switched: ",
+    "groupShortcut": "group · {{count}}"
   },
   "windowControls": {
     "minimize": "Minimize",

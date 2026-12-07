@@ -16,9 +16,11 @@ import {
 } from "@/gateway";
 import type {
   AgentInfo,
+  AgentModelInfo,
   BackendMessage,
   ChatItem,
   GatewayFrame,
+  ModelGroup,
   ModelRow,
   ContextInfo,
   StateSnapshot,
@@ -222,6 +224,9 @@ export function useAgentRuntime() {
   const [busy, setBusy] = useState<string | null>(null);
   // Model catalog for the composer switcher; fetched lazily on first open.
   const [modelCatalog, setModelCatalog] = useState<ModelRow[]>([]);
+  // Strategy groups from the same catalogue; listed above the models in
+  // every model picker.
+  const [modelGroups, setModelGroups] = useState<ModelGroup[]>([]);
   const modelCatalogLoaded = useRef(false);
   // Bottom-panel feeds: the frame log (delta frames elided) and notices.
   const [frameLog, setFrameLog] = useState<FrameLogEntry[]>([]);
@@ -574,6 +579,10 @@ export function useAgentRuntime() {
         setAgents((current) => current.map((agent) => agent.path === event.path
           ? { ...agent, model: event.spec, context_length: event.context_length }
           : agent));
+        // A strategy group moving to another member arrives the same way
+        // as an explicit switch; re-reading tells the two apart and picks
+        // up the switch reason.
+        void refreshAgentEffort(event.path);
       } else if (event.kind === "agent_unregistered") {
         // The live instance went away — under virtual-actor mode this is
         // usually idle-TTL passivation (event.cause "idle_passivation"),
@@ -879,24 +888,25 @@ export function useAgentRuntime() {
     try {
       const catalog = await gatewayRequest("GET", "/model-config");
       setModelCatalog(catalog?.models ?? []);
+      setModelGroups(catalog?.groups ?? []);
     } catch (cause) {
       modelCatalogLoaded.current = false;
       throw cause;
     }
   }, []);
 
-  /** Hot-swaps an agent's model (`provider:model` spec); the daemon also
-   *  persists the preference and broadcasts `agent_model_changed`, which
-   *  keeps every workspace in sync — the local update only covers a
-   *  missed event and is idempotent with the reducer. */
+  /** Hot-swaps an agent's model (`provider:model` spec) or strategy group
+   *  (`group:<id>` spec); the daemon also persists the preference and
+   *  broadcasts `agent_model_changed`, which keeps every workspace in
+   *  sync — the local update only covers a missed event and is idempotent
+   *  with the reducer. */
   const setAgentModel = async (path: string, spec: string) => {
     try {
       await gatewayRequest("PUT", `/agents/${path}/model`, { spec });
-      setAgents((current) => current.map((agent) => agent.path === path
-        ? { ...agent, model: spec }
-        : agent));
-      // The effective reasoning effort comes from the model, so re-read it.
-      void refreshAgentEffort(path);
+      // The effective reasoning effort comes from the model, so re-read
+      // it. The read also resolves a group to the member actually serving
+      // requests, which is what the registry shows.
+      await refreshAgentEffort(path);
     } catch (cause) {
       appendMessage(path, makeItem("error", i18n.t("workbench:runtime.modelFailed", { cause: String(cause) })));
     }
@@ -906,13 +916,18 @@ export function useAgentRuntime() {
    *  `null` = the model has no thinking support). Read from the model
    *  info endpoint, which resolves override + model default. */
   const [agentEfforts, setAgentEfforts] = useState<Record<string, string | null>>({});
-  const [agentModels, setAgentModels] = useState<Record<string, { model: string; context_length: number }>>({});
+  const [agentModels, setAgentModels] = useState<Record<string, AgentModelInfo>>({});
   const refreshAgentEffort = useCallback(async (path: string) => {
     if (!path) return;
     try {
-      const info = await gatewayRequest("GET", `/agents/${path}/model`);
+      const info = await gatewayRequest("GET", `/agents/${path}/model`) as AgentModelInfo;
       setAgentEfforts((current) => ({ ...current, [path]: info?.reasoning_effort ?? null }));
-      setAgentModels((current) => ({ ...current, [path]: { model: info.model, context_length: info.context_length } }));
+      setAgentModels((current) => ({ ...current, [path]: info }));
+      // The registry row shows the model serving requests — for a group,
+      // its current member rather than the placeholder.
+      if (info?.model) setAgents((current) => current.map((agent) => agent.path === path && agent.model !== info.model
+        ? { ...agent, model: info.model, context_length: info.context_length }
+        : agent));
     } catch { /* the composer pill falls back to the generic label */ }
   }, []);
 
@@ -997,6 +1012,7 @@ export function useAgentRuntime() {
     queuedMessages,
     // model switching
     modelCatalog,
+    modelGroups,
     loadModelCatalog,
     setAgentModel,
     // reasoning effort

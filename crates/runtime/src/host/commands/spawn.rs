@@ -25,7 +25,7 @@ impl RuntimeHost {
         name: String,
         caller_path: agentik_types::AgentPath,
         config: AgentProfileConfig,
-        model_override: Option<Model>,
+        model_override: Option<crate::model_actor::ModelBinding>,
         operator: bool,
         reply_tx: tokio::sync::oneshot::Sender<std::result::Result<String, String>>,
     ) {
@@ -61,15 +61,18 @@ impl RuntimeHost {
             return;
         }
         // Resolve model: use override if provided, else global model.
-        let model = match (model_override, self.model.as_ref()) {
-            (Some(m), _) => Arc::new(ArcSwapOption::from_pointee(Some(m))),
-            (None, Some(g)) => g.clone(),
+        let model = match (&model_override, self.model.as_ref()) {
+            // A private slot; `spawn_agent` installs a group's router.
+            (Some(binding), _) => {
+                let model = binding.placeholder();
+                Arc::new(ArcSwapOption::from_pointee(Some(model)))
+            }
+            (None, Some(global)) => global.clone(),
             (None, None) => {
                 let _ = reply_tx.send(Err("No model configured on host.".into()));
                 return;
             }
         };
-
         let infra = self.infra.clone();
         let reg_tx = self.registration_tx.clone();
         let info = capability_from_kind(child_path.name(), child_path.as_str(), config.kind);
@@ -78,7 +81,7 @@ impl RuntimeHost {
         self.infra.runtime_handle.spawn(async move {
             let result = AssertUnwindSafe(async {
                 infra
-                    .spawn_agent(&path_for_spawn, &config, model, None)
+                    .spawn_agent(&path_for_spawn, &config, model, model_override)
                     .await
             })
             .catch_unwind()

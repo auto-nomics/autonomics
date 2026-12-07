@@ -143,6 +143,21 @@ impl Agent {
         self.shared.model.store(Some(model));
     }
 
+    /// The shared strategy-group router slot (empty for a plain model).
+    pub fn router_handle(&self) -> &Arc<crate::model_router::RouterSlot> {
+        &self.shared.router
+    }
+
+    /// The member the current (or most recent) turn runs on.
+    pub fn route_info(&self) -> Option<crate::model_router::RouteInfo> {
+        self.shared.route.load_full().as_deref().cloned()
+    }
+
+    /// The cell the agent loop publishes its current route to.
+    pub fn route_cell(&self) -> Arc<crate::model_router::RouteCell> {
+        Arc::clone(&self.shared.route)
+    }
+
     pub fn internal_event_tx(&self) -> UnboundedSender<InternalEvent> {
         self.internal_event_tx.clone()
     }

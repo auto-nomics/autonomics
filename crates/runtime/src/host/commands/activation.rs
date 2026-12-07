@@ -156,11 +156,13 @@ async fn activate_identity(
     let agent_path = agentik_types::AgentPath::try_from(path)
         .map_err(|error| format!("stored agent path `{path}` is invalid: {error}"))?;
 
+    // `preferred_model` is a selection string: `provider:model` or
+    // `group:<id>`.
     let model_override = match config.preferred_model.as_deref() {
         Some(spec) => {
             let resolver = resolver
                 .ok_or("no model resolver installed; cannot resolve the agent's preferred model")?;
-            Some(resolver.resolve(spec).await?)
+            Some(resolver.bind(spec).await?)
         }
         None => None,
     };
