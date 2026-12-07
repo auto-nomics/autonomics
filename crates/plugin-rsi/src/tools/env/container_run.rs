@@ -9,7 +9,7 @@ use container_runtime::{
 };
 use serde_json::json;
 
-use crate::environment::store::load_manifest;
+use environment_manager::load_environment_manifest;
 
 use super::EnvToolState;
 use super::{resolve_target, tool_error};
@@ -49,7 +49,7 @@ impl ToolFunction for EnvironmentContainerRunTool {
         let target = resolve_target(&self.state, &input.environment_path)
             .await
             .map_err(tool_error)?;
-        let manifest = load_manifest(&target.workspace).map_err(tool_error)?;
+        let manifest = load_environment_manifest(&target.workspace).map_err(tool_error)?;
         // Prefer the last locally built image; fall back to the declared base.
         let image = manifest
             .lifecycle

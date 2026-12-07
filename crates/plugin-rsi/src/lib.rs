@@ -7,21 +7,18 @@
 //! * [`foundation`] primitives: errors, names, reports, safe workspaces, and atomic TOML.
 //! * [`intake`] agent profile inputs.
 //! * [`plugin`] plugin stores, lifecycle, validation, and source registry.
-//! * [`environment`] reusable runtime environments.
+//! Reusable runtime environments are provided by [`environment_manager`].
 //! * [`publication`] trusted external publication adapters.
 //! * [`runtime`] daemon layout and subsystem orchestration.
-//! * [`vcs`] the only git adapter.
 //! * [`tools`] narrow agent-facing tool surface.
 
 pub mod tools;
 
-pub(crate) mod environment;
 pub(crate) mod foundation;
 pub(crate) mod intake;
 pub(crate) mod plugin;
 pub(crate) mod publication;
 pub(crate) mod runtime;
-pub(crate) mod vcs;
 
 pub use crate::plugin::distiller::{
     DistillFailure, DistillationCandidate, PluginDistillReport, PluginDistiller,
@@ -39,30 +36,16 @@ pub use crate::plugin::store::{
 };
 pub use crate::plugin::validation::workspace_validator::validate_workspace;
 pub use ::plugin::manifest::PluginStatus;
-pub use environment::catalog::{Environment, EnvironmentCatalog};
-pub use environment::development::{
-    EnvironmentDevInfra, EnvironmentLocalActivationOutcome, EnvironmentValidationOutcome,
+pub use environment_manager::{
+    DEFAULT_LOCAL_NAMESPACE, ENVIRONMENT_DEVELOPMENT_VFS_ROOT, Environment, EnvironmentBase,
+    EnvironmentCatalog, EnvironmentDevInfra, EnvironmentDistillFailure, EnvironmentDistillReport,
+    EnvironmentDistillationCandidate, EnvironmentDistiller, EnvironmentLifecycleMetadata,
+    EnvironmentLocalActivationOutcome, EnvironmentManifest, EnvironmentOperator,
+    EnvironmentRegistry, EnvironmentSmokeTest, EnvironmentStatus, EnvironmentStore,
+    EnvironmentValidationOutcome, EnvironmentValidationReport, ImagePublisher, ImageRegistryConfig,
+    InstalledEnvironment, PodmanImagePublisher, PublishedImageReference, SharedImagePublisher,
+    validate_environment,
 };
-pub use environment::distiller::{
-    EnvironmentDistillFailure, EnvironmentDistillReport, EnvironmentDistillationCandidate,
-    EnvironmentDistiller,
-};
-pub use environment::image_registry::{
-    ImagePublisher, ImageRegistryConfig, PodmanImagePublisher, PublishedImageReference,
-    SharedImagePublisher,
-};
-pub use environment::manifest::{
-    EnvironmentBase, EnvironmentLifecycleMetadata, EnvironmentManifest, EnvironmentSmokeTest,
-    EnvironmentStatus,
-};
-pub use environment::registry::EnvironmentRegistry;
-pub use environment::store::{
-    DEFAULT_LOCAL_NAMESPACE, ENVIRONMENT_DEVELOPMENT_VFS_ROOT, EnvironmentOperator,
-    EnvironmentStore, InstalledEnvironment,
-};
-pub use environment::validation::{EnvironmentValidationReport, validate_environment};
-pub use foundation::error::{Error, Result};
-pub use foundation::names::validate_plugin_name;
 pub use foundation::report::{GateResult, GateStatus, ValidationReport};
 pub use foundation::workspace::PluginWorkspace;
 pub use intake::profile::AgentProfile;
@@ -70,6 +53,7 @@ pub use publication::github::{
     GhPublisher, GhPublisherConfig, GhStatus, MergeOutcome, PluginPublisher,
     PluginPullRequestPublisher, PublishOutcome, PullRequestOutcome,
 };
+pub use rsi_foundation::{Error, GitRepo, Result, validate_plugin_name};
 pub use runtime::dev_session::{
     DEV_SESSION_MEMORY, DEV_SESSION_PIDS_LIMIT, DevSessionManager, DevSessionView,
 };
@@ -85,7 +69,6 @@ pub use tools::{
     PluginDevelopmentToolsetRegistry, environment_development_tool_registrations,
     plugin_development_tool_registrations,
 };
-pub use vcs::gitrepo::GitRepo;
 
 pub use runtime::behavior::{BehaviorCase, BehaviorSuite, OutputCheck};
 pub use runtime::identity::content_fingerprint;

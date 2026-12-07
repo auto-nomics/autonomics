@@ -177,7 +177,7 @@ pub(super) fn spawn_plugin_distiller(rsi: &Arc<plugin_rsi::PluginInfra>, config:
 /// distiller: startup must not turn an already usable local activation into
 /// a push before the host has finished opening its registries.
 pub(super) fn spawn_environment_distiller(
-    environment_dev: &Arc<plugin_rsi::EnvironmentDevInfra>,
+    environment_dev: &Arc<environment_manager::EnvironmentDevInfra>,
     config: &crate::config::EnvironmentDevConfig,
 ) {
     if !config.distillation_enabled {
@@ -185,7 +185,7 @@ pub(super) fn spawn_environment_distiller(
         return;
     }
     let interval_secs = config.effective_distillation_interval_secs();
-    let distiller = plugin_rsi::EnvironmentDistiller::new((**environment_dev).clone());
+    let distiller = environment_manager::EnvironmentDistiller::new((**environment_dev).clone());
     tokio::spawn(async move {
         let mut timer = tokio::time::interval(std::time::Duration::from_secs(interval_secs));
         timer.tick().await;

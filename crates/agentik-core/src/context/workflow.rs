@@ -373,17 +373,17 @@ impl Context {
                 if let Some((name, ok)) = self.toolset.task_brief(seq).await {
                     self.core
                         .send_event(AgentEvent::ToolBackgroundComplete { seq, ok });
-                    let note = if ok {
-                        format!(
-                            "Background task '{name}' (#{seq}) has completed. \
-                             Use `view_task_results` with task={seq} to view the output."
-                        )
-                    } else {
-                        format!(
-                            "Background task '{name}' (#{seq}) has failed. \
-                             Use `view_task_results` with task={seq} to view the error details."
-                        )
+                    let status = if ok { "completed" } else { "failed" };
+                    let details = if ok { "output" } else { "error details" };
+                    let command = match self.toolset.model_entrypoint() {
+                        Some(entrypoint) => format!(
+                            "`{entrypoint}` with `console.log(await tools.view_task_results({{task: {seq}}}));`"
+                        ),
+                        None => format!("`view_task_results` with task={seq}"),
                     };
+                    let note = format!(
+                        "Background task '{name}' (#{seq}) has {status}. Use {command} to view the {details}."
+                    );
                     let _ = self.remember(Message::injected(note));
                 }
                 true
@@ -518,7 +518,7 @@ impl Context {
 
         let tool_results = self
             .toolset
-            .execute(&toolcalls, Some(internal_event_tx.clone()))
+            .execute_model(&toolcalls, Some(internal_event_tx.clone()))
             .await?;
         let failed_tool_results = tool_results
             .iter()
@@ -817,7 +817,7 @@ impl Context {
     /// What the next request will ask of the model.
     fn request_needs(&self) -> RequestNeeds {
         RequestNeeds {
-            tool_count: self.toolset.tools().len(),
+            tool_count: self.toolset.model_tools().len(),
             image_count: self
                 .messages
                 .iter()
@@ -960,7 +960,7 @@ impl Context {
             }
         }
 
-        let all_tools = self.toolset.tools();
+        let all_tools = self.toolset.model_tools();
 
         // Repair any Anthropic-invariant violations before sending and
         // persist the repaired shape so future turns don't re-patch.
@@ -1257,9 +1257,11 @@ impl Context {
     }
 
     async fn build_context(&mut self) -> Result<Vec<Message>> {
-        let mut builder = system_prompt_builder::SystemPromptBuilder::default()
-            .build_wiki_guidance()
-            .build_tooluse_guidance();
+        let builder = system_prompt_builder::SystemPromptBuilder::default().build_wiki_guidance();
+        let mut builder = match self.toolset.model_entrypoint() {
+            Some("js") => builder.build_js_tooluse_guidance(),
+            _ => builder.build_tooluse_guidance(),
+        };
 
         let identity = self
             .core
@@ -1884,10 +1886,9 @@ mod tests {
         }
     }
 
-    /// Skills are guidance and tool users, not tool gatekeepers. Every tool
-    /// registered on the session must reach the model request unchanged.
+    /// A session without an exclusive entrypoint advertises every registered tool.
     #[tokio::test]
-    async fn request_exposes_all_registered_tools() {
+    async fn request_exposes_all_registered_tools_without_entrypoint() {
         use crate::testing::dummy_model_info;
         use agentik_sdk::model::Model;
         use agentik_sdk::provider::client::MockApiClient;

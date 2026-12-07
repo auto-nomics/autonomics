@@ -74,7 +74,7 @@ impl PodmanImagePublisher {
 
     /// Repository path (`registry/namespace/id`) for one environment.
     pub fn remote_repository(&self, environment_id: &str) -> Result<String> {
-        crate::validate_plugin_name(environment_id)?;
+        rsi_foundation::validate_plugin_name(environment_id)?;
         RegistryHost::new(&self.config.registry).map_err(Error::ImageRegistry)?;
         RepositoryPath::new(&format!("{}/{}", self.config.namespace, environment_id))
             .map_err(Error::ImageRegistry)?;

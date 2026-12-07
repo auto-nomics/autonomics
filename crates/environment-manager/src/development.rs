@@ -1,9 +1,7 @@
 //! High-level facade for environment (image) development.
 //!
-//! `EnvironmentDevInfra` mirrors [`crate::RsiInfra`]: it owns the durable
-//! environment store and routes validation, catalog activation, and trusted
-//! publication behind host-only adapters. Agents reach it through the
-//! `environment_*` tools; they never invoke git, Podman, or the registry.
+//! `EnvironmentDevInfra` owns the durable environment store and coordinates
+//! validation, catalog activation, and publication through host adapters.
 
 use std::{
     path::Path,
@@ -14,9 +12,9 @@ use container_runtime::{ImageBuildConnection, PodmanConnection};
 
 use crate::{
     EnvironmentRegistry, EnvironmentValidationReport, Error, Result,
-    environment::image_registry::SharedImagePublisher,
-    environment::manifest::EnvironmentStatus,
-    environment::store::{EnvironmentOperator, EnvironmentStore, InstalledEnvironment},
+    image_registry::SharedImagePublisher,
+    manifest::EnvironmentStatus,
+    store::{EnvironmentOperator, EnvironmentStore, InstalledEnvironment},
 };
 
 /// Result of one environment validation cycle.
@@ -309,9 +307,9 @@ impl EnvironmentDevInfra {
             &operator.workspace(),
             store.local_namespace(),
             if full {
-                crate::environment::validation::ValidationDepth::Full
+                crate::validation::ValidationDepth::Full
             } else {
-                crate::environment::validation::ValidationDepth::Static
+                crate::validation::ValidationDepth::Static
             },
             builder,
             runner,

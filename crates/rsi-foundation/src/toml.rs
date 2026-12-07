@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use crate::{Error, Result};
 
-pub(crate) fn atomic_toml<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+pub fn atomic_toml<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -26,7 +26,7 @@ pub(crate) fn atomic_toml<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     })
 }
 
-pub(crate) fn unix_now() -> i64 {
+pub fn unix_now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|value| value.as_secs() as i64)

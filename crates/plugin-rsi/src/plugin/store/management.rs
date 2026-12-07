@@ -233,7 +233,7 @@ impl PluginStore {
                     }
                     if std::fs::rename(&staging, &destination).is_err() {
                         // Cross-device or busy parent: fall back to a copy.
-                        super::copy_plugin_tree(&staging, &destination)?;
+                        rsi_foundation::workspace::copy_workspace_tree(&staging, &destination)?;
                         self.clear_staging(plugin_name)?;
                     }
                 }

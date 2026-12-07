@@ -126,6 +126,22 @@ fn default_containerfile() -> String {
     "Containerfile".into()
 }
 
+impl EnvironmentManifest {
+    pub fn parse(text: &str) -> Result<Self> {
+        crate::validation::parse_manifest_text(text).map_err(Error::Validation)
+    }
+
+    pub fn ensure_editable(&self) -> Result<()> {
+        if environment_is_editable(self.status) {
+            return Ok(());
+        }
+        Err(Error::Validation(format!(
+            "environment `{}` cannot be edited from manifest status {:?}",
+            self.environment_id, self.status
+        )))
+    }
+}
+
 pub(crate) fn environment_is_editable(status: EnvironmentStatus) -> bool {
     matches!(
         status,

@@ -10,7 +10,7 @@
 
 use crate::{
     EnvironmentDevInfra, EnvironmentStatus, EnvironmentValidationOutcome, Result,
-    environment::manifest::EnvironmentManifest,
+    manifest::EnvironmentManifest,
 };
 
 /// One locally active environment waiting to become a published reference.

@@ -159,8 +159,7 @@ pub(crate) async fn list_environments(
 ) -> GatewayResult<Json<PluginEnvironmentListView>> {
     let environments = state
         .infra
-        .rsi
-        .environment_registry()
+        .environment_registry
         .snapshot()
         .list()
         .into_iter()
@@ -277,8 +276,7 @@ pub(crate) async fn approve_environment(
     };
     state
         .infra
-        .rsi
-        .environment_registry()
+        .environment_registry
         .approve(&request.environment_id, environment)
         .map_err(|error| {
             GatewayError::Status(axum::http::StatusCode::BAD_REQUEST, error.to_string())
@@ -307,8 +305,7 @@ pub(crate) async fn delete_environment(
 ) -> GatewayResult<axum::http::StatusCode> {
     let removed = state
         .infra
-        .rsi
-        .environment_registry()
+        .environment_registry
         .remove(&id)
         .map_err(|error| {
             GatewayError::Status(

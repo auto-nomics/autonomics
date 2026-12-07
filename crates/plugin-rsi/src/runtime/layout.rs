@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::{Error, Result};
-use crate::{foundation::names::validate_plugin_name, foundation::toml::atomic_toml};
+use crate::{foundation::toml::atomic_toml, validate_plugin_name};
 
 const V2_MARKER: &str = "plugins/.autonomics-layout.toml";
 const LEGACY_WORKSPACE_DIR: &str = "plugins";

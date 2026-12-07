@@ -10,14 +10,10 @@ use agentik_proc::tool;
 use async_trait::async_trait;
 use serde_json::json;
 
-use crate::{
-    EnvironmentManifest,
-    environment::store::{load_manifest, save_manifest},
-    environment::validation::{check_manifest, gate_base_policy, parse_manifest_text},
-};
+use environment_manager::{EnvironmentManifest, Error, apply_manifest_edit};
 
 use super::EnvToolState;
-use super::{ensure_editable, environment_manifest_lock, resolve_target, tool_error};
+use super::{environment_manifest_lock, resolve_target, tool_error};
 
 #[tool(
     name = "environment_manifest_update",
@@ -58,8 +54,11 @@ impl ToolFunction for EnvironmentManifestUpdateTool {
             move || -> std::result::Result<(String, EnvironmentManifest), ToolError> {
                 let workspace = &target.workspace;
                 let current_text = workspace.read_text("manifest.toml").map_err(tool_error)?;
-                let current = parse_manifest_text(&current_text).map_err(validation)?;
-                ensure_editable(&current).map_err(|error| validation(error.to_string()))?;
+                let current =
+                    EnvironmentManifest::parse(&current_text).map_err(manifest_edit_error)?;
+                current
+                    .ensure_editable()
+                    .map_err(|error| validation(error.to_string()))?;
 
                 let replace_all = input.replace_all.unwrap_or(false);
                 let edited_text = match apply_patch::fuzzy_edit(
@@ -83,44 +82,10 @@ impl ToolFunction for EnvironmentManifestUpdateTool {
                     }
                 };
 
-                let candidate = parse_manifest_text(&edited_text).map_err(validation)?;
-
-                // Host-owned fields survive edits untouched; lifecycle may
-                // differ only in publication_pending, which this tool resets.
-                if candidate.environment_id != target.environment_id {
-                    return Err(validation(format!(
-                        "environment_id `{}` is host-owned and must stay `{}`",
-                        candidate.environment_id, target.environment_id
-                    )));
-                }
-                if candidate.status != current.status {
-                    return Err(validation(format!(
-                        "status is host-owned and cannot change through this tool \
-                         (current: {:?}); lifecycle tools move it",
-                        current.status
-                    )));
-                }
-                let mut candidate_lifecycle = candidate.lifecycle.clone();
-                candidate_lifecycle.publication_pending = current.lifecycle.publication_pending;
-                if candidate_lifecycle != current.lifecycle {
-                    return Err(validation(
-                        "lifecycle is host-owned; revert the changes to the [lifecycle] block",
-                    ));
-                }
-
-                check_manifest(&candidate, workspace, &target.environment_id)
-                    .map_err(validation)?;
-                gate_base_policy(&candidate).map_err(validation)?;
-
-                let mut manifest = candidate;
-                // A manifest edit invalidates any pending local activation,
-                // mirroring the plugin manifest tools.
-                manifest.lifecycle.publication_pending = false;
-                save_manifest(workspace, &manifest).map_err(tool_error)?;
-                // Reload from disk: what landed must parse (the write is a
-                // fresh serialization, so this also guards round-trip drift).
-                let reloaded = load_manifest(workspace).map_err(tool_error)?;
-                Ok((target.virtual_path, reloaded))
+                let manifest =
+                    apply_manifest_edit(workspace, &target.environment_id, &current, &edited_text)
+                        .map_err(manifest_edit_error)?;
+                Ok((target.virtual_path, manifest))
             },
         )
         .await
@@ -142,5 +107,12 @@ impl ToolFunction for EnvironmentManifestUpdateTool {
 fn validation(message: impl Into<String>) -> ToolError {
     ToolError::ValidationFailed {
         message: message.into(),
+    }
+}
+
+fn manifest_edit_error(error: Error) -> ToolError {
+    match error {
+        Error::Validation(message) => validation(message),
+        error => tool_error(error),
     }
 }

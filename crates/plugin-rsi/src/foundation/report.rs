@@ -2,51 +2,10 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::error::{Error, Result};
-use crate::foundation::toml::unix_now;
+pub use rsi_foundation::report::{GateResult, GateStatus};
+use rsi_foundation::toml::unix_now;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum GateStatus {
-    Pass,
-    Fail,
-    Blocked,
-    NotApplicable,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct GateResult {
-    pub name: String,
-    pub status: GateStatus,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-}
-
-impl GateResult {
-    pub fn pass(name: &str) -> Self {
-        Self {
-            name: name.to_string(),
-            status: GateStatus::Pass,
-            reason: None,
-        }
-    }
-
-    pub fn fail(name: &str, reason: impl Into<String>) -> Self {
-        Self {
-            name: name.to_string(),
-            status: GateStatus::Fail,
-            reason: Some(reason.into()),
-        }
-    }
-
-    pub fn blocked(name: &str, reason: impl Into<String>) -> Self {
-        Self {
-            name: name.to_string(),
-            status: GateStatus::Blocked,
-            reason: Some(reason.into()),
-        }
-    }
-}
+use crate::{Error, Result};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ValidationReport {

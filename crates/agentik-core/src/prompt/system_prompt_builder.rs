@@ -26,17 +26,27 @@ impl SystemPromptBuilder {
     /// Append the tool-use guidance section: parallel tool calls,
     /// task completion signaling, and plan-mode usage. Static
     /// behavioral guidance, so it belongs in the system prompt.
-    pub fn build_tooluse_guidance(mut self) -> Self {
-        self.tooluse_guidance = concat!(
-            include_str!("system_prompt/tooluse_guidance.md"),
-            "\n",
-            include_str!("system_prompt/plan_guidance.md"),
-            "\n",
-            include_str!("system_prompt/intelligent_ui_guidance.md"),
-            "\n",
-            include_str!("system_prompt/resource_links_guidance.md"),
-        )
-        .to_string();
+    pub fn build_tooluse_guidance(self) -> Self {
+        self.with_tooluse_guidance(include_str!("system_prompt/tooluse_guidance.md"))
+    }
+
+    pub fn build_js_tooluse_guidance(self) -> Self {
+        self.with_tooluse_guidance(include_str!("system_prompt/js_tooluse_guidance.md"))
+    }
+
+    fn with_tooluse_guidance(mut self, guidance: &str) -> Self {
+        self.tooluse_guidance = [
+            guidance,
+            concat!(
+                "\n",
+                include_str!("system_prompt/plan_guidance.md"),
+                "\n",
+                include_str!("system_prompt/intelligent_ui_guidance.md"),
+                "\n",
+                include_str!("system_prompt/resource_links_guidance.md"),
+            ),
+        ]
+        .concat();
         self
     }
 
@@ -96,6 +106,18 @@ mod tests {
                 .parse()
                 .contains("## Intelligent UI")
         );
+    }
+
+    #[test]
+    fn js_guidance_uses_the_script_entrypoint_and_keeps_shared_sections() {
+        let prompt = SystemPromptBuilder::default()
+            .build_js_tooluse_guidance()
+            .parse();
+        assert!(prompt.contains("only direct tool call"));
+        assert!(prompt.contains("toolDefinitions()"));
+        assert!(prompt.contains("await tools.view_task_results"));
+        assert!(prompt.contains("## Task planning"));
+        assert!(!prompt.contains("return multiple tool calls"));
     }
 
     #[test]

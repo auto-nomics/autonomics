@@ -1,6 +1,6 @@
 //! Host-owned orchestration for the unified plugin lifecycle.
 
-use std::path::Path;
+use rsi_foundation::report::next_validation_attempt;
 
 use sha2::{Digest, Sha256};
 
@@ -339,29 +339,6 @@ impl<'a, 'b> PluginLifecycle<'a, 'b> {
             ))
         }
     }
-}
-
-pub(crate) fn next_validation_attempt(reports_dir: &Path) -> Result<u32> {
-    let entries = match std::fs::read_dir(reports_dir) {
-        Ok(entries) => entries,
-        Err(source) if source.kind() == std::io::ErrorKind::NotFound => return Ok(1),
-        Err(source) => return Err(source.into()),
-    };
-    let mut attempt = 0;
-    for entry in entries {
-        let name = entry?.file_name();
-        let Some(name) = name.to_str() else {
-            continue;
-        };
-        if let Some(value) = name
-            .strip_prefix("attempt-")
-            .and_then(|value| value.strip_suffix(".json"))
-            .and_then(|value| value.parse::<u32>().ok())
-        {
-            attempt = attempt.max(value);
-        }
-    }
-    Ok(attempt + 1)
 }
 
 fn update_branch(plugin_name: &str, base_commit: &str, head: &str) -> String {

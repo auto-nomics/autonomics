@@ -249,6 +249,7 @@ pub async fn tool_set_from_config(
         }
     }
 
+    tools.push(agentik_shell::tools::registration());
     Ok(tools)
 }
 

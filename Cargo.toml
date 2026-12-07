@@ -6,6 +6,7 @@ members = [
   "crates/agentik-memory",
   "crates/agentik-core",
   "crates/agentik-proc",
+  "crates/agentik-shell",
   "crates/gwascatalog-sdk",
   "crates/dag-core",
   "crates/ascii-dag-core",
@@ -112,7 +113,9 @@ members = [
   "stat_crates/dl",
   "crates/node-bundles/nodes-dl",
   "crates/plugin",
+  "crates/environment-manager",
   "crates/plugin-rsi",
+  "crates/rsi-foundation",
   "crates/text-embedding",
   "crates/browser-use",
   "crates/wiki",
@@ -188,6 +191,8 @@ rustpython-ast = "0.4.0"
 num-traits = "0.2"
 arc-swap = "1.9.2"
 unicode-width = "0.2"
+
+rquickjs = "0.15.0"
 
 arrow = { version = "58.3.0", features = ["prettyprint"] }
 arrow-array = "58.3.0"

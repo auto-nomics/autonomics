@@ -1,6 +1,4 @@
-//! Primitive errors, identities, reports, and safe workspace access.
-pub mod error;
-pub mod names;
+//! Plugin validation reports and shared workspace primitives.
+
 pub mod report;
-pub mod toml;
-pub mod workspace;
+pub use rsi_foundation::{toml, workspace};

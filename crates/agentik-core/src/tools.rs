@@ -19,7 +19,7 @@ pub use function::{
     ProgressLog, ProgressRecord, TaskMetadata, ToolContext, ToolFunction,
 };
 pub use task_runtime::TaskStore;
-pub use toolset::{ToolRegistration, ToolRegistry, Toolset};
+pub use toolset::{ToolInvoker, ToolRegistration, ToolRegistry, Toolset};
 
 pub use agentik_sdk::types::{
     ToolChoice, ToolDefinition, ToolDefinitionBuilder, ToolResult, ToolResultContent, ToolUse,

@@ -1,6 +1,7 @@
 //! RSI plugin and environment (image) development configuration.
 
 use container_runtime::ImageReference;
+use environment_manager::{Environment, EnvironmentCatalog};
 
 /// Fully resolved RSI plugin subsystem configuration.
 ///
@@ -10,7 +11,7 @@ use container_runtime::ImageReference;
 pub struct PluginRsiConfig {
     /// Approved digest-pinned environments available to plugin development.
     #[serde(default = "default_plugin_environments")]
-    pub environments: plugin_rsi::EnvironmentCatalog,
+    pub environments: EnvironmentCatalog,
     /// Trusted GitHub publication and update-PR configuration.
     #[serde(default)]
     pub publisher: plugin_rsi::GhPublisherConfig,
@@ -109,8 +110,8 @@ impl Default for PluginRsiConfig {
     }
 }
 
-fn default_plugin_environments() -> plugin_rsi::EnvironmentCatalog {
-    let mut environments = plugin_rsi::EnvironmentCatalog::default();
+fn default_plugin_environments() -> EnvironmentCatalog {
+    let mut environments = EnvironmentCatalog::default();
 
     // Every reference is an immutable manifest digest resolved from its
     // upstream registry. Only the base images are seeded: tool images
@@ -123,7 +124,7 @@ fn default_plugin_environments() -> plugin_rsi::EnvironmentCatalog {
         let reference = ImageReference::parse(reference).expect("valid default image reference");
         environments.insert(
             id,
-            plugin_rsi::Environment {
+            Environment {
                 reference: reference.to_string(),
                 interpreters: interpreters
                     .iter()

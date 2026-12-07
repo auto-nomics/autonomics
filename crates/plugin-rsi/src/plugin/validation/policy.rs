@@ -4,10 +4,7 @@ use std::path::Path;
 
 use container_runtime::ContainerNetwork;
 
-use crate::{
-    environment::catalog::{Environment, EnvironmentCatalog},
-    foundation::workspace::PluginWorkspace,
-};
+use crate::{Environment, EnvironmentCatalog, foundation::workspace::PluginWorkspace};
 
 use ::plugin::manifest::PluginManifest;
 

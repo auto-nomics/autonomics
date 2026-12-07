@@ -4,7 +4,7 @@ use std::{
 };
 
 use super::error::{Error, Result};
-use crate::foundation::toml::unix_now;
+use crate::toml::unix_now;
 
 pub const MAX_FILE_BYTES: usize = 1024 * 1024;
 pub const MAX_FILES: usize = 256;
@@ -198,6 +198,33 @@ fn ensure_no_symlink_parent(root: &Path, mut path: &Path) -> Result<()> {
 fn temp_suffix() -> String {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     format!("{}-{}", unix_now(), NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
+/// Copy a workspace tree, rejecting symlinks and special files.
+pub fn copy_workspace_tree(source: &Path, destination: &Path) -> Result<()> {
+    let metadata = std::fs::symlink_metadata(source)?;
+    if metadata.file_type().is_symlink() {
+        return Err(Error::UnsafePath {
+            path: source.display().to_string(),
+        });
+    }
+    if metadata.is_dir() {
+        std::fs::create_dir_all(destination)?;
+        for entry in std::fs::read_dir(source)? {
+            let entry = entry?;
+            copy_workspace_tree(&entry.path(), &destination.join(entry.file_name()))?;
+        }
+        return Ok(());
+    }
+    if !metadata.is_file() {
+        return Err(Error::Validation(format!(
+            "unsupported plugin file type: {}",
+            source.display()
+        )));
+    }
+    std::fs::copy(source, destination)
+        .map(|_| ())
+        .map_err(Error::Io)
 }
 
 #[cfg(test)]

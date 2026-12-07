@@ -12,10 +12,9 @@ use std::{
 
 use container_runtime::ImageReference;
 
-use crate::{
-    Environment, EnvironmentCatalog, Error, Result, foundation::names::validate_plugin_name,
-    foundation::toml::atomic_toml,
-};
+use rsi_foundation::{toml::atomic_toml, validate_plugin_name};
+
+use crate::{Environment, EnvironmentCatalog, Error, Result};
 
 /// Persistent allow list shared by validation and agent tools.
 #[derive(Clone)]
@@ -175,6 +174,7 @@ mod tests {
         let state = tempfile::tempdir().unwrap();
         let path = state.path().join("plugin-environments.toml");
         let registry = EnvironmentRegistry::open(&path, seed()).unwrap();
+        let consumer = registry.clone();
         assert!(path.is_file());
 
         registry
@@ -186,9 +186,13 @@ mod tests {
                 },
             )
             .unwrap();
-        assert!(registry.get("python").unwrap().is_some());
+        assert_eq!(
+            consumer.get("python").unwrap().unwrap().reference,
+            PYTHON_REFERENCE
+        );
 
         assert!(registry.remove("alpine").unwrap());
+        assert!(consumer.get("alpine").unwrap().is_none());
         let reloaded = EnvironmentRegistry::open(&path, seed()).unwrap();
         assert!(reloaded.get("alpine").unwrap().is_none());
         assert_eq!(

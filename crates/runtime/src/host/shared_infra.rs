@@ -19,6 +19,10 @@ use data_engine::dag::DagHistory;
 use data_engine::dag::execution as dag_execution;
 use data_engine::data_engine::DataEngine;
 use data_engine::runtime::DataEngineManager;
+use environment_manager::{
+    EnvironmentDevInfra, EnvironmentRegistry, ImageRegistryConfig, PodmanImagePublisher,
+    SharedImagePublisher,
+};
 use rcsb::RcsbClient;
 use resource_downloader::DownloadManager;
 use vfs::OpendalFileStorage;
@@ -90,9 +94,11 @@ pub struct SharedInfra {
     pub container_execution: Arc<ContainerExecutionInfra>,
     /// Unified plugin request, development, publication, and registration.
     pub rsi: Arc<plugin_rsi::PluginInfra>,
+    /// Shared catalog of digest-pinned container environments.
+    pub environment_registry: EnvironmentRegistry,
     /// Environment (image) development subsystem; `None` when disabled in
     /// configuration, in which case agents receive no environment tools.
-    pub environment_dev: Option<Arc<plugin_rsi::EnvironmentDevInfra>>,
+    pub environment_dev: Option<Arc<EnvironmentDevInfra>>,
     pub storage: Arc<dyn AgentStorage>,
     /// Process-wide RCSB PDB HTTP client shared by every enabled agent.
     pub rcsb: Arc<RcsbClient>,
@@ -261,7 +267,12 @@ impl SharedInfra {
             }
         }
 
-        let (rsi, environments) = open_plugin_rsi(config).await?;
+        let environments = EnvironmentRegistry::open(
+            config.state_dir.join("plugin-environments.toml"),
+            config.plugin_rsi.environments.clone(),
+        )
+        .map_err(|error| Error::Other(error.to_string()))?;
+        let rsi = open_plugin_rsi(config, &environments)?;
 
         let state_dir = &config.state_dir;
         if ![
@@ -358,6 +369,7 @@ impl SharedInfra {
             vfs,
             container_execution,
             rsi,
+            environment_registry: environments,
             environment_dev,
             catalog: catalog_service,
             storage,
@@ -729,16 +741,11 @@ impl SharedInfra {
 // state first, then everything downstream of them, heavy stores
 // last. Each function owns its section's inline commentary.
 
-/// Open the plugin RSI store over the shared observation hub: the
-/// state layout, the publishers, the environment registry, and the
-/// registry materialization. Returns the registry too — environment
-/// development and the VFS section open against the same one.
-async fn open_plugin_rsi(
+/// Open plugin storage and publication with the host's environment catalog.
+fn open_plugin_rsi(
     config: &RuntimeConfig,
-) -> Result<(
-    Arc<plugin_rsi::PluginInfra>,
-    plugin_rsi::EnvironmentRegistry,
-)> {
+    environments: &EnvironmentRegistry,
+) -> Result<Arc<plugin_rsi::PluginInfra>> {
     let plugin_layout = plugin_rsi::PluginStateLayout::open(&config.state_dir);
     plugin_layout
         .ensure_v2_directories()
@@ -751,11 +758,6 @@ async fn open_plugin_rsi(
     ));
     let plugin_publisher: plugin_rsi::SharedPluginPublisher = gh_publisher.clone();
     let pull_request_publisher: plugin_rsi::SharedPullRequestPublisher = gh_publisher;
-    let environments = plugin_rsi::EnvironmentRegistry::open(
-        config.state_dir.join("plugin-environments.toml"),
-        config.plugin_rsi.environments.clone(),
-    )
-    .map_err(|error| crate::error::Error::Other(error.to_string()))?;
     let rsi = Arc::new(
         plugin_rsi::PluginInfra::open_with_environments(
             &config.state_dir,
@@ -775,7 +777,7 @@ async fn open_plugin_rsi(
     if !plugin_report.outcomes.is_empty() {
         tracing::info!("plugins: {}", plugin_report.summary());
     }
-    Ok((rsi, environments))
+    Ok(rsi)
 }
 
 /// Build the VFS mount table, the agent-facing file storage, and the
@@ -785,7 +787,7 @@ async fn open_plugin_rsi(
 async fn open_vfs_and_storage(
     config: &RuntimeConfig,
     rsi: &Arc<plugin_rsi::PluginInfra>,
-    environments: &plugin_rsi::EnvironmentRegistry,
+    environments: &EnvironmentRegistry,
 ) -> Result<(
     Arc<vfs::MountedObjectStore>,
     Option<Arc<crate::catalog_tools::CatalogState>>,
@@ -852,9 +854,9 @@ async fn open_container_execution(config: &RuntimeConfig) -> Result<ContainerExe
 /// dev infra wired into the plugin toolset registry.
 async fn open_environment_dev(
     config: &RuntimeConfig,
-    environments: &plugin_rsi::EnvironmentRegistry,
+    environments: &EnvironmentRegistry,
     container_execution: &Arc<ContainerExecutionInfra>,
-) -> Result<Option<Arc<plugin_rsi::EnvironmentDevInfra>>> {
+) -> Result<Option<Arc<EnvironmentDevInfra>>> {
     let environment_dev_config = config.plugin_rsi.environment_dev.clone();
     if !environment_dev_config.enabled {
         tracing::info!("environment development disabled");
@@ -872,17 +874,16 @@ async fn open_environment_dev(
     let image_builder: Arc<dyn container_runtime::ImageBuildConnection> = Arc::new(
         container_runtime::PodmanRuntime::new(container_execution.config.clone()),
     );
-    let image_publisher: plugin_rsi::SharedImagePublisher =
-        Arc::new(plugin_rsi::PodmanImagePublisher::new(
-            plugin_rsi::ImageRegistryConfig {
-                enabled: true,
-                registry: environment_dev_config.registry.clone(),
-                namespace: environment_dev_config.namespace.clone(),
-            },
-            Arc::clone(&image_builder),
-        ));
+    let image_publisher: SharedImagePublisher = Arc::new(PodmanImagePublisher::new(
+        ImageRegistryConfig {
+            enabled: true,
+            registry: environment_dev_config.registry.clone(),
+            namespace: environment_dev_config.namespace.clone(),
+        },
+        Arc::clone(&image_builder),
+    ));
     let environment_dev = Arc::new(
-        plugin_rsi::EnvironmentDevInfra::open(
+        EnvironmentDevInfra::open(
             &config.state_dir,
             "main",
             "Autonomics RSI",

@@ -22,6 +22,7 @@ use agentik_sdk::types::tools::{ToolResult, ToolUse};
 pub struct ToolRegistration {
     pub definition: ToolDefinition,
     pub implementation: std::sync::Arc<dyn DynToolFunction>,
+    model_entrypoint: bool,
 }
 
 impl ToolRegistration {
@@ -32,7 +33,14 @@ impl ToolRegistration {
         Self {
             definition,
             implementation,
+            model_entrypoint: false,
         }
+    }
+
+    /// Expose this registration as the model's only direct tool.
+    pub fn as_model_entrypoint(mut self) -> Self {
+        self.model_entrypoint = true;
+        self
     }
 }
 
@@ -44,6 +52,7 @@ impl<T: super::ToolFunction + 'static> From<T> for ToolRegistration {
             // T: ToolFunction implies T: DynToolFunction via the blanket impl,
             // so this coercion is automatic.
             implementation: std::sync::Arc::new(tool),
+            model_entrypoint: false,
         }
     }
 }
@@ -59,6 +68,7 @@ impl<T: super::ToolFunction + 'static> From<T> for ToolRegistration {
 #[derive(Clone)]
 pub struct ToolRegistry {
     tools: HashMap<String, ToolRegistration>,
+    model_entrypoint: Option<String>,
 }
 
 impl Default for ToolRegistry {
@@ -71,6 +81,7 @@ impl ToolRegistry {
     pub fn new() -> Self {
         Self {
             tools: HashMap::new(),
+            model_entrypoint: None,
         }
     }
 
@@ -80,6 +91,14 @@ impl ToolRegistry {
             return Err(ToolError::RegistryError {
                 message: format!("Tool '{}' is already registered", name),
             });
+        }
+        if registration.model_entrypoint {
+            if let Some(existing) = &self.model_entrypoint {
+                return Err(ToolError::RegistryError {
+                    message: format!("Model tool entrypoint '{existing}' is already registered"),
+                });
+            }
+            self.model_entrypoint = Some(name.clone());
         }
         self.tools.insert(name, registration);
         Ok(())
@@ -257,6 +276,7 @@ fn parse_string_scalar(text: &str, type_name: &str) -> Option<serde_json::Value>
 ///
 /// Construct via [`Toolset::from_registry`] after building and freezing a
 /// [`ToolRegistry`] into an [`Arc`].
+#[derive(Clone)]
 pub struct Toolset {
     registry: Arc<ToolRegistry>,
     tasks: Arc<RwLock<TaskStore>>,
@@ -268,6 +288,54 @@ pub struct Toolset {
     /// Context-scoped state (session id + plan handle) surfaced to tools
     /// through each invocation's [`ToolContext`](super::ToolContext).
     session: Option<super::ContextToolCtx>,
+}
+
+/// Nested tool dispatch bound to one invocation and its session task store.
+#[derive(Clone)]
+pub struct ToolInvoker {
+    toolset: Toolset,
+    notify_tx: Option<super::task_runtime::BgTaskNotifyTx>,
+    cancel: CancellationToken,
+}
+
+impl ToolInvoker {
+    /// Isolate cancellation of a group of nested calls from its caller.
+    pub fn child_scope(&self) -> Self {
+        Self {
+            cancel: self.cancel.child_token(),
+            ..self.clone()
+        }
+    }
+
+    pub fn definitions(&self) -> Vec<ToolDefinition> {
+        self.toolset.registry.definitions()
+    }
+
+    pub fn cancellation_token(&self) -> CancellationToken {
+        self.cancel.clone()
+    }
+
+    pub async fn invoke(
+        &self,
+        name: String,
+        input: serde_json::Value,
+    ) -> Result<ToolResult, ToolError> {
+        let call = ToolUse {
+            id: format!("nested-{}", uuid::Uuid::new_v4()),
+            name,
+            input,
+        };
+        let mut toolset = self.toolset.clone();
+        toolset.set_cancel_token(self.cancel.clone());
+        toolset
+            .execute(&[call], self.notify_tx.clone())
+            .await?
+            .into_iter()
+            .next()
+            .ok_or_else(|| ToolError::ExecutionFailed {
+                source: "nested tool returned no result".into(),
+            })
+    }
 }
 
 impl Toolset {
@@ -431,6 +499,11 @@ impl Toolset {
                 output: Some(output.clone()),
                 metadata: metadata.clone(),
                 session: self.session.clone(),
+                invoker: Some(ToolInvoker {
+                    toolset: self.clone(),
+                    notify_tx: notify_tx.clone(),
+                    cancel: cancel_token.clone(),
+                }),
             };
 
             let task_handle = tokio::spawn(async move {
@@ -568,6 +641,53 @@ impl Toolset {
         results.extend(immediate_results);
 
         Ok(results)
+    }
+
+    /// Tools advertised to the model for this session.
+    pub fn model_tools(&self) -> Vec<ToolDefinition> {
+        match self.model_entrypoint() {
+            Some(name) => self
+                .registry
+                .get(name)
+                .map(|tool| tool.definition.clone())
+                .into_iter()
+                .collect(),
+            None => self.tools(),
+        }
+    }
+
+    pub(crate) fn model_entrypoint(&self) -> Option<&str> {
+        self.registry.model_entrypoint.as_deref()
+    }
+
+    /// Dispatch a model tool-use batch through the advertised entrypoint.
+    pub async fn execute_model(
+        &self,
+        toolcalls: &[ToolUse],
+        notify_tx: Option<super::task_runtime::BgTaskNotifyTx>,
+    ) -> Result<Vec<ToolResult>, ToolError> {
+        let Some(entrypoint) = self.model_entrypoint() else {
+            return self.execute(toolcalls, notify_tx).await;
+        };
+
+        let mut allowed = Vec::new();
+        let mut rejected = Vec::new();
+        for call in toolcalls {
+            if call.name == entrypoint {
+                allowed.push(call.clone());
+            } else {
+                rejected.push(ToolResult::error_with_id(
+                    &call.id,
+                    format!("Use '{entrypoint}' to call '{}' from a script.", call.name),
+                ));
+            }
+        }
+        if !allowed.is_empty() {
+            let mut results = self.execute(&allowed, notify_tx).await?;
+            results.extend(rejected);
+            return Ok(results);
+        }
+        Ok(rejected)
     }
 
     pub fn tools(&self) -> Vec<ToolDefinition> {

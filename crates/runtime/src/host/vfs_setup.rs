@@ -309,7 +309,7 @@ fn ensure_environment_dev_mount(
     });
     manifest.mount.push(vfs::MountDefinition {
         domain: None,
-        path: plugin_rsi::ENVIRONMENT_DEVELOPMENT_VFS_ROOT.into(),
+        path: environment_manager::ENVIRONMENT_DEVELOPMENT_VFS_ROOT.into(),
         backend: BACKEND_ID.into(),
         source: "/".into(),
         read_only: false,

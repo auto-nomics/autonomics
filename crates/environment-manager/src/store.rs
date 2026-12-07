@@ -9,15 +9,20 @@
 use std::path::{Path, PathBuf};
 
 use container_runtime::ImageReference;
+use rsi_foundation::{
+    GitRepo,
+    report::next_validation_attempt,
+    validate_plugin_name,
+    workspace::{PluginWorkspace, copy_workspace_tree},
+};
 
 use crate::{
-    Environment, EnvironmentRegistry, Error, GitRepo, PluginWorkspace, Result,
-    environment::manifest::{
+    Environment, EnvironmentRegistry, Error, Result,
+    manifest::{
         EnvironmentBase, EnvironmentLifecycleMetadata, EnvironmentManifest, EnvironmentSmokeTest,
         EnvironmentStatus, ensure_environment_transition, environment_is_editable,
     },
-    plugin::lifecycle::next_validation_attempt,
-    plugin::store::copy_plugin_tree,
+    validation::{check_manifest, gate_base_policy},
 };
 
 /// Stable virtual mount containing every long-lived environment workspace.
@@ -82,7 +87,7 @@ impl EnvironmentStore {
 
     /// Return the VFS address for one development workspace.
     pub fn development_vfs_path(&self, environment_id: &str) -> Result<String> {
-        crate::validate_plugin_name(environment_id)?;
+        validate_plugin_name(environment_id)?;
         Ok(vfs::uri::join_path(
             "local://environments/dev",
             environment_id,
@@ -91,7 +96,7 @@ impl EnvironmentStore {
 
     /// Local build tag for one validation attempt.
     pub fn local_tag(&self, environment_id: &str, attempt: u32) -> Result<String> {
-        crate::validate_plugin_name(environment_id)?;
+        validate_plugin_name(environment_id)?;
         Ok(format!(
             "localhost/{}/{}:rsi-{attempt}",
             self.local_namespace, environment_id
@@ -100,7 +105,7 @@ impl EnvironmentStore {
 
     /// Digest-pinned local catalog reference for one built image.
     pub fn local_reference(&self, environment_id: &str, digest: &str) -> Result<String> {
-        crate::validate_plugin_name(environment_id)?;
+        validate_plugin_name(environment_id)?;
         ImageReference::new(
             "localhost",
             &format!("{}/{}", self.local_namespace, environment_id),
@@ -118,7 +123,7 @@ impl EnvironmentStore {
         purpose: &str,
         catalog: &crate::EnvironmentCatalog,
     ) -> Result<EnvironmentOperator<'_>> {
-        crate::validate_plugin_name(environment_id)?;
+        validate_plugin_name(environment_id)?;
         validate_purpose(purpose)?;
         let base = catalog.get(base_environment_id).ok_or_else(|| {
             Error::Validation(format!(
@@ -183,8 +188,8 @@ impl EnvironmentStore {
         environment_id: &str,
         purpose: &str,
     ) -> Result<EnvironmentOperator<'_>> {
-        crate::validate_plugin_name(source_environment_id)?;
-        crate::validate_plugin_name(environment_id)?;
+        validate_plugin_name(source_environment_id)?;
+        validate_plugin_name(environment_id)?;
         if source_environment_id == environment_id {
             return Err(Error::InvalidRequest(
                 "an environment fork must use a new environment id".into(),
@@ -207,7 +212,7 @@ impl EnvironmentStore {
             )));
         }
 
-        copy_plugin_tree(&source, &path)?;
+        copy_workspace_tree(&source, &path)?;
         GitRepo::init(&path, &self.default_branch)?;
         let workspace = PluginWorkspace::new(&path);
         let mut manifest = load_manifest(&workspace)?;
@@ -412,7 +417,7 @@ impl EnvironmentStore {
         environment_id: &str,
         registry: &EnvironmentRegistry,
     ) -> Result<Environment> {
-        crate::validate_plugin_name(environment_id)?;
+        validate_plugin_name(environment_id)?;
         let mut operator = self
             .develop(environment_id)?
             .ok_or_else(|| Error::Validation(format!("unknown environment `{environment_id}`")))?;
@@ -546,7 +551,7 @@ fn validate_purpose(purpose: &str) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn load_manifest(workspace: &PluginWorkspace) -> Result<EnvironmentManifest> {
+pub fn load_manifest(workspace: &PluginWorkspace) -> Result<EnvironmentManifest> {
     let path = workspace.path().join("manifest.toml");
     let text = std::fs::read_to_string(&path).map_err(|source| Error::ReadFile {
         path: path.clone(),
@@ -555,15 +560,47 @@ pub(crate) fn load_manifest(workspace: &PluginWorkspace) -> Result<EnvironmentMa
     toml::from_str(&text).map_err(|source| Error::ParseToml { path, source })
 }
 
-pub(crate) fn save_manifest(
-    workspace: &PluginWorkspace,
-    manifest: &EnvironmentManifest,
-) -> Result<()> {
+fn save_manifest(workspace: &PluginWorkspace, manifest: &EnvironmentManifest) -> Result<()> {
     let text = toml::to_string_pretty(manifest).map_err(|source| Error::SerializeToml {
         path: workspace.path().join("manifest.toml"),
         source,
     })?;
     workspace.write_text("manifest.toml", &text)
+}
+
+/// Validate an edit before replacing the workspace manifest.
+pub fn apply_manifest_edit(
+    workspace: &PluginWorkspace,
+    environment_id: &str,
+    current: &EnvironmentManifest,
+    edited_text: &str,
+) -> Result<EnvironmentManifest> {
+    current.ensure_editable()?;
+    let mut candidate = EnvironmentManifest::parse(edited_text)?;
+    if candidate.environment_id != environment_id {
+        return Err(Error::Validation(format!(
+            "environment_id `{}` is host-owned and must stay `{environment_id}`",
+            candidate.environment_id
+        )));
+    }
+    if candidate.status != current.status {
+        return Err(Error::Validation(format!(
+            "status is host-owned and cannot change through this tool (current: {:?}); lifecycle tools move it",
+            current.status
+        )));
+    }
+    candidate.lifecycle.publication_pending = current.lifecycle.publication_pending;
+    if candidate.lifecycle != current.lifecycle {
+        return Err(Error::Validation(
+            "lifecycle is host-owned; revert the changes to the [lifecycle] block".into(),
+        ));
+    }
+    check_manifest(&candidate, workspace, environment_id).map_err(Error::Validation)?;
+    gate_base_policy(&candidate).map_err(Error::Validation)?;
+
+    candidate.lifecycle.publication_pending = false;
+    save_manifest(workspace, &candidate)?;
+    load_manifest(workspace)
 }
 
 fn default_containerfile() -> String {

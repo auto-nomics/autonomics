@@ -228,6 +228,8 @@ pub struct ToolContext {
     /// Context-scoped state. `None` when the invocation is not bound to a
     /// session (e.g. direct test calls); the tool must treat it as optional.
     pub session: Option<ContextToolCtx>,
+    /// Dispatch for nested calls through the same session toolset.
+    pub invoker: Option<super::ToolInvoker>,
 }
 
 impl Default for ToolContext {
@@ -236,6 +238,7 @@ impl Default for ToolContext {
             output: None,
             metadata: Arc::new(Mutex::new(Value::Null)),
             session: None,
+            invoker: None,
         }
     }
 }

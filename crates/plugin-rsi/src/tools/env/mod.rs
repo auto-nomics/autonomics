@@ -16,7 +16,7 @@ use std::sync::Arc;
 use agentik_core::tools::ToolRegistration;
 use vfs::permission::VfsPrincipal;
 
-use crate::{Error, PluginWorkspace, Result as RsiResult};
+use crate::{PluginWorkspace, Result as RsiResult};
 
 use super::PluginDevelopmentToolsetRegistry;
 
@@ -93,15 +93,4 @@ pub(super) fn environment_manifest_lock(
     environment_id: &str,
 ) -> Arc<tokio::sync::Mutex<()>> {
     registry.manifest_lock(&format!("environment/{environment_id}"))
-}
-
-pub(super) fn ensure_editable(manifest: &crate::EnvironmentManifest) -> RsiResult<()> {
-    if crate::environment::manifest::environment_is_editable(manifest.status) {
-        Ok(())
-    } else {
-        Err(Error::Validation(format!(
-            "environment `{}` cannot be edited from manifest status {:?}",
-            manifest.environment_id, manifest.status
-        )))
-    }
 }

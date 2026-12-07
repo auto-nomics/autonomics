@@ -13,11 +13,12 @@ apply-patch = { path = "../apply-patch" }
 async-trait.workspace = true
 plugin = { path = "../plugin" }
 container-runtime = { path = "../container-runtime" }
+environment-manager = { path = "../environment-manager" }
+rsi-foundation = { path = "../rsi-foundation" }
 schemars.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
-thiserror = "2"
 tokio.workspace = true
 toml = "1"
 vfs = { path = "../vfs" }

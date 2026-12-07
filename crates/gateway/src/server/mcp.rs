@@ -157,6 +157,7 @@ impl McpTools {
             output: Some(Arc::clone(&output)),
             metadata: Arc::new(std::sync::Mutex::new(Value::Null)),
             session: None,
+            invoker: None,
         };
 
         let forwarder = progress.map(|(token, peer)| {

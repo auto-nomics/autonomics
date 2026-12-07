@@ -25,8 +25,8 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::{
-    Error, GitInstalledPluginSource, GitRepo, InstalledPluginSource, LocalInstalledPluginSource,
-    PluginStateLayout, PluginWorkspace, Result, environment::catalog::EnvironmentCatalog,
+    EnvironmentCatalog, Error, GitInstalledPluginSource, GitRepo, InstalledPluginSource,
+    LocalInstalledPluginSource, PluginStateLayout, PluginWorkspace, Result,
 };
 
 /// Creates and opens plugin repositories under one root.
@@ -652,7 +652,7 @@ impl PluginStore {
                 GitRepo::clone_at(&path, &source.remote, &source.commit, "origin")?;
             }
             InstalledPluginSource::Local(source) => {
-                copy_plugin_tree(&source.path, &path)?;
+                rsi_foundation::workspace::copy_workspace_tree(&source.path, &path)?;
                 GitRepo::init(&path, &self.default_branch)?;
             }
         }
@@ -1117,32 +1117,6 @@ fn save_manifest(workspace: &PluginWorkspace, manifest: &PluginManifest) -> Resu
         source,
     })?;
     workspace.write_text("manifest.toml", &text)
-}
-
-pub(crate) fn copy_plugin_tree(source: &Path, destination: &Path) -> Result<()> {
-    let metadata = std::fs::symlink_metadata(source)?;
-    if metadata.file_type().is_symlink() {
-        return Err(Error::UnsafePath {
-            path: source.display().to_string(),
-        });
-    }
-    if metadata.is_dir() {
-        std::fs::create_dir_all(destination)?;
-        for entry in std::fs::read_dir(source)? {
-            let entry = entry?;
-            copy_plugin_tree(&entry.path(), &destination.join(entry.file_name()))?;
-        }
-        return Ok(());
-    }
-    if !metadata.is_file() {
-        return Err(Error::Validation(format!(
-            "unsupported plugin file type: {}",
-            source.display()
-        )));
-    }
-    std::fs::copy(source, destination)
-        .map(|_| ())
-        .map_err(Error::Io)
 }
 
 fn validate_purpose(purpose: &str) -> Result<()> {

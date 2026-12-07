@@ -10,7 +10,7 @@ use super::manifest_loader::ManifestLoader;
 use super::policy::PolicyValidator;
 use super::script_review::StaticScriptReviewer;
 use super::secret_scanner::SecretScanner;
-use crate::environment::catalog::EnvironmentCatalog;
+use crate::EnvironmentCatalog;
 
 /// Gate names are centralized to keep report construction typo-free.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -261,7 +261,7 @@ impl<'a> WorkspaceValidator<'a> {
 pub fn validate_workspace(
     plugin_name: &str,
     workspace: &PluginWorkspace,
-    catalog: &crate::environment::catalog::EnvironmentCatalog,
+    catalog: &crate::EnvironmentCatalog,
     installed_addresses: &[String],
     owned_kinds: &[String],
     attempt: u32,
@@ -280,9 +280,9 @@ pub fn validate_workspace(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::environment::catalog::{Environment, EnvironmentCatalog};
     use crate::foundation::report::GateStatus;
     use crate::foundation::workspace::PluginWorkspace;
+    use crate::{Environment, EnvironmentCatalog};
 
     const ENVIRONMENT_REFERENCE: &str = "docker.io/library/alpine@sha256:0123456789012345678901234567890123456789012345678901234567890123";
 

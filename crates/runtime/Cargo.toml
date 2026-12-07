@@ -11,6 +11,7 @@ chrono = { version = "0.4", features = ["serde"] }
 manuscript-engine = { path = "../manuscript-engine" }
 visualization-tools = { path = "../visualization-tools" }
 agentik-core = { path = "../agentik-core" }
+agentik-shell = { path = "../agentik-shell" }
 agentik-sdk = { path = "../agentik-sdk" }
 agentik-network = { path = "../agentik-network" }
 agentik-proc = { path = "../agentik-proc" }
@@ -29,6 +30,7 @@ data-engine-tools = { path = "../data-engine-tools" }
 data-catalog = { path = "../data-catalog" }
 plugin = { path = "../plugin" }
 plugin-rsi = { path = "../plugin-rsi" }
+environment-manager = { path = "../environment-manager" }
 browser-use = { path = "../browser-use" }
 resource-downloader = { path = "../resource-downloader" }
 dag-core = { path = "../dag-core" }
