@@ -234,12 +234,14 @@ try {
   const selectAll = page.locator('[aria-label="Select all visible articles"]');
   await page.locator('[aria-label="Select Beta preprint"]').click();
   assert.ok(await selectAll.getAttribute('data-indeterminate') !== null, 'header checkbox should be indeterminate');
-  await page.locator('[aria-label="Export BibTeX"]').click();
+  await page.getByRole('button', { name: 'Open library menu' }).click();
+  await page.getByRole('menuitem', { name: 'Export BibTeX', exact: true }).click();
   await waitForRequest('/bib/export?format=bibtex&query=&ids=a2');
   await selectAll.click();
   assert.ok(await selectAll.getAttribute('data-checked') !== null, 'header checkbox should be fully checked');
   assert.ok(await page.locator('[aria-label="Select Revised Alpha paper"]').getAttribute('data-checked') !== null);
-  await page.locator('[aria-label="Export BibTeX"]').click();
+  await page.getByRole('button', { name: 'Open library menu' }).click();
+  await page.getByRole('menuitem', { name: 'Export BibTeX', exact: true }).click();
   await waitForRequest('ids=a2%2Ca1');
   await selectAll.click();
   assert.ok(await selectAll.getAttribute('data-indeterminate') === null
@@ -272,7 +274,8 @@ try {
   assert.ok(requests.includes('DELETE /bib/articles/a2'), requests.join(', '));
 
   // Article trash restores the same record to the active library.
-  await page.getByRole('button', { name: 'Article trash', exact: true }).click();
+  await page.getByRole('button', { name: 'Open library menu' }).click();
+  await page.getByRole('menuitem', { name: 'Article trash', exact: true }).click();
   const trash = page.getByRole('dialog', { name: 'Article trash', exact: true });
   await trash.getByRole('button', { name: 'Restore Beta preprint', exact: true }).click();
   await trash.getByText('No trashed articles', { exact: true }).waitFor();

@@ -13,6 +13,7 @@ use crate::http::auth::AuthMethod;
 pub enum ProviderType {
     Ollama,
     Deepseek,
+    Gemini,
     Mimo,
     Minimax,
     Moonshot,
@@ -32,6 +33,7 @@ impl ProviderType {
     pub fn as_str(&self) -> &str {
         match self {
             ProviderType::Deepseek => "deepseek",
+            ProviderType::Gemini => "gemini",
             ProviderType::Ollama => "ollama",
             ProviderType::Mimo => "mimo",
             ProviderType::Minimax => "minimax",
@@ -57,6 +59,7 @@ impl From<&str> for ProviderType {
     fn from(s: &str) -> Self {
         match s.trim().to_lowercase().as_str() {
             "deepseek" => ProviderType::Deepseek,
+            "gemini" => ProviderType::Gemini,
             "ollama" => ProviderType::Ollama,
             "mimo" => ProviderType::Mimo,
             "minimax" => ProviderType::Minimax,

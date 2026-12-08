@@ -185,6 +185,10 @@ pub enum GatewayNotice {
     ChatgptLogin {
         result: Result<ChatgptLoginInfo, String>,
     },
+    /// A Gemini OAuth login flow completed via the daemon.
+    GeminiLogin {
+        result: Result<GeminiLoginInfo, String>,
+    },
     /// A provider's remote model catalogue fetch finished (models
     /// persisted daemon-side; the result carries the persisted count).
     CatalogFetched {
@@ -198,6 +202,18 @@ pub enum GatewayNotice {
 pub struct ChatgptLoginInfo {
     pub email: Option<String>,
     pub plan_type: Option<String>,
+}
+
+/// User-visible outcome of a Gemini OAuth login.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct GeminiLoginInfo {
+    pub oauth_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
 }
 
 // ── Bibliography ────────────────────────────────────────────────────────
@@ -294,6 +310,9 @@ pub struct ModelCatalog {
     pub active_model: Option<String>,
     /// Health of the openai ChatGPT subscription token, when present.
     pub openai_token: Option<OpenaiTokenState>,
+    /// Health of the Gemini OAuth token, when present.
+    #[serde(default)]
+    pub gemini_token: Option<GeminiTokenState>,
     /// Strategy groups, empty on a freshly upgraded database.
     #[serde(default)]
     pub groups: Vec<ModelGroupView>,
@@ -308,6 +327,14 @@ impl From<ModelCatalogData> for ModelCatalog {
             openai_token: data.openai_token.map(|t| OpenaiTokenState {
                 present: t.present,
                 expired: t.expired,
+            }),
+            gemini_token: data.gemini_token.map(|t| GeminiTokenState {
+                present: t.present,
+                expired: t.expired,
+                oauth_type: t.oauth_type,
+                project_id: t.project_id,
+                tier_id: t.tier_id,
+                email: t.email,
             }),
             groups: data.groups.into_iter().map(ModelGroupView::from).collect(),
         }
@@ -407,6 +434,20 @@ fn default_member_weight() -> u32 {
 pub struct OpenaiTokenState {
     pub present: bool,
     pub expired: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct GeminiTokenState {
+    pub present: bool,
+    pub expired: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oauth_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
 }
 
 /// `GET /api/v1/gateway/status` — liveness probe for `manager::probe`.
@@ -639,6 +680,57 @@ pub struct ChatgptLoginStart {
 /// `POST /api/v1/model-config/chatgpt/refresh` response.
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ChatgptRefreshResponse {
+    pub refreshed: bool,
+}
+
+/// `GET /api/v1/model-config/gemini/oauth/capabilities` response.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct GeminiOAuthCapabilitiesView {
+    pub ai_studio_oauth_enabled: bool,
+    pub required_redirect_uris: Vec<String>,
+}
+
+/// `POST /api/v1/model-config/gemini/oauth/auth-url` body.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct GeminiAuthUrlRequest {
+    /// `google_one` (default), `code_assist`, or `ai_studio`.
+    #[serde(default)]
+    pub oauth_type: Option<String>,
+    #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub tier_id: Option<String>,
+}
+
+/// `POST /api/v1/model-config/gemini/oauth/auth-url` response.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct GeminiAuthUrlResponse {
+    pub auth_url: String,
+    pub session_id: String,
+    pub state: String,
+    pub redirect_uri: String,
+    pub oauth_type: String,
+}
+
+/// `POST /api/v1/model-config/gemini/oauth/exchange-code` body.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct GeminiExchangeCodeRequest {
+    pub session_id: String,
+    /// Full callback URL or bare authorization code.
+    pub code: String,
+    #[serde(default)]
+    pub state: Option<String>,
+    #[serde(default)]
+    pub oauth_type: Option<String>,
+    #[serde(default)]
+    pub tier_id: Option<String>,
+    #[serde(default)]
+    pub project_id: Option<String>,
+}
+
+/// `POST /api/v1/model-config/gemini/refresh` response.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct GeminiRefreshResponse {
     pub refreshed: bool,
 }
 

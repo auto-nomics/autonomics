@@ -44,6 +44,58 @@
       "login": "Login",
       "refreshToken": "Refresh token"
     },
+    "gemini": {
+      "notSignedIn": "Gemini OAuth: not signed in",
+      "tokenExpired": "Gemini OAuth: token expired",
+      "tokenActive": "Gemini OAuth: token active",
+      "oauthLogin": "OAuth Login",
+      "reauth": "Re-authorize",
+      "refreshToken": "Refresh token",
+      "panelTitle": "Gemini OAuth Authorization",
+      "notConfigured": "Not configured",
+      "types": {
+        "google_one": {
+          "label": "Google One",
+          "hint": "Personal Gemini subscription, no GCP project required"
+        },
+        "code_assist": {
+          "label": "GCP Code Assist",
+          "hint": "GCP project with Code Assist enabled (auto-detected or manual)"
+        },
+        "ai_studio": {
+          "label": "AI Studio OAuth",
+          "hint": "Custom Google OAuth client targeting generativelanguage API"
+        }
+      },
+      "aiStudioEnvHint": "AI Studio OAuth requires setting GEMINI_OAUTH_CLIENT_ID and GEMINI_OAUTH_CLIENT_SECRET on the daemon with redirect URI {{redirectUri}}.",
+      "tierLabel": "Account tier (fallback)",
+      "tiers": {
+        "googleOneFree": "Google One Free",
+        "googleAiPro": "Google AI Pro",
+        "googleAiUltra": "Google AI Ultra",
+        "gcpStandard": "GCP Standard",
+        "gcpEnterprise": "GCP Enterprise",
+        "aiStudioFree": "AI Studio Free",
+        "aiStudioPaid": "AI Studio Pay-as-you-go"
+      },
+      "projectIdLabel": "GCP Project ID (optional)",
+      "generateUrl": "Generate Auth URL",
+      "regenerateUrl": "Regenerate Auth URL",
+      "generating": "Generating…",
+      "openBrowser": "Open in browser",
+      "copyUrl": "Copy URL",
+      "copied": "Copied",
+      "copyFailed": "Could not copy authorization URL",
+      "authUrlLabel": "Authorization URL",
+      "callbackInputLabel": "Paste callback URL or authorization code",
+      "callbackInputPlaceholder": "https://codeassist.google.com/authcode?state=...&code=... or raw code",
+      "parsedCallbackHint": "Detected authorization code and state from callback URL.",
+      "completeLogin": "Complete OAuth Login",
+      "exchanging": "Exchanging…",
+      "urlGenerated": "Authorization URL generated. Complete Google sign-in and paste the callback URL or code below.",
+      "codeRequired": "Please paste the callback URL or authorization code.",
+      "loginSucceeded": "Gemini OAuth login succeeded"
+    },
     "apiKey": "API Key",
     "baseUrl": "Base URL",
     "cancel": "Cancel",

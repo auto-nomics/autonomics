@@ -330,6 +330,21 @@ impl From<&crate::ContentBlock> for ContentBlockKind {
 // ─────────────────────────────────────────────────────────────
 
 impl AgentEvent {
+    /// Translate a stream event, including any text carried by a block start.
+    /// The start notification precedes its initial text.
+    pub fn events_from_stream_event(event: &MessageStreamEvent) -> impl Iterator<Item = Self> {
+        let initial_text = match event {
+            MessageStreamEvent::ContentBlockStart {
+                content_block: crate::ContentBlock::Text { text },
+                ..
+            } if !text.is_empty() => Some(Self::TextDelta(text.clone())),
+            _ => None,
+        };
+        Self::from_stream_event(event)
+            .into_iter()
+            .chain(initial_text)
+    }
+
     /// Translate a wire-level SSE event into an agent-level event.
     ///
     /// Returns `None` for events that carry no useful information for

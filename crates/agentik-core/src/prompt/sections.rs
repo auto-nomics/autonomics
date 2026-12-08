@@ -40,9 +40,7 @@ const PROMPT_WIKI_READ: &str = concat!("\n", include_str!("system_prompt/section
 
 const PROMPT_WIKI_WRITE: &str = concat!("\n", include_str!("system_prompt/sections/wiki_write.md"));
 
-/// Standalone entry rules (title, content, citation, structure). Shipped to
-/// every wiki-reading agent: the curator writes under them, everyone else
-/// drafts handoff text under them.
+/// Shared rules for Wiki entry titles, content, citations, and structure.
 const PROMPT_WIKI_ENTRY_RULES: &str = concat!(
     "\n",
     include_str!("system_prompt/sections/wiki_entry_rules.md")
@@ -262,9 +260,7 @@ mod wiki_entry_content_tests {
         "Skills are ordinary entries",
     ];
 
-    /// Every agent reads the wiki and may draft entry text for the
-    /// curator, so the entry rules — including the concept-named-title
-    /// rule — ship once, to every kind.
+    /// Every agent maintains Wiki entries under the same rules.
     #[test]
     fn entry_rules_reach_every_kind_exactly_once() {
         for kind in AgentKind::ALL {
@@ -306,17 +302,11 @@ mod wiki_entry_content_tests {
         assert!(rule.contains("See also"));
     }
 
-    /// Non-writers propose entry text but hold no write tools, so they get
-    /// the rules without the write-path tool section.
     #[test]
-    fn only_writers_get_write_tools() {
+    fn all_agent_kinds_get_wiki_write_guidance() {
         for kind in AgentKind::ALL {
             let prompt = super::build_system_prompt(&kind);
-            assert_eq!(
-                prompt.contains("### Knowledge Base (Curation)"),
-                kind.enable_wiki_write(),
-                "{kind:?}"
-            );
+            assert!(prompt.contains("### Knowledge Base (Curation)"), "{kind:?}");
         }
     }
 }

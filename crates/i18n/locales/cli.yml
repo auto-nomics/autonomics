@@ -218,14 +218,11 @@ cli.guide.stepServeClean:
   en: "`autonomics serve`       # readiness is clean — start the daemon"
   zh: "`autonomics serve`       # 就绪检查已通过 —— 启动守护进程"
 cli.guide.stepServeRestart:
-  en: "`autonomics serve`       # restart it on the provisioned state"
-  zh: "`autonomics serve`       # 在补齐后的状态上重启"
+  en: "`autonomics serve restart`  # restart it on the provisioned state"
+  zh: "`autonomics serve restart`  # 在补齐后的状态上重启"
 cli.guide.stepServeStopDone:
   en: "`autonomics serve stop` when you are done"
   zh: "结束时执行 `autonomics serve stop`"
-cli.guide.stepServeStopRestart:
-  en: "`autonomics serve stop`  # the running daemon predates prepare"
-  zh: "`autonomics serve stop`  # 正在运行的守护进程早于 prepare"
 cli.guide.stepTui:
   en: "`autonomics tui`         # then launch the TUI"
   zh: "`autonomics tui`         # 然后启动 TUI"
@@ -349,6 +346,12 @@ cli.serve.daemonTimeout:
 cli.serve.notRunning:
   en: "gateway not running"
   zh: "gateway 未运行"
+cli.serve.notRunningStarting:
+  en: "gateway not running; starting a fresh instance"
+  zh: "gateway 未运行;正在启动新实例"
+cli.serve.restartStopFailed:
+  en: "failed to stop running gateway: %{error}"
+  zh: "停止运行中的 gateway 失败:%{error}"
 cli.serve.running:
   en: "gateway running — pid %{pid} (v%{version}, up %{uptime})"
   zh: "gateway 运行中 —— pid %{pid}(v%{version},已运行 %{uptime})"

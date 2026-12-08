@@ -154,6 +154,28 @@ export type OpenaiTokenState = {
   expired: boolean;
 };
 
+export type GeminiTokenState = {
+  present: boolean;
+  expired: boolean;
+  oauth_type?: string | null;
+  project_id?: string | null;
+  tier_id?: string | null;
+  email?: string | null;
+};
+
+export type GeminiOAuthCapabilities = {
+  ai_studio_oauth_enabled: boolean;
+  required_redirect_uris: string[];
+};
+
+export type GeminiAuthUrlResponse = {
+  auth_url: string;
+  session_id: string;
+  state: string;
+  redirect_uri: string;
+  oauth_type: string;
+};
+
 export type CustomModelDraft = {
   provider_name: string;
   original_model_name: string | null;
@@ -194,6 +216,7 @@ export type StateSnapshot = {
     models: ModelRow[];
     active_model: string | null;
     openai_token?: OpenaiTokenState | null;
+    gemini_token?: GeminiTokenState | null;
     groups?: ModelGroup[];
   };
 };

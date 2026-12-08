@@ -483,6 +483,7 @@
     "bibliographyPreviewAria": "Bibliography preview"
   },
   "searchAssist": {
+    "tools": "Search history and help",
     "recent": "Recent",
     "recentEmpty": "Successful searches appear here.",
     "clearHistory": "Clear search history",

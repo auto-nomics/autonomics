@@ -217,8 +217,7 @@ pub fn wiki_read_registrations(handle: Arc<WikiHandle>) -> Vec<ToolRegistration>
     ]
 }
 
-/// 写工具组:知识维护 agent 专用;任务 agent 不应拿到(长期记忆保持
-/// 只读)。
+/// Wiki entry and attachment write tools.
 pub fn wiki_write_registrations(handle: Arc<WikiHandle>) -> Vec<ToolRegistration> {
     vec![
         WikiCreateTool {
@@ -254,6 +253,7 @@ pub fn wiki_write_registrations(handle: Arc<WikiHandle>) -> Vec<ToolRegistration
         }
         .into(),
         demos::AttachDemoTool(handle.clone()).into(),
+        demos::PatchDemoTool(handle.clone()).into(),
         WikiDetachTool {
             handle: handle.clone(),
         }

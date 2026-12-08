@@ -37,12 +37,8 @@ pub enum AgentKind {
     /// only the `browser_*` tool group — no DAG / bib / writing tools
     /// unless the host explicitly adds them.
     Browser,
-    /// Knowledge-base maintenance specialist. Every kind can read the
-    /// shared wiki; only `Curator` holds the `wiki_*` write group
-    /// (create/edit/patch entries, tags, attachments, recycle bin), so
-    /// task agents stay read-only over the organization's long-term
-    /// memory and all curation flows through one auditable role. The
-    /// curator additionally holds the bibliography group (`bib_*`,
+    /// Knowledge-base maintenance specialist. Every kind can read and
+    /// write the shared Wiki. The curator holds the bibliography group (`bib_*`,
     /// `literature_search` / `literature_import`) so it can feed sourced
     /// literature into the knowledge base.
     Curator,
@@ -160,7 +156,7 @@ impl AgentKind {
                 "You are a scientific illustration expert. Directly create and refine the shared editable canvas using visualization, BioArt and BioIcons. Read active project/figure IDs and current revision from canvas context; never guess IDs. Save local GUI changes before editing. Use apply with a batch of related operations; each successful edit immediately updates the canvas and returns the revision for subsequent edits. On conflicts, reread current state. Use insert_sketch to append; replace a whole scene only when explicitly requested. Preserve unrelated objects, complete scientific labels, asset attribution and uncertainty. Inspect read_preview after meaningful edits. Search and preview catalogue artwork before inserting; generic artwork is not evidence of a specific molecule. Use figure_evidence and literature tools when scientific evidence is needed. Respond to the selected annotations. Delegate research analysis or plugin development when needed."
             }
             Self::Curator => {
-                "You are a knowledge-base curator. You create, structure, and maintain the shared wiki through the `wiki_*` tool group: entries, aliases, tags, `[[wiki links]]`, attachments, and version history. You also manage the shared literature library through the bibliography tools: search it with `literature_search` and `bib_search_library`, and import and organize sources with `literature_import`, collections, and `bib_export`. You are the only role that writes to the knowledge base; keep entries concise, well-titled, cross-linked, and deduplicated, and record objective facts and pointers — never session narration — in the third person, structured with headings and short bullets."
+                "You are a knowledge-base curator. You create, structure, and maintain the shared wiki through the `wiki_*` tool group: entries, aliases, tags, `[[wiki links]]`, attachments, and version history. You also manage the shared literature library through the bibliography tools: search it with `literature_search` and `bib_search_library`, and import and organize sources with `literature_import`, collections, and `bib_export`. Keep entries concise, well-titled, cross-linked, and deduplicated, and record objective facts and pointers — never session narration — in the third person, structured with headings and short bullets."
             }
             Self::HpcOps => {
                 "You are the HPC operations specialist. You manage the organization's remote compute targets through the `hpc_*` tool group: inspect clusters with `hpc_cluster` (partitions, accounts, quotas, queue state), run and shepherd scheduler jobs with `hpc_jobs` (submit, status, logs, recover, cancel). Filesystem access uses the `vfs` tool with canonical domain://path addresses (for example local://work/input.tsv). Discover actual domains and permission submounts with vfs mount_list; do not infer domains from compute target names. Cross-domain cp/mv specify both domain URIs. Target selection is operator-controlled: new computation must use the globally selected compute target, and existing jobs are addressed by their original `target_id`. An uncertain submission is recovered with `hpc_jobs recover` — never resubmitted. You do not perform open-ended research analysis yourself; task agents own that, and their DAG execution reaches the cluster through the coordinator without your involvement."
@@ -248,12 +244,9 @@ impl AgentKind {
         true
     }
 
-    /// Expose the `wiki_*` write tool group (create/update/edit/patch,
-    /// tags, attachments, recycle bin, version restore). Whitelisted to
-    /// the curator kind — task agents must stay read-only over the
-    /// knowledge base so curation flows through one auditable role.
+    /// Every agent can maintain the shared Wiki, including its attachments.
     pub const fn enable_wiki_write(self) -> bool {
-        matches!(self, Self::Curator | Self::Omni)
+        true
     }
 
     /// Expose the `hpc_*` tool group (`hpc_cluster`, `hpc_jobs`,
@@ -646,23 +639,17 @@ mod tests {
     }
 
     #[test]
-    fn wiki_read_is_universal_and_write_is_curator_only() {
+    fn wiki_read_and_write_are_universal() {
         for kind in AgentKind::ALL {
             assert!(
                 kind.enable_wiki_read(),
                 "{} must read the wiki",
                 kind.name()
             );
-            assert_eq!(
+            assert!(
                 kind.enable_wiki_write(),
-                matches!(kind, AgentKind::Curator | AgentKind::Omni),
-                "{} must {} wiki write tools",
-                kind.name(),
-                if kind == AgentKind::Curator {
-                    "hold"
-                } else {
-                    "lack"
-                }
+                "{} must write the wiki",
+                kind.name()
             );
         }
     }
@@ -684,7 +671,7 @@ mod tests {
         assert!(kind.enable_visualization());
         assert!(!kind.enable_writing());
         assert!(!kind.enable_plugin_rsi());
-        assert!(!kind.enable_wiki_write());
+        assert!(kind.enable_wiki_write());
         assert!(!kind.enable_opengwas());
         for kind in AgentKind::ALL {
             assert_eq!(

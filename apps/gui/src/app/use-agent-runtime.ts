@@ -1,6 +1,7 @@
 import { applyWikiChange, bumpWikiRevision } from "@/features/wiki/wiki-state";
 import { mergeDraftContext, restoreFailedContextDraft } from "@/features/context/context-draft";
 import i18n from "@/i18n";
+import { appAlert } from "@/app/app-alert-dialog";
 import { parseContextMessage } from "@/features/context/context-model";
 // Agent runtime store: gateway connection, login, the per-agent event
 // reducer and every agent/context action. The shell (app-view) consumes this
@@ -840,7 +841,7 @@ export function useAgentRuntime() {
       closeTab(path);
       void refreshStoredAgents();
     } catch (cause) {
-      window.alert(String(cause));
+      void appAlert({ title: i18n.t("common:alert.operationFailed"), description: String(cause), destructive: true });
     } finally {
       setBusy(null);
     }
@@ -885,7 +886,7 @@ export function useAgentRuntime() {
         selectAgent(result.path);
       }
     } catch (cause) {
-      window.alert(String(cause));
+      void appAlert({ title: i18n.t("common:alert.operationFailed"), description: String(cause), destructive: true });
     } finally {
       setBusy(null);
     }
@@ -973,7 +974,7 @@ export function useAgentRuntime() {
       await gatewayRequest("PUT", "/settings", { key, value: next ? "1" : "0" });
     } catch (cause) {
       setDisplay((current) => ({ ...current, [key]: !next }));
-      window.alert(String(cause));
+      void appAlert({ title: i18n.t("common:alert.operationFailed"), description: String(cause), destructive: true });
     }
   };
 

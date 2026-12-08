@@ -49,8 +49,7 @@ async fn guide() -> Result<()> {
             println!("  2. {}", t!("cli.guide.stepServe"));
             println!("  3. {}", t!("cli.guide.stepTui"));
         } else {
-            println!("  2. {}", t!("cli.guide.stepServeStopRestart"));
-            println!("  3. {}", t!("cli.guide.stepServeRestart"));
+            println!("  2. {}", t!("cli.guide.stepServeRestart"));
         }
     } else if daemon_running {
         println!("  {}", t!("cli.guide.stepTuiReady"));

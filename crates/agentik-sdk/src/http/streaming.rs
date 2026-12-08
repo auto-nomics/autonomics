@@ -168,7 +168,7 @@ impl HttpStreamClient {
         // Per-stream adapter state (used by OpenAI wires to track tool-call
         // accumulation; unused by AnthropicWire since Anthropic SSE is
         // self-describing).
-        let mut state = StreamState::default();
+        let state = StreamState::default();
 
         if wire.stream_transport() == StreamTransport::NewlineDelimitedJson {
             return Ok(Box::pin(newline_delimited_json_stream(
@@ -179,63 +179,92 @@ impl HttpStreamClient {
                 as Pin<Box<dyn Stream<Item = Result<MessageStreamEvent>> + Send>>);
         }
 
-        let sse_stream = byte_stream
-            .eventsource()
-            .flat_map(move |result| {
-                // Any raw SSE item — even one the adapter will skip —
-                // proves the connection is alive. Skipped events yield
-                // no stream item, so this count is the only trace they
-                // leave; the idle watchdog reads it to tell a
-                // quiet-but-live stream from a dead one. Relaxed
-                // ordering suffices: it is a pure counter with no other
-                // data hitched to it.
-                parsed_events.fetch_add(1, Ordering::Relaxed);
-                // The eventsource-stream crate wraps every body error as
-                // `Transport error: ...` — losing the original reqwest
-                // error type and source chain. Unwrap it here so we can
-                // log the actual cause (connection reset, h2 protocol
-                // error, transfer-encoding failure, etc.).
-                if let Err(e) = &result {
-                    use std::fmt::Write as _;
-                    let mut chain = String::new();
-                    let _ = write!(&mut chain, "{e}");
-                    let mut src = std::error::Error::source(&e);
-                    let mut depth = 0;
-                    while let Some(s) = src {
-                        let _ = write!(&mut chain, " :: caused by[{depth}]: {s}");
-                        src = s.source();
-                        depth += 1;
-                        if depth > 8 { break; }
+        let source = Box::pin(byte_stream.eventsource());
+        let finished = false;
+        let sse_stream = futures::stream::unfold(
+            (source, state, finished, wire, parsed_events),
+            |(mut source, mut state, mut finished, wire, parsed_events)| async move {
+                loop {
+                    if finished {
+                        return None;
                     }
-                    tracing::warn!(error = %chain, "create_event_stream: eventsource-stream error (with cause chain)");
-                }
-                let events: Vec<Result<MessageStreamEvent>> = match result {
-                    Ok(event) => {
-                        // Delegate parsing to the wire protocol adapter.
-                        // `Ok(None)` means "skip this event"; `Ok(Some(_))`
-                        // yields a canonical MessageStreamEvent.
-                        match wire.adapt_sse_event(event.event.as_str(), &event.data, &mut state) {
-                            Ok(main) => {
-                                // Adapter-queued events go first (e.g. the
-                                // usage-carrying MessageDelta that must
-                                // precede a terminal MessageStop), then the
-                                // adapter's own event for this SSE event.
-                                let mut out: Vec<Result<MessageStreamEvent>> =
-                                    state.pending_events.drain(..).map(Ok).collect();
-                                if let Some(ev) = main {
-                                    out.push(Ok(ev));
+                    match source.next().await {
+                        Some(result) => {
+                            // Any raw SSE item — even one the adapter will skip —
+                            // proves the connection is alive. Skipped events yield
+                            // no stream item, so this count is the only trace they
+                            // leave; the idle watchdog reads it to tell a
+                            // quiet-but-live stream from a dead one. Relaxed
+                            // ordering suffices: it is a pure counter with no other
+                            // data hitched to it.
+                            parsed_events.fetch_add(1, Ordering::Relaxed);
+                            if let Err(e) = &result {
+                                use std::fmt::Write as _;
+                                let mut chain = String::new();
+                                let _ = write!(&mut chain, "{e}");
+                                let mut src = std::error::Error::source(&e);
+                                let mut depth = 0;
+                                while let Some(s) = src {
+                                    let _ = write!(&mut chain, " :: caused by[{depth}]: {s}");
+                                    src = s.source();
+                                    depth += 1;
+                                    if depth > 8 {
+                                        break;
+                                    }
                                 }
-                                out
+                                tracing::warn!(
+                                    error = %chain,
+                                    "create_event_stream: eventsource-stream error (with cause chain)"
+                                );
                             }
-                            Err(e) => vec![Err(e)],
+                            let events: Vec<Result<MessageStreamEvent>> = match result {
+                                Ok(event) => {
+                                    match wire.adapt_sse_event(
+                                        event.event.as_str(),
+                                        &event.data,
+                                        &mut state,
+                                    ) {
+                                        Ok(main) => {
+                                            let mut out: Vec<Result<MessageStreamEvent>> =
+                                                state.pending_events.drain(..).map(Ok).collect();
+                                            if let Some(ev) = main {
+                                                out.push(Ok(ev));
+                                            }
+                                            out
+                                        }
+                                        Err(e) => vec![Err(e)],
+                                    }
+                                }
+                                Err(e) => vec![Err(AnthropicError::StreamError(format!(
+                                    "SSE stream error: {}",
+                                    e
+                                )))],
+                            };
+                            if events.is_empty() {
+                                continue;
+                            }
+                            return Some((
+                                events,
+                                (source, state, finished, wire, parsed_events),
+                            ));
+                        }
+                        None => {
+                            finished = true;
+                            let tail: Vec<Result<MessageStreamEvent>> =
+                                wire.finish_sse_stream(&mut state).into_iter().map(Ok).collect();
+                            if tail.is_empty() {
+                                return None;
+                            }
+                            return Some((
+                                tail,
+                                (source, state, finished, wire, parsed_events),
+                            ));
                         }
                     }
-                    Err(e) => vec![Err(AnthropicError::StreamError(
-                        format!("SSE stream error: {}", e)
-                    ))],
-                };
-                futures::stream::iter(events)
-            });
+                }
+            },
+        )
+        .flat_map(futures::stream::iter);
 
         Ok(Box::pin(sse_stream)
             as Pin<

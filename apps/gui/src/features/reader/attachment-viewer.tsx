@@ -13,7 +13,9 @@ import { i18next } from "./i18n";
 import "./attachment-viewer.css";
 import { downloadBibAttachment, fetchBibFulltextRaw } from "@/gateway";
 import { classifyAttachment, formatLabel } from "./attachment-kind";
-import { MAX_DELIMITED_BYTES, delimitedToTable, parseXls, parseXlsx, type TableSheet } from "./tabular";
+import { parseXls, parseXlsx, type TableSheet } from "./tabular";
+import { AttachmentTableGrid } from "./table-preview/attachment-table-grid";
+import { DelimitedAttachmentPreview } from "./table-preview/delimited-attachment-preview";
 
 const { t } = i18next;
 
@@ -225,7 +227,6 @@ function TableView({ sheets }: { sheets: TableSheet[] }) {
   if (!sheet) {
     return <Centered><Table2 className="size-8 opacity-40" />{t("reader:attachmentViewer.emptyTable")}</Centered>;
   }
-  const hasHeader = sheet.header.length > 0;
   return (
     <div className="attachment-viewer">
       {sheets.length > 1 && (
@@ -242,43 +243,16 @@ function TableView({ sheets }: { sheets: TableSheet[] }) {
         <span>{t("reader:attachmentViewer.tableShape", { rows: sheet.rows.length + sheet.truncated, columns: sheet.columns })}</span>
         {sheet.truncated > 0 && <span className="text-amber-600 dark:text-amber-400">{t("reader:attachmentViewer.tableTruncated", { shown: sheet.rows.length, total: sheet.rows.length + sheet.truncated })}</span>}
       </div>
-      <div className="attachment-viewer-table-scroll">
-        <table className="attachment-viewer-table">
-          {hasHeader && (
-            <thead>
-              <tr>
-                <th className="attachment-viewer-gutter">#</th>
-                {sheet.header.map((cell, index) => (
-                  <th key={index} className={cell.numeric ? "is-numeric" : undefined} title={cell.text}>{cell.text || <span className="opacity-40">{columnLetter(index)}</span>}</th>
-                ))}
-              </tr>
-            </thead>
-          )}
-          <tbody>
-            {sheet.rows.map((row, rowIndex) => (
-              <tr key={rowIndex}>
-                <td className="attachment-viewer-gutter">{rowIndex + 1}</td>
-                {row.map((cell, index) => (
-                  <td key={index} className={cell.numeric ? "is-numeric" : undefined} title={cell.text}>{cell.text}</td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <AttachmentTableGrid
+        key={active}
+        header={sheet.header}
+        sampleRows={sheet.rows}
+        rowCount={sheet.rows.length}
+        columnCount={sheet.columns}
+        getRow={(row) => sheet.rows[row]}
+      />
     </div>
   );
-}
-
-function columnLetter(index: number): string {
-  let value = index + 1;
-  let letter = "";
-  while (value > 0) {
-    const remainder = (value - 1) % 26;
-    letter = String.fromCharCode(65 + remainder) + letter;
-    value = Math.floor((value - 1) / 26);
-  }
-  return letter;
 }
 
 // ---------------------------------------------------------------------------
@@ -347,7 +321,7 @@ function FileViewer({ spec }: { spec: AttachmentViewerSpec }) {
 // Root
 // ---------------------------------------------------------------------------
 
-function SheetLoader({ bytes, extension, name }: { bytes: Uint8Array; extension: string; name: string }) {
+function SheetLoader({ bytes, extension }: { bytes: Uint8Array; extension: string }) {
   const [sheets, setSheets] = useState<TableSheet[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -357,11 +331,7 @@ function SheetLoader({ bytes, extension, name }: { bytes: Uint8Array; extension:
     setError(null);
     void (async () => {
       try {
-        const parsed = extension === "xlsx" || extension === "xlsm"
-          ? await parseXlsx(bytes)
-          : extension === "xls"
-          ? await parseXls(bytes)
-          : [delimitedToTable(new TextDecoder("utf-8").decode(bytes.slice(0, MAX_DELIMITED_BYTES)), name, extension === "tsv" || extension === "tab" ? "\t" : undefined)];
+        const parsed = extension === "xls" ? await parseXls(bytes) : await parseXlsx(bytes);
         if (disposed) return;
         setSheets(parsed);
       } catch (cause) {
@@ -369,7 +339,7 @@ function SheetLoader({ bytes, extension, name }: { bytes: Uint8Array; extension:
       }
     })();
     return () => { disposed = true; };
-  }, [bytes, extension, name, attempt]);
+  }, [bytes, extension, attempt]);
   if (error) return <ViewerError message={error} onRetry={() => setAttempt((value) => value + 1)} />;
   if (!sheets) return <Centered><Loader2 className="size-8 animate-spin" /></Centered>;
   return <TableView sheets={sheets} />;
@@ -377,12 +347,26 @@ function SheetLoader({ bytes, extension, name }: { bytes: Uint8Array; extension:
 
 export function AttachmentViewer({ spec }: { spec: AttachmentViewerSpec }) {
   const classified = classifyAttachment({ contentType: spec.contentType, filename: spec.filename, fileFormat: spec.fileFormat });
-  // Media and images stream through a blob URL; tables and text are parsed; nothing to fetch for opaque files.
-  const needsBytes = classified.viewable && classified.kind !== "file" && classified.kind !== "pdf";
+  const delimited = classified.kind === "table" && !/^(xlsx|xlsm|xls)$/.test(classified.extension);
+  const needsBytes = !delimited && classified.viewable && classified.kind !== "file" && classified.kind !== "pdf";
   const { loaded, error, retry } = useAttachmentBytes(spec, needsBytes);
   const bytes = loaded?.bytes ?? null;
   const contentType = loaded?.contentType || spec.contentType || "application/octet-stream";
 
+  if (delimited) {
+    return (
+      <DelimitedAttachmentPreview
+        key={JSON.stringify([spec.articleId, spec.attachmentKey, spec.expectedHash])}
+        articleId={spec.articleId}
+        attachmentKey={spec.attachmentKey}
+        expectedHash={spec.expectedHash ?? null}
+        filename={spec.filename}
+        contentType={spec.contentType}
+        loading={<Centered><Loader2 className="size-8 animate-spin" /></Centered>}
+        renderError={(message, onRetry) => <ViewerError message={message} onRetry={onRetry} />}
+      />
+    );
+  }
   if (classified.kind === "pdf") {
     // Should not reach here (the bibliography list routes PDFs to the reader); keep a graceful exit.
     return <Centered><FileIcon className="size-8 opacity-40" />{t("reader:attachmentViewer.pdfInReader")}</Centered>;
@@ -395,7 +379,7 @@ export function AttachmentViewer({ spec }: { spec: AttachmentViewerSpec }) {
     case "image":
       return <ImageViewer bytes={bytes} contentType={contentType} name={spec.filename} />;
     case "table":
-      return <SheetLoader bytes={bytes} extension={classified.extension} name={spec.filename} />;
+      return <SheetLoader bytes={bytes} extension={classified.extension} />;
     case "media": {
       const isAudio = contentType.startsWith("audio/") || !contentType.startsWith("video/") && /^(mp3|wav|ogg|m4a|aac|flac|opus)$/.test(classified.extension);
       return <MediaViewer bytes={bytes} contentType={contentType} isAudio={isAudio} />;

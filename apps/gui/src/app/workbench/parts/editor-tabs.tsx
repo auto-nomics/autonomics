@@ -8,14 +8,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { editorDrag, setEditorDrag } from "../editor-drag";
-import { ChevronDown, GripVertical, X } from "lucide-react";
-import { SplitSquareHorizontal, Columns2 } from "lucide-react";
+import { ChevronDown, X } from "lucide-react";
 import { useWorkbenchRuntime } from "../runtime-context";
 import { cn } from "@/lib/utils";
 import { editorKind } from "../editor-registry";
 import { getEditorTitleOverride, useEditorTitleVersion } from "../editor-tab-api";
 import { useDirtyDocuments } from "../dirty-documents";
-import { activateEditor, moveEditor, closeEditor, closeSplit, splitEditor, getGroup, allGroups, mergeGroup, useWorkbenchState, type EditorGroup, type GroupId } from "../workbench-store";
+import { activateEditor, moveEditor, closeEditor, getGroup, useWorkbenchState, type EditorGroup, type GroupId } from "../workbench-store";
 
 export function EditorTabs(props: { groupId: GroupId; group: EditorGroup }) {
   const { t } = useTranslation("workbench");
@@ -100,15 +99,13 @@ export function EditorTabs(props: { groupId: GroupId; group: EditorGroup }) {
     if (!editorDrag) return;
     const drag = editorDrag;
     const dragged = getGroup(state.groups, drag.groupId)?.editors.find((item) => item.id === drag.id);
-    if (drag.id) moveEditor(drag.groupId, drag.id, props.groupId, index);
-    else mergeGroup(drag.groupId, props.groupId, index);
+    moveEditor(drag.groupId, drag.id, props.groupId, index);
     if (dragged?.kind === "agent") runtime.selectAgent(String(dragged.params.path ?? ""));
     setEditorDrag(null);
     stopDragScroll();
     setDropIndex(null);
   };
   const runtime = useWorkbenchRuntime();
-  const split = allGroups(state.groups).length > 1;
   const isMain = props.groupId === "main";
 
   return (
@@ -196,7 +193,6 @@ export function EditorTabs(props: { groupId: GroupId; group: EditorGroup }) {
       </div>
       </div>
       <div className="flex shrink-0 items-center gap-0.5 px-1.5">
-        {split && <button type="button" draggable aria-label={t("editorTabs.dragGroup")} title={t("editorTabs.dragGroup")} className="grid size-6 cursor-grab place-items-center rounded-sm text-muted-foreground hover:bg-accent" onDragStart={event => { setEditorDrag({ groupId: props.groupId, id: "" }); event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", "editor-group"); }} onDragEnd={() => { setEditorDrag(null); stopDragScroll(); setDropIndex(null); }}><GripVertical className="size-3.5" /></button>}
         {overflow && <details ref={menuRef} className="relative">
           <summary aria-label={t("editorTabs.showAll")} title={t("editorTabs.showAll")} className="grid size-6 cursor-pointer list-none place-items-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground [&::-webkit-details-marker]:hidden"><ChevronDown className="size-4" /></summary>
           <div className="absolute right-0 top-full z-50 max-h-80 min-w-48 max-w-72 overflow-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-lg" role="menu" aria-label={t("editorTabs.allTabs")}>
@@ -212,29 +208,6 @@ export function EditorTabs(props: { groupId: GroupId; group: EditorGroup }) {
             })}
           </div>
         </details>}
-        {state.groups.active === props.groupId && (
-          <button
-            type="button"
-            aria-label={t("editorTabs.split")}
-            title={t("editorTabs.split")}
-            disabled={!props.group.activeId || props.group.editors.length < 2}
-            onClick={() => splitEditor(props.groupId)}
-            className="grid size-6 place-items-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
-          >
-            <SplitSquareHorizontal className="size-3.5" />
-          </button>
-        )}
-        {split && (
-          <button
-            type="button"
-            aria-label={props.groupId === "secondary" ? t("editorTabs.closeSplit") : t("editorTabs.closeGroup")}
-            title={props.groupId === "secondary" ? t("editorTabs.closeSplit") : t("editorTabs.closeGroup")}
-            onClick={() => closeSplit(props.groupId)}
-            className="grid size-6 place-items-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground"
-          >
-            <Columns2 className="size-3.5" />
-          </button>
-        )}
       </div>
     </div>
   );

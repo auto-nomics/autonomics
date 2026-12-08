@@ -501,25 +501,6 @@ export function splitEditorAt(from: GroupId, id: EditorId, target: GroupId, dire
   if (from !== target) { const result = removeEmptyGroup(groups, layout, from); groups = result.groups; layout = result.layout; }
   commit({ ...state, groups, editorLayout: layout });
 }
-/** Reposition an entire group without touching its editors. */
-export function moveGroupAt(from: GroupId, target: GroupId, direction: DropDirection): void {
-  if (from === target || !getGroup(state.groups, from) || !getGroup(state.groups, target)) return;
-  const remaining = removeLayoutGroup(state.editorLayout, from);
-  if (!remaining) return;
-  commit({ ...state, groups: { ...state.groups, active: from }, editorLayout: splitLayout(remaining, target, from, direction) });
-}
-/** Merge all tabs from one group into another at the requested position. */
-export function mergeGroup(from: GroupId, target: GroupId, index: number): void {
-  if (from === target) return;
-  const source = getGroup(state.groups, from), dest = getGroup(state.groups, target);
-  if (!source || !dest) return;
-  const at = Math.max(0, Math.min(dest.editors.length, index));
-  const editors = [...dest.editors.slice(0, at), ...source.editors, ...dest.editors.slice(at)];
-  let groups = putGroup(state.groups, from, { editors: [], activeId: null });
-  groups = { ...putGroup(groups, target, { editors, activeId: source.activeId ?? dest.activeId }), active: target };
-  const result = removeEmptyGroup(groups, state.editorLayout, from);
-  commit({ ...state, groups: result.groups, editorLayout: result.layout });
-}
 export function splitEditor(groupId: GroupId = state.groups.active): void {
   const group = getGroup(state.groups, groupId);
   const editor = group?.editors.find(item => item.id === group.activeId);

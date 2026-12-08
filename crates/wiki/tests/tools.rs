@@ -485,7 +485,12 @@ async fn registrations_cover_all_tools() {
     let read = wiki_read_registrations(handle.clone());
     let write = wiki_write_registrations(handle);
     assert_eq!(read.len(), 10);
-    assert_eq!(write.len(), 11);
+    assert_eq!(write.len(), 12);
+    assert!(
+        write
+            .iter()
+            .any(|tool| tool.definition.name == "wiki_patch_demo")
+    );
     assert!(
         read.iter()
             .any(|tool| tool.definition.name == "wiki_get_demo")
@@ -526,6 +531,11 @@ async fn demo_tools_roundtrip_revisions_and_protect_snapshots() {
         .find(|reg| reg.definition.name == "wiki_get_demo")
         .unwrap()
         .implementation;
+    let patch = &write
+        .iter()
+        .find(|reg| reg.definition.name == "wiki_patch_demo")
+        .unwrap()
+        .implementation;
     create
         .execute(json!({ "title": "演示", "content": "" }))
         .await
@@ -564,7 +574,7 @@ async fn demo_tools_roundtrip_revisions_and_protect_snapshots() {
     let revised = json_of(
         save.execute(json!({
             "title": "演示", "filename": "concept.tsx",
-            "source": "export default () => <strong>修订</strong>;",
+            "source": "const label = \"修订\";\nexport default () => <strong>{label}</strong>;",
             "previous_attachment_id": attachment,
         }))
         .await
@@ -583,6 +593,46 @@ async fn demo_tools_roundtrip_revisions_and_protect_snapshots() {
         .await
         .unwrap();
     assert_eq!(preserved, source);
+
+    let revised_id = revised["attachment_id"].as_str().unwrap();
+    let patched = json_of(
+        patch
+            .execute(json!({
+                "id": owner,
+                "attachment_id": revised_id,
+                "patch": "*** Begin Patch\n*** Update File: concept.tsx\n@@\n-const label = \"修订\";\n+const label = \"局部修改\";\n*** End Patch"
+            }))
+            .await
+            .unwrap(),
+    );
+    let patched_id = patched["attachment_id"].as_str().unwrap();
+    assert_ne!(patched_id, revised_id);
+    assert_eq!(patched["previous_attachment_id"], revised_id);
+    assert_eq!(patched["filename"], "concept.tsx");
+    assert_eq!(
+        handle
+            .get_demo(owner, patched_id.parse().unwrap())
+            .await
+            .unwrap()
+            .1,
+        "const label = \"局部修改\";\nexport default () => <strong>{label}</strong>;"
+    );
+    assert_eq!(
+        handle
+            .get_demo(owner, revised_id.parse().unwrap())
+            .await
+            .unwrap()
+            .1,
+        "const label = \"修订\";\nexport default () => <strong>{label}</strong>;"
+    );
+    assert!(
+        patch.execute(json!({
+            "id": owner,
+            "attachment_id": patched_id,
+            "patch": "*** Begin Patch\n*** Update File: concept.tsx\n@@\n-const label = \"局部修改\";\n+const label = \"不会保存\";\n@@\n-missing context\n+replacement\n*** End Patch"
+        })).await.is_err()
+    );
+    assert_eq!(handle.list_attachments(owner).await.unwrap().len(), 3);
 }
 
 #[tokio::test]

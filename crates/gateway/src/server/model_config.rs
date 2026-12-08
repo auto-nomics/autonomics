@@ -288,6 +288,91 @@ pub(crate) async fn chatgpt_refresh(
     Ok(Json(ChatgptRefreshResponse { refreshed }))
 }
 
+#[utoipa::path(get, path = "/api/v1/model-config/gemini/oauth/capabilities", tag = "model-config", responses((status = 200, body = GeminiOAuthCapabilitiesView)))]
+pub(crate) async fn gemini_oauth_capabilities(
+    State(state): State<GatewayState>,
+) -> Json<GeminiOAuthCapabilitiesView> {
+    let caps = state.models.gemini_oauth_capabilities();
+    Json(GeminiOAuthCapabilitiesView {
+        ai_studio_oauth_enabled: caps.ai_studio_oauth_enabled,
+        required_redirect_uris: caps.required_redirect_uris,
+    })
+}
+
+#[utoipa::path(post, path = "/api/v1/model-config/gemini/oauth/auth-url", tag = "model-config", request_body = GeminiAuthUrlRequest, responses((status = 200, body = GeminiAuthUrlResponse), (status = 400, description = "Could not generate Gemini OAuth URL")))]
+pub(crate) async fn gemini_oauth_auth_url(
+    State(state): State<GatewayState>,
+    Json(req): Json<GeminiAuthUrlRequest>,
+) -> GatewayResult<Json<GeminiAuthUrlResponse>> {
+    let oauth_type = match req.oauth_type.as_deref() {
+        Some(raw) if !raw.trim().is_empty() => {
+            agentik_sdk::provider::gemini::oauth::GeminiOAuthType::parse(raw)
+                .map_err(GatewayError::Message)?
+        }
+        _ => agentik_sdk::provider::gemini::oauth::GeminiOAuthType::GoogleOne,
+    };
+    let resp = state
+        .models
+        .gemini_oauth_auth_url(agentik_sdk::provider::gemini::oauth::AuthUrlRequest {
+            oauth_type,
+            project_id: req.project_id,
+            tier_id: req.tier_id,
+        })
+        .await
+        .map_err(GatewayError::Message)?;
+    Ok(Json(GeminiAuthUrlResponse {
+        auth_url: resp.auth_url,
+        session_id: resp.session_id,
+        state: resp.state,
+        redirect_uri: resp.redirect_uri,
+        oauth_type: resp.oauth_type.as_str().to_string(),
+    }))
+}
+
+#[utoipa::path(post, path = "/api/v1/model-config/gemini/oauth/exchange-code", tag = "model-config", request_body = GeminiExchangeCodeRequest, responses((status = 200, body = GeminiLoginInfo), (status = 400, description = "Code exchange failed")))]
+pub(crate) async fn gemini_oauth_exchange_code(
+    State(state): State<GatewayState>,
+    Json(req): Json<GeminiExchangeCodeRequest>,
+) -> GatewayResult<Json<GeminiLoginInfo>> {
+    let oauth_type = match req.oauth_type.as_deref() {
+        Some(raw) if !raw.trim().is_empty() => {
+            Some(agentik_sdk::provider::gemini::oauth::GeminiOAuthType::parse(raw)
+                .map_err(GatewayError::Message)?)
+        }
+        _ => None,
+    };
+    let info = state
+        .models
+        .gemini_oauth_exchange_code(agentik_sdk::provider::gemini::oauth::ExchangeCodeRequest {
+            session_id: req.session_id,
+            code: req.code,
+            state: req.state,
+            oauth_type,
+            tier_id: req.tier_id,
+            project_id: req.project_id,
+        })
+        .await
+        .map_err(GatewayError::Message)?;
+    Ok(Json(GeminiLoginInfo {
+        oauth_type: info.oauth_type,
+        project_id: info.project_id,
+        tier_id: info.tier_id,
+        email: info.email,
+    }))
+}
+
+#[utoipa::path(post, path = "/api/v1/model-config/gemini/refresh", tag = "model-config", responses((status = 200, body = GeminiRefreshResponse), (status = 400, description = "Refresh failed")))]
+pub(crate) async fn gemini_refresh(
+    State(state): State<GatewayState>,
+) -> GatewayResult<Json<GeminiRefreshResponse>> {
+    let refreshed = state
+        .models
+        .refresh_gemini_now()
+        .await
+        .map_err(GatewayError::Message)?;
+    Ok(Json(GeminiRefreshResponse { refreshed }))
+}
+
 #[utoipa::path(post, path = "/api/v1/model-config/providers/{name}/catalog", tag = "model-config", request_body = FetchCatalogRequest, responses((status = 202, description = "Catalog fetch started"), (status = 404, description = "Provider does not support remote catalogs")))]
 pub(crate) async fn fetch_catalog(
     State(state): State<GatewayState>,

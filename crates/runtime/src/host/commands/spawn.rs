@@ -254,6 +254,11 @@ mod spawn_tests {
                 "flow_schema",
                 "run_flow",
                 "bib_resolve_citekeys",
+                "wiki_search",
+                "wiki_create",
+                "wiki_attach_demo",
+                "wiki_patch_demo",
+                "wiki_purge",
             ] {
                 assert!(model_tools.iter().any(|tool| tool.name == name), "{name}");
             }

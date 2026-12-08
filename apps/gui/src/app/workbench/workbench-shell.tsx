@@ -18,6 +18,8 @@ import { isWorkbenchViewVisible, useViewLayout } from "./view-layout";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PanelImperativeHandle } from "react-resizable-panels";
 import { gatewayRequest } from "@/gateway";
+import i18n from "@/i18n";
+import { appAlert } from "@/app/app-alert-dialog";
 import { AgentWorkspace, AgentDialogs, SpawnAgentDialog, leafName } from "@/features/agent";
 import { ContextBasketScope } from "@/features/context/context-basket";
 import { SearchDialog } from "@/features/wiki/search-dialog";
@@ -105,13 +107,13 @@ function AgentWorkspaceHost({ path, visible, runtime, onSpawn }: { path: string;
         const extras = [...(bound ? [bound] : []), ...binding.getSelectionResources()];
         return runtime.sendMessageTo(path, extras.length ? serializeContext([...attached, ...extras]) : context);
       }}
-      onCancel={() => void gatewayRequest("POST", `/agents/${path}/cancel`).catch(cause => window.alert(String(cause)))}
-      onCompact={() => void gatewayRequest("POST", `/agents/${path}/compact`).catch(cause => window.alert(String(cause)))}
+      onCancel={() => void gatewayRequest("POST", `/agents/${path}/cancel`).catch(cause => void appAlert({ title: i18n.t("common:alert.operationFailed"), description: String(cause), destructive: true }))}
+      onCompact={() => void gatewayRequest("POST", `/agents/${path}/compact`).catch(cause => void appAlert({ title: i18n.t("common:alert.operationFailed"), description: String(cause), destructive: true }))}
       modelCatalog={runtime.modelCatalog} modelGroups={runtime.modelGroups} modelInfo={runtime.agentModels[path]} onLoadModelCatalog={runtime.loadModelCatalog} onChangeModel={runtime.setAgentModel}
       agentEffort={runtime.agentEfforts[path]} onRefreshEffort={refreshEffort} onChangeEffort={runtime.setAgentEffort}
       onSelectAgent={select} openTabs={runtime.openTabs} onCloseAgent={runtime.closeTab} onSpawn={onSpawn}
       storedAgents={runtime.storedAgents} onSearchStoredAgents={query => void runtime.refreshStoredAgents(query)}
-      onResumeAgent={agent => { void runtime.resumeAgent(agent).then(() => openAgentEditor(runtime.agents.find(item => item.agent_id === agent.id)?.path ?? agent.name)).catch(cause => window.alert(String(cause))); }}
+      onResumeAgent={agent => { void runtime.resumeAgent(agent).then(() => openAgentEditor(runtime.agents.find(item => item.agent_id === agent.id)?.path ?? agent.name)).catch(cause => void appAlert({ title: i18n.t("common:alert.operationFailed"), description: String(cause), destructive: true })); }}
       onOpenDag={() => openEditor({ kind: "dag", params: { agentPath: path } })}
       onOpenFlow={() => openEditor({ kind: "flow", params: { agentPath: path } })} />
   </ContextBasketScope>;
@@ -203,11 +205,11 @@ export function WorkbenchShell({ runtime }: { runtime: AgentRuntime }) {
   }, [runtime.openTabs, runtime.activeAgent, state.groups]);
 
   const cancel = useCallback(() => {
-    void gatewayRequest("POST", `/agents/${runtime.activeAgent}/cancel`).catch((cause) => window.alert(String(cause)));
+    void gatewayRequest("POST", `/agents/${runtime.activeAgent}/cancel`).catch((cause) => void appAlert({ title: i18n.t("common:alert.operationFailed"), description: String(cause), destructive: true }));
   }, [runtime.activeAgent]);
 
   const compact = useCallback(() => {
-    void gatewayRequest("POST", `/agents/${runtime.activeAgent}/compact`).catch((cause) => window.alert(String(cause)));
+    void gatewayRequest("POST", `/agents/${runtime.activeAgent}/compact`).catch((cause) => void appAlert({ title: i18n.t("common:alert.operationFailed"), description: String(cause), destructive: true }));
   }, [runtime.activeAgent]);
 
   const openDag = useCallback(() => {

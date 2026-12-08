@@ -483,6 +483,7 @@
     "bibliographyPreviewAria": "参考文献表预览"
   },
   "searchAssist": {
+    "tools": "检索历史和帮助",
     "recent": "最近检索",
     "recentEmpty": "成功的检索会显示在这里。",
     "clearHistory": "清除检索历史",

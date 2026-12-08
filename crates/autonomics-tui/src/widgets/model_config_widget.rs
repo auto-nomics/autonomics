@@ -92,6 +92,19 @@ pub enum ConfigCommand {
     /// openai provider's dedicated panel). The App layer runs the callback
     /// server, copies the authorize URL, and awaits the completion event.
     StartChatgptLogin { provider_name: String },
+    /// Generate a Gemini OAuth authorization URL (google_one / code_assist / ai_studio).
+    StartGeminiAuthUrl {
+        oauth_type: String,
+        project_id: Option<String>,
+    },
+    /// Exchange a pasted Gemini OAuth callback URL or authorization code for tokens.
+    ExchangeGeminiCode {
+        session_id: String,
+        state: Option<String>,
+        code: String,
+        oauth_type: Option<String>,
+        project_id: Option<String>,
+    },
     /// Close the model config popup.
     Close,
     /// Nothing to do.
@@ -122,6 +135,9 @@ pub struct CatalogProvider {
     /// ChatGPT subscription login summary (when the openai row's api_key
     /// is a valid token blob).
     pub chatgpt: Option<agentik_sdk::provider::openai::oauth::TokenBlob>,
+    /// Gemini OAuth login summary (when the gemini row's api_key is a valid
+    /// `GeminiTokenBlob` JSON).
+    pub gemini: Option<agentik_sdk::provider::gemini::oauth::GeminiTokenBlob>,
     /// Whether the tree node is currently expanded (only meaningful if
     /// `configured` is true).
     pub expanded: bool,
@@ -145,6 +161,17 @@ pub enum ConfigField {
     BaseUrl,
 }
 
+/// Which field is focused in the Gemini OAuth panel.
+#[derive(Default, PartialEq, Eq, Copy, Clone)]
+pub enum GeminiField {
+    #[default]
+    OAuthType,
+    ProjectId,
+    CallbackCode,
+}
+
+const GEMINI_OAUTH_TYPES: [&str; 3] = ["google_one", "code_assist", "ai_studio"];
+
 #[derive(Default)]
 pub enum ProviderPanelState {
     #[default]
@@ -164,6 +191,19 @@ pub enum ProviderPanelState {
     /// ChatGPT subscription login panel (openai provider only, replacing
     /// the credential editor: subscription mode has no API key input).
     Chatgpt { provider_name: String },
+    /// Gemini OAuth login panel (supports google_one / code_assist / ai_studio
+    /// OAuth URL + callback code exchange, plus Ctrl+K to switch to plain API key).
+    Gemini {
+        provider_name: String,
+        oauth_type_idx: usize,
+        project_id: TextArea,
+        project_id_state: TextAreaState,
+        callback_code: TextArea,
+        callback_code_state: TextAreaState,
+        focused_field: GeminiField,
+        session_id: Option<String>,
+        session_state: Option<String>,
+    },
 }
 
 #[derive(Default)]
@@ -298,6 +338,24 @@ impl ModelConfigState {
                 ConfigField::ApiKey => api_key.insert_str(text),
                 ConfigField::BaseUrl => base_url.insert_str(text),
             }
+        } else if let ProviderPanelState::Gemini {
+            project_id,
+            callback_code,
+            focused_field,
+            session_id,
+            ..
+        } = &mut self.provider_panel_state
+        {
+            match *focused_field {
+                GeminiField::ProjectId => project_id.insert_str(text),
+                GeminiField::CallbackCode => callback_code.insert_str(text),
+                GeminiField::OAuthType => {
+                    if session_id.is_some() {
+                        *focused_field = GeminiField::CallbackCode;
+                        callback_code.insert_str(text);
+                    }
+                }
+            }
         } else if matches!(
             self.provider_panel_state,
             ProviderPanelState::Chatgpt { .. }
@@ -311,6 +369,28 @@ impl ModelConfigState {
             }
             self.search_textarea.insert_str(text);
             self.sync_search_query();
+        }
+    }
+
+    /// Attach the active Gemini OAuth PKCE session once the daemon returns the auth URL.
+    pub fn attach_gemini_oauth_session(&mut self, session_id: String, state: String) {
+        if let ProviderPanelState::Gemini {
+            session_id: sid_slot,
+            session_state: st_slot,
+            focused_field,
+            ..
+        } = &mut self.provider_panel_state
+        {
+            *sid_slot = Some(session_id);
+            *st_slot = Some(state);
+            *focused_field = GeminiField::CallbackCode;
+        }
+    }
+
+    /// Close the Gemini OAuth panel back to Preview after login completes.
+    pub fn close_gemini_panel(&mut self) {
+        if matches!(self.provider_panel_state, ProviderPanelState::Gemini { .. }) {
+            self.provider_panel_state = ProviderPanelState::Preview;
         }
     }
 
@@ -469,6 +549,114 @@ impl ModelConfigState {
                 }
                 _ => consumed(ConfigCommand::None),
             };
+        }
+
+        // ── Gemini OAuth panel ──
+        if let ProviderPanelState::Gemini {
+            provider_name,
+            oauth_type_idx,
+            project_id,
+            callback_code,
+            focused_field,
+            session_id,
+            session_state,
+            ..
+        } = &mut self.provider_panel_state
+        {
+            match key.code {
+                KeyCode::Esc => {
+                    self.provider_panel_state = ProviderPanelState::Preview;
+                    return consumed(ConfigCommand::None);
+                }
+                // Ctrl+K switches to the standard API Key editor (for AI Studio API keys).
+                KeyCode::Char('k') if ctrl => {
+                    let pname = provider_name.clone();
+                    if let Some(provider) = self.providers.iter().find(|p| p.name == pname) {
+                        let mut api_key_ta = TextArea::new();
+                        if let Some(ref key) = provider.api_key
+                            && !agentik_sdk::provider::gemini::oauth::looks_like_token_blob(key)
+                        {
+                            api_key_ta.set_text(key);
+                        }
+                        let mut base_url_ta = TextArea::new();
+                        base_url_ta.set_text(
+                            agentik_sdk::provider::gemini::oauth::AI_STUDIO_BASE_URL,
+                        );
+                        self.provider_panel_state = ProviderPanelState::Config {
+                            provider_name: provider.name.clone(),
+                            api_key: api_key_ta,
+                            api_key_state: TextAreaState::default(),
+                            base_url: base_url_ta,
+                            base_url_state: TextAreaState::default(),
+                            base_url_presets: provider.base_urls.clone(),
+                            focused_field: ConfigField::ApiKey,
+                        };
+                    }
+                    return consumed(ConfigCommand::None);
+                }
+                KeyCode::Tab => {
+                    *focused_field = match *focused_field {
+                        GeminiField::OAuthType => GeminiField::ProjectId,
+                        GeminiField::ProjectId => GeminiField::CallbackCode,
+                        GeminiField::CallbackCode => GeminiField::OAuthType,
+                    };
+                    return consumed(ConfigCommand::None);
+                }
+                KeyCode::BackTab => {
+                    *focused_field = match *focused_field {
+                        GeminiField::OAuthType => GeminiField::CallbackCode,
+                        GeminiField::ProjectId => GeminiField::OAuthType,
+                        GeminiField::CallbackCode => GeminiField::ProjectId,
+                    };
+                    return consumed(ConfigCommand::None);
+                }
+                KeyCode::Up | KeyCode::Left if *focused_field == GeminiField::OAuthType => {
+                    *oauth_type_idx = (*oauth_type_idx + GEMINI_OAUTH_TYPES.len() - 1)
+                        % GEMINI_OAUTH_TYPES.len();
+                    return consumed(ConfigCommand::None);
+                }
+                KeyCode::Down | KeyCode::Right if *focused_field == GeminiField::OAuthType => {
+                    *oauth_type_idx = (*oauth_type_idx + 1) % GEMINI_OAUTH_TYPES.len();
+                    return consumed(ConfigCommand::None);
+                }
+                KeyCode::Char('g') if ctrl => {
+                    let oauth_type = GEMINI_OAUTH_TYPES[*oauth_type_idx].to_string();
+                    let pid = project_id.text().trim().to_string();
+                    return consumed(ConfigCommand::StartGeminiAuthUrl {
+                        oauth_type,
+                        project_id: (!pid.is_empty()).then_some(pid),
+                    });
+                }
+                KeyCode::Enter => {
+                    let oauth_type = GEMINI_OAUTH_TYPES[*oauth_type_idx].to_string();
+                    let pid = project_id.text().trim().to_string();
+                    let pid_opt = (!pid.is_empty()).then_some(pid);
+                    let code_val = callback_code.text().trim().to_string();
+                    if let Some(sid) = session_id.clone()
+                        && !code_val.is_empty()
+                    {
+                        return consumed(ConfigCommand::ExchangeGeminiCode {
+                            session_id: sid,
+                            state: session_state.clone(),
+                            code: code_val,
+                            oauth_type: Some(oauth_type),
+                            project_id: pid_opt,
+                        });
+                    }
+                    return consumed(ConfigCommand::StartGeminiAuthUrl {
+                        oauth_type,
+                        project_id: pid_opt,
+                    });
+                }
+                _ => {
+                    match *focused_field {
+                        GeminiField::ProjectId => project_id.input(key),
+                        GeminiField::CallbackCode => callback_code.input(key),
+                        GeminiField::OAuthType => {}
+                    }
+                    return consumed(ConfigCommand::None);
+                }
+            }
         }
 
         // ── Config mode ──
@@ -669,6 +857,37 @@ impl ModelConfigState {
                         };
                         return consumed(ConfigCommand::None);
                     }
+                    if provider.provider_type == ProviderType::Gemini {
+                        let oauth_type_idx = provider
+                            .gemini
+                            .as_ref()
+                            .and_then(|b| {
+                                GEMINI_OAUTH_TYPES
+                                    .iter()
+                                    .position(|t| *t == b.oauth_type.as_str())
+                            })
+                            .unwrap_or(0);
+                        let mut project_id_ta = TextArea::new();
+                        if let Some(pid) = provider
+                            .gemini
+                            .as_ref()
+                            .and_then(|b| b.project_id.as_deref())
+                        {
+                            project_id_ta.set_text(pid);
+                        }
+                        self.provider_panel_state = ProviderPanelState::Gemini {
+                            provider_name: provider.name.clone(),
+                            oauth_type_idx,
+                            project_id: project_id_ta,
+                            project_id_state: TextAreaState::default(),
+                            callback_code: TextArea::new(),
+                            callback_code_state: TextAreaState::default(),
+                            focused_field: GeminiField::OAuthType,
+                            session_id: None,
+                            session_state: None,
+                        };
+                        return consumed(ConfigCommand::None);
+                    }
                     let mut api_key_ta = TextArea::new();
                     if let Some(ref key) = provider.api_key {
                         api_key_ta.set_text(key);
@@ -805,6 +1024,32 @@ impl StatefulWidgetRef for ModelConfigWidget {
             }
             ProviderPanelState::Chatgpt { provider_name } => {
                 render_chatgpt_panel(chunks[1], buf, &state.providers, provider_name);
+            }
+            ProviderPanelState::Gemini {
+                provider_name,
+                oauth_type_idx,
+                project_id,
+                project_id_state,
+                callback_code,
+                callback_code_state,
+                focused_field,
+                session_id,
+                ..
+            } => {
+                render_gemini_panel(
+                    chunks[1],
+                    buf,
+                    &state.providers,
+                    provider_name,
+                    *oauth_type_idx,
+                    project_id,
+                    project_id_state,
+                    callback_code,
+                    callback_code_state,
+                    *focused_field,
+                    session_id.as_deref(),
+                    &mut state.cursor_pos,
+                );
             }
             ProviderPanelState::Config {
                 provider_name,
@@ -1072,6 +1317,19 @@ fn render_detail(area: Rect, buf: &mut Buffer, state: &ModelConfigState) {
                     )),
                 ])
             }))
+            .chain(p.gemini.as_ref().map(|blob| {
+                Line::from(vec![
+                    label(&t!("tui.modelConfig.fLogin")),
+                    green(format!(
+                        "{}{}",
+                        blob.oauth_type.as_str(),
+                        blob.project_id
+                            .as_deref()
+                            .map(|pid| format!(" · {pid}"))
+                            .unwrap_or_default(),
+                    )),
+                ])
+            }))
             .collect::<Vec<_>>()
         }
         FlatItem::Model(pi, mi) => {
@@ -1259,6 +1517,171 @@ fn render_chatgpt_panel(
 
     let p = Paragraph::new(lines).block(Block::default().padding(Padding::vertical(1)));
     ratatui::widgets::Widget::render(p, inner, buf);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_gemini_panel(
+    area: Rect,
+    buf: &mut Buffer,
+    providers: &[CatalogProvider],
+    provider_name: &str,
+    oauth_type_idx: usize,
+    project_id: &TextArea,
+    project_id_state: &mut TextAreaState,
+    callback_code: &TextArea,
+    callback_code_state: &mut TextAreaState,
+    focused_field: GeminiField,
+    session_id: Option<&str>,
+    cursor_pos: &mut Option<(u16, u16)>,
+) {
+    let theme = crate::theme::current();
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Double)
+        .border_style(Style::default().fg(theme.warning))
+        .title(Line::from(vec![
+            Span::styled(
+                t!("tui.modelConfig.geminiLogin").to_string(),
+                Style::default().fg(theme.warning),
+            ),
+            Span::raw(" "),
+            Span::styled(provider_name, Style::default().fg(theme.text)),
+        ]))
+        .title_bottom(
+            Line::from(t!("tui.modelConfig.geminiFooter").to_string()).alignment(Alignment::Center),
+        );
+    let inner = block.inner(area);
+    block.render(area, buf);
+
+    let provider = providers.iter().find(|p| p.name == provider_name);
+    let current_oauth_type = GEMINI_OAUTH_TYPES
+        .get(oauth_type_idx)
+        .copied()
+        .unwrap_or("google_one");
+
+    let rows = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(5),
+            Constraint::Length(3),
+            Constraint::Length(3),
+            Constraint::Length(3),
+            Constraint::Min(0),
+        ])
+        .split(inner);
+
+    let label = |k: &str| Span::styled(format!(" {:<10}: ", k), Style::default().fg(theme.accent));
+    let val = |v: String| Span::styled(v, Style::default().fg(theme.text));
+    let dim = |v: String| Span::styled(v, Style::default().fg(theme.text_faint));
+    let green = |v: String| Span::styled(v, Style::default().fg(theme.success));
+
+    let status_lines = match provider.and_then(|p| p.gemini.as_ref()) {
+        Some(blob) => vec![
+            Line::from(vec![
+                label(&t!("tui.modelConfig.fStatus")),
+                green(format!(
+                    "{} ({})",
+                    t!("tui.modelConfig.signedIn"),
+                    blob.oauth_type.as_str()
+                )),
+            ]),
+            Line::from(vec![
+                label("Project"),
+                val(blob
+                    .project_id
+                    .clone()
+                    .unwrap_or_else(|| "(AI Studio)".to_string())),
+            ]),
+            Line::from(vec![
+                label("Tier"),
+                dim(blob.tier_id.clone().unwrap_or_else(|| "default".into())),
+            ]),
+        ],
+        None => vec![
+            Line::from(vec![
+                label(&t!("tui.modelConfig.fStatus")),
+                dim(if provider.is_some_and(|p| p.api_key.is_some()) {
+                    "API Key".to_string()
+                } else {
+                    t!("tui.modelConfig.notSignedIn").to_string()
+                }),
+            ]),
+            Line::from(dim(
+                " Press Ctrl+G (or Enter) to open Google auth URL, then paste callback URL/code."
+                    .to_string(),
+            )),
+            Line::from(dim(
+                " Press Ctrl+K to configure a plain Gemini API key instead.".to_string(),
+            )),
+        ],
+    };
+    Paragraph::new(status_lines).render(rows[0], buf);
+
+    let type_border = if focused_field == GeminiField::OAuthType {
+        theme.accent
+    } else {
+        theme.text_faint
+    };
+    let type_box = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(type_border))
+        .title(" OAuth Type [←/→] ");
+    Paragraph::new(Line::from(vec![
+        Span::raw(" "),
+        Span::styled(
+            current_oauth_type,
+            Style::default()
+                .fg(theme.text)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            match current_oauth_type {
+                "google_one" => "  (Google One / Gemini subscription)",
+                "code_assist" => "  (GCP Code Assist)",
+                _ => "  (AI Studio custom OAuth client)",
+            },
+            Style::default().fg(theme.text_faint),
+        ),
+    ]))
+    .block(type_box)
+    .render(rows[1], buf);
+
+    let pid_border = if focused_field == GeminiField::ProjectId {
+        theme.accent
+    } else {
+        theme.text_faint
+    };
+    let pid_block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(pid_border))
+        .title(" Project ID (optional, for code_assist) ");
+    let pid_inner = pid_block.inner(rows[2]);
+    pid_block.render(rows[2], buf);
+    project_id.render_ref(pid_inner, buf, project_id_state);
+    if focused_field == GeminiField::ProjectId {
+        *cursor_pos = project_id.cursor_pos(pid_inner);
+    }
+
+    let code_border = if focused_field == GeminiField::CallbackCode {
+        theme.accent
+    } else {
+        theme.text_faint
+    };
+    let code_title = if session_id.is_some() {
+        " Callback URL or Code (session ready — press Enter to exchange) "
+    } else {
+        " Callback URL or Code (press Ctrl+G first to generate auth URL) "
+    };
+    let code_block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(code_border))
+        .title(code_title);
+    let code_inner = code_block.inner(rows[3]);
+    code_block.render(rows[3], buf);
+    callback_code.render_ref(code_inner, buf, callback_code_state);
+    if focused_field == GeminiField::CallbackCode {
+        *cursor_pos = callback_code.cursor_pos(code_inner);
+    }
 }
 #[allow(clippy::too_many_arguments)]
 fn render_config_panel(
@@ -1555,6 +1978,13 @@ pub fn build_catalog(
             } else {
                 None
             };
+            let gemini = if provider_type == ProviderType::Gemini {
+                api_key.as_deref().and_then(|k| {
+                    agentik_sdk::provider::gemini::oauth::GeminiTokenBlob::from_json(k).ok()
+                })
+            } else {
+                None
+            };
             // Selected base URL: DB override if non-empty, else the default.
             let selected_base_url = db_match
                 .and_then(|(_, _, url)| {
@@ -1575,6 +2005,7 @@ pub fn build_catalog(
                 configured,
                 api_key,
                 chatgpt,
+                gemini,
                 // Configured providers start expanded.
                 expanded: configured,
             }
@@ -1702,6 +2133,47 @@ mod tests {
             panic!("credential editor should be open");
         };
         assert_eq!(api_key.text(), "secret");
+    }
+
+    #[test]
+    fn ctrl_e_on_gemini_opens_gemini_oauth_panel_and_supports_flow() {
+        let mut state = build_catalog(&[], &[]);
+        cursor_on_provider(&mut state, "gemini");
+        state.handle_key(key('e', true));
+        assert!(matches!(
+            state.provider_panel_state,
+            ProviderPanelState::Gemini { .. }
+        ));
+
+        // Ctrl+G emits StartGeminiAuthUrl with default google_one.
+        let cmd = state.handle_key(key('g', true));
+        assert!(matches!(
+            cmd,
+            ConfigCommand::StartGeminiAuthUrl {
+                ref oauth_type,
+                project_id: None
+            } if oauth_type == "google_one"
+        ));
+
+        // Attach session, paste callback URL, and press Enter → ExchangeGeminiCode.
+        state.attach_gemini_oauth_session("sess-1".into(), "st-1".into());
+        state.insert_paste("https://codeassist.google.com/authcode?code=abc&state=st-1");
+        let cmd = state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(
+            cmd,
+            ConfigCommand::ExchangeGeminiCode {
+                ref session_id,
+                ref code,
+                ..
+            } if session_id == "sess-1" && code.contains("code=abc")
+        ));
+
+        // Ctrl+K switches to the plain API key editor.
+        state.handle_key(key('k', true));
+        assert!(matches!(
+            state.provider_panel_state,
+            ProviderPanelState::Config { .. }
+        ));
     }
 
     fn blob_json() -> String {

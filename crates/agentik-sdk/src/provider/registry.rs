@@ -5,10 +5,10 @@
 use crate::http::auth::AuthMethod;
 use crate::model::{ModelInfo, ProviderType};
 use crate::provider::{
-    ProviderPreset, bailian::BailianProvider, deepseek::DeepseekProvider, mimo::MimoProvider,
-    minimax::MinimaxProvider, moonshot::MoonshotProvider, ollama::OllamaProvider,
-    openai::OpenaiProvider, openrouter::OpenrouterProvider, sensenova::SensenovaProvider,
-    stepfun::StepfunProvider, zai::ZaiProvider,
+    ProviderPreset, bailian::BailianProvider, deepseek::DeepseekProvider, gemini::GeminiProvider,
+    mimo::MimoProvider, minimax::MinimaxProvider, moonshot::MoonshotProvider,
+    ollama::OllamaProvider, openai::OpenaiProvider, openrouter::OpenrouterProvider,
+    sensenova::SensenovaProvider, stepfun::StepfunProvider, zai::ZaiProvider,
 };
 use crate::wire::WireProtocolKind;
 
@@ -19,6 +19,7 @@ pub fn preset_models(provider_type: &ProviderType) -> Option<Vec<ModelInfo>> {
     match provider_type {
         ProviderType::Bailian => Some(BailianProvider::preset_models()),
         ProviderType::Deepseek => Some(DeepseekProvider::preset_models()),
+        ProviderType::Gemini => Some(GeminiProvider::preset_models()),
         ProviderType::Mimo => Some(MimoProvider::preset_models()),
         ProviderType::Minimax => Some(MinimaxProvider::preset_models()),
         ProviderType::Moonshot => Some(MoonshotProvider::preset_models()),
@@ -38,6 +39,7 @@ pub fn default_base_url(provider_type: &ProviderType) -> Option<&'static str> {
     match provider_type {
         ProviderType::Bailian => Some(BailianProvider::default_base_url()),
         ProviderType::Deepseek => Some(DeepseekProvider::default_base_url()),
+        ProviderType::Gemini => Some(GeminiProvider::default_base_url()),
         ProviderType::Mimo => Some(MimoProvider::default_base_url()),
         ProviderType::Minimax => Some(MinimaxProvider::default_base_url()),
         ProviderType::Moonshot => Some(MoonshotProvider::default_base_url()),
@@ -57,6 +59,7 @@ pub fn known_base_urls(provider_type: &ProviderType) -> Vec<&'static str> {
     match provider_type {
         ProviderType::Bailian => BailianProvider::known_base_urls(),
         ProviderType::Deepseek => DeepseekProvider::known_base_urls(),
+        ProviderType::Gemini => GeminiProvider::known_base_urls(),
         ProviderType::Mimo => MimoProvider::known_base_urls(),
         ProviderType::Minimax => MinimaxProvider::known_base_urls(),
         ProviderType::Moonshot => MoonshotProvider::known_base_urls(),
@@ -76,6 +79,7 @@ pub fn default_auth_method(provider_type: &ProviderType) -> AuthMethod {
     match provider_type {
         ProviderType::Bailian => BailianProvider::default_auth_method(),
         ProviderType::Deepseek => DeepseekProvider::default_auth_method(),
+        ProviderType::Gemini => GeminiProvider::default_auth_method(),
         ProviderType::Mimo => MimoProvider::default_auth_method(),
         ProviderType::Minimax => MinimaxProvider::default_auth_method(),
         ProviderType::Moonshot => MoonshotProvider::default_auth_method(),
@@ -100,6 +104,7 @@ pub fn wire_protocol(provider_type: &ProviderType) -> WireProtocolKind {
     match provider_type {
         ProviderType::Bailian => BailianProvider::wire_protocol(),
         ProviderType::Deepseek => DeepseekProvider::wire_protocol(),
+        ProviderType::Gemini => GeminiProvider::wire_protocol(),
         ProviderType::Mimo => MimoProvider::wire_protocol(),
         ProviderType::Minimax => MinimaxProvider::wire_protocol(),
         ProviderType::Moonshot => MoonshotProvider::wire_protocol(),
@@ -130,6 +135,7 @@ pub fn known_provider_types() -> Vec<&'static str> {
     vec![
         "bailian",
         "deepseek",
+        "gemini",
         "mimo",
         "minimax",
         "moonshot",

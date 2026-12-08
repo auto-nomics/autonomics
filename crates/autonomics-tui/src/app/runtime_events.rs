@@ -73,6 +73,9 @@ impl App {
             GatewayNotice::ChatgptLogin { result } => {
                 self.handle_app_event(crate::app_event::AppEvent::ChatgptLoginCompleted { result });
             }
+            GatewayNotice::GeminiLogin { result } => {
+                self.handle_app_event(crate::app_event::AppEvent::GeminiLoginCompleted { result });
+            }
             GatewayNotice::CatalogFetched {
                 provider,
                 result: Ok(count),
@@ -356,6 +359,66 @@ impl App {
                     tracing::warn!(error = %e, "chatgpt login failed");
 
                     self.state.toasts.error("ChatGPT login failed", Some(e));
+                }
+            },
+            crate::app_event::AppEvent::GeminiAuthUrlReady { result } => match result {
+                Ok(resp) => {
+                    self.state
+                        .model_config_state
+                        .attach_gemini_oauth_session(resp.session_id.clone(), resp.state.clone());
+                    match crate::clipboard_copy::copy_to_clipboard(&resp.auth_url) {
+                        Ok(lease) => {
+                            self.clipboard_lease = lease;
+                            let opened = Self::open_in_browser(&resp.auth_url);
+                            let hint = if opened {
+                                "Authorize URL copied & opened; paste callback URL or code back here"
+                            } else {
+                                "Authorize URL copied; authorize in browser then paste callback URL or code"
+                            };
+                            self.state
+                                .toasts
+                                .info("Gemini OAuth", Some(hint.to_string()));
+                        }
+                        Err(e) => {
+                            tracing::warn!(error = %e, "gemini auth url clipboard copy failed");
+                            self.state.toasts.info(
+                                "Gemini OAuth URL ready",
+                                Some(resp.auth_url.clone()),
+                            );
+                        }
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "gemini auth url generation failed");
+                    self.state
+                        .toasts
+                        .error("Gemini OAuth failed", Some(e));
+                }
+            },
+            crate::app_event::AppEvent::GeminiLoginCompleted { result } => match result {
+                Ok(info) => {
+                    tracing::info!(
+                        oauth_type = %info.oauth_type,
+                        project_id = info.project_id.as_deref().unwrap_or(""),
+                        "gemini oauth login persisted by daemon"
+                    );
+                    self.state.model_config_state.close_gemini_panel();
+                    self.spawn_catalog_reload();
+                    let detail = match (&info.project_id, &info.tier_id) {
+                        (Some(pid), Some(tier)) => format!("{} · {pid} ({tier})", info.oauth_type),
+                        (Some(pid), None) => format!("{} · {pid}", info.oauth_type),
+                        (None, Some(tier)) => format!("{} ({tier})", info.oauth_type),
+                        (None, None) => info.oauth_type.clone(),
+                    };
+                    self.state
+                        .toasts
+                        .success("Gemini OAuth login succeeded", Some(detail));
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "gemini oauth login failed");
+                    self.state
+                        .toasts
+                        .error("Gemini OAuth login failed", Some(e));
                 }
             },
             crate::app_event::AppEvent::DagSnapshotLoaded(result) => match result {

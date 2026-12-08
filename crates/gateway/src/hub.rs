@@ -216,6 +216,16 @@ pub fn spawn_model_event_bridge(
                         }),
                     }
                 }
+                runtime::model_actor::ModelEvent::GeminiLogin { result } => {
+                    GatewayNotice::GeminiLogin {
+                        result: result.map(|success| crate::proto::GeminiLoginInfo {
+                            oauth_type: success.oauth_type,
+                            project_id: success.project_id,
+                            tier_id: success.tier_id,
+                            email: success.email,
+                        }),
+                    }
+                }
                 runtime::model_actor::ModelEvent::CatalogFetched { provider, result } => {
                     GatewayNotice::CatalogFetched { provider, result }
                 }

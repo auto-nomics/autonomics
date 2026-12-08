@@ -3,8 +3,9 @@
 //! - `autonomics serve` — spawn the daemon detached (own session, stdio
 //!   closed), wait until it is ready, print its status, and return;
 //!   the daemon keeps running after the CLI exits;
-//! - `autonomics serve status` / `autonomics serve stop` — inspect /
-//!   gracefully stop a running daemon.
+//! - `autonomics serve status` / `autonomics serve stop` /
+//!   `autonomics serve restart` — inspect, gracefully stop, or restart
+//!   the daemon.
 //!
 //! Logs always live under the state dir (`logs/autonomics-gateway.log`);
 //! there is no foreground mode. While starting up, the daemon mirrors
@@ -26,4 +27,6 @@ pub enum ServeAction {
     Status,
     /// Gracefully stop the running daemon (SIGTERM) and wait for exit.
     Stop,
+    /// Gracefully stop the running daemon (if any) and start a fresh one.
+    Restart,
 }

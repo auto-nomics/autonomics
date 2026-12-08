@@ -165,6 +165,21 @@ impl App {
             ConfigCommand::StartChatgptLogin { provider_name } => {
                 self.start_chatgpt_login(&provider_name);
             }
+            ConfigCommand::StartGeminiAuthUrl {
+                oauth_type,
+                project_id,
+            } => {
+                self.start_gemini_auth_url(oauth_type, project_id);
+            }
+            ConfigCommand::ExchangeGeminiCode {
+                session_id,
+                state,
+                code,
+                oauth_type,
+                project_id,
+            } => {
+                self.exchange_gemini_code(session_id, state, code, oauth_type, project_id);
+            }
             ConfigCommand::ReloadCatalog => {
                 self.spawn_catalog_reload();
             }
@@ -317,6 +332,53 @@ impl App {
                     });
                 }
             }
+        });
+    }
+
+    fn start_gemini_auth_url(&mut self, oauth_type: String, project_id: Option<String>) {
+        let client = self.client.clone();
+        let tx = self.app_event_tx.clone();
+        let req = gateway::proto::GeminiAuthUrlRequest {
+            oauth_type: Some(oauth_type),
+            project_id,
+            tier_id: None,
+        };
+        self.spawn_client_task("gemini_auth_url", move || async move {
+            let result = client
+                .gemini_oauth_auth_url(&req)
+                .await
+                .map_err(|e| e.to_string());
+            tx.send(crate::app_event::AppEvent::GeminiAuthUrlReady { result });
+        });
+    }
+
+    fn exchange_gemini_code(
+        &mut self,
+        session_id: String,
+        state: Option<String>,
+        code: String,
+        oauth_type: Option<String>,
+        project_id: Option<String>,
+    ) {
+        let client = self.client.clone();
+        let tx = self.app_event_tx.clone();
+        let req = gateway::proto::GeminiExchangeCodeRequest {
+            session_id,
+            code,
+            state,
+            oauth_type,
+            tier_id: None,
+            project_id,
+        };
+        self.state
+            .toasts
+            .info("Gemini OAuth", Some("Exchanging authorization code…".into()));
+        self.spawn_client_task("gemini_exchange_code", move || async move {
+            let result = client
+                .gemini_oauth_exchange_code(&req)
+                .await
+                .map_err(|e| e.to_string());
+            tx.send(crate::app_event::AppEvent::GeminiLoginCompleted { result });
         });
     }
 

@@ -1017,7 +1017,7 @@ impl Context {
                 },
             };
 
-            if let Some(agent_event) = AgentEvent::from_stream_event(&stream_event) {
+            for agent_event in AgentEvent::events_from_stream_event(&stream_event) {
                 // Any content block start or delta — text, reasoning, or a
                 // tool-call fragment — counts as published.
                 if matches!(
@@ -2666,7 +2666,7 @@ mod route_tests {
         session.remember(Message::user("go")).unwrap();
 
         let (internal_tx, _internal_rx) = tokio::sync::mpsc::unbounded_channel();
-        let outcome = session.agent_workflow(&internal_tx, None).await;
+        let outcome = session.agent_workflow(&internal_tx).await;
         let error = outcome.expect_err("every member failed");
         let message = error.to_string();
         assert!(
@@ -2734,12 +2734,20 @@ mod route_tests {
     /// retry on the same model, no failover, one answer on the wire.
     #[tokio::test]
     async fn stream_break_after_output_is_not_retried_or_failed_over() {
-        let partial = vec![MessageStreamEvent::ContentBlockDelta {
-            index: 0,
-            delta: ContentBlockDelta::TextDelta {
-                text: "partial".into(),
+        let partial = vec![
+            MessageStreamEvent::ContentBlockStart {
+                index: 0,
+                content_block: ContentBlock::Text {
+                    text: "first ".into(),
+                },
             },
-        }];
+            MessageStreamEvent::ContentBlockDelta {
+                index: 0,
+                delta: ContentBlockDelta::TextDelta {
+                    text: "partial".into(),
+                },
+            },
+        ];
         let (primary_model, primary_calls) = attempt_model(
             "primary",
             vec![
@@ -2765,7 +2773,7 @@ mod route_tests {
         session.remember(Message::user("go")).unwrap();
 
         let (internal_tx, _internal_rx) = tokio::sync::mpsc::unbounded_channel();
-        let error = session.agent_workflow(&internal_tx, None).await;
+        let error = session.agent_workflow(&internal_tx).await;
         assert!(
             matches!(error, Err(AgentError::StreamInterrupted { .. })),
             "a published stream must end the request, got {error:?}"
@@ -2774,14 +2782,14 @@ mod route_tests {
         assert_eq!(backup_calls.load(Ordering::SeqCst), 0);
         assert!(router.failures.lock().unwrap().is_empty());
         let events = drain(&mut rx);
-        assert_eq!(
-            count(
-                &events,
-                |event| matches!(event, AgentEvent::TextDelta(text) if text == "partial")
-            ),
-            1,
-            "exactly one partial answer reaches observers"
-        );
+        let text_chunks: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                AgentEvent::TextDelta(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(text_chunks, ["first ", "partial"]);
         assert_eq!(
             count(&events, |event| matches!(
                 event,
@@ -2823,7 +2831,7 @@ mod route_tests {
         session.remember(Message::user("go")).unwrap();
 
         let (internal_tx, _internal_rx) = tokio::sync::mpsc::unbounded_channel();
-        let error = session.agent_workflow(&internal_tx, None).await;
+        let error = session.agent_workflow(&internal_tx).await;
         assert!(
             matches!(error, Err(AgentError::StreamInterrupted { .. })),
             "{error:?}"
@@ -2920,7 +2928,7 @@ mod route_tests {
 
         session.remember(Message::user("go")).unwrap();
         let (internal_tx, _internal_rx) = tokio::sync::mpsc::unbounded_channel();
-        session.agent_workflow(&internal_tx, None).await.unwrap();
+        session.agent_workflow(&internal_tx).await.unwrap();
         assert_eq!(session.core.route.load_full().unwrap().member, "p:primary");
         assert_eq!(router.select_count(), 1);
 
@@ -2939,7 +2947,7 @@ mod route_tests {
                 },
             ]))
             .unwrap();
-        session.agent_workflow(&internal_tx, None).await.unwrap();
+        session.agent_workflow(&internal_tx).await.unwrap();
 
         assert_eq!(primary_calls.load(Ordering::SeqCst), 1);
         assert_eq!(backup_calls.load(Ordering::SeqCst), 1);

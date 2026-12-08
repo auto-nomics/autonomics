@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 
 const origin='http://127.0.0.1:1427';
-const server=spawn(process.execPath,['node_modules/vite/bin/vite.js','--host','127.0.0.1','--port','1427','--strictPort'],{stdio:['ignore','pipe','pipe']});
+const server=spawn(process.execPath,['node_modules/vite/bin/vite.js','--host','127.0.0.1','--port','1427','--strictPort','--bypass-lock'],{stdio:['ignore','pipe','pipe']});
 let output='';server.stdout.on('data',value=>output+=value);server.stderr.on('data',value=>output+=value);
 let browser;
 const text='İ prefix genome.\n😀 gene editing evidence in the second file.\n';
@@ -90,7 +90,9 @@ try {
     const resultList=()=>page.getByRole('list',{name:'Literature results'});
     await page.goto(origin);await mount();await page.getByRole('button',{name:/Alpha gene editing/}).waitFor();
     await search().fill('alpha');await search().press('Enter');await page.locator('mark').first().waitFor();
+    await page.getByRole('button',{name:'Filters',exact:true}).click();
     await page.getByLabel('Quick search fields').selectOption('title');
+    await page.getByRole('button',{name:'Filters',exact:true}).click();
     await page.getByRole('button',{name:'Advanced',exact:true}).click();const dialog=page.getByRole('dialog',{name:'Advanced search'});
     await dialog.getByLabel('Condition operator').first().selectOption('phrase');await dialog.getByLabel('Condition field').selectOption('attachment_content');await dialog.getByLabel('Condition value').fill('gene editing');
     await dialog.getByLabel('Condition operator').first().selectOption('or');await dialog.getByRole('button',{name:'Add condition',exact:true}).click();await dialog.getByLabel('Condition value').nth(1).fill('beta');
@@ -118,8 +120,15 @@ try {
     if(native) assert.equal(await page.evaluate(()=>window.nativeCalls.some(call=>call.command==='bib_fulltext_raw'&&call.args.attachmentKey==='SECOND')),true);
     stale=true;const rawCount=calls.filter(call=>call.path.endsWith('/raw')).length;await page.getByRole('button',{name:'Open evidence',exact:true}).click();await page.getByRole('alert').filter({hasText:'Search evidence expired'}).first().waitFor();assert.equal(calls.filter(call=>call.path.endsWith('/raw')).length,rawCount);stale=false;
     await page.getByRole('button',{name:'Delete saved search Living review',exact:true}).click();await page.getByRole('button',{name:'Delete rule',exact:true}).click();await page.getByRole('button',{name:/⌕ Living review/}).waitFor({state:'detached'});assert.equal(await page.getByRole('button',{name:/Alpha gene editing/}).count(),1);
-    await page.locator('summary').filter({hasText:/^Recent$/}).click();assert.ok(await page.locator('details[open]').getByRole('button',{name:savedQuery,exact:true}).count());await page.locator('summary').filter({hasText:/^Recent$/}).click();
-    await page.locator('summary').filter({hasText:/^View$/}).click();await page.getByRole('checkbox',{name:'Journal column',exact:true}).check();await page.getByRole('checkbox',{name:'Show match snippets',exact:true}).uncheck();await page.getByRole('checkbox',{name:'Show match snippets',exact:true}).check();await page.locator('summary').filter({hasText:/^View$/}).click();
+    await page.getByRole('button', { name: 'Search history and help' }).click();
+    await page.getByRole('dialog', { name: 'Recent' }).getByRole('button', { name: savedQuery, exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'View', exact: true }).click();
+    const view = page.getByRole('dialog', { name: 'View' });
+    await view.getByRole('checkbox', { name: 'Journal column', exact: true }).check();
+    await view.getByRole('checkbox', { name: 'Show match snippets', exact: true }).uncheck();
+    await view.getByRole('checkbox', { name: 'Show match snippets', exact: true }).check();
+    await page.keyboard.press('Escape');
     await page.getByRole('button',{name:'Clear search',exact:true}).click();await search().fill('slow');await Promise.all([page.waitForRequest(req=>req.url().endsWith('/search/v2')&&req.postDataJSON()?.query==='slow'),search().press('Enter')]);
     await search().fill('alpha');await search().press('Enter');await page.waitForTimeout(750);
     const slow=calls.findLast(call=>call.path==='/bib/search/v2'&&call.body.query==='slow');assert.ok(calls.some(call=>call.path==='/bib/search/cancel'&&call.body.request_id===slow.headers['x-search-request-id']));

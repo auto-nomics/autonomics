@@ -240,6 +240,69 @@ async fn attachment_bytes_survive_trash_and_restore_then_are_removed_on_purge() 
             contents.as_bytes()
         );
     }
+    let raw_uri = format!("/articles/paper/attachments/{}/raw", stored[0].0);
+    let head = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("HEAD")
+                .uri(&raw_uri)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(head.status(), StatusCode::OK);
+    assert_eq!(
+        head.headers()["content-length"],
+        stored[0].2.len().to_string()
+    );
+    assert_eq!(head.headers()["accept-ranges"], "bytes");
+    let etag = head.headers()["etag"].clone();
+    assert!(
+        head.into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .is_empty()
+    );
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(&raw_uri)
+                .header("range", "bytes=1-3")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        response.headers()["content-range"],
+        format!("bytes 1-3/{}", stored[0].2.len())
+    );
+    assert_eq!(response.headers()["content-length"], "3");
+    assert_eq!(response.headers()["etag"], etag);
+    assert_eq!(
+        response.into_body().collect().await.unwrap().to_bytes(),
+        &stored[0].2.as_bytes()[1..4]
+    );
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(&raw_uri)
+                .header("range", "bytes=999-")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::RANGE_NOT_SATISFIABLE);
     call(&app, "DELETE", "/articles/paper", None).await;
     assert_eq!(
         call(&app, "DELETE", "/articles/paper/permanent", None)

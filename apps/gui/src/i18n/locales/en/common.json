@@ -24,5 +24,9 @@
       "noModel": "no model",
       "editor": "Active editor"
     }
+  },
+  "alert": {
+    "ok": "OK",
+    "operationFailed": "Operation failed"
   }
 }

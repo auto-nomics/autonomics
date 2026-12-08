@@ -95,6 +95,22 @@ pub fn api_router(state: GatewayState) -> Router {
             post(model_config::chatgpt_refresh),
         )
         .route(
+            "/model-config/gemini/oauth/capabilities",
+            get(model_config::gemini_oauth_capabilities),
+        )
+        .route(
+            "/model-config/gemini/oauth/auth-url",
+            post(model_config::gemini_oauth_auth_url),
+        )
+        .route(
+            "/model-config/gemini/oauth/exchange-code",
+            post(model_config::gemini_oauth_exchange_code),
+        )
+        .route(
+            "/model-config/gemini/refresh",
+            post(model_config::gemini_refresh),
+        )
+        .route(
             "/model-config/providers/{name}/catalog",
             post(model_config::fetch_catalog),
         )

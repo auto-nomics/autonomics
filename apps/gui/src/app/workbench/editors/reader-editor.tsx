@@ -14,6 +14,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import i18n from "@/i18n";
+import { appAlert } from "@/app/app-alert-dialog";
 import { FileText, Loader2, RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { openPdfReader } from "@/features/reader";
@@ -98,7 +99,7 @@ function ReaderEditorBody({ editor }: EditorContext) {
           },
           onReference: (selection) => {
             const current = basketRef.current;
-            if (!current?.available) { window.alert(i18n.t("workbench:reader.selectAgentFirst")); return; }
+            if (!current?.available) { void appAlert({ title: i18n.t("workbench:reader.selectAgentFirst") }); return; }
             current.add({
               kind: "evidence",
               id: JSON.stringify([params.articleId, params.attachmentKey ?? null, selection.page ?? null, selection.start ?? null, selection.end ?? null, selection.text]),

@@ -1,24 +1,10 @@
-/**
- * Tabular attachment parsing for the attachment viewer.
- *
- * Delimited text (CSV/TSV) uses a small RFC 4180 parser; `.xlsx` is read
- * directly from the OOXML package (zip entries + worksheet XML) with no
- * spreadsheet dependency. Both return the same shape so the viewer does not
- * care where the cells came from.
- */
-
-export type TableCell = {
-  /** Display text (empty string for blank cells). */
-  text: string;
-  /** Numeric-looking cells are right-aligned. */
-  numeric: boolean;
-};
+/** Excel attachment parsing for the attachment viewer. */
 
 export type TableSheet = {
   name: string;
   /** `header` is the first row; `rows` are the remaining ones. */
-  header: TableCell[];
-  rows: TableCell[][];
+  header: string[];
+  rows: string[][];
   columns: number;
   /** Rows dropped because of the safety cap. */
   truncated: number;
@@ -27,8 +13,6 @@ export type TableSheet = {
 /** Upper bounds so a huge sheet cannot freeze the UI. */
 export const MAX_TABLE_ROWS = 5000;
 export const MAX_TABLE_COLUMNS = 256;
-/** Byte cap for reading delimited text (decoded as UTF-8). */
-export const MAX_DELIMITED_BYTES = 16 * 1024 * 1024;
 /** Byte cap for parsing a spreadsheet package. */
 export const MAX_XLSX_BYTES = 32 * 1024 * 1024;
 
@@ -39,10 +23,7 @@ function buildTable(rawRows: string[][], name: string, cap: number): TableSheet 
     kept.reduce((width, row) => Math.max(width, row.length), 0),
   );
   const toCells = (row: string[]) =>
-    Array.from({ length: columns }, (_, index) => {
-      const text = (row[index] ?? "").slice(0, 32768);
-      return { text, numeric: isNumeric(text) };
-    });
+    Array.from({ length: columns }, (_, index) => (row[index] ?? "").slice(0, 32768));
   const [first, ...rest] = kept;
   return {
     name,
@@ -52,90 +33,6 @@ function buildTable(rawRows: string[][], name: string, cap: number): TableSheet 
     truncated: Math.max(0, rawRows.length - kept.length),
   };
 }
-
-function isNumeric(text: string): boolean {
-  return /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(text);
-}
-
-/**
- * Parse RFC 4180 style delimited text: quoted fields, doubled quotes, and
- * line breaks inside quotes. An unclosed quote consumes the rest of the
- * input as one field instead of failing.
- */
-export function parseDelimited(text: string, delimiter: "," | "\t" | ";" | "|"): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let field = "";
-  let quoted = false;
-  let any = false;
-  for (let index = 0; index < text.length; index += 1) {
-    const char = text[index];
-    if (quoted) {
-      if (char === '"') {
-        if (text[index + 1] === '"') {
-          field += '"';
-          index += 1;
-        } else {
-          quoted = false;
-        }
-      } else {
-        field += char;
-      }
-      continue;
-    }
-    if (char === '"' && field === "") {
-      quoted = true;
-      any = true;
-    } else if (char === delimiter) {
-      row.push(field);
-      field = "";
-      any = true;
-    } else if (char === "\n" || char === "\r") {
-      if (char === "\r" && text[index + 1] === "\n") index += 1;
-      row.push(field);
-      // Skip blank lines between records.
-      if (any || row.some((cell) => cell !== "")) rows.push(row);
-      row = [];
-      field = "";
-      any = false;
-    } else {
-      field += char;
-      any = true;
-    }
-  }
-  if (any || field !== "" || row.length) {
-    row.push(field);
-    rows.push(row);
-  }
-  return rows;
-}
-
-type Delimiter = "," | "\t" | ";" | "|";
-
-function guessDelimiter(text: string): Delimiter {
-  const sample = text.slice(0, 64 * 1024);
-  const firstLine = sample.split(/\r?\n/, 1)[0] ?? "";
-  const candidates: Delimiter[] = [",", "\t", ";", "|"];
-  let best: Delimiter = ",";
-  let bestCount = 0;
-  for (const candidate of candidates) {
-    const count = firstLine.split(candidate).length - 1;
-    if (count > bestCount) {
-      best = candidate;
-      bestCount = count;
-    }
-  }
-  return best;
-}
-
-export function delimitedToTable(text: string, name: string, delimiter?: Delimiter): TableSheet {
-  const separator = delimiter ?? guessDelimiter(text);
-  return buildTable(parseDelimited(text, separator), name, MAX_TABLE_ROWS);
-}
-
-// ---------------------------------------------------------------------------
-// XLSX (OOXML)
-// ---------------------------------------------------------------------------
 
 function decodeText(bytes: Uint8Array): string {
   return new TextDecoder("utf-8").decode(bytes);

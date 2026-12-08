@@ -557,6 +557,50 @@ impl GatewayClient {
         Ok(response.refreshed)
     }
 
+    pub async fn gemini_oauth_capabilities(&self) -> Result<GeminiOAuthCapabilitiesView> {
+        self.send(
+            reqwest::Method::GET,
+            "/model-config/gemini/oauth/capabilities",
+            None::<&serde_json::Value>,
+        )
+        .await
+    }
+
+    pub async fn gemini_oauth_auth_url(
+        &self,
+        req: &GeminiAuthUrlRequest,
+    ) -> Result<GeminiAuthUrlResponse> {
+        self.send(
+            reqwest::Method::POST,
+            "/model-config/gemini/oauth/auth-url",
+            Some(req),
+        )
+        .await
+    }
+
+    pub async fn gemini_oauth_exchange_code(
+        &self,
+        req: &GeminiExchangeCodeRequest,
+    ) -> Result<GeminiLoginInfo> {
+        self.send(
+            reqwest::Method::POST,
+            "/model-config/gemini/oauth/exchange-code",
+            Some(req),
+        )
+        .await
+    }
+
+    pub async fn refresh_gemini(&self) -> Result<bool> {
+        let response: GeminiRefreshResponse = self
+            .send(
+                reqwest::Method::POST,
+                "/model-config/gemini/refresh",
+                None::<&serde_json::Value>,
+            )
+            .await?;
+        Ok(response.refreshed)
+    }
+
     pub async fn fetch_catalog(&self, provider: &str, base_url: &str) -> Result<()> {
         self.fire(
             reqwest::Method::POST,

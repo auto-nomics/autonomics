@@ -247,42 +247,25 @@ fn system_prompt_advertises_literature_for_researcher_and_curator_only() {
 }
 
 #[test]
-fn system_prompt_advertises_wiki_read_for_every_kind_and_write_for_curator_only() {
-    use agentik_core::AgentKind;
-
-    for kind in AgentKind::ALL {
+fn system_prompt_advertises_wiki_read_and_write_for_every_kind() {
+    for kind in agentik_core::AgentKind::ALL {
         let prompt = build_system_prompt(&kind);
-        assert!(
-            prompt.contains("### Knowledge Base (Read)"),
-            "{} must advertise wiki read tools",
-            kind.name()
-        );
-        assert!(
-            prompt.contains("wiki_search"),
-            "{} must name the retrieval tool",
-            kind.name()
-        );
-        if kind.enable_wiki_write() {
-            continue;
+        for capability in [
+            "### Knowledge Base (Read)",
+            "### Knowledge Base (Curation)",
+            "wiki_search",
+            "wiki_create",
+            "wiki_attach_demo",
+            "wiki_patch_demo",
+            "wiki_restore_version",
+        ] {
+            assert!(
+                prompt.contains(capability),
+                "{} lacks {capability}",
+                kind.name()
+            );
         }
-        assert!(
-            !prompt.contains("### Knowledge Base (Curation)"),
-            "{} must not advertise wiki write tools",
-            kind.name()
-        );
-        assert!(
-            !prompt.contains("wiki_create"),
-            "{} must not name write tools",
-            kind.name()
-        );
     }
-
-    let curator_prompt = build_system_prompt(&AgentKind::Curator);
-    assert!(curator_prompt.contains("### Knowledge Base (Read)"));
-    assert!(curator_prompt.contains("### Knowledge Base (Curation)"));
-    assert!(curator_prompt.contains("wiki_create"));
-    assert!(curator_prompt.contains("wiki_patch"));
-    assert!(curator_prompt.contains("wiki_restore_version"));
 }
 
 #[test]

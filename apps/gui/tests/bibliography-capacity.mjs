@@ -69,7 +69,7 @@ try {
   const harnessToFirstVisible = performance.now();
   await page.evaluate(async () => { await document.fonts.ready; });
   const input = page.getByRole('textbox', { name: 'Search bibliography' });
-  assert.equal(await page.getByLabel('Search mode').inputValue(), 'hybrid');
+  assert.equal(await page.getByRole('combobox', { name: 'Search mode' }).innerText(), 'Topic · experimental');
   assert.equal((await page.getByLabel('Articles in library').textContent()).trim(), count.toLocaleString('en-US'));
   const samples = [], responseTimes = []; let ambiguous = 0;
   for (let attempt = 0; samples.length < 20 && attempt < 30; attempt++) {

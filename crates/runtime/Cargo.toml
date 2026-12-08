@@ -31,6 +31,7 @@ data-catalog = { path = "../data-catalog" }
 plugin = { path = "../plugin" }
 plugin-rsi = { path = "../plugin-rsi" }
 environment-manager = { path = "../environment-manager" }
+base64 = "0.22"
 browser-use = { path = "../browser-use" }
 resource-downloader = { path = "../resource-downloader" }
 dag-core = { path = "../dag-core" }

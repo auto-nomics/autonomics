@@ -35,6 +35,11 @@ use crate::model_bootstrap::{GroupMemberRow, GroupRow, ModelSelection, parse_sel
 use crate::model_pool::{Cooldowns, PoolRouter};
 
 use agentik_sdk::model::{Model, ModelInfo, ProviderType};
+use agentik_sdk::provider::gemini::oauth::{
+    self as gemini_oauth, AuthUrlRequest as GeminiAuthUrlRequest,
+    AuthUrlResponse as GeminiAuthUrlResponse, ExchangeCodeRequest as GeminiExchangeCodeRequest,
+    GeminiOAuthCapabilities, GeminiOAuthClientConfig, GeminiSessionStore, GeminiTokenBlob,
+};
 use agentik_sdk::provider::ollama::OllamaProvider;
 use agentik_sdk::provider::openai::OpenaiProvider;
 use agentik_sdk::provider::openai::oauth::{self, TokenBlob};
@@ -64,6 +69,10 @@ pub enum ModelEvent {
     ChatgptLogin {
         result: std::result::Result<LoginSuccess, String>,
     },
+    /// A Gemini OAuth login flow finished.
+    GeminiLogin {
+        result: std::result::Result<GeminiLoginSuccess, String>,
+    },
     /// A remote catalogue fetch + persist finished.
     CatalogFetched {
         provider: String,
@@ -78,6 +87,15 @@ pub struct LoginSuccess {
     pub plan_type: Option<String>,
 }
 
+/// Successful Gemini OAuth login details (oauth_type/project/tier/email for the UI).
+#[derive(Debug, Clone)]
+pub struct GeminiLoginSuccess {
+    pub oauth_type: String,
+    pub project_id: Option<String>,
+    pub tier_id: Option<String>,
+    pub email: Option<String>,
+}
+
 /// Daemon-side view types (the wire mirrors live in the gateway's proto).
 #[derive(Debug, Clone, Default)]
 pub struct ModelCatalogData {
@@ -87,6 +105,8 @@ pub struct ModelCatalogData {
     pub active_model: Option<String>,
     /// Health of the openai ChatGPT subscription token, when present.
     pub openai_token: Option<OpenaiTokenHealth>,
+    /// Health of the Gemini OAuth token, when present.
+    pub gemini_token: Option<GeminiTokenHealth>,
     /// Strategy groups, each member annotated with whether it resolves
     /// against the current catalogue.
     pub groups: Vec<GroupData>,
@@ -184,6 +204,17 @@ pub struct EmbeddingConfigData(pub text_embedding::EmbeddingConfig);
 pub struct OpenaiTokenHealth {
     pub present: bool,
     pub expired: bool,
+}
+
+/// Health and metadata of the stored Gemini OAuth token.
+#[derive(Debug, Clone)]
+pub struct GeminiTokenHealth {
+    pub present: bool,
+    pub expired: bool,
+    pub oauth_type: Option<String>,
+    pub project_id: Option<String>,
+    pub tier_id: Option<String>,
+    pub email: Option<String>,
 }
 
 /// Display toggle snapshot read from the `settings` table.
@@ -297,6 +328,35 @@ enum ModelCommand {
     RefreshCompleted {
         result: std::result::Result<TokenBlob, String>,
         reply: Option<oneshot::Sender<std::result::Result<bool, String>>>,
+    },
+    /// Generate a Gemini OAuth authorization URL and register its PKCE session.
+    GeminiAuthUrl {
+        req: GeminiAuthUrlRequest,
+        reply: oneshot::Sender<std::result::Result<GeminiAuthUrlResponse, String>>,
+    },
+    /// Exchange a Gemini OAuth authorization code / callback URL for tokens.
+    GeminiExchangeCode {
+        req: GeminiExchangeCodeRequest,
+        reply: oneshot::Sender<std::result::Result<GeminiLoginSuccess, String>>,
+    },
+    /// Background Gemini OAuth exchange finished.
+    GeminiExchangeCompleted {
+        result: std::result::Result<GeminiTokenBlob, String>,
+        reply: oneshot::Sender<std::result::Result<GeminiLoginSuccess, String>>,
+    },
+    /// Manual Gemini token refresh.
+    GeminiRefreshNow {
+        reply: oneshot::Sender<std::result::Result<bool, String>>,
+    },
+    /// Background Gemini token refresh finished.
+    GeminiRefreshCompleted {
+        result: std::result::Result<GeminiTokenBlob, String>,
+        reply: Option<oneshot::Sender<std::result::Result<bool, String>>>,
+    },
+    /// From the SDK's 401-self-heal callback: persist a refreshed Gemini blob.
+    PersistGeminiBlob {
+        json: String,
+        reason: &'static str,
     },
     /// Background remote-catalogue fetch finished.
     RemoteCatalogFetched {
@@ -544,6 +604,42 @@ impl ModelHandle {
             .ok_or_else(|| WORKER_GONE.to_string())?
     }
 
+    /// Inspect Gemini OAuth capabilities (whether custom AI Studio OAuth client
+    /// is configured via environment variables).
+    #[must_use]
+    pub fn gemini_oauth_capabilities(&self) -> GeminiOAuthCapabilities {
+        gemini_oauth::capabilities_from_env()
+    }
+
+    /// Generate a Gemini OAuth authorization URL and store the PKCE session.
+    pub async fn gemini_oauth_auth_url(
+        &self,
+        req: GeminiAuthUrlRequest,
+    ) -> std::result::Result<GeminiAuthUrlResponse, String> {
+        self.call(|reply| ModelCommand::GeminiAuthUrl { req, reply })
+            .await
+            .ok_or_else(|| WORKER_GONE.to_string())?
+    }
+
+    /// Exchange a Gemini OAuth callback URL or authorization code for tokens,
+    /// run Code Assist project discovery if applicable, and persist credentials.
+    pub async fn gemini_oauth_exchange_code(
+        &self,
+        req: GeminiExchangeCodeRequest,
+    ) -> std::result::Result<GeminiLoginSuccess, String> {
+        self.call(|reply| ModelCommand::GeminiExchangeCode { req, reply })
+            .await
+            .ok_or_else(|| WORKER_GONE.to_string())?
+    }
+
+    /// Manual refresh (`POST gemini/refresh`): refresh now if a Gemini OAuth
+    /// blob exists.
+    pub async fn refresh_gemini_now(&self) -> std::result::Result<bool, String> {
+        self.call(|reply| ModelCommand::GeminiRefreshNow { reply })
+            .await
+            .ok_or_else(|| WORKER_GONE.to_string())?
+    }
+
     /// Startup proactive refresh (8-day/24h rule). Fire-and-forget —
     /// returns false when the command was dropped (worker busy/gone;
     /// counted in [`Self::dropped_commands`]).
@@ -641,6 +737,7 @@ pub fn start(
         router_slot,
         cooldowns,
         login_in_flight: false,
+        gemini_sessions: Arc::new(GeminiSessionStore::new()),
     };
     tokio::spawn(worker.run(rx));
     handle
@@ -657,6 +754,7 @@ struct ModelWorker {
     router_slot: Arc<agentik_core::model_router::RouterSlot>,
     cooldowns: Arc<Cooldowns>,
     login_in_flight: bool,
+    gemini_sessions: Arc<GeminiSessionStore>,
 }
 
 impl ModelWorker {
@@ -729,6 +827,24 @@ impl ModelWorker {
             }
             ModelCommand::RefreshCompleted { result, reply } => {
                 self.refresh_completed(result, reply).await;
+            }
+            ModelCommand::GeminiAuthUrl { req, reply } => {
+                let _ = reply.send(self.gemini_auth_url(req));
+            }
+            ModelCommand::GeminiExchangeCode { req, reply } => {
+                self.gemini_exchange_code(req, reply);
+            }
+            ModelCommand::GeminiExchangeCompleted { result, reply } => {
+                self.gemini_exchange_completed(result, reply).await;
+            }
+            ModelCommand::GeminiRefreshNow { reply } => {
+                self.gemini_refresh_now(reply).await;
+            }
+            ModelCommand::GeminiRefreshCompleted { result, reply } => {
+                self.gemini_refresh_completed(result, reply).await;
+            }
+            ModelCommand::PersistGeminiBlob { json, reason } => {
+                self.persist_gemini_blob(&json, reason).await;
             }
             ModelCommand::RemoteCatalogFetched { provider, result } => {
                 self.remote_catalog_fetched(provider, result).await;
@@ -893,19 +1009,29 @@ impl ModelWorker {
         Ok(self.group_data(group).await)
     }
 
-    /// Attach the ChatGPT token-rotation callback: a refreshed blob JSON
+    /// Attach the OAuth token-rotation callback: a refreshed blob JSON
     /// is routed back through the mailbox for persistence + event (a
     /// no-op on non-OAuth models).
     fn attach_refresh_callback(&self, model: Model) -> Model {
         let tx = self.tx.clone();
+        let is_gemini = model.is_gemini_oauth();
         model.with_token_refreshed(move |blob_json| {
-            if let Err(e) = tx.try_send(ModelCommand::PersistChatgptBlob {
-                json: blob_json,
-                reason: "token_refresh",
-            }) {
+            let cmd = if is_gemini {
+                ModelCommand::PersistGeminiBlob {
+                    json: blob_json,
+                    reason: "gemini_token_refresh",
+                }
+            } else {
+                ModelCommand::PersistChatgptBlob {
+                    json: blob_json,
+                    reason: "token_refresh",
+                }
+            };
+            if let Err(e) = tx.try_send(cmd) {
                 tracing::error!(
                     error = %e,
-                    "model worker busy or gone; chatgpt token refresh not persisted"
+                    provider = if is_gemini { "gemini" } else { "chatgpt" },
+                    "model worker busy or gone; oauth token refresh not persisted"
                 );
             }
         })
@@ -987,6 +1113,19 @@ impl ModelWorker {
                 }),
             None => None,
         };
+        let gemini_token = match self.storage.gemini_blob_json().await? {
+            Some(json) => GeminiTokenBlob::from_json(&json)
+                .ok()
+                .map(|blob| GeminiTokenHealth {
+                    present: true,
+                    expired: blob.access_token_expired(),
+                    oauth_type: Some(blob.oauth_type.as_str().to_string()),
+                    project_id: blob.project_id.clone(),
+                    tier_id: blob.tier_id.clone(),
+                    email: blob.email.clone(),
+                }),
+            None => None,
+        };
         let mut groups = Vec::new();
         for row in self.storage.groups().await? {
             groups.push(self.group_data(row).await);
@@ -996,6 +1135,7 @@ impl ModelWorker {
             models,
             active_model,
             openai_token,
+            gemini_token,
             groups,
         })
     }
@@ -1108,13 +1248,16 @@ impl ModelWorker {
     }
 
     async fn ensure_fresh(&self) {
-        let Some(blob) = self.chatgpt_blob().await else {
-            return;
-        };
-        if !blob.should_refresh() {
-            return;
+        if let Some(blob) = self.chatgpt_blob().await
+            && blob.should_refresh()
+        {
+            self.spawn_refresh(blob, None);
         }
-        self.spawn_refresh(blob, None);
+        if let Some(blob) = self.gemini_blob().await
+            && blob.should_refresh()
+        {
+            self.spawn_gemini_refresh(blob, None);
+        }
     }
 
     /// Network work happens off the mailbox; the result reports back as
@@ -1177,6 +1320,150 @@ impl ModelWorker {
             }
             Err(e) => {
                 tracing::error!(error = %e, "chatgpt token refresh persist failed");
+            }
+        }
+    }
+
+    // ── Gemini OAuth ────────────────────────────────────────────────
+
+    async fn gemini_blob(&self) -> Option<GeminiTokenBlob> {
+        let json = self.storage.gemini_blob_json().await.ok()??;
+        GeminiTokenBlob::from_json(&json).ok()
+    }
+
+    fn gemini_auth_url(
+        &self,
+        req: GeminiAuthUrlRequest,
+    ) -> std::result::Result<GeminiAuthUrlResponse, String> {
+        let cfg = GeminiOAuthClientConfig::from_env();
+        gemini_oauth::generate_auth_url(&self.gemini_sessions, &cfg, req)
+    }
+
+    fn gemini_exchange_code(
+        &self,
+        req: GeminiExchangeCodeRequest,
+        reply: oneshot::Sender<std::result::Result<GeminiLoginSuccess, String>>,
+    ) {
+        let sessions = Arc::clone(&self.gemini_sessions);
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let cfg = GeminiOAuthClientConfig::from_env();
+            let result = gemini_oauth::exchange_code(&sessions, &cfg, req).await;
+            let _ = tx.try_send(ModelCommand::GeminiExchangeCompleted { result, reply });
+        });
+    }
+
+    async fn gemini_exchange_completed(
+        &self,
+        result: std::result::Result<GeminiTokenBlob, String>,
+        reply: oneshot::Sender<std::result::Result<GeminiLoginSuccess, String>>,
+    ) {
+        let outcome: std::result::Result<GeminiLoginSuccess, String> = async {
+            let blob = result?;
+            let success = GeminiLoginSuccess {
+                oauth_type: blob.oauth_type.as_str().to_string(),
+                project_id: blob.project_id.clone(),
+                tier_id: blob.tier_id.clone(),
+                email: blob.email.clone(),
+            };
+            let json = blob.to_json()?;
+            let base_url = blob.effective_base_url();
+            self.storage
+                .save_gemini_blob_json(&json, base_url)
+                .await
+                .map_err(|e: ModelStorageError| e.to_string())?;
+            Ok(success)
+        }
+        .await;
+
+        match &outcome {
+            Ok(success) => {
+                self.publish(ModelEvent::ModelChanged {
+                    spec: None,
+                    reason: "gemini_login".to_string(),
+                });
+                self.publish(ModelEvent::GeminiLogin {
+                    result: Ok(success.clone()),
+                });
+            }
+            Err(err) => {
+                self.publish(ModelEvent::GeminiLogin {
+                    result: Err(err.clone()),
+                });
+            }
+        }
+        let _ = reply.send(outcome);
+    }
+
+    async fn gemini_refresh_now(&self, reply: oneshot::Sender<std::result::Result<bool, String>>) {
+        let Some(blob) = self.gemini_blob().await else {
+            let _ = reply.send(Ok(false));
+            return;
+        };
+        self.spawn_gemini_refresh(blob, Some(reply));
+    }
+
+    fn spawn_gemini_refresh(
+        &self,
+        blob: GeminiTokenBlob,
+        reply: Option<oneshot::Sender<std::result::Result<bool, String>>>,
+    ) {
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let result = gemini_oauth::refresh_blob(&blob).await;
+            let _ = tx.try_send(ModelCommand::GeminiRefreshCompleted { result, reply });
+        });
+    }
+
+    async fn gemini_refresh_completed(
+        &self,
+        result: std::result::Result<GeminiTokenBlob, String>,
+        reply: Option<oneshot::Sender<std::result::Result<bool, String>>>,
+    ) {
+        let outcome: std::result::Result<(), String> = async {
+            let blob = result?;
+            let json = blob.to_json()?;
+            let base_url = blob.effective_base_url();
+            self.storage
+                .save_gemini_blob_json(&json, base_url)
+                .await
+                .map_err(|e: ModelStorageError| e.to_string())
+        }
+        .await;
+        match outcome {
+            Ok(()) => {
+                self.publish(ModelEvent::ModelChanged {
+                    spec: None,
+                    reason: "gemini_token_refresh".to_string(),
+                });
+                if let Some(reply) = reply {
+                    let _ = reply.send(Ok(true));
+                }
+            }
+            Err(e) => {
+                if let Some(reply) = reply {
+                    let _ = reply.send(Err(e));
+                } else {
+                    tracing::warn!(error = %e, "gemini ensure-fresh refresh failed");
+                }
+            }
+        }
+    }
+
+    async fn persist_gemini_blob(&self, json: &str, reason: &'static str) {
+        let base_url = GeminiTokenBlob::from_json(json)
+            .map(|b| b.effective_base_url())
+            .unwrap_or(gemini_oauth::GEMINI_CLI_BASE_URL);
+        match self.storage.save_gemini_blob_json(json, base_url).await {
+            Ok(()) => {
+                tracing::info!("gemini token refreshed and persisted by daemon");
+                self.publish(ModelEvent::ModelChanged {
+                    spec: None,
+                    reason: reason.to_string(),
+                });
+            }
+            Err(e) => {
+                tracing::error!(error = %e, "gemini token refresh persist failed");
             }
         }
     }

@@ -34,6 +34,7 @@ fn main() {
             gateway::vfs_download_raw,
             gateway::vfs_upload,
             gateway::bib_fulltext_raw,
+            gateway::bib_attachment_preview_read,
             gateway::manuscript_artifact_raw,
             gateway::save_bib_export,
             gateway::save_binary_export,

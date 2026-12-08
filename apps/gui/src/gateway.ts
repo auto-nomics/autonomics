@@ -497,6 +497,74 @@ export async function fetchBibFulltextRaw(
   };
 }
 
+/** Open an attachment snapshot for bounded reads in the CSV/TSV preview. */
+export async function openBibAttachmentPreview(
+  articleId: string,
+  attachmentKey: string,
+  initialHash: string | null,
+  signal: AbortSignal,
+): Promise<{ size: number; read: (start: number, end: number) => Promise<Uint8Array<ArrayBuffer>> }> {
+  let expectedHash = initialHash;
+  const request = async (range?: [number, number]) => {
+    signal.throwIfAborted();
+    if (isTauri) {
+      return tauriInvoke<{
+        data_base64: string;
+        content_length: string | null;
+        content_range: string | null;
+        etag: string | null;
+      }>("bib_attachment_preview_read", {
+        articleId, attachmentKey, expectedHash, range: range ?? null,
+      });
+    }
+    const path = `/bib/articles/${encodeURIComponent(articleId)}/attachments/${encodeURIComponent(attachmentKey)}/raw`;
+    const url = expectedHash ? `${path}?expected_hash=${encodeURIComponent(expectedHash)}` : path;
+    const response = await fetch(webApiPath(url), {
+      credentials: "same-origin",
+      method: range ? "GET" : "HEAD",
+      headers: range ? { Range: `bytes=${range[0]}-${range[1] - 1}` } : undefined,
+      signal,
+    });
+    if (response.status !== (range ? 206 : 200)) {
+      await response.body?.cancel();
+      throw new GatewayHttpError(response.status, `Unable to read attachment preview (${response.status})`);
+    }
+    return {
+      response,
+      content_length: response.headers.get("content-length"),
+      content_range: response.headers.get("content-range"),
+      etag: response.headers.get("etag"),
+    };
+  };
+
+  const metadata = await request();
+  const size = Number(metadata.content_length ?? NaN);
+  if (!Number.isSafeInteger(size) || size < 0) {
+    throw new Error("Invalid attachment size");
+  }
+  expectedHash ??= metadata.etag?.match(/^"([^"]+)"$/)?.[1] ?? null;
+  return {
+    size,
+    async read(start, end) {
+      const result = await request([start, end]);
+      signal.throwIfAborted();
+      if (
+        Number(result.content_length) !== end - start ||
+        result.content_range !== `bytes ${start}-${end - 1}/${size}` ||
+        result.etag !== metadata.etag
+      ) {
+        if ("response" in result) await result.response.body?.cancel();
+        throw new Error("Attachment changed while loading its preview");
+      }
+      const bytes = "response" in result
+        ? new Uint8Array(await result.response.arrayBuffer())
+        : Uint8Array.from(atob(result.data_base64), (character) => character.charCodeAt(0));
+      if (bytes.length !== end - start) throw new Error("Incomplete attachment preview range");
+      return bytes;
+    },
+  };
+}
+
 /** Save the original attachment through the authenticated web/native transport. */
 export async function downloadBibAttachment(
   articleId: string,

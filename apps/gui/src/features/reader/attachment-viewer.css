@@ -7,8 +7,8 @@
   flex: 1;
   flex-direction: column;
   overflow: hidden;
-  background: hsl(var(--background));
-  color: hsl(var(--foreground));
+  background: var(--background);
+  color: var(--foreground);
   font-size: 13px;
 }
 
@@ -25,8 +25,8 @@
   gap: 8px;
   min-height: 34px;
   padding: 4px 10px;
-  border-bottom: 1px solid hsl(var(--border));
-  background: hsl(var(--muted) / 0.4);
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--muted) 40%, transparent);
 }
 
 .attachment-viewer-toolbar strong {
@@ -62,7 +62,7 @@
 }
 
 .attachment-viewer-toolbar button:hover {
-  background: hsl(var(--accent));
+  background: var(--accent);
 }
 
 .attachment-viewer-toolbar button svg {
@@ -72,7 +72,7 @@
 
 .attachment-viewer-meta,
 .attachment-viewer-meta-bar {
-  color: hsl(var(--muted-foreground));
+  color: var(--muted-foreground);
   font-size: 12px;
 }
 
@@ -80,7 +80,7 @@
   display: flex;
   gap: 14px;
   padding: 4px 10px;
-  border-bottom: 1px solid hsl(var(--border) / 0.6);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
   font-variant-numeric: tabular-nums;
 }
 
@@ -92,15 +92,15 @@
 }
 
 .attachment-viewer-tabs button.is-active {
-  border-color: hsl(var(--border));
-  background: hsl(var(--background));
+  border-color: var(--border);
+  background: var(--background);
 }
 
 .attachment-viewer-hint {
   margin: 0;
   padding: 3px 10px;
-  border-top: 1px solid hsl(var(--border) / 0.6);
-  color: hsl(var(--muted-foreground));
+  border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  color: var(--muted-foreground);
   font-size: 11px;
   text-align: center;
   white-space: nowrap;
@@ -139,79 +139,14 @@
 }
 
 .attachment-viewer-checkerboard {
-  background-color: hsl(var(--muted) / 0.35);
+  background-color: color-mix(in srgb, var(--muted) 35%, transparent);
   background-image:
-    linear-gradient(45deg, hsl(var(--border) / 0.45) 25%, transparent 25%),
-    linear-gradient(-45deg, hsl(var(--border) / 0.45) 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, hsl(var(--border) / 0.45) 75%),
-    linear-gradient(-45deg, transparent 75%, hsl(var(--border) / 0.45) 75%);
+    linear-gradient(45deg, color-mix(in srgb, var(--border) 45%, transparent) 25%, transparent 25%),
+    linear-gradient(-45deg, color-mix(in srgb, var(--border) 45%, transparent) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, color-mix(in srgb, var(--border) 45%, transparent) 75%),
+    linear-gradient(-45deg, transparent 75%, color-mix(in srgb, var(--border) 45%, transparent) 75%);
   background-position: 0 0, 0 6px, 6px -6px, -6px 0;
   background-size: 12px 12px;
-}
-
-/* Table */
-
-.attachment-viewer-table-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-}
-
-.attachment-viewer-table {
-  border-collapse: separate;
-  border-spacing: 0;
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.attachment-viewer-table th,
-.attachment-viewer-table td {
-  max-width: 420px;
-  padding: 3px 10px;
-  overflow: hidden;
-  border-right: 1px solid hsl(var(--border) / 0.5);
-  border-bottom: 1px solid hsl(var(--border) / 0.5);
-  text-overflow: ellipsis;
-  vertical-align: top;
-}
-
-.attachment-viewer-table thead th {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: hsl(var(--muted));
-  font-weight: 600;
-  text-align: left;
-}
-
-.attachment-viewer-table td.is-numeric,
-.attachment-viewer-table th.is-numeric {
-  text-align: right;
-}
-
-.attachment-viewer-table tbody tr:hover td {
-  background: hsl(var(--accent) / 0.5);
-}
-
-.attachment-viewer-table .attachment-viewer-gutter {
-  position: sticky;
-  left: 0;
-  z-index: 2;
-  min-width: 3.5em;
-  color: hsl(var(--muted-foreground));
-  background: hsl(var(--background));
-  text-align: right;
-  font-size: 11px;
-}
-
-.attachment-viewer-table thead .attachment-viewer-gutter {
-  z-index: 3;
-  background: hsl(var(--muted));
-}
-
-.attachment-viewer-table tbody tr:hover .attachment-viewer-gutter {
-  background: hsl(var(--accent));
 }
 
 /* Text */

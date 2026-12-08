@@ -13631,6 +13631,7 @@ dependencies = [
  "apply-patch",
  "arc-swap",
  "async-trait",
+ "base64 0.22.1",
  "bib-base",
  "browser-use",
  "chembl",

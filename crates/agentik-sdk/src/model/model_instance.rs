@@ -8,8 +8,13 @@ use crate::model::oauth_context::{OAuthContext, RefreshCallback};
 use crate::model::sanitize::sanitize_messages;
 use crate::provider::client::AnthropicApiClient;
 use crate::provider::client::ApiClient;
+use crate::provider::gemini::oauth::{
+    AI_STUDIO_BASE_URL, GEMINI_CLI_BASE_URL, GeminiTokenBlob, LEGACY_GEMINI_CLI_BASE_URL,
+    looks_like_token_blob as gemini_looks_like_token_blob,
+};
 use crate::provider::openai::oauth::TokenBlob;
 use crate::streaming::MessageStream;
+use crate::wire::GeminiWire;
 use agentik_types::errors::AnthropicError;
 use agentik_types::messages::Message;
 use agentik_types::tools::ToolDefinition;
@@ -44,6 +49,8 @@ impl Model {
         let mut client_config = ClientConfig::new(&provider.api_key, &provider.base_url)
             .with_auth_method(provider.auth_method.clone());
         let mut oauth = None;
+        let mut custom_wire: Option<Arc<dyn crate::wire::WireProtocol>> = None;
+
         if provider.provider_type == crate::model::ProviderType::Openai {
             let blob = TokenBlob::from_json(&provider.api_key).map_err(|e| {
                 AnthropicError::Configuration {
@@ -57,10 +64,73 @@ impl Model {
                 })
                 .with_oauth_token_slot(Some(ctx.token_slot()));
             oauth = Some(ctx);
+        } else if provider.provider_type == crate::model::ProviderType::Gemini {
+            if gemini_looks_like_token_blob(&provider.api_key) {
+                let blob = GeminiTokenBlob::from_json(&provider.api_key).map_err(|e| {
+                    AnthropicError::Configuration {
+                        message: format!(
+                            "Gemini OAuth 登录信息无效：{e}。请在模型配置中对 gemini 重新登录"
+                        ),
+                    }
+                })?;
+                let ctx = OAuthContext::gemini(blob.clone());
+                let trimmed_base_url = provider.base_url.trim().trim_end_matches('/');
+                let (base_url, wire) = if let Some(pid) = blob
+                    .project_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let url = if trimmed_base_url.is_empty()
+                        || trimmed_base_url == AI_STUDIO_BASE_URL
+                        || trimmed_base_url == LEGACY_GEMINI_CLI_BASE_URL
+                    {
+                        blob.effective_base_url().to_string()
+                    } else {
+                        provider.base_url.clone()
+                    };
+                    (url, GeminiWire::code_assist(pid))
+                } else {
+                    let url = if trimmed_base_url.is_empty()
+                        || trimmed_base_url == GEMINI_CLI_BASE_URL
+                        || trimmed_base_url == LEGACY_GEMINI_CLI_BASE_URL
+                    {
+                        AI_STUDIO_BASE_URL.to_string()
+                    } else {
+                        provider.base_url.clone()
+                    };
+                    (url, GeminiWire::ai_studio())
+                };
+                client_config = ClientConfig::new(&blob.access_token, &base_url)
+                    .with_auth_method(crate::http::auth::AuthMethod::GeminiOAuth)
+                    .with_oauth_token_slot(Some(ctx.token_slot()));
+                custom_wire = Some(Arc::new(wire));
+                oauth = Some(ctx);
+            } else {
+                // Plain Gemini API key (official AI Studio or third-party Gemini-compatible upstream).
+                let trimmed_base_url = provider.base_url.trim().trim_end_matches('/');
+                let base_url = if trimmed_base_url.is_empty()
+                    || trimmed_base_url == GEMINI_CLI_BASE_URL
+                    || trimmed_base_url == LEGACY_GEMINI_CLI_BASE_URL
+                {
+                    AI_STUDIO_BASE_URL.to_string()
+                } else {
+                    provider.base_url.clone()
+                };
+                client_config = ClientConfig::new(&provider.api_key, &base_url)
+                    .with_auth_method(crate::http::auth::AuthMethod::GeminiApiKey);
+                custom_wire = Some(Arc::new(GeminiWire::ai_studio()));
+            }
         }
-        let wire = crate::provider::registry::wire_protocol(&provider.provider_type);
-        let anthropic =
-            Anthropic::with_config_and_wire(client_config, crate::wire::build_wire(wire)?)?;
+
+        let wire_impl = match custom_wire {
+            Some(w) => w,
+            None => {
+                let wire = crate::provider::registry::wire_protocol(&provider.provider_type);
+                crate::wire::build_wire(wire)?
+            }
+        };
+        let anthropic = Anthropic::with_config_and_wire(client_config, wire_impl)?;
         let api_client = AnthropicApiClient::new(anthropic);
         Ok(Self {
             model_info,
@@ -134,10 +204,11 @@ impl Model {
             .oauth
             .as_ref()
             .expect("heal_oauth must only be called on OAuth models");
+        let label = ctx.provider_label();
         ctx.refresh()
             .await
             .map_err(|e| AnthropicError::Authentication {
-                message: format!("ChatGPT token 自动刷新失败：{e}"),
+                message: format!("{label} token 自动刷新失败：{e}"),
                 status: 401,
             })
             .map(|_| ())
@@ -245,7 +316,13 @@ impl Model {
     /// 是否为 ChatGPT 订阅 OAuth 模型（openai + 合法 token blob 构造）。
     #[must_use]
     pub fn is_chatgpt(&self) -> bool {
-        self.oauth.is_some()
+        self.oauth.as_ref().is_some_and(OAuthContext::is_chatgpt)
+    }
+
+    /// 是否为 Gemini OAuth 模型（gemini + 合法 token blob 构造）。
+    #[must_use]
+    pub fn is_gemini_oauth(&self) -> bool {
+        self.oauth.as_ref().is_some_and(OAuthContext::is_gemini)
     }
 }
 
@@ -349,5 +426,53 @@ mod tests {
         let model = Model::with_client(info, crate::provider::client::MockApiClient::new());
         assert_eq!(model.provider_name(), "");
         assert_eq!(model.model_spec(), "mock-model");
+    }
+
+    #[test]
+    fn gemini_provider_supports_both_oauth_blob_and_plain_api_key() {
+        use crate::provider::gemini::{GeminiProvider, MODEL_GEMINI_2_5_PRO};
+        use crate::provider::gemini::oauth::{GeminiOAuthType, GeminiTokenBlob};
+
+        let mut info = GeminiProvider::preset_models()
+            .into_iter()
+            .find(|m| m.model_name == MODEL_GEMINI_2_5_PRO)
+            .expect("preset contains gemini-2.5-pro");
+        info.provider_id = uuid::Uuid::nil();
+
+        let blob = GeminiTokenBlob {
+            access_token: "ya29.test".into(),
+            refresh_token: "1//ref".into(),
+            token_type: "Bearer".into(),
+            scope: None,
+            expires_at: chrono::Utc::now().timestamp() + 3600,
+            oauth_type: GeminiOAuthType::GoogleOne,
+            project_id: Some("proj-1".into()),
+            tier_id: None,
+            email: None,
+            last_refresh: chrono::Utc::now(),
+        };
+        let oauth_provider = ProviderConfig {
+            id: uuid::Uuid::nil(),
+            name: "gemini".into(),
+            provider_type: ProviderType::Gemini,
+            base_url: GeminiProvider::default_base_url().into(),
+            api_key: blob.to_json().unwrap(),
+            auth_method: AuthMethod::GeminiOAuth,
+        };
+        let oauth_model = Model::new(info.clone(), &oauth_provider).expect("gemini oauth builds");
+        assert!(oauth_model.is_gemini_oauth());
+        assert!(!oauth_model.is_chatgpt());
+
+        let api_key_provider = ProviderConfig {
+            id: uuid::Uuid::nil(),
+            name: "gemini".into(),
+            provider_type: ProviderType::Gemini,
+            base_url: GeminiProvider::default_base_url().into(),
+            api_key: "AIzaSy-plain-key".into(),
+            auth_method: AuthMethod::GeminiApiKey,
+        };
+        let key_model = Model::new(info, &api_key_provider).expect("gemini api key builds");
+        assert!(!key_model.is_gemini_oauth());
+        assert!(!key_model.is_chatgpt());
     }
 }

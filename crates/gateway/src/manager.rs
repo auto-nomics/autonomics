@@ -3,9 +3,20 @@
 //! Frontends never spawn the daemon — the operator starts it
 //! (`autonomics serve`) after provisioning (`autonomics prepare`).
 
+use std::path::Path;
+
 use crate::client::GatewayClient;
 use crate::daemon::{env_addr, env_token, token_path};
 use crate::proto::GatewayStatus;
+
+/// Outcome of [`stop_if_running`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopOutcome {
+    /// A running daemon was signaled with SIGTERM and exited cleanly.
+    Stopped,
+    /// No running daemon was found.
+    NotRunning,
+}
 
 /// Probe the daemon without spawning anything. `Ok(None)` = not running.
 pub async fn probe() -> Result<Option<GatewayStatus>, String> {
@@ -28,22 +39,35 @@ pub fn read_token() -> Option<String> {
         .filter(|t| !t.is_empty())
 }
 
-/// Stop the running daemon: SIGTERM, then a synchronous wait for exit.
+/// Stop the running daemon if one is active; returns [`StopOutcome::NotRunning`]
+/// when no daemon is running instead of failing.
 ///
 /// The daemon's SIGTERM handler cancels its shutdown token and runs the
-/// same graceful path the removed HTTP endpoint triggered (HTTP server
-/// drain, 30s agent grace, pid-file removal). This function returns only
-/// once the process is gone, so `serve stop && serve start` cannot race
-/// the instance lock. Identity is confirmed before signaling: the
-/// authenticated status endpoint's pid must agree with the `gateway.pid`
-/// file when both exist; if HTTP is unreachable but the pid file does,
-/// the hung or half-started daemon is still signaled — a process too
-/// wedged to run its handler still dies via SIGTERM's default
-/// disposition.
+/// graceful path (HTTP server drain, 30s agent grace, pid-file removal).
+/// This function returns [`StopOutcome::Stopped`] only once the process is
+/// gone, so `serve restart` (or `serve stop && serve`) cannot race the
+/// instance lock. Any real failure (pid mismatch, unreachable status with
+/// no pid file, signal error, or exit timeout) returns `Err`.
+pub async fn stop_if_running() -> Result<StopOutcome, String> {
+    let Some(pid) = resolve_daemon_pid().await? else {
+        return Ok(StopOutcome::NotRunning);
+    };
+    if !signal_daemon_if_alive(pid)? {
+        return Ok(StopOutcome::NotRunning);
+    }
+    wait_for_exit(pid).await?;
+    Ok(StopOutcome::Stopped)
+}
+
+/// Stop the running daemon: SIGTERM, then a synchronous wait for exit.
+///
+/// Fails with `"gateway not running"` if no daemon is active. See
+/// [`stop_if_running`] for the lifecycle and identity-verification details.
 pub async fn stop() -> Result<(), String> {
-    let pid = resolve_daemon_pid().await?;
-    signal_daemon(pid)?;
-    wait_for_exit(pid).await
+    match stop_if_running().await? {
+        StopOutcome::Stopped => Ok(()),
+        StopOutcome::NotRunning => Err("gateway not running".to_owned()),
+    }
 }
 
 /// How long `stop` waits for the daemon to exit after SIGTERM: the
@@ -58,31 +82,41 @@ fn pid_file_path() -> std::path::PathBuf {
 }
 
 /// Decide which pid to signal, cross-checking the live status response
-/// against the recorded pid file.
-async fn resolve_daemon_pid() -> Result<i32, String> {
+/// against the recorded pid file. Returns `Ok(None)` when no daemon is
+/// running.
+async fn resolve_daemon_pid() -> Result<Option<i32>, String> {
     let pid_file = pid_file_path();
     let recorded = std::fs::read_to_string(&pid_file)
         .ok()
         .map(|t| t.trim().to_owned())
         .filter(|t| !t.is_empty());
-    match probe().await {
+    resolve_pid_decision(probe().await, recorded.as_deref(), &pid_file)
+}
+
+fn resolve_pid_decision(
+    probe_result: Result<Option<GatewayStatus>, String>,
+    recorded: Option<&str>,
+    pid_file: &Path,
+) -> Result<Option<i32>, String> {
+    match probe_result {
         Ok(Some(status)) => {
             let live = status.pid as i32;
-            if let Some(recorded) = recorded.filter(|recorded| recorded != &live.to_string()) {
+            if let Some(recorded) = recorded.filter(|recorded| *recorded != live.to_string()) {
                 return Err(format!(
                     "pid mismatch: status reports {live} but {} records {recorded} \
                      — refusing to signal; inspect `autonomics serve status`",
                     pid_file.display()
                 ));
             }
-            Ok(live)
+            Ok(Some(live))
         }
-        // No listener and no pid file: nothing to stop.
-        Ok(None) => Err("gateway not running".to_owned()),
+        // No listener: nothing to stop.
+        Ok(None) => Ok(None),
         // HTTP unreachable: fall back to the pid file so a daemon that
         // can't serve status (hung, half-started) is still stoppable.
         Err(probe_error) => recorded
             .and_then(|recorded| recorded.parse::<i32>().ok())
+            .map(Some)
             .ok_or_else(|| {
                 format!(
                     "gateway status unreachable ({probe_error}) and no readable pid file at {}",
@@ -92,19 +126,24 @@ async fn resolve_daemon_pid() -> Result<i32, String> {
     }
 }
 
-fn signal_daemon(pid: i32) -> Result<(), String> {
+/// Send SIGTERM to `pid`. Returns `Ok(false)` if the process already exited
+/// (`ESRCH`) between the probe and the signal.
+fn signal_daemon_if_alive(pid: i32) -> Result<bool, String> {
     let rc = unsafe { libc::kill(pid, libc::SIGTERM) };
     if rc != 0 {
         let error = std::io::Error::last_os_error();
+        if error.raw_os_error() == Some(libc::ESRCH) {
+            return Ok(false);
+        }
         return Err(format!("failed to signal gateway pid {pid}: {error}"));
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Poll until the daemon process is gone. Process death — not pid-file
 /// removal — is the criterion: the file is deleted slightly before the
 /// instance lock releases, and returning on it could let an immediate
-/// `serve start` lose the lock race.
+/// `serve` / `serve restart` lose the lock race.
 async fn wait_for_exit(pid: i32) -> Result<(), String> {
     let deadline = tokio::time::Instant::now() + STOP_TIMEOUT;
     loop {
@@ -123,5 +162,63 @@ async fn wait_for_exit(pid: i32) -> Result<(), String> {
             ));
         }
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn status_with_pid(pid: u32) -> GatewayStatus {
+        GatewayStatus {
+            pid,
+            version: "0.1.0".to_owned(),
+            addr: "127.0.0.1:8765".to_owned(),
+            uptime_secs: 10,
+            agent_count: 0,
+            last_seq: 0,
+        }
+    }
+
+    #[test]
+    fn resolve_pid_matches_live_status() {
+        let pid_file = Path::new("/tmp/gateway.pid");
+        assert_eq!(
+            resolve_pid_decision(Ok(Some(status_with_pid(4242))), Some("4242"), pid_file),
+            Ok(Some(4242))
+        );
+        assert_eq!(
+            resolve_pid_decision(Ok(Some(status_with_pid(4242))), None, pid_file),
+            Ok(Some(4242))
+        );
+    }
+
+    #[test]
+    fn resolve_pid_rejects_mismatch() {
+        let pid_file = Path::new("/tmp/gateway.pid");
+        let err = resolve_pid_decision(Ok(Some(status_with_pid(4242))), Some("9999"), pid_file)
+            .unwrap_err();
+        assert!(err.contains("pid mismatch"), "{err}");
+    }
+
+    #[test]
+    fn resolve_pid_returns_none_when_not_running() {
+        let pid_file = Path::new("/tmp/gateway.pid");
+        assert_eq!(resolve_pid_decision(Ok(None), None, pid_file), Ok(None));
+        assert_eq!(
+            resolve_pid_decision(Ok(None), Some("4242"), pid_file),
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn resolve_pid_falls_back_to_pid_file_on_probe_error() {
+        let pid_file = Path::new("/tmp/gateway.pid");
+        assert_eq!(
+            resolve_pid_decision(Err("boom".to_owned()), Some("4242"), pid_file),
+            Ok(Some(4242))
+        );
+        let err = resolve_pid_decision(Err("boom".to_owned()), None, pid_file).unwrap_err();
+        assert!(err.contains("gateway status unreachable"), "{err}");
     }
 }

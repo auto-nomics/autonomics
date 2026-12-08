@@ -343,7 +343,13 @@ impl Context {
                 },
             };
 
-            if let Some(AgentEvent::TextDelta(text)) = AgentEvent::from_stream_event(&stream_event)
+            for text in
+                AgentEvent::events_from_stream_event(&stream_event).filter_map(
+                    |event| match event {
+                        AgentEvent::TextDelta(text) => Some(text),
+                        _ => None,
+                    },
+                )
             {
                 throttle.push(&text, |flushed| {
                     self.send_compact_event(CompactEvent::CompactSummaryDelta {

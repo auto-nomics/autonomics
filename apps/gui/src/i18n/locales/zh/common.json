@@ -24,5 +24,9 @@
       "noModel": "no model",
       "editor": "活动编辑器"
     }
+  },
+  "alert": {
+    "ok": "确定",
+    "operationFailed": "操作失败"
   }
 }

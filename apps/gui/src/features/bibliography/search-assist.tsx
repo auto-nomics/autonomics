@@ -1,5 +1,9 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Columns2, History } from "lucide-react";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
+import { Separator } from "@/components/ui/separator";
 import { Button } from "@/components/ui/button";
 
 export function readQueryHistory(key = "autonomics.bib.searchHistory.v1"): string[] {
@@ -12,27 +16,50 @@ export function useQueryHistory(key = "autonomics.bib.searchHistory.v1") {
 }
 export function SearchAssist({ history,onPick,onClear,topic = false }: { history:string[];onPick:(query:string)=>void;onClear:()=>void;topic?:boolean }) {
   const { t } = useTranslation("bibliography");
-  return <>
-    <details className="relative"><summary className="cursor-pointer text-muted-foreground">{t("searchAssist.recent")}</summary><div className="absolute left-0 top-full z-20 mt-1 w-72 max-w-[85vw] rounded border bg-background p-2 shadow-lg">
-      {!history.length&&<p className="text-muted-foreground">{t("searchAssist.recentEmpty")}</p>}
-      <div className="max-h-60 overflow-auto">{history.map(query=><button key={query} className="block w-full truncate rounded p-1.5 text-left hover:bg-accent" title={query} onClick={event=>{onPick(query);event.currentTarget.closest("details")?.removeAttribute("open");}}>{query}</button>)}</div>
-      {history.length>0&&<Button size="xs" variant="ghost" onClick={onClear}>{t("searchAssist.clearHistory")}</Button>}
-    </div></details>
-    <details className="relative"><summary className="cursor-pointer text-muted-foreground">{t("searchAssist.help")}</summary><div className="absolute left-0 top-full z-20 mt-1 w-80 max-w-[85vw] space-y-2 rounded border bg-background p-3 shadow-lg">
-      {topic ? <>
-        <p>{t("searchAssist.topicHelp1")}</p>
-        <p>{t("searchAssist.topicHelp2")}</p>
-        <p>{t("searchAssist.topicHelp3")}</p>
-      </> : <>
-      <p>{t("searchAssist.help1")}</p>
-      <p><code>title:</code> · <code>author:</code> · <code>journal:</code> · <code>year:</code> · <code>tag:</code> · <code>fulltext:</code> · <code>note:</code></p>
-      <button className="block text-left underline" onClick={()=>onPick('title:"gene editing" AND year:2020..2026')}>{t("searchAssist.tryExample")}</button>
-      <p>{t("searchAssist.help2")}</p>
-      </>}
-      <p>{t("searchAssist.keys")}</p>
-    </div></details>
-  </>;
+  const [open, setOpen] = useState(false);
+  const pick = (query: string) => {
+    setOpen(false);
+    onPick(query);
+  };
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger render={<Button size="icon-sm" variant="ghost" aria-label={t("searchAssist.tools")} title={t("searchAssist.tools")} />}>
+        <History />
+      </PopoverTrigger>
+      <PopoverContent align="end" className="max-h-[70vh] w-80 max-w-[85vw] overflow-auto">
+        <PopoverTitle>{t("searchAssist.recent")}</PopoverTitle>
+        {!history.length && <p className="text-muted-foreground">{t("searchAssist.recentEmpty")}</p>}
+        {history.length > 0 && <>
+          <div className="flex max-h-40 flex-col gap-0.5 overflow-auto">
+            {history.map(query => (
+              <Button key={query} size="sm" variant="ghost" className="shrink-0 justify-start" title={query} onClick={() => pick(query)}>
+                <span className="truncate">{query}</span>
+              </Button>
+            ))}
+          </div>
+          <Button size="xs" variant="ghost" className="self-start" onClick={onClear}>{t("searchAssist.clearHistory")}</Button>
+        </>}
+        <Separator />
+        <p className="font-medium">{t("searchAssist.help")}</p>
+        <div className="flex flex-col gap-2 text-xs text-muted-foreground">
+          {topic ? <>
+            <p>{t("searchAssist.topicHelp1")}</p>
+            <p>{t("searchAssist.topicHelp2")}</p>
+            <p>{t("searchAssist.topicHelp3")}</p>
+          </> : <>
+            <p>{t("searchAssist.help1")}</p>
+            <p><code>title:</code> · <code>author:</code> · <code>journal:</code> · <code>year:</code> · <code>tag:</code> · <code>fulltext:</code> · <code>note:</code></p>
+            <Button size="xs" variant="outline" className="self-start" onClick={() => pick('title:"gene editing" AND year:2020..2026')}>{t("searchAssist.tryExample")}</Button>
+            <p>{t("searchAssist.help2")}</p>
+          </>}
+          <p>{t("searchAssist.keys")}</p>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
 }
+
 export type ResultColumns = {creator:boolean;year:boolean;journal:boolean;files:boolean};
 export function readResultColumns():ResultColumns {
   const fallback={creator:true,year:true,journal:false,files:true};
@@ -40,8 +67,25 @@ export function readResultColumns():ResultColumns {
 }
 export function ColumnsPicker({columns,onChange,snippets,onSnippets}:{columns:ResultColumns;onChange:(value:ResultColumns)=>void;snippets:boolean;onSnippets:(value:boolean)=>void}) {
   const { t } = useTranslation("bibliography");
-  return <details className="relative"><summary className="cursor-pointer text-muted-foreground">{t("searchAssist.view")}</summary><div className="absolute right-0 top-full z-20 mt-1 min-w-40 space-y-2 rounded border bg-background p-2 shadow-lg">
-    <label className="flex items-center gap-1"><input type="checkbox" checked={snippets} onChange={event=>onSnippets(event.target.checked)}/>{t("searchAssist.showSnippets")}</label>
-    <hr/>{(["creator","year","journal","files"] as const).map(key=><label key={key} className="flex items-center gap-1"><input type="checkbox" checked={columns[key]} onChange={event=>onChange({...columns,[key]:event.target.checked})}/>{t(`searchAssist.column_${key}`)}</label>)}
-  </div></details>;
+  return (
+    <Popover>
+      <PopoverTrigger render={<Button size="sm" variant="ghost" />}>
+        <Columns2 data-icon="inline-start" />{t("searchAssist.view")}
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-48">
+        <PopoverTitle>{t("searchAssist.view")}</PopoverTitle>
+        <label className="flex items-center gap-2">
+          <Checkbox aria-label={t("searchAssist.showSnippets")} checked={snippets} onCheckedChange={onSnippets} />
+          {t("searchAssist.showSnippets")}
+        </label>
+        <Separator />
+        {(["creator", "year", "journal", "files"] as const).map(key => (
+          <label key={key} className="flex items-center gap-2">
+            <Checkbox aria-label={t(`searchAssist.column_${key}`)} checked={columns[key]} onCheckedChange={checked => onChange({ ...columns, [key]: checked })} />
+            {t(`searchAssist.column_${key}`)}
+          </label>
+        ))}
+      </PopoverContent>
+    </Popover>
+  );
 }

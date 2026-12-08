@@ -123,12 +123,8 @@
     "splitTabsAria": "分屏编辑器标签",
     "unsaved": "未保存修改",
     "close": "关闭 {{title}}",
-    "dragGroup": "拖动编辑器组",
     "showAll": "显示所有编辑器标签",
-    "allTabs": "所有编辑器标签",
-    "split": "拆分编辑器",
-    "closeSplit": "关闭分屏",
-    "closeGroup": "关闭编辑器组"
+    "allTabs": "所有编辑器标签"
   },
   "editorArea": {
     "emptyPre": "按 ",

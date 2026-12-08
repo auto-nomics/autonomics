@@ -5,7 +5,7 @@ import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 
 const origin = 'http://127.0.0.1:1426';
-const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1426', '--strictPort'], { stdio: ['ignore', 'pipe', 'pipe'] });
+const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1426', '--strictPort', '--bypass-lock'], { stdio: ['ignore', 'pipe', 'pipe'] });
 let output = '';
 server.stdout.on('data', chunk => { output += chunk; });
 server.stderr.on('data', chunk => { output += chunk; });
@@ -77,16 +77,30 @@ try {
   await input.fill('beta'); await input.press('Enter');
   await page.locator('mark', { hasText: 'beta' }).waitFor();
   await page.getByRole('button', { name: /Beta Study/ }).click();
-  await Promise.all([page.waitForResponse(response => response.url().endsWith('/bib/search/v2') && response.request().postDataJSON()?.filters?.tag_ids?.[0] === 22), page.getByLabel('Exact tag filter').selectOption('22')]);
+  const filters = page.getByRole('button', { name: 'Filters', exact: true });
+  await filters.click();
+  await Promise.all([page.waitForResponse(response => response.url().endsWith('/bib/search/v2') && response.request().postDataJSON()?.filters?.tag_ids?.[0] === 22), page.getByRole('checkbox', { name: 'gene', exact: true }).check()]);
+  await filters.click();
   assert.deepEqual(latestSearch().filters.tag_ids, [22]);
   await page.waitForTimeout(800);
   assert.equal(await page.locator('mark').first().innerText(), 'beta');
   assert.equal(await alpha().count(), 0, 'late query response must not replace current results');
   assert.equal(await page.locator('aside').last().getByText('Alpha Study', { exact: true }).count(), 0, 'late detail response must not replace selected article');
   assert.equal(calls.filter(call => call.path === '/bib/health').length, 1, 'queries reuse the independent metadata cache');
+  const sort = page.getByRole('combobox', { name: 'Search sort' });
+  await sort.click();
+  const newest = page.getByRole('option', { name: 'Newest', exact: true });
+  await newest.waitFor();
+  assert.deepEqual(await page.locator('[data-slot=select-content]').getByRole('option').allTextContents(), ['Relevance', 'Newest', 'Oldest', 'Title']);
+  await Promise.all([
+    page.waitForResponse(response => response.url().endsWith('/bib/search/v2') && response.request().postDataJSON()?.sort === 'newest'),
+    newest.click(),
+  ]);
+  assert.equal(await sort.innerText(), 'Newest');
   await page.screenshot({ path: '/tmp/bibliography-search-p2.png' });
   const downloadPromise = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Export BibTeX', exact: true }).click();
+  await page.getByRole('button', { name: 'Open library menu' }).click();
+  await page.getByRole('menuitem', { name: 'Export BibTeX', exact: true }).click();
   assert.equal((await downloadPromise).suggestedFilename(), 'autonomics.bib');
   const exportBody = calls.findLast(call => call.path === '/bib/search/export').body;
   assert.equal(exportBody.search.query, 'beta'); assert.deepEqual(exportBody.search.filters.tag_ids, [22]);

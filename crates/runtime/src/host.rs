@@ -51,6 +51,7 @@ mod relay;
 pub(crate) mod shared_infra;
 mod status;
 mod vfs_setup;
+mod wiki_demo_preview;
 
 pub use agent_handle::AgentHandle;
 pub use events::{ActivationCause, HostEvent, NextEvent, RemovalCause, TaggedEvent};

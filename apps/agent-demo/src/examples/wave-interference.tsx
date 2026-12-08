@@ -1,5 +1,5 @@
 import {
-  Arrow, Demo, Panel, Plot, Readout, Slider, Stage, StepControls, useDemo,
+  Arrow, Demo, Panel, Plot, Readout, Slider, Stage, StepControls, useDemo, useDemoInteraction,
   type DemoStep, type Point,
 } from "../index";
 
@@ -46,6 +46,32 @@ export function WaveInterference() {
   const first = (x: number) => Math.sin(radians(x));
   const second = (x: number) => amplitude * Math.sin(radians(x + phase));
   const total = Math.hypot(1 + amplitude * Math.cos(radians(phase)), amplitude * Math.sin(radians(phase)));
+
+  useDemoInteraction({
+    state: { phaseDegrees: phase, secondAmplitude: amplitude, step: demo.step, playing: demo.playing },
+    observations: { resultantAmplitude: total },
+    description: `相位差 ${phase.toFixed(1)}°，合成振幅 ${total.toFixed(2)}。`,
+  }, {
+    setPhase: {
+      description: "Set the phase difference in degrees. Input: number from 0 to 360.",
+      run(input) {
+        if (typeof input !== "number" || !Number.isFinite(input) || input < 0 || input > 360) {
+          throw new Error("Phase must be a number from 0 to 360 degrees.");
+        }
+        demo.setValues({ phase: input });
+      },
+    },
+    setAmplitude: {
+      description: "Set the amplitude of the second wave. Input: number from 0 to 1.5.",
+      run(input) {
+        if (typeof input !== "number" || !Number.isFinite(input) || input < 0 || input > 1.5) {
+          throw new Error("Amplitude must be a number from 0 to 1.5.");
+        }
+        demo.setValues({ amplitude: input });
+      },
+    },
+    reset: { description: "Restore the initial wave settings.", run: demo.reset },
+  });
 
   return (
     <Demo title="波的干涉" description="调整两列同频波的相位差和振幅，观察叠加后的波形。">

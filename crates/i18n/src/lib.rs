@@ -127,8 +127,24 @@ mod cli_catalog_tests {
             t!("cli.diag.pluginsSummaryMany", count = 2, kinds = 14).to_string(),
             "2 个插件家族已验证,14 个节点类型"
         );
+        assert_eq!(
+            t!("cli.serve.notRunningStarting").to_string(),
+            "gateway 未运行;正在启动新实例"
+        );
+        assert_eq!(
+            t!("cli.serve.restartStopFailed", error = "timeout").to_string(),
+            "停止运行中的 gateway 失败:timeout"
+        );
         // missing key falls back to the fallback-locale-prefixed dotted key
         assert!(t!("cli.no.suchKey").to_string().ends_with("cli.no.suchKey"));
         set_locale("en");
+        assert_eq!(
+            t!("cli.serve.notRunningStarting").to_string(),
+            "gateway not running; starting a fresh instance"
+        );
+        assert_eq!(
+            t!("cli.serve.restartStopFailed", error = "timeout").to_string(),
+            "failed to stop running gateway: timeout"
+        );
     }
 }

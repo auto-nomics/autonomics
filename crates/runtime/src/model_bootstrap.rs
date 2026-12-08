@@ -37,6 +37,8 @@ use uuid::Uuid;
 
 /// The row name of the ChatGPT subscription provider.
 pub const OPENAI_PROVIDER_ROW: &str = "openai";
+/// The row name of the Gemini provider.
+pub const GEMINI_PROVIDER_ROW: &str = "gemini";
 
 /// Create the `providers` / `models` / `settings` tables if they don't
 /// exist yet, and run the light column migrations for pre-existing
@@ -129,6 +131,19 @@ pub fn ensure_app_schema(conn: &Connection) -> rusqlite::Result<()> {
             value           TEXT NOT NULL
         )",
         (),
+    )?;
+
+    // Migration: switch persisted Gemini Code Assist base URL from the legacy host
+    // to the current default (`daily-cloudcode-pa.googleapis.com`).
+    conn.execute(
+        "UPDATE providers
+         SET base_url = ?1
+         WHERE provider_type = 'gemini'
+           AND RTRIM(base_url, '/') = ?2",
+        rusqlite::params![
+            agentik_sdk::provider::gemini::oauth::GEMINI_CLI_BASE_URL,
+            agentik_sdk::provider::gemini::oauth::LEGACY_GEMINI_CLI_BASE_URL,
+        ],
     )?;
 
     Ok(())
@@ -394,11 +409,18 @@ fn provider_auth(conn: &Connection, name: &str) -> Option<ProviderAuth> {
 /// `auth_method` is derived from the provider type's default — the column
 /// is not user-editable.
 pub fn save_provider(conn: &Connection, params: &SaveProviderParams) -> rusqlite::Result<()> {
-    let auth_method = agentik_sdk::provider::registry::default_auth_method(&ProviderType::from(
-        params.provider_type.as_str(),
-    ))
-    .storage_tag()
-    .to_string();
+    let provider_type = ProviderType::from(params.provider_type.as_str());
+    let auth_method = if provider_type == ProviderType::Gemini
+        && !agentik_sdk::provider::gemini::oauth::looks_like_token_blob(&params.api_key)
+    {
+        agentik_sdk::http::auth::AuthMethod::GeminiApiKey
+            .storage_tag()
+            .to_string()
+    } else {
+        agentik_sdk::provider::registry::default_auth_method(&provider_type)
+            .storage_tag()
+            .to_string()
+    };
     let existing: Option<i64> = conn
         .query_row(
             "SELECT id FROM providers WHERE name = ?1",
@@ -652,6 +674,52 @@ pub fn save_chatgpt_blob_json(conn: &Connection, blob_json: &str) -> rusqlite::R
         conn.execute(
             "INSERT INTO providers (name, provider_type, base_url, api_key, auth_method)
              VALUES ('openai', 'openai', ?1, ?2, 'chatgpt')",
+            rusqlite::params![base_url, blob_json],
+        )
+    };
+    result.map(|_| ())
+}
+
+/// Read the Gemini token blob JSON stored in the gemini provider row's `api_key`.
+pub fn gemini_blob_json(conn: &Connection, provider: &str) -> Option<String> {
+    conn.query_row(
+        "SELECT api_key FROM providers WHERE name = ?1",
+        [provider],
+        |row| row.get::<_, String>(0),
+    )
+    .ok()
+    .filter(|raw| agentik_sdk::provider::gemini::oauth::looks_like_token_blob(raw))
+}
+
+/// Persist a Gemini OAuth token blob JSON to the gemini provider row.
+pub fn save_gemini_blob_json(
+    conn: &Connection,
+    blob_json: &str,
+    base_url: &str,
+) -> rusqlite::Result<()> {
+    let base_url = if base_url.trim().is_empty() {
+        agentik_sdk::provider::registry::default_base_url(&ProviderType::Gemini)
+            .unwrap_or_default()
+            .to_string()
+    } else {
+        base_url.to_string()
+    };
+    let existing: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM providers WHERE name = ?1",
+            [GEMINI_PROVIDER_ROW],
+            |row| row.get(0),
+        )
+        .ok();
+    let result = if let Some(id) = existing {
+        conn.execute(
+            "UPDATE providers SET api_key = ?1, base_url = ?2, auth_method = 'gemini_oauth' WHERE id = ?3",
+            rusqlite::params![blob_json, base_url, id],
+        )
+    } else {
+        conn.execute(
+            "INSERT INTO providers (name, provider_type, base_url, api_key, auth_method)
+             VALUES ('gemini', 'gemini', ?1, ?2, 'gemini_oauth')",
             rusqlite::params![base_url, blob_json],
         )
     };
@@ -1002,6 +1070,8 @@ pub trait ModelStorage: Send + Sync {
     ) -> StorageResult<usize>;
     async fn chatgpt_blob_json(&self) -> StorageResult<Option<String>>;
     async fn save_chatgpt_blob_json(&self, blob_json: &str) -> StorageResult<()>;
+    async fn gemini_blob_json(&self) -> StorageResult<Option<String>>;
+    async fn save_gemini_blob_json(&self, blob_json: &str, base_url: &str) -> StorageResult<()>;
     async fn get_setting(&self, key: &str) -> StorageResult<Option<String>>;
     async fn put_setting(&self, key: &str, value: &str) -> StorageResult<()>;
     /// Every strategy group with its ordered members.
@@ -1099,6 +1169,14 @@ impl ModelStorage for SqliteModelStorage {
 
     async fn save_chatgpt_blob_json(&self, blob_json: &str) -> StorageResult<()> {
         self.with_conn(|conn| save_chatgpt_blob_json(conn, blob_json))
+    }
+
+    async fn gemini_blob_json(&self) -> StorageResult<Option<String>> {
+        self.with_conn(|conn| Ok(gemini_blob_json(conn, GEMINI_PROVIDER_ROW)))
+    }
+
+    async fn save_gemini_blob_json(&self, blob_json: &str, base_url: &str) -> StorageResult<()> {
+        self.with_conn(|conn| save_gemini_blob_json(conn, blob_json, base_url))
     }
 
     async fn get_setting(&self, key: &str) -> StorageResult<Option<String>> {
@@ -1849,6 +1927,17 @@ mod tests {
         assert_eq!(
             storage.chatgpt_blob_json().await.unwrap().as_deref(),
             Some("{\"access_token\":\"t\"}")
+        );
+        storage
+            .save_gemini_blob_json(
+                "{\"access_token\":\"ya29.test\"}",
+                "https://daily-cloudcode-pa.googleapis.com",
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            storage.gemini_blob_json().await.unwrap().as_deref(),
+            Some("{\"access_token\":\"ya29.test\"}")
         );
         storage
             .set_active_model("Custom:db-only-model")

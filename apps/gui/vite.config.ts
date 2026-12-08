@@ -33,6 +33,14 @@ export default defineConfig({
       // Preserve attribution after the minifier has processed the generated SDT
       // module. Complete corresponding sources/notices ship in the runtime.
       for (const output of Object.values(bundle)) {
+        if (output.type === "chunk" && Object.keys(output.modules).some(id => id.endsWith("/csv-byte-index.ts"))) {
+          const notices = [
+            "src/features/reader/table-preview/ORCA-LICENSE",
+            "node_modules/@tanstack/react-virtual/LICENSE",
+            "node_modules/@tanstack/virtual-core/LICENSE",
+          ].map(file => fs.readFileSync(path.resolve(import.meta.dirname, file), "utf8"));
+          output.code = `/*! Table preview notices\n${notices.join("\n\n")}\n*/\n` + output.code;
+        }
         if (output.type === "chunk" && Object.keys(output.modules).some(id => id.endsWith("zotero-sdt.generated.js"))) {
           output.code = "/*! Zotero Reader semantic components: AGPL-3.0. Copyright Corporation for Digital Scholarship. Corresponding sources, revisions and notices: tools/zotero-extractor/ (included in release runtimes). */\n" + output.code;
         }

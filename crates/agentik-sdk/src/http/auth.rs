@@ -18,6 +18,13 @@ pub enum AuthMethod {
     /// 持久化为 tag `"chatgpt"`（见 [`Self::storage_tag`]）；从存储读回时
     /// account_id 为空占位，实际值由 `Model::new` 从 token blob 填充。
     Chatgpt { account_id: String },
+    /// Gemini OAuth（Code Assist / Google One / AI Studio OAuth）：
+    /// 仅发送 `Authorization: Bearer <access_token>`（支持 `token_slot` 热更新），
+    /// 不附加 `anthropic-version` 头。
+    GeminiOAuth,
+    /// Gemini API Key（AI Studio 或兼容上游）：发送 `x-goog-api-key` 头，
+    /// 不附加 `anthropic-version` 头。
+    GeminiApiKey,
 }
 
 impl AuthMethod {
@@ -30,6 +37,8 @@ impl AuthMethod {
             AuthMethod::None => "None",
             AuthMethod::Bearer => "Bearer",
             AuthMethod::Chatgpt { .. } => "chatgpt",
+            AuthMethod::GeminiOAuth => "gemini_oauth",
+            AuthMethod::GeminiApiKey => "gemini_api_key",
         }
     }
 }
@@ -45,6 +54,8 @@ impl TryFrom<String> for AuthMethod {
             "chatgpt" => Ok(AuthMethod::Chatgpt {
                 account_id: String::new(),
             }),
+            "gemini_oauth" => Ok(AuthMethod::GeminiOAuth),
+            "gemini_api_key" => Ok(AuthMethod::GeminiApiKey),
             other => Err(AnthropicError::Configuration {
                 message: format!("Unknown auth method: {other}"),
             }),
@@ -155,6 +166,27 @@ impl AuthHandler {
                     headers.insert("chatgpt-account-id", account_header);
                 }
             }
+            AuthMethod::GeminiOAuth => {
+                let token = match &self.token_slot {
+                    Some(slot) => slot.load_full().as_str().to_owned(),
+                    None => self.api_key.clone(),
+                };
+                let bearer_token = format!("Bearer {token}");
+                let auth_header = HeaderValue::from_str(&bearer_token).map_err(|_| {
+                    AnthropicError::Configuration {
+                        message: "Invalid Gemini OAuth token format".to_string(),
+                    }
+                })?;
+                headers.insert("authorization", auth_header);
+            }
+            AuthMethod::GeminiApiKey => {
+                let api_key_header = HeaderValue::from_str(&self.api_key).map_err(|_| {
+                    AnthropicError::Configuration {
+                        message: "Invalid Gemini API key format".to_string(),
+                    }
+                })?;
+                headers.insert("x-goog-api-key", api_key_header);
+            }
         }
 
         headers.insert("content-type", HeaderValue::from_static("application/json"));
@@ -235,7 +267,13 @@ mod tests {
 
     #[test]
     fn storage_tag_roundtrip() {
-        for method in [AuthMethod::None, AuthMethod::Anthropic, AuthMethod::Bearer] {
+        for method in [
+            AuthMethod::None,
+            AuthMethod::Anthropic,
+            AuthMethod::Bearer,
+            AuthMethod::GeminiOAuth,
+            AuthMethod::GeminiApiKey,
+        ] {
             let tag = method.storage_tag();
             assert_eq!(AuthMethod::try_from(tag.to_string()).unwrap(), method);
         }
@@ -250,5 +288,27 @@ mod tests {
             AuthMethod::try_from("chatgpt".to_string()).unwrap(),
             AuthMethod::Chatgpt { .. }
         ));
+    }
+
+    #[test]
+    fn gemini_oauth_uses_token_slot_without_anthropic_version() {
+        let slot = std::sync::Arc::new(arc_swap::ArcSwap::from_pointee("ya29.fresh".to_string()));
+        let auth = AuthHandler::with_method("ya29.old".to_string(), AuthMethod::GeminiOAuth)
+            .with_token_slot(slot);
+        let mut headers = HeaderMap::new();
+        auth.add_auth_headers(&mut headers).unwrap();
+        assert_eq!(get(&headers, "authorization"), Some("Bearer ya29.fresh"));
+        assert!(headers.get("anthropic-version").is_none());
+        assert!(headers.get("x-goog-api-key").is_none());
+    }
+
+    #[test]
+    fn gemini_api_key_injects_goog_header() {
+        let auth = AuthHandler::with_method("AIza-test".to_string(), AuthMethod::GeminiApiKey);
+        let mut headers = HeaderMap::new();
+        auth.add_auth_headers(&mut headers).unwrap();
+        assert_eq!(get(&headers, "x-goog-api-key"), Some("AIza-test"));
+        assert!(headers.get("authorization").is_none());
+        assert!(headers.get("anthropic-version").is_none());
     }
 }

@@ -20,6 +20,7 @@ import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { ComputeEditorView } from "@/features/hpc";
+import { GeminiOAuthPanel } from "./gemini-oauth-panel";
 import { GroupDraft, ModelGroupsEditor } from "./model-groups";
 import { selectedGroup } from "./selection";
 
@@ -98,6 +99,7 @@ export function ConfigView({ activeAgent, initialTab = "models" }: { activeAgent
   });
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [credentialProvider, setCredentialProvider] = useState("");
+  const [geminiOAuthOpen, setGeminiOAuthOpen] = useState(false);
   const [apiKey, setApiKey] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
   const [modelForm, setModelForm] = useState<CustomModelDraft | null>(null);
@@ -304,6 +306,16 @@ export function ConfigView({ activeAgent, initialTab = "models" }: { activeAgent
     }
   };
 
+  const refreshGemini = async () => {
+    try {
+      const response = await gatewayRequest("POST", "/model-config/gemini/refresh");
+      await refreshCatalog();
+      setStatus({ kind: response.refreshed ? "ok" : "error", text: response.refreshed ? t("config.tokenRefreshed") : t("config.tokenRefreshNotNeeded") });
+    } catch (cause) {
+      setStatus({ kind: "error", text: String(cause) });
+    }
+  };
+
   const activeGroup = selectedGroup(catalog.active_model, catalog.groups ?? []);
 
   const runtimeOption = (key: keyof Pick<AgentRuntimeOverrides, "use_memory" | "generate_memory">, option: "inherit" | "on" | "off") => {
@@ -451,9 +463,14 @@ export function ConfigView({ activeAgent, initialTab = "models" }: { activeAgent
                       <div className="flex flex-wrap gap-2">
                         {provider.provider_type !== "openai" && (
                           <Button size="sm" variant="secondary" onClick={() => {
-                            setCredentialProvider(credentialProvider === provider.name ? "" : provider.name);
-                            setApiKey(provider.api_key);
-                            setBaseUrl(provider.base_url);
+                            const opening = credentialProvider !== provider.name;
+                            setCredentialProvider(opening ? provider.name : "");
+                            if (opening) {
+                              const isOAuthBlob = provider.provider_type === "gemini" && provider.api_key.trim().startsWith("{");
+                              setApiKey(isOAuthBlob ? "" : provider.api_key);
+                              setBaseUrl(isOAuthBlob ? "https://generativelanguage.googleapis.com" : provider.base_url);
+                              if (provider.provider_type === "gemini") setGeminiOAuthOpen(false);
+                            }
                           }}>
                             {provider.api_key ? t("config.editApiKey") : t("config.addApiKey")}
                           </Button>
@@ -477,6 +494,52 @@ export function ConfigView({ activeAgent, initialTab = "models" }: { activeAgent
                           <Button size="xs" variant="secondary" onClick={() => void refreshChatgpt()}>{t("config.chatgpt.refreshToken")}</Button>
                         </div>
                       )}
+
+                      {provider.provider_type === "gemini" && (() => {
+                        const geminiToken = catalog.gemini_token;
+                        const detailParts = [geminiToken?.oauth_type, geminiToken?.project_id, geminiToken?.tier_id].filter(Boolean);
+                        return (
+                          <div className="space-y-2">
+                            <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                              <span>
+                                {!geminiToken?.present
+                                  ? t("config.gemini.notSignedIn")
+                                  : geminiToken.expired
+                                    ? t("config.gemini.tokenExpired")
+                                    : t("config.gemini.tokenActive")}
+                                {detailParts.length > 0 ? ` (${detailParts.join(" · ")})` : ""}
+                              </span>
+                              <Button
+                                size="xs"
+                                variant="secondary"
+                                onClick={() => {
+                                  setCredentialProvider("");
+                                  setGeminiOAuthOpen((prev) => !prev);
+                                }}
+                              >
+                                {geminiToken?.present ? t("config.gemini.reauth") : t("config.gemini.oauthLogin")}
+                              </Button>
+                              {geminiToken?.present && (
+                                <Button size="xs" variant="secondary" onClick={() => void refreshGemini()}>
+                                  {t("config.gemini.refreshToken")}
+                                </Button>
+                              )}
+                            </div>
+                            {geminiOAuthOpen && (
+                              <GeminiOAuthPanel
+                                initialOAuthType={geminiToken?.oauth_type}
+                                initialProjectId={geminiToken?.project_id}
+                                onCompleted={async () => {
+                                  await refreshCatalog();
+                                  setGeminiOAuthOpen(false);
+                                }}
+                                onCancel={() => setGeminiOAuthOpen(false)}
+                                setStatus={setStatus}
+                              />
+                            )}
+                          </div>
+                        );
+                      })()}
 
                       {credentialProvider === provider.name && (
                         <form className="grid gap-3 rounded-md border p-3" onSubmit={(event) => { event.preventDefault(); void saveProvider(provider.name); }}>

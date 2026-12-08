@@ -703,11 +703,16 @@ impl SharedInfra {
         ));
         tools.extend(visualization_tools::evidence_registrations());
 
-        // wiki 读组对每个 kind 挂载(知识库是共享长期记忆,任何
-        // agent 都可查阅);写组只给 curator kind——任务 agent 对
-        // 长期记忆保持只读,知识维护走一条可审计的路径。
+        // All agent kinds can read and maintain the shared Wiki.
         if kind.enable_wiki_read() {
             tools.extend(wiki::tools::wiki_read_registrations(self.wiki.clone()));
+            tools.push(
+                super::wiki_demo_preview::PreviewDemoTool {
+                    wiki: self.wiki.clone(),
+                    options: self.browser_options_template.clone(),
+                }
+                .into(),
+            );
             // The full bibliography group already includes the citekey resolver.
             if !kind.enable_bibliography() {
                 tools.push(ToolRegistration::from(

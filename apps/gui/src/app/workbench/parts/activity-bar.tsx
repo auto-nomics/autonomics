@@ -1,5 +1,5 @@
 /**
- * Activity bar: the 48px icon rail. Top = sidebar containers (literature,
+ * Activity bar: the 44px icon rail. Top = sidebar containers (literature,
  * knowledge base, agent overview); bottom = panel toggle and settings.
  * Clicking the active container icon hides the side bar (VSCode
  * behavior); clicking it again reveals it.
@@ -87,7 +87,7 @@ export function ActivityBar(props: {
   return (
     <nav
       aria-label={t("activityBar.navAria")}
-      className={cn("flex w-12 min-h-0 shrink-0 flex-col items-center overflow-y-auto border-r bg-sidebar py-1 text-sidebar-foreground", props.mobile && "hidden")}
+      className={cn("flex w-11 min-h-0 shrink-0 flex-col items-center overflow-y-auto border-r bg-sidebar py-1 text-sidebar-foreground", props.mobile && "hidden")}
     >
       <div className="flex flex-col items-center gap-0.5">
         <RailButton

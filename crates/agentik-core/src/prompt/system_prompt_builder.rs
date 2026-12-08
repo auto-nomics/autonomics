@@ -96,6 +96,10 @@ mod tests {
         assert!(prompt.contains("```wiki-demo\n"));
         assert!(prompt.contains("`@autonomics/agent-demo`"));
         assert!(prompt.contains("`animejs`"));
+        assert!(prompt.contains("Default to creating and embedding"));
+        assert!(prompt.contains("### Build, observe, revise, and verify"));
+        assert!(prompt.contains("**Exercise the interaction.**"));
+        assert!(prompt.contains("**Revise from evidence.**"));
         // The inline plot syntax is gone: every interactive figure is a
         // stored demonstration attachment.
         assert!(!prompt.contains("mathviz"));
@@ -117,6 +121,7 @@ mod tests {
         assert!(prompt.contains("toolDefinitions()"));
         assert!(prompt.contains("await tools.view_task_results"));
         assert!(prompt.contains("## Task planning"));
+        assert!(prompt.contains("### Build, observe, revise, and verify"));
         assert!(!prompt.contains("return multiple tool calls"));
     }
 
@@ -146,17 +151,14 @@ mod tests {
         );
     }
 
-    /// Everyone reads the wiki, so the shared guidance must also constrain
-    /// the shape of handoff text — non-curators author the proposed bodies
-    /// that the curator writes.
     #[test]
-    fn wiki_guidance_constrains_handoff_entry_shape() {
+    fn wiki_guidance_describes_direct_maintenance() {
         let with_wiki = SystemPromptBuilder::default()
             .with_identity("id")
             .build_wiki_guidance()
             .parse();
         assert!(
-            with_wiki.contains("Hand off entry-ready text, not a work log"),
+            with_wiki.contains("Every agent can read and write the shared Wiki"),
             "{with_wiki}"
         );
         assert!(with_wiki.contains("`wiki-demo` block"));

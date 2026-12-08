@@ -123,12 +123,8 @@
     "splitTabsAria": "Split editor tabs",
     "unsaved": "Unsaved changes",
     "close": "Close {{title}}",
-    "dragGroup": "Drag editor group",
     "showAll": "Show all editor tabs",
-    "allTabs": "All editor tabs",
-    "split": "Split editor",
-    "closeSplit": "Close split",
-    "closeGroup": "Close editor group"
+    "allTabs": "All editor tabs"
   },
   "editorArea": {
     "emptyPre": "Press ",

@@ -33,6 +33,7 @@ import {
   Paperclip,
   Pencil,
   Search,
+  SlidersHorizontal,
   StickyNote,
   Star,
   Table2,
@@ -41,6 +42,7 @@ import {
   X,
 } from "lucide-react";
 import { downloadBibAttachment, gatewayRequest, pickUploadFiles, saveTextFile, uploadBibAttachment, watchBibCollections } from "@/gateway";
+import { appAlert } from "@/app/app-alert-dialog";
 import { AttachmentViewer, hasAttachmentOpener, openAttachmentViewer, type AttachmentViewerSpec } from "@/features/reader/attachment-viewer";
 import { classifyAttachment, formatLabel } from "@/features/reader/attachment-kind";
 import { parseImportIdentifier } from "./import-identifier";
@@ -63,10 +65,15 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Separator } from "@/components/ui/separator";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { SearchAssist, ColumnsPicker, readResultColumns, useQueryHistory } from "./search-assist";
 import { readSearchLocation, writeSearchLocation } from "./search-location";
@@ -524,6 +531,10 @@ function LibraryView({ focusArticleId, focusNonce, sidebarSlot, externalSidebar,
   const [attachmentSummaries, setAttachmentSummaries] = useState<Record<string, AttachmentSummary>>({});
   const [total, setTotal] = useState(0);
   const [mode, setMode] = useState<SearchMode>(initial.request.mode ?? "lexical");
+  const searchModes = [
+    { value: "lexical", label: t("main.modeKeywords") },
+    { value: "hybrid", label: t("main.modeTopic") },
+  ] as const;
   const {history,clear:clearHistory}=mode === "hybrid" ? topicHistory : keywordHistory;
   const recordHistoryRef=useRef({lexical:keywordHistory.record,hybrid:topicHistory.record});recordHistoryRef.current={lexical:keywordHistory.record,hybrid:topicHistory.record};
   const [topicDraft, setTopicDraft] = useState(initial.request.semantic_query ?? "");
@@ -543,6 +554,12 @@ function LibraryView({ focusArticleId, focusNonce, sidebarSlot, externalSidebar,
   const [indexGeneration, setIndexGeneration] = useState("");
   const [filters, setFilters] = useState<SearchFilters>(initial.request.filters ?? {});
   const [sort, setSort] = useState<SearchSort>(initial.request.sort ?? "relevance");
+  const sortOptions = [
+    { value: "relevance", label: t("main.sortRelevance") },
+    { value: "newest", label: t("main.sortNewest") },
+    { value: "oldest", label: t("main.sortOldest") },
+    { value: "title", label: t("main.sortTitle") },
+  ] as const;
   const [facets, setFacets] = useState<SearchFacets | null>(null);
   const [searchHits, setSearchHits] = useState<Record<string, SearchHit>>({});
   const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -967,7 +984,7 @@ function LibraryView({ focusArticleId, focusNonce, sidebarSlot, externalSidebar,
       host: contextBasket ? libraryContainer.current ?? undefined : undefined,
       onReference: contextBasket ? selection => {
         const basket = contextBasketRef.current;
-        if (!basket?.available) { window.alert(t("main.selectAgentSessionFirst")); return; }
+        if (!basket?.available) { void appAlert({ title: t("main.selectAgentSessionFirst") }); return; }
         basket.add({ kind: "evidence", id: JSON.stringify([article.id, attachmentKey, selection.page, selection.start, selection.end, selection.text]), title: `${article.title} · ${t("main.selectedText")}`, scope: t("main.readerSelectionScope"), source: `bib:${article.id}${attachmentKey ? ` · ${attachmentKey}` : ""}${selection.page ? t("main.pageN", { page: selection.page }) : ""}${selection.start !== undefined ? t("main.charRange", { start: selection.start, end: selection.end }) : ""}`, content: selection.text });
       } : undefined,
     })
@@ -1278,58 +1295,77 @@ function LibraryView({ focusArticleId, focusNonce, sidebarSlot, externalSidebar,
           >
             <PanelLeft />
           </Button>
+          <Select
+            items={searchModes}
+            value={mode}
+            disabled={indexEngine === "legacy"}
+            onValueChange={value => {
+              if (value === null) return;
+              setLocationError("");
+              setMode(value);
+            }}
+          >
+            <SelectTrigger size="sm" className="shrink-0" aria-label={t("main.searchModeAria")}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="start" alignItemWithTrigger={false} className="w-max">
+              <SelectGroup>
+                {searchModes.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
           <form
-            className="relative min-w-0 flex-1"
+            className="min-w-0 flex-1"
             onSubmit={(event) => {
               event.preventDefault();
               if (!composing.current) commitMainQuery();
-
             }}
           >
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              ref={searchInputRef}
-              aria-label={t("main.searchBibliographyAria")}
-              value={mode === "hybrid" ? topicDraft : queryDraft}
-              onCompositionStart={() => { composing.current = true; setIsComposing(true); }}
-              onCompositionEnd={(event) => { composing.current = false; setIsComposing(false); if (mode === "hybrid") setTopicDraft(event.currentTarget.value); else setQueryDraft(event.currentTarget.value); }}
-              placeholder={mode === "hybrid" ? t("main.topicPlaceholder") : t("main.searchPlaceholder", { count: total.toLocaleString() })}
-              className="h-7 pl-8 text-[13px]"
-              onChange={(event) => {setLocationError("");if (mode === "hybrid") setTopicDraft(event.target.value); else setQueryDraft(event.target.value);}}
-              onKeyDown={(event) => {
-                if (event.key === "ArrowDown" && !isComposing && !loading && articles.length) {event.preventDefault();resultsViewport.current?.scrollTo({top:0});selectArticle(articles[0].id);requestAnimationFrame(()=>resultsViewport.current?.querySelector<HTMLButtonElement>("[data-bib-row-primary]")?.focus());}
-                if (event.key === "Escape") { if (mode === "hybrid") {setTopicDraft("");setTopic("");} else {setQueryDraft("");setQuery("");setExpression(null);} }
-                if (event.key === "Enter" && !event.nativeEvent.isComposing && !composing.current) {
-                  event.preventDefault();
-                  commitMainQuery();
-
-                }
-              }}
-            />
+            <InputGroup className="h-7">
+              <InputGroupAddon><Search aria-hidden="true" /></InputGroupAddon>
+              <InputGroupInput
+                ref={searchInputRef}
+                aria-label={t("main.searchBibliographyAria")}
+                value={mode === "hybrid" ? topicDraft : queryDraft}
+                onCompositionStart={() => { composing.current = true; setIsComposing(true); }}
+                onCompositionEnd={(event) => { composing.current = false; setIsComposing(false); if (mode === "hybrid") setTopicDraft(event.currentTarget.value); else setQueryDraft(event.currentTarget.value); }}
+                placeholder={mode === "hybrid" ? t("main.topicPlaceholder") : t("main.searchPlaceholder", { count: total.toLocaleString() })}
+                className="h-full min-w-0 text-[13px]"
+                onChange={(event) => {setLocationError("");if (mode === "hybrid") setTopicDraft(event.target.value); else setQueryDraft(event.target.value);}}
+                onKeyDown={(event) => {
+                  if (event.key === "ArrowDown" && !isComposing && !loading && articles.length) {event.preventDefault();resultsViewport.current?.scrollTo({top:0});selectArticle(articles[0].id);requestAnimationFrame(()=>resultsViewport.current?.querySelector<HTMLButtonElement>("[data-bib-row-primary]")?.focus());}
+                  if (event.key === "Escape") { if (mode === "hybrid") {setTopicDraft("");setTopic("");} else {setQueryDraft("");setQuery("");setExpression(null);} }
+                  if (event.key === "Enter" && !event.nativeEvent.isComposing && !composing.current) {
+                    event.preventDefault();
+                    commitMainQuery();
+                  }
+                }}
+              />
+              {searchActive && <InputGroupAddon align="inline-end">
+                <InputGroupButton size="icon-xs" aria-label={t("main.clearSearch")} title={t("main.clearSearch")} onClick={clearSearch}><X /></InputGroupButton>
+              </InputGroupAddon>}
+            </InputGroup>
           </form>
           {mode === "hybrid" && <Button size="xs" variant="secondary" disabled={!topicDraft.trim() || isComposing} onClick={commitMainQuery}>{t("main.searchTopic")}</Button>}
           {mode === "hybrid" && loading && <Button size="xs" variant="ghost" aria-label={t("main.cancelSearchAria")} onClick={() => {requestSequence.current++;listAbort.current?.abort();setLoading(false);setError(null);setSearchCancelled(true);}}>{t("main.cancel")}</Button>}
+          <SearchAssist topic={mode === "hybrid"} history={history} onClear={clearHistory} onPick={text=>{if (mode === "hybrid") {setTopicDraft(text);setTopic(text);} else {setQueryDraft(text);commitQuery(text);}searchInputRef.current?.focus();}} />
           <Button size="xs" variant="ghost" disabled={indexEngine === "legacy"} onClick={() => setAdvancedOpen(true)}>{t("main.advanced")}</Button>
+          <Separator orientation="vertical" className="h-4 data-vertical:self-center" />
           <Button size="icon-sm" variant="ghost" aria-label={t("main.newArticle")} title={t("main.newArticle")} onClick={() => { setEditingRevision(undefined); setCreatingArticle(true); }}><Plus /></Button>
-          <Button size="icon-sm" variant="ghost" aria-label={t("main.articleTrash")} title={t("main.articleTrash")} onClick={() => setTrashOpen(true)}><Trash2 /></Button>
-          <Button size="icon-sm" variant="ghost" aria-label={t("main.importArticle")} title={t("main.importArticle")} onClick={() => void importArticle()} disabled={busy === "import"}>
-            <Link2 />
-          </Button>
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label={t("main.openEntryDetails")}
-            className={cn(roomy && "hidden")}
-            onClick={() => setDetailsOpen(true)}
-          >
-            <PanelRight />
-          </Button>
-          <Button size="icon-sm" variant="ghost" aria-label={t("main.exportBibtexAria")} title={retrieval ? t("main.exportCandidatesTitle") : t("main.exportBibtexAria")} onClick={() => void exportLibrary()} disabled={loading || busy === "export" || (mode === "hybrid" && resultContext !== JSON.stringify(currentRequest))}>
-            <Download />
-          </Button>
           <DropdownMenu>
             <DropdownMenuTrigger render={<Button size="icon-sm" variant="ghost" aria-label={t("main.libraryMenuAria")} title={t("main.libraryMenuTitle")} />}><Ellipsis /></DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-52">
+              <DropdownMenuItem onClick={() => setTrashOpen(true)}><Trash2 />{t("main.articleTrash")}</DropdownMenuItem>
+              <DropdownMenuItem disabled={busy === "import"} onClick={() => void importArticle()}><Link2 />{t("main.importArticle")}</DropdownMenuItem>
+              {!roomy && <DropdownMenuItem onClick={() => setDetailsOpen(true)}><PanelRight />{t("main.openEntryDetails")}</DropdownMenuItem>}
+              <DropdownMenuItem
+                title={retrieval ? t("main.exportCandidatesTitle") : t("main.exportBibtexAria")}
+                disabled={loading || busy === "export" || (mode === "hybrid" && resultContext !== JSON.stringify(currentRequest))}
+                onClick={() => void exportLibrary()}
+              >
+                <Download />{t("main.exportBibtexAria")}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
               <DropdownMenuItem onClick={() => setTransferMode("import")}><Upload />{t("main.importFile")}</DropdownMenuItem>
               <DropdownMenuItem disabled={!checkedIds.length && !selected} title={t("main.exportCheckedTitle")} onClick={() => { setExportIds(checkedIds.length ? [...checkedIds] : selected ? [selected.id] : []); setTransferMode("export"); }}><Quote />{t("main.exportAndCite")}</DropdownMenuItem>
               <DropdownMenuItem onClick={() => setDuplicatesOpen(true)}><Copy />{t("main.findDuplicates")}</DropdownMenuItem>
@@ -1345,18 +1381,59 @@ function LibraryView({ focusArticleId, focusNonce, sidebarSlot, externalSidebar,
         {checkedIds.length > 0 && <div className="flex shrink-0 flex-wrap items-center gap-1 border-b px-2 py-1" aria-label={t("main.libraryActionsAria")}>
           <Button size="xs" variant="secondary" onClick={() => setOrganizingIds([...checkedIds])}>{t("main.organize", { count: checkedIds.length })}</Button>
         </div>}
-        <div className="flex flex-wrap items-center gap-2 border-b px-2 py-1.5 text-xs">
-          <select aria-label={t("main.searchModeAria")} className="rounded border bg-background p-0.5" disabled={indexEngine === "legacy"} value={mode} onChange={event => {setLocationError("");setMode(event.target.value as SearchMode);}}><option value="lexical">{t("main.modeKeywords")}</option><option value="hybrid">{t("main.modeTopic")}</option></select>
-          <span className="min-w-0 truncate text-muted-foreground">{scopeLabel}{selectedCollection && includeDescendants ? t("main.includingSubcollections") : ""}</span>
-          <select aria-label={t("main.quickFieldsAria")} title={t("main.quickFieldsTitle")} className="max-w-44 rounded border bg-background p-0.5" disabled={indexEngine === "legacy"} value={Object.keys(quickFields).find(key => JSON.stringify(quickFields[key]) === JSON.stringify(defaultFields)) ?? "custom"} onChange={event => setDefaultFields(quickFields[event.target.value] ?? [])}><option value="all">{t("main.fieldsEverything")}</option><option value="title">{t("main.fieldsTitle")}</option><option value="metadata">{t("main.fieldsMetadata")}</option><option value="custom" disabled>{t("main.fieldsCustom")}</option></select>
-          <Button size="xs" variant={filtersOpen ? "secondary" : "ghost"} disabled={indexEngine === "legacy"} aria-expanded={filtersOpen} onClick={() => setFiltersOpen(!filtersOpen)}>{t("main.filters")}</Button>
-          <label className="flex items-center gap-1" title={t("main.sameAttachmentTitle")}><input type="checkbox" disabled={indexEngine === "legacy"} checked={sameChild} onChange={event => setSameChild(event.target.checked)} />{t("main.sameAttachment")}</label>
-          <SearchAssist topic={mode === "hybrid"} history={history} onClear={clearHistory} onPick={text=>{if (mode === "hybrid") {setTopicDraft(text);setTopic(text);} else {setQueryDraft(text);commitQuery(text);}searchInputRef.current?.focus();}} />
-          <ColumnsPicker columns={columns} onChange={setColumns} snippets={showSnippets} onSnippets={setShowSnippets} />
-          <span role="status" className="ml-auto text-muted-foreground">{loading ? t("main.searching") : t(retrieval ? "main.candidateCount" : "main.articleCount", { count: total.toLocaleString() })}</span>
-          <select aria-label={t("main.sortAria")} disabled={indexEngine === "legacy"} className="rounded border bg-background px-1 py-0.5" value={sort} onChange={event => setSort(event.target.value as SearchSort)}><option value="relevance">{t("main.sortRelevance")}</option><option value="newest">{t("main.sortNewest")}</option><option value="oldest">{t("main.sortOldest")}</option><option value="title">{t("main.sortTitle")}</option></select>
-          {searchActive && <Button size="xs" variant="ghost" onClick={clearSearch}>{t("main.clearSearch")}</Button>}
-        </div>
+        <Collapsible open={filtersOpen} onOpenChange={setFiltersOpen} className="shrink-0 border-b">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1 text-xs">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <span role="status" className="shrink-0 font-medium">{loading ? t("main.searching") : t(retrieval ? "main.candidateCount" : "main.articleCount", { count: total.toLocaleString() })}</span>
+              {selectedCollection && <span
+                className="min-w-0 truncate text-muted-foreground"
+                title={scopeLabel}
+              >{scopeLabel}{includeDescendants ? t("main.includingSubcollections") : ""}</span>}
+            </div>
+            <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
+              <CollapsibleTrigger
+                disabled={indexEngine === "legacy"}
+                render={<Button size="sm" variant={filtersOpen || hasFilters(filters) || defaultFields.length > 0 || sameChild ? "secondary" : "outline"} />}
+              >
+                <SlidersHorizontal data-icon="inline-start" />{t("main.filters")}
+              </CollapsibleTrigger>
+              <Select
+                items={sortOptions}
+                value={sort}
+                disabled={indexEngine === "legacy"}
+                onValueChange={value => { if (value !== null) setSort(value); }}
+              >
+                <SelectTrigger size="sm" className="shrink-0" aria-label={t("main.sortAria")}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent align="end" alignItemWithTrigger={false} className="w-max">
+                  <SelectGroup>
+                    {sortOptions.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+              <ColumnsPicker columns={columns} onChange={setColumns} snippets={showSnippets} onSnippets={setShowSnippets} />
+            </div>
+          </div>
+          <CollapsibleContent>
+            <div className="flex flex-wrap items-center gap-2 border-t px-2 py-1.5 text-xs">
+              <label className="flex items-center gap-1.5">
+                {t("main.quickFieldsAria")}
+                <NativeSelect size="sm" aria-label={t("main.quickFieldsAria")} title={t("main.quickFieldsTitle")} disabled={indexEngine === "legacy"} value={Object.keys(quickFields).find(key => JSON.stringify(quickFields[key]) === JSON.stringify(defaultFields)) ?? "custom"} onChange={event => setDefaultFields(quickFields[event.target.value] ?? [])}>
+                  <NativeSelectOption value="all">{t("main.fieldsEverything")}</NativeSelectOption>
+                  <NativeSelectOption value="title">{t("main.fieldsTitle")}</NativeSelectOption>
+                  <NativeSelectOption value="metadata">{t("main.fieldsMetadata")}</NativeSelectOption>
+                  <NativeSelectOption value="custom" disabled>{t("main.fieldsCustom")}</NativeSelectOption>
+                </NativeSelect>
+              </label>
+              <label className="flex shrink-0 items-center gap-1.5" title={t("main.sameAttachmentTitle")}>
+                <Checkbox aria-label={t("main.sameAttachment")} disabled={indexEngine === "legacy"} checked={sameChild} onCheckedChange={setSameChild} />
+                {t("main.sameAttachment")}
+              </label>
+            </div>
+            <SearchFiltersPanel value={filters} facets={facets} onChange={setFilters} />
+          </CollapsibleContent>
+        </Collapsible>
         {mode === "hybrid" && <>
           <div className="space-y-1 border-b px-2 py-2 text-xs">
             <label className="flex flex-wrap items-center gap-2">{t("main.requiredConditions")}<Input aria-label={t("main.requiredConditionsAria")} className="h-7 min-w-40 flex-1 text-xs" value={queryDraft} placeholder={t("main.requiredConditionsPlaceholder")} onChange={event => {setLocationError("");setQueryDraft(event.target.value);}} onCompositionStart={() => {composing.current=true;setIsComposing(true);}} onCompositionEnd={event => {composing.current=false;setIsComposing(false);setQueryDraft(event.currentTarget.value);}} onKeyDown={event => {if (event.key === "Enter" && !event.nativeEvent.isComposing && !composing.current) {event.preventDefault();commitQuery();}}} /></label>
@@ -1368,14 +1445,7 @@ function LibraryView({ focusArticleId, focusNonce, sidebarSlot, externalSidebar,
         {resultContext && resultContext !== JSON.stringify(currentRequest) && <p role="status" className="border-b px-2 py-1 text-xs text-muted-foreground">{t("main.previousResultsRetained")}</p>}
         {mode === "hybrid" && searchCancelled && <p role="status" className="border-b px-2 py-1 text-xs text-muted-foreground">{t("main.searchCancelled")}</p>}
         {retrieval && <p className="border-b px-2 py-1 text-xs text-muted-foreground">{t("main.candidatePoolNote", { count: retrieval.eligible_articles.toLocaleString() })}</p>}
-        {filtersOpen && <SearchFiltersPanel value={filters} facets={facets} onChange={setFilters} />}
         {updatesPending && <div className="flex items-center justify-between border-b px-2 py-1 text-xs">{t("main.indexUpdated")}<Button size="xs" variant="ghost" onClick={() => void loadLibrary(query)}>{t("main.refreshResults")}</Button></div>}
-        {facets && !filtersOpen && <div className="flex flex-wrap items-center gap-2 border-b px-2 py-1.5 text-xs">
-          <select aria-label={t("main.tagFilterAria")} value={filters.tag_ids?.[0] ?? ""} onChange={event => setFilters(current => ({...current,tag_ids:event.target.value ? [Number(event.target.value)] : []}))} className="max-w-40 rounded border bg-background p-1"><option value="">{t("main.allTags")}</option>{facets.tags.map(value => <option key={value.value} value={value.value}>{value.label} ({value.count})</option>)}</select>
-          <select aria-label={t("main.creatorFilterAria")} value={filters.creator_ids?.[0] ?? ""} onChange={event => setFilters(current => ({...current,creator_ids:event.target.value ? [Number(event.target.value)] : []}))} className="max-w-40 rounded border bg-background p-1"><option value="">{t("main.allAuthors")}</option>{facets.creators.map(value => <option key={value.value} value={value.value}>{value.label} ({value.count})</option>)}</select>
-          <label className="flex items-center gap-1"><input type="checkbox" checked={filters.has_fulltext === true} onChange={event => setFilters(current => ({...current,has_fulltext:event.target.checked ? true : null}))}/>{t("searchFilters.hasFullTextLabel")}</label>
-          <label className="flex items-center gap-1"><input type="checkbox" checked={filters.has_annotations === true} onChange={event => setFilters(current => ({...current,has_annotations:event.target.checked ? true : null}))}/>{t("searchFilters.hasNotesLabel")}</label>
-        </div>}
         {uploadProgress && uploadProgress.articleId !== selected?.id && (
           <div role="status" className="border-b bg-muted/40 px-3 py-1.5 text-xs">
             <div className="flex items-center gap-2">

@@ -45,14 +45,18 @@ pub fn run_serve(args: ServeArgs) -> color_eyre::Result<()> {
     // The daemon child (re-exec'd below) runs the real daemon in this
     // process; the launcher spawn-waits and returns.
     if args.action.is_none() && std::env::var_os(DAEMON_CHILD_ENV).is_none() {
-        return spawn_detached_and_wait();
+        let vault_env = vault_unlock_env()?;
+        return spawn_detached_and_wait(vault_env);
+    }
+    if matches!(args.action, Some(ServeAction::Restart)) {
+        return restart_daemon();
     }
 
     let runtime = tokio::runtime::Runtime::new()
         .map_err(|e| color_eyre::eyre::eyre!("failed to build tokio runtime: {e}"))?;
     runtime.block_on(async move {
-        if let Some(ServeAction::Status) = args.action {
-            match manager::probe().await {
+        match args.action {
+            Some(ServeAction::Status) => match manager::probe().await {
                 Ok(Some(status)) => {
                     print_serve_status(&status);
                     Ok(())
@@ -65,9 +69,8 @@ pub fn run_serve(args: ServeArgs) -> color_eyre::Result<()> {
                     eprintln!("error: {error}");
                     std::process::exit(3);
                 }
-            }
-        } else if let Some(ServeAction::Stop) = args.action {
-            match manager::stop().await {
+            },
+            Some(ServeAction::Stop) => match manager::stop().await {
                 Ok(()) => {
                     println!("{}", t!("cli.serve.stopped"));
                     Ok(())
@@ -76,13 +79,15 @@ pub fn run_serve(args: ServeArgs) -> color_eyre::Result<()> {
                     eprintln!("error: {error}");
                     std::process::exit(3);
                 }
+            },
+            None => {
+                // Daemon child (DAEMON_CHILD_ENV set): build the config and
+                // run the daemon until shutdown.
+                let mut config = gateway::RuntimeConfig::default();
+                stabilize_daemon_cwd(&mut config)?;
+                run_daemon_child(config).await
             }
-        } else {
-            // Daemon child (DAEMON_CHILD_ENV set): build the config and
-            // run the daemon until shutdown.
-            let mut config = gateway::RuntimeConfig::default();
-            stabilize_daemon_cwd(&mut config)?;
-            run_daemon_child(config).await
+            Some(ServeAction::Restart) => unreachable!("handled before daemon runtime"),
         }
     })?;
     // Bound the time the runtime waits for background tasks once the
@@ -206,14 +211,46 @@ fn vault_unlock_env() -> color_eyre::Result<Vec<(&'static str, String)>> {
     ))
 }
 
-fn spawn_detached_and_wait() -> color_eyre::Result<()> {
+fn restart_daemon() -> color_eyre::Result<()> {
+    // Unlock the vault before stopping the running daemon so an aborted or
+    // exhausted passphrase prompt never leaves the gateway down.
+    let vault_env = vault_unlock_env()?;
+    let runtime = tokio::runtime::Runtime::new()
+        .map_err(|e| color_eyre::eyre::eyre!("failed to build tokio runtime: {e}"))?;
+    runtime.block_on(async move {
+        match manager::stop_if_running().await {
+            Ok(manager::StopOutcome::Stopped) => {
+                println!("{}", t!("cli.serve.stopped"));
+            }
+            Ok(manager::StopOutcome::NotRunning) => {
+                println!("{}", t!("cli.serve.notRunningStarting"));
+            }
+            Err(error) => {
+                return Err(color_eyre::eyre::eyre!(
+                    "{}",
+                    t!("cli.serve.restartStopFailed", error = error)
+                ));
+            }
+        }
+        spawn_detached_and_wait_async(vault_env).await
+    })
+}
+
+fn spawn_detached_and_wait(vault_env: Vec<(&'static str, String)>) -> color_eyre::Result<()> {
+    let runtime = tokio::runtime::Runtime::new()
+        .map_err(|e| color_eyre::eyre::eyre!("failed to build tokio runtime: {e}"))?;
+    runtime.block_on(spawn_detached_and_wait_async(vault_env))
+}
+
+async fn spawn_detached_and_wait_async(
+    vault_env: Vec<(&'static str, String)>,
+) -> color_eyre::Result<()> {
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
 
     let exe = std::env::current_exe()
         .map_err(|e| color_eyre::eyre::eyre!("cannot resolve current executable: {e}"))?;
 
-    let vault_env = vault_unlock_env()?;
     let mut command = Command::new(exe);
     command.arg("serve").env(DAEMON_CHILD_ENV, "1");
     for (key, value) in vault_env {
@@ -233,54 +270,50 @@ fn spawn_detached_and_wait() -> color_eyre::Result<()> {
     // point at the directory rather than a dated filename.
     let log_hint = || gateway::RuntimeConfig::default().state_dir.join("logs");
 
-    let runtime = tokio::runtime::Runtime::new()
-        .map_err(|e| color_eyre::eyre::eyre!("failed to build tokio runtime: {e}"))?;
-    runtime.block_on(async {
-        let deadline = tokio::time::Instant::now() + DAEMON_READY_TIMEOUT;
-        loop {
-            // A dead child loses the race against any probe result:
-            // check it first so a startup failure is never masked by a
-            // stale daemon's status response.
-            if let Some(status) = child.try_wait().ok().flatten() {
-                let tail = startup_output_tail(stderr_tap.as_ref()).await;
-                return Err(color_eyre::eyre::eyre!(
-                    "{}",
-                    t!(
-                        "cli.serve.daemonExited",
-                        code = status
-                            .code()
-                            .map_or_else(|| "signal".to_owned(), |c| c.to_string()),
-                        tail = tail,
-                        path = log_hint().display()
-                    )
-                ));
-            }
-            if let Ok(Some(status)) = manager::probe().await {
-                // Require the status to belong to *our* child: a token
-                // file left by a previous run could answer for a stale
-                // daemon otherwise.
-                if status.pid == child_pid {
-                    print_serve_status(&status);
-                    println!("  logs        {}", log_hint().display());
-                    return Ok(());
-                }
-            }
-            if tokio::time::Instant::now() >= deadline {
-                let _ = child.kill();
-                let tail = startup_output_tail(stderr_tap.as_ref()).await;
-                return Err(color_eyre::eyre::eyre!(
-                    "{}",
-                    t!(
-                        "cli.serve.daemonTimeout",
-                        secs = DAEMON_READY_TIMEOUT.as_secs(),
-                        tail = tail,
-                        path = log_hint().display()
-                    )
-                ));
-            }
-            tokio::time::sleep(Duration::from_millis(250)).await;
+    let deadline = tokio::time::Instant::now() + DAEMON_READY_TIMEOUT;
+    loop {
+        // A dead child loses the race against any probe result:
+        // check it first so a startup failure is never masked by a
+        // stale daemon's status response.
+        if let Some(status) = child.try_wait().ok().flatten() {
+            let tail = startup_output_tail(stderr_tap.as_ref()).await;
+            return Err(color_eyre::eyre::eyre!(
+                "{}",
+                t!(
+                    "cli.serve.daemonExited",
+                    code = status
+                        .code()
+                        .map_or_else(|| "signal".to_owned(), |c| c.to_string()),
+                    tail = tail,
+                    path = log_hint().display()
+                )
+            ));
         }
-    })
+        if let Ok(Some(status)) = manager::probe().await {
+            // Require the status to belong to *our* child: a token
+            // file left by a previous run could answer for a stale
+            // daemon otherwise.
+            if status.pid == child_pid {
+                print_serve_status(&status);
+                println!("  logs        {}", log_hint().display());
+                return Ok(());
+            }
+        }
+        if tokio::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let tail = startup_output_tail(stderr_tap.as_ref()).await;
+            return Err(color_eyre::eyre::eyre!(
+                "{}",
+                t!(
+                    "cli.serve.daemonTimeout",
+                    secs = DAEMON_READY_TIMEOUT.as_secs(),
+                    tail = tail,
+                    path = log_hint().display()
+                )
+            ));
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
 }
 
 async fn startup_output_tail(tap: Option<&StderrTap>) -> String {

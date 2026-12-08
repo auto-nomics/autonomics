@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 
 const origin='http://127.0.0.1:1432';
-const vite=spawn(process.execPath,['node_modules/vite/bin/vite.js','--host','127.0.0.1','--port','1432','--strictPort'],{stdio:['ignore','pipe','pipe']});
+const vite=spawn(process.execPath,['node_modules/vite/bin/vite.js','--host','127.0.0.1','--port','1432','--strictPort','--bypass-lock'],{stdio:['ignore','pipe','pipe']});
 let output='',browser,activePage;
 vite.stdout.on('data',data=>output+=data);vite.stderr.on('data',data=>output+=data);
 const digest='a'.repeat(64),topic='免疫细胞表达调控 AND NOT title:literal';
@@ -97,7 +97,8 @@ try {
     const input=()=>page.getByRole('textbox',{name:'Search bibliography'});
     const latest=()=>calls.findLast(call=>call.path==='/bib/search/v2'&&call.body.mode==='hybrid')?.body;
     await page.goto(origin);await mount();await input().fill('year:2026');await input().press('Enter');
-    await page.getByLabel('Search mode').selectOption('hybrid');
+    await page.getByRole('combobox', { name: 'Search mode' }).click();
+    await page.getByRole('option', { name: 'Topic · experimental', exact: true }).click();
     assert.equal(await page.getByLabel('Required search conditions').inputValue(),'year:2026');
     assert.equal(await input().inputValue(),'');assert.equal(latest(),undefined);
     await page.getByRole('button',{name:'Topic settings',exact:true}).click();
@@ -169,7 +170,7 @@ try {
     await page.waitForFunction(()=>JSON.parse(new URL(location.href).searchParams.get('bib_search')).request.expression?.op==='and');
     assert.deepEqual(latest().expression,hard);
     await page.reload();await mount();await page.getByText('Semantic similarity',{exact:true}).waitFor();
-    assert.equal(await page.getByLabel('Search mode').inputValue(),'hybrid');assert.equal(await input().inputValue(),topic);assert.deepEqual(latest().expression,hard);assert.equal(latest().query,'');
+    assert.equal(await page.getByRole('combobox', { name: 'Search mode' }).innerText(),'Topic · experimental');assert.equal(await input().inputValue(),topic);assert.deepEqual(latest().expression,hard);assert.equal(latest().query,'');
     await page.getByRole('button',{name:/Alpha immune research/}).click();
     await page.getByRole('button',{name:'Open evidence',exact:true}).waitFor();
     await page.getByText('Selected by semantic similarity; no literal keyword match is implied.',{exact:true}).waitFor();
@@ -178,8 +179,9 @@ try {
     const reader=page.locator('.zotero-pdf-reader[data-reader-kind=txt]');await reader.waitFor();await reader.getByRole('button',{name:/Match 1/}).waitFor();
     await reader.locator('[data-action=close]').click();await reader.waitFor({state:'detached'});assert.equal(await viewport.evaluate(node=>node.scrollTop),scroll);
     assert.equal(calls.some(call=>call.path.endsWith('/FIRST/raw')),false);
-    if(native){await page.getByRole('button',{name:'Export BibTeX',exact:true}).click();await page.waitForFunction(()=>window.nativeCalls.some(call=>call.command==='save_bib_export'));}
-    else {const download=page.waitForEvent('download');await page.getByRole('button',{name:'Export BibTeX',exact:true}).click();await download;}
+    await page.getByRole('button', { name: 'Open library menu' }).click();
+    if(native){await page.getByRole('menuitem', { name: 'Export BibTeX', exact: true }).click();await page.waitForFunction(()=>window.nativeCalls.some(call=>call.command==='save_bib_export'));}
+    else {const download=page.waitForEvent('download');await page.getByRole('menuitem', { name: 'Export BibTeX', exact: true }).click();await download;}
     assert.deepEqual(calls.findLast(call=>call.path==='/bib/search/export').body.search.expression,hard);
     await input().fill('expired paging');await input().press('Enter');
     await page.getByRole('alert').filter({hasText:'Fixture candidate cursor expired'}).first().waitFor();
@@ -193,11 +195,16 @@ try {
     else assert.ok(calls.some(call=>call.path==='/bib/search/cancel'));
     await input().fill('failure topic');await input().press('Enter');await page.getByRole('alert').filter({hasText:'Fixture model query failed'}).first().waitFor();
     assert.equal(await page.getByRole('button',{name:/Alpha immune research/}).count(),1);
-    await page.getByRole('button',{name:'Use keyword search',exact:true}).click();await page.waitForFunction(()=>document.querySelector('[aria-label="Search mode"]')?.value==='lexical');
+    await page.getByRole('button',{name:'Use keyword search',exact:true}).click();
+    await page.getByRole('combobox', { name: 'Search mode' }).filter({ hasText: 'Keywords' }).waitFor();
     assert.equal(await input().inputValue(),'(year:2020..2026 AND NOT (tag:excluded))');
     assert.ok(await page.evaluate(topic=>!(JSON.parse(localStorage.getItem('autonomics.bib.searchHistory.v1')||'[]')).includes(topic),topic),'topics must not enter keyword query history');
     assert.ok(await page.evaluate(topic=>(JSON.parse(localStorage.getItem('autonomics.bib.topicHistory.v1')||'[]')).includes(topic),topic));
-    await page.getByLabel('Search mode').selectOption('hybrid');
+    const searchMode = page.getByRole('combobox', { name: 'Search mode' });
+    await searchMode.press('Enter');
+    await page.getByRole('option', { name: 'Topic · experimental', exact: true }).waitFor();
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
     await page.getByRole('button',{name:'Topic settings',exact:true}).click();
     await page.getByLabel('Semantic model server').fill('https://embedding.example');
     assert.equal(await page.getByRole('button',{name:'Load installed models',exact:true}).isDisabled(),true);
@@ -210,7 +217,13 @@ try {
     await page.getByLabel('Topic search status').getByText('Topic index ready',{exact:true}).waitFor();
     await input().fill(topic);await input().press('Enter');await page.getByText('2 candidate articles',{exact:true}).waitFor();
     await page.setViewportSize({width:760,height:900});
-    if(await page.getByRole('button',{name:'Close panel',exact:true}).count())await page.getByRole('button',{name:'Close panel',exact:true}).click();
+    const closePanel = page.getByRole('button', { name: 'Close panel', exact: true });
+    await closePanel.click();
+    await closePanel.waitFor({ state: 'hidden' });
+    await page.getByRole('button', { name: 'Open library menu' }).click();
+    await page.getByRole('menuitem', { name: 'Open entry details', exact: true }).click();
+    await closePanel.click();
+    await closePanel.waitFor({ state: 'hidden' });
     await page.waitForFunction(()=>[...document.querySelectorAll('aside')].every(node=>{const rect=node.getBoundingClientRect();return rect.right<=1||rect.left>=innerWidth-1;}));
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'narrow layout should not overflow horizontally');
     await page.screenshot({path:`/tmp/bib-semantic-${native?'bridge':'web'}.png`});

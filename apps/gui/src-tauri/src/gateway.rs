@@ -543,6 +543,33 @@ async fn fulltext_request(
     attachment_key: Option<String>,
     expected_hash: Option<String>,
 ) -> Result<BibBinaryView, String> {
+    let response = bib_binary_request(
+        state,
+        article_id,
+        attachment_key,
+        expected_hash,
+        reqwest::Method::GET,
+    )
+    .send()
+    .await
+    .map_err(|error| error.to_string())?;
+    let response = check_bib_binary_response(response).await?;
+    let content_type = response_header(&response, reqwest::header::CONTENT_TYPE)
+        .unwrap_or_else(|| "application/octet-stream".to_owned());
+    let bytes = response.bytes().await.map_err(|error| error.to_string())?;
+    Ok(BibBinaryView {
+        data_base64: BASE64.encode(bytes),
+        content_type,
+    })
+}
+
+fn bib_binary_request(
+    state: &GatewayState,
+    article_id: String,
+    attachment_key: Option<String>,
+    expected_hash: Option<String>,
+    method: reqwest::Method,
+) -> reqwest::RequestBuilder {
     let base = lock(&state.base).clone();
     let token = lock(&state.token).clone();
     let url = endpoint(
@@ -558,34 +585,98 @@ async fn fulltext_request(
     );
     let mut request = state
         .http
-        .get(url)
+        .request(method, url)
         .bearer_auth(token.as_deref().unwrap_or_default());
     if let Some(hash) = expected_hash {
         request = request.query(&[("expected_hash", hash)]);
     }
-    let response = request.send().await.map_err(|error| error.to_string())?;
-    let status = response.status();
-    let content_type = response
+    request
+}
+
+fn response_header(
+    response: &reqwest::Response,
+    name: reqwest::header::HeaderName,
+) -> Option<String> {
+    response
         .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or("application/octet-stream")
-        .to_owned();
-    let bytes = if status.is_success() {
-        response.bytes().await.map_err(|error| error.to_string())?
+        .get(name)?
+        .to_str()
+        .ok()
+        .map(str::to_owned)
+}
+
+async fn check_bib_binary_response(
+    response: reqwest::Response,
+) -> Result<reqwest::Response, String> {
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    let payload = response.json::<Value>().await.unwrap_or(Value::Null);
+    let fallback = status.to_string();
+    Err(payload
+        .get("error")
+        .and_then(Value::as_str)
+        .unwrap_or(&fallback)
+        .to_owned())
+}
+
+#[derive(Debug, Serialize)]
+pub struct BibAttachmentPreviewRead {
+    data_base64: String,
+    content_length: Option<String>,
+    content_range: Option<String>,
+    etag: Option<String>,
+}
+
+#[tauri::command]
+pub async fn bib_attachment_preview_read(
+    state: State<'_, GatewayState>,
+    article_id: String,
+    attachment_key: String,
+    expected_hash: Option<String>,
+    range: Option<(u64, u64)>,
+) -> Result<BibAttachmentPreviewRead, String> {
+    let method = if range.is_some() {
+        reqwest::Method::GET
     } else {
-        let payload = response.json::<Value>().await.unwrap_or(Value::Null);
-        let fallback = status.to_string();
-        return Err(payload
-            .get("error")
-            .and_then(Value::as_str)
-            .unwrap_or(fallback.as_str())
-            .to_string());
+        reqwest::Method::HEAD
     };
-    Ok(BibBinaryView {
-        data_base64: BASE64.encode(bytes),
-        content_type,
-    })
+    let mut request = bib_binary_request(
+        &state,
+        article_id,
+        Some(attachment_key),
+        expected_hash,
+        method,
+    );
+    if let Some((start, end)) = range {
+        if end <= start || end - start > 2 * 1024 * 1024 {
+            return Err("Invalid attachment preview range".into());
+        }
+        request = request.header(reqwest::header::RANGE, format!("bytes={start}-{}", end - 1));
+    }
+    let response = request.send().await.map_err(|error| error.to_string())?;
+    let response = check_bib_binary_response(response).await?;
+    let mut result = BibAttachmentPreviewRead {
+        data_base64: String::new(),
+        content_length: response_header(&response, reqwest::header::CONTENT_LENGTH),
+        content_range: response_header(&response, reqwest::header::CONTENT_RANGE),
+        etag: response_header(&response, reqwest::header::ETAG),
+    };
+    if let Some((start, end)) = range {
+        if response.status() != reqwest::StatusCode::PARTIAL_CONTENT
+            || result
+                .content_length
+                .as_deref()
+                .and_then(|value| value.parse::<u64>().ok())
+                != Some(end - start)
+        {
+            return Err("Invalid attachment preview response".into());
+        }
+        let bytes = response.bytes().await.map_err(|error| error.to_string())?;
+        result.data_base64 = BASE64.encode(bytes);
+    }
+    Ok(result)
 }
 
 #[tauri::command]

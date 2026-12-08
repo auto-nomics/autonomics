@@ -11,6 +11,7 @@
 pub mod bailian;
 pub mod client;
 pub mod deepseek;
+pub mod gemini;
 pub mod mimo;
 pub mod minimax;
 pub mod moonshot;

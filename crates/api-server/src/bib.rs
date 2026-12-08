@@ -1764,16 +1764,18 @@ async fn get_attachment(
 struct AttachmentDownloadQuery {
     expected_hash: Option<String>,
 }
-#[utoipa::path(method(get), path = "/api/v1/bib/articles/{id}/attachments/{key}/raw", tag = "bibliography-attachments",
+#[utoipa::path(method(get, head), path = "/api/v1/bib/articles/{id}/attachments/{key}/raw", tag = "bibliography-attachments",
     operation_id = "bib_bib_download_attachment",
     summary = "Download attachment (binary file; supports HTTP Range where applicable)",
-    params(("id" = String, Path, description = "id"), ("key" = String, Path, description = "key"), AttachmentDownloadQuery),
-    responses((status = 200, description = "Download attachment (binary file; supports HTTP Range where applicable)", body = String, content_type = "application/octet-stream"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
+    params(("id" = String, Path, description = "id"), ("key" = String, Path, description = "key"), ("Range" = Option<String>, Header), AttachmentDownloadQuery),
+    responses((status = 206, description = "Requested byte range"), (status = 416, description = "Invalid byte range"), (status = 200, description = "Download attachment (binary file; supports HTTP Range where applicable)", body = String, content_type = "application/octet-stream"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
 )]
 async fn download_attachment(
     State(shared): State<Arc<BibShared>>,
     Path((id, key)): Path<(String, String)>,
     Query(query): Query<AttachmentDownloadQuery>,
+    method: Method,
+    headers: HeaderMap,
 ) -> Result<Response, (StatusCode, Json<ApiError>)> {
     let id = require_active_article(&shared, &id).await?;
     if let Some(ft) = shared
@@ -1809,9 +1811,22 @@ async fn download_attachment(
             .ok_or_else(|| error(StatusCode::NOT_FOUND, "attachment has no VFS object"))?,
     )
     .ok_or_else(|| error(StatusCode::NOT_FOUND, "invalid attachment VFS URI"))?;
-    let bytes = read_full(file_storage(&shared)?, &virtual_path)
+    let storage = file_storage(&shared)?;
+    let size = storage
+        .content_length(&virtual_path)
         .await
         .map_err(storage_error)?;
+    let requested = parse_range_header(&headers, size)?;
+    let (start, end) = requested.map_or((0, size), |(start, end)| (start, end + 1));
+    let body = if method == Method::HEAD || start == end {
+        axum::body::Body::empty()
+    } else {
+        let stream = storage
+            .read_stream(&virtual_path, start..end)
+            .await
+            .map_err(storage_error)?;
+        axum::body::Body::from_stream(stream)
+    };
     let filename = attachment.original_filename.clone().unwrap_or(key);
     let content_type = attachment
         .content_type
@@ -1819,7 +1834,7 @@ async fn download_attachment(
         .filter(|value| !value.is_empty() && value != "application/octet-stream")
         .unwrap_or_else(|| guess_content_type(&filename).to_owned());
 
-    let mut response = Response::new(axum::body::Body::from(bytes.to_vec()));
+    let mut response = Response::new(body);
     let response_headers = response.headers_mut();
     response_headers.insert(
         header::CONTENT_TYPE,
@@ -1833,7 +1848,7 @@ async fn download_attachment(
     );
     response_headers.insert(
         header::CONTENT_LENGTH,
-        bytes.len().to_string().parse().expect("valid length"),
+        (end - start).to_string().parse().expect("valid length"),
     );
     response_headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
@@ -1843,6 +1858,25 @@ async fn download_attachment(
         header::CACHE_CONTROL,
         "private, no-store".parse().expect("valid header"),
     );
+    response_headers.insert(
+        header::ACCEPT_RANGES,
+        header::HeaderValue::from_static("bytes"),
+    );
+    if let Some(hash) = attachment.storage_hash {
+        response_headers.insert(
+            header::ETAG,
+            format!("\"{hash}\"").parse().map_err(internal)?,
+        );
+    }
+    if let Some((start, end)) = requested {
+        response_headers.insert(
+            header::CONTENT_RANGE,
+            format!("bytes {start}-{end}/{size}")
+                .parse()
+                .expect("valid content range"),
+        );
+        *response.status_mut() = StatusCode::PARTIAL_CONTENT;
+    }
     Ok(response)
 }
 

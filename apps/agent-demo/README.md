@@ -50,6 +50,7 @@ export function Parabola() {
 | `Stage`、`Arrow`、`ShapePath` | 使用 SVG 坐标绘制向量、连线和闭合多边形，可混用原生 SVG |
 | `Slider`、`Readout` | 绑定参数与读数 |
 | `useDemo` | 管理数值状态、步骤预设、播放和暂停。可通过 `animateTo` 直接过渡到一组目标值 |
+| `useDemoInteraction` | 向宿主公开当前状态、可测量结果和具名动作 |
 | `StepControls` | 根据步骤预设显示可点击的章节和播放控件 |
 
 步骤以初始值为基准覆盖 `values`。未指定的参数回到初始值。可通过 `duration`、`hold` 和 `ease` 调整过渡时长、停留时间和缓动。手动调节滑块会暂停播放并退出当前步骤。浏览器启用减少动态效果时，状态直接切到目标值。
@@ -71,3 +72,24 @@ npm test
 将工具返回的 `wiki-demo` 围栏放进词条或聊天回复。查看器提供运行、停止、重启和全屏。使用 `useDemo` 定义步骤时，查看器还会提供播放、暂停、跳步和重置。源码窗口支持预览草稿、另存修订、复制引用和导出离线 HTML。
 
 保存修订会生成新的附件引用。将它替换到需要更新的词条正文，历史版本仍可打开原演示。可以在附件列表摘除未被正文或保留版本引用的演示。
+
+### 从 Agent 读取和操作演示
+
+在演示的根组件调用一次 `useDemoInteraction({ state, observations, description }, actions)`。
+`state` 和 `observations` 使用可序列化的 JSON 值。每个动作包含
+`description` 和同步的 `run(input)`，由编写者校验输入后更新画面使用的状态。
+
+调用 `wiki_preview_demo` 查看返回的 `interaction`。波干涉示例公开了相位差、
+第二束振幅和合成振幅，并提供三个动作。依序传入以下动作可验证反相抵消：
+
+```json
+{
+  "actions": [
+    { "name": "setPhase", "input": 180 },
+    { "name": "setAmplitude", "input": 1 }
+  ]
+}
+```
+
+每次预览从一个新实例开始，并在动作结束后返回状态和截图。使用 `delay_ms`
+可以等待动画演进。动作只影响当前预览实例。

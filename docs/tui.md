@@ -72,6 +72,7 @@ the daemon, and reopening the TUI rehydrates sessions and transcripts.
 autonomics serve          # run the daemon in the foreground
 autonomics serve status   # is it running? (pid, uptime, agent count)
 autonomics serve stop     # graceful shutdown (stops agents)
+autonomics serve restart  # graceful stop (if running) and start a fresh daemon
 ```
 
 The daemon must already be running — the TUI never spawns one (bare

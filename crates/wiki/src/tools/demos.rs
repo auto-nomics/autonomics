@@ -7,13 +7,25 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::{invalid_entry_id, resolve_entry, tool_err};
-use crate::{attachments::demo_markdown_ref, service::WikiHandle};
+use crate::{attachments::demo_markdown_ref, service::WikiHandle, storage::types::AttachmentMeta};
 
 const MAX_SOURCE_PAGE_CHARS: usize = 8_000;
 
 fn attachment_id(id: &str) -> Result<Uuid, ToolError> {
     Uuid::parse_str(id).map_err(|_| ToolError::ValidationFailed {
         message: format!("Invalid attachment UUID: {id}"),
+    })
+}
+
+fn saved_demo(meta: &AttachmentMeta, previous: Option<Uuid>) -> serde_json::Value {
+    json!({
+        "entry_id": meta.entry_id,
+        "attachment_id": meta.id,
+        "filename": meta.filename,
+        "mime": meta.mime,
+        "size": meta.size,
+        "previous_attachment_id": previous,
+        "markdown": demo_markdown_ref(&meta.entry_id, &meta.id, &meta.filename)
     })
 }
 
@@ -53,15 +65,77 @@ impl ToolFunction for AttachDemoTool {
             .attach_demo(entry_id, input.filename, input.source, previous)
             .await
             .map_err(tool_err)?;
-        Ok(ToolResult::success_json(json!({
-            "entry_id": meta.entry_id,
-            "attachment_id": meta.id,
-            "filename": meta.filename,
-            "mime": meta.mime,
-            "size": meta.size,
-            "previous_attachment_id": previous,
-            "markdown": demo_markdown_ref(&meta.entry_id, &meta.id, &meta.filename)
-        })))
+        Ok(ToolResult::success_json(saved_demo(&meta, previous)))
+    }
+}
+
+#[tool(
+    name = "wiki_patch_demo",
+    description = "Apply a Codex-format patch to the TSX source of an existing Wiki demo. Read the relevant lines with wiki_get_demo first. Use one *** Update File section with one or more @@ chunks. Returns the new immutable revision and its embeddable wiki-demo block. Use wiki_edit to replace a Wiki reference where desired."
+)]
+pub struct PatchDemoInput {
+    #[desc = "Wiki entry UUID when title is unavailable"]
+    id: Option<String>,
+    #[desc = "Exact title of the Wiki entry that owns the attachment"]
+    title: Option<String>,
+    #[desc = "UUID of the demo revision to patch"]
+    attachment_id: String,
+    #[desc = "Codex patch text (*** Begin Patch, *** Update File: filename.tsx, @@, -old/+new lines, *** End Patch). Include enough context to identify the changed lines. The attachment UUID selects the source; the patch filename is only a label."]
+    patch: String,
+}
+
+pub(super) struct PatchDemoTool(pub Arc<WikiHandle>);
+
+#[async_trait]
+impl ToolFunction for PatchDemoTool {
+    type Input = PatchDemoInput;
+
+    async fn run(&self, input: Self::Input) -> Result<ToolResult, ToolError> {
+        let patch = apply_patch::parse_patch(&input.patch).map_err(|error| {
+            ToolError::ValidationFailed {
+                message: format!("Invalid demo patch: {error}"),
+            }
+        })?;
+        let [
+            apply_patch::Hunk::UpdateFile {
+                move_path: None,
+                chunks,
+                ..
+            },
+        ] = patch.hunks.as_slice()
+        else {
+            return Err(ToolError::ValidationFailed {
+                message: "A demo patch must contain one *** Update File section without a move."
+                    .into(),
+            });
+        };
+        let base_id = attachment_id(&input.attachment_id)?;
+        let entry = resolve_entry(&self.0, input.id, input.title).await?;
+        let entry_id = Uuid::parse_str(&entry.id).map_err(|_| invalid_entry_id(&entry.id))?;
+        let (base, source) = self.0.get_demo(entry_id, base_id).await.map_err(tool_err)?;
+        let mut updated =
+            apply_patch::compute_updated_content(&source, chunks).map_err(|error| {
+                ToolError::ValidationFailed {
+                    message: format!("Demo patch could not be applied: {error}"),
+                }
+            })?;
+        if !source.ends_with('\n') && updated.ends_with('\n') {
+            updated.pop();
+        }
+        if updated == source {
+            return Err(ToolError::ValidationFailed {
+                message: "The patch does not change the demo source.".into(),
+            });
+        }
+        let revision = self
+            .0
+            .attach_demo(entry_id, base.filename, updated, Some(base_id))
+            .await
+            .map_err(tool_err)?;
+        Ok(ToolResult::success_json(saved_demo(
+            &revision,
+            Some(base_id),
+        )))
     }
 }
 

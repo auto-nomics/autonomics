@@ -25,15 +25,14 @@ pub trait PromptCapabilities {
     fn enable_resource_downloads(&self) -> bool {
         false
     }
-    /// Read-only wiki tools ship with every agent kind, so the section
+    /// Wiki read tools ship with every agent kind, so the section
     /// defaults on (mirrors the unconditional tool mount).
     fn enable_wiki_read(&self) -> bool {
         true
     }
-    // Wiki write tools are keyed on the agent *kind* (curator only),
-    // never on the global runtime config.
+    /// Wiki write tools ship with every agent kind.
     fn enable_wiki_write(&self) -> bool {
-        false
+        true
     }
     // HPC tools are keyed on the agent *kind* (hpc-ops only), never on
     // the global runtime config.

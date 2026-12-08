@@ -21,7 +21,7 @@ try {
     if(reloaded.inference?.num_ctx!==8192||reloaded.inference?.num_batch!==8192)throw new Error('Reload lost explicit model runtime options');
     if(reloaded.limits?.max_chunks!==100||reloaded.limits?.max_disk_bytes!==32*1024**2)throw new Error('Reload lost semantic resource limits');
     await wait(()=>document.querySelector('[data-article-id="native-a"]'),'restored results');
-    if(document.querySelector('[aria-label="Search mode"]').value!=='hybrid'||input.value!==topic||document.querySelector('[aria-label="Required search conditions"]').value!==hard)throw new Error('Reload lost topic, mode or hard conditions');
+    if(button('Search mode').textContent.trim()!=='Topic · experimental'||input.value!==topic||document.querySelector('[aria-label="Required search conditions"]').value!==hard)throw new Error('Reload lost topic, mode or hard conditions');
     const saved=await api('GET','/bib/saved-searches');
     const rule=saved.saved_searches.find(rule=>rule.name==='Native topic review');
     if(rule?.request.mode!=='hybrid'||rule.request.semantic_query!==topic||rule.request.query!==hard)throw new Error('Persisted rule lost topic or hard conditions');
@@ -51,7 +51,7 @@ try {
     (await wait(()=>button('Save topic settings'),'disable indexing')).click();
     await wait(()=>document.querySelector('[aria-label="Topic search status"]')?.textContent.includes('Topic indexing is off'),'disabled index status');
     (await wait(()=>button('Use keyword search'),'keyword fallback')).click();
-    await wait(()=>document.querySelector('[aria-label="Search mode"]').value==='lexical','explicit fallback');
+    await wait(()=>button('Search mode')?.textContent.trim()==='Keywords','explicit fallback');
     if(input.value!==hard)throw new Error('Keyword fallback changed hard conditions');
     evidence.push('GUI persists disable and explicitly returns to keywords');
     sessionStorage.removeItem('semanticNativeStage');
@@ -60,7 +60,10 @@ try {
     await wait(()=>document.querySelector('[data-article-id="native-a"]'),'initial library');
     setInput(input,hard);input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
     await wait(()=>new URL(location.href).searchParams.get('bib_search')?.includes('2020'),'hard query');
-    select(document.querySelector('[aria-label="Search mode"]'),'hybrid');
+    (await wait(() => button('Search mode'), 'search mode')).click();
+    const topicOption = await wait(() => [...document.querySelectorAll('[role="option"]')].find(node => node.textContent.trim() === 'Topic · experimental'), 'topic mode option');
+    topicOption.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse' }));
+    topicOption.click();
     await wait(()=>document.querySelector('[aria-label="Required search conditions"]')?.value===hard,'mode retains hard query');
     (await wait(()=>{const node=button('Topic settings');return node&&!node.disabled?node:null;},'topic settings')).click();
     const installed=await wait(()=>document.querySelector('[aria-label="Installed embedding model"]'),'actual model discovery via native IPC');

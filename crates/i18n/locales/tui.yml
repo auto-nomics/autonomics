@@ -839,6 +839,12 @@ tui.modelConfig.activeMark:
 tui.modelConfig.chatgptLogin:
   en: " ChatGPT login "
   zh: " ChatGPT 登录 "
+tui.modelConfig.geminiLogin:
+  en: " Gemini OAuth "
+  zh: " Gemini OAuth 登录 "
+tui.modelConfig.geminiFooter:
+  en: "[Tab] field  [Ctrl+G] auth URL  [Enter] exchange  [Ctrl+K] API key  [Esc] cancel"
+  zh: "[Tab] 切换字段  [Ctrl+G] 生成链接  [Enter] 提交授权码  [Ctrl+K] 改用 API Key  [Esc] 取消"
 tui.modelConfig.configure:
   en: " Configure "
   zh: " 配置 "

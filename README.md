@@ -295,7 +295,7 @@ autonomics                         # probe + readiness guide (no side effects)
 autonomics prepare [--check]       # provision plugins/model/images/panels (verify only)
 autonomics tui                     # interactive terminal frontend (needs the daemon)
 autonomics serve --daemon          # start the detached gateway daemon
-autonomics serve status | stop     # inspect / gracefully stop the daemon
+autonomics serve status | stop | restart  # inspect / stop / restart the daemon
 autonomics run "..." --json        # one headless prompt through the daemon
 autonomics export-run <run_id> --format crate --out <dir>   # RO-Crate / PROV-JSON provenance
 autonomics panels sync             # provision plugin panel data bundles

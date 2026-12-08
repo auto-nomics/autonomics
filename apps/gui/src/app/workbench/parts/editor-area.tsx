@@ -22,8 +22,6 @@ import {
   allGroups,
   getWorkbenchState,
   splitEditorAt,
-  moveGroupAt,
-  mergeGroup,
   useWorkbenchState,
   type EditorGroup,
   type EditorRef,
@@ -159,10 +157,7 @@ function EditorGroupPane(props: { groupId: GroupId; group: EditorGroup; registry
           if (!editorDrag) return;
           event.preventDefault();
           const dragged = getGroup(workbench.groups, editorDrag.groupId)?.editors.find((item) => item.id === editorDrag!.id);
-          if (!editorDrag.id) {
-            if (dropZone && dropZone !== "center") moveGroupAt(editorDrag.groupId, props.groupId, dropZone);
-            else mergeGroup(editorDrag.groupId, props.groupId, props.group.editors.length);
-          } else if (dropZone && dropZone !== "center") splitEditorAt(editorDrag.groupId, editorDrag.id, props.groupId, dropZone);
+          if (dropZone && dropZone !== "center") splitEditorAt(editorDrag.groupId, editorDrag.id, props.groupId, dropZone);
           else moveEditor(editorDrag.groupId, editorDrag.id, props.groupId, props.group.editors.length);
           if (dragged?.kind === "agent") runtime.selectAgent(String(dragged.params.path ?? ""));
           setEditorDrag(null);

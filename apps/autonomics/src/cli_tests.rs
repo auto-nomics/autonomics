@@ -49,6 +49,19 @@ fn serve_parses_bare_and_actions() {
         panic!("serve status subcommand");
     };
     assert!(matches!(args.action, Some(crate::cli::ServeAction::Status)));
+
+    let Command::Serve(args) = parse(&["serve", "stop"]).unwrap().command.unwrap() else {
+        panic!("serve stop subcommand");
+    };
+    assert!(matches!(args.action, Some(crate::cli::ServeAction::Stop)));
+
+    let Command::Serve(args) = parse(&["serve", "restart"]).unwrap().command.unwrap() else {
+        panic!("serve restart subcommand");
+    };
+    assert!(matches!(
+        args.action,
+        Some(crate::cli::ServeAction::Restart)
+    ));
 }
 
 #[test]
