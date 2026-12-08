@@ -16,7 +16,7 @@ const MAX_ERROR_CHARS: usize = 300;
 
 #[tool(
     name = "run_flow",
-    description = "Execute a flow using the session graph or the supplied JSON graph. \
+    description = "Execute a flow using the session graph or the supplied JSON graph. Use flow_schema for the standalone contract. \
                   The graph contains sources, processes, and wires. Sources emit items \
                   incrementally and process instances start when their input tuples arrive. \
                   Queue inputs pair in arrival order, value inputs broadcast, and collect \
@@ -24,11 +24,11 @@ const MAX_ERROR_CHARS: usize = 300;
                   Returns process summaries, audit persistence status, artifact path previews and failed instance details."
 )]
 pub struct RunFlowInput {
-    /// The authored flow graph (processes + wires arrays). Omit to run the
+    /// The authored flow graph (sources, processes, and wires). Omit to run the
     /// flow already stored for this session; passing a graph
     /// replaces the stored flow and runs it in one step.
     #[serde(default)]
-    pub flow: Option<Value>,
+    pub flow: Option<data_engine::workflow::FlowGraph>,
     /// Maximum item instances executing concurrently. Omit for the
     /// CPU-derived default.
     #[serde(default)]
@@ -128,23 +128,13 @@ impl ToolFunction for RunFlowTool {
     }
 
     async fn run(&self, input: Self::Input) -> Result<ToolResult, ToolError> {
-        let flow = match input.flow {
-            Some(value) => Some(
-                serde_json::from_value::<data_engine::workflow::FlowGraph>(value).map_err(
-                    |error| ToolError::ValidationFailed {
-                        message: format!("invalid flow graph: {error}"),
-                    },
-                )?,
-            ),
-            None => None,
-        };
         let options = data_engine::flow::FlowOptions {
             max_concurrency: input.max_concurrency,
             resume: input.resume,
         };
         let report = self
             .client
-            .run_flow(flow, options)
+            .run_flow(input.flow, options)
             .await
             .map_err(ExecError::from)?;
         Ok(ToolResult::success_json(build_flow_report_json(&report)))
@@ -182,7 +172,7 @@ mod tests {
         let tool = RunFlowTool::new(Arc::new(client));
         let result = tool
             .run(RunFlowInput {
-                flow: Some(flow),
+                flow: Some(serde_json::from_value(flow).unwrap()),
                 max_concurrency: None,
                 resume: None,
             })
@@ -208,13 +198,71 @@ mod tests {
         let (client, _handle) = data_engine::runtime::spawn_with_engine(engine);
         let tool = RunFlowTool::new(Arc::new(client));
         let error = tool
-            .run(RunFlowInput {
-                flow: Some(serde_json::json!({"processes": "not-a-list"})),
-                max_concurrency: None,
-                resume: None,
-            })
+            .execute(serde_json::json!({"flow": {"processes": "not-a-list"}}))
             .await
             .unwrap_err();
-        assert!(error.to_string().contains("invalid flow graph"), "{error}");
+        assert!(
+            error.to_string().contains("processes") || error.to_string().contains("sequence"),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn flow_contract_is_registered_and_rejects_a_channel_to_dataframe_wire() {
+        let (client, _handle) = data_engine::runtime::spawn_with_engine(
+            data_engine::data_engine::DataEngine::builder().build(),
+        );
+        let client = Arc::new(client);
+        let registrations = crate::registrations(client.clone());
+        let run = registrations
+            .iter()
+            .find(|tool| tool.definition.name == "run_flow")
+            .unwrap();
+        let schema = &run.definition.input_schema.properties["flow"];
+        for property in ["sources", "processes", "wires"] {
+            assert!(schema["properties"][property].is_object(), "{schema}");
+        }
+        assert!(
+            registrations
+                .iter()
+                .any(|tool| tool.definition.name == "flow_schema")
+        );
+        let result = crate::flow_schema_tool::FlowSchemaTool
+            .execute(serde_json::json!({}))
+            .await
+            .unwrap();
+        let agentik_sdk::types::ToolResultContent::Json(schema) = result.content else {
+            panic!("expected standalone JSON Schema");
+        };
+        assert!(
+            schema["$defs"]["SourceSpec"]["oneOf"].is_array(),
+            "{schema}"
+        );
+        assert!(schema["properties"]["wires"].is_object(), "{schema}");
+
+        let edit = client.run_dag_shell(
+            "const reads = from_list('reads', ['x']); process('sink', 'core/echo', {}, {inputs: [reads]}); commit();".into(),
+            false,
+            None,
+        ).await.unwrap();
+        assert!(!edit.ok && !edit.applied);
+        let error = edit.error.unwrap().message;
+        assert!(
+            error.contains("reads:0 -> sink:0") && error.contains("expects dataframe"),
+            "{error}"
+        );
+        let supplied = RunFlowTool::new(client.clone())
+            .execute(serde_json::json!({"flow": {
+                "sources":[{"id":"reads","spec":{"type":"items","values":["x"]}}],
+                "processes":[{"id":"sink","kind":"core/echo","spec":{}}],
+                "wires":[{"from":"reads","from_port":0,"to":"sink","to_port":0,"op":"direct"}]
+            }}))
+            .await
+            .unwrap_err();
+        assert!(
+            supplied.to_string().contains("expects dataframe"),
+            "{supplied}"
+        );
+        assert!(client.get_flow().await.unwrap().is_empty());
     }
 }

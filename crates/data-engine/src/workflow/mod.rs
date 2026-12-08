@@ -27,6 +27,7 @@ pub mod dataflow;
 pub mod error;
 pub mod instance;
 pub mod model;
+pub(crate) mod preflight;
 mod reactive;
 pub mod scheduler;
 pub mod source;

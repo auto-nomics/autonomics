@@ -61,7 +61,7 @@ pub struct SqlNodeFactory {}
 fn port_layout() -> NodePorts {
     NodePorts::new()
         .add_output_port(None)
-        .set_fixed_input(false)
+        .with_variadic_input_type(dag_core::value::PortType::DataFrame)
 }
 
 impl NodeFactory for SqlNodeFactory {

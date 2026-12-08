@@ -11,6 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Identifier of a process. Plain string: instance ids are derived from it as
@@ -32,7 +33,7 @@ pub enum Error {
 /// What a channel source produces — Nextflow's `Channel.fromPath` (glob) and
 /// `Channel.of / fromList` (items). Resolved at **run start**; never at
 /// assembly time.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SourceSpec {
     /// Enumerate items by glob pattern at run start. The pattern addresses
@@ -82,7 +83,7 @@ fn default_glob() -> bool {
 }
 
 /// Which entries a glob enumerates, corresponding to Nextflow's `type` option.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum PathType {
     #[default]
@@ -92,7 +93,7 @@ pub enum PathType {
 }
 
 /// A single path pattern or an ordered list of patterns, as in fromPath.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum PathPatterns {
     One(String),
@@ -134,7 +135,7 @@ impl PathPatterns {
 /// declare nothing about how many tasks they run — the count comes from the
 /// deliveries on their input channels, and a source is what feeds the first
 /// process. Sources are first-class graph entities for exactly that reason.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Source {
     /// Channel name (`reads`, `samples`…).
     pub id: ProcessName,
@@ -188,7 +189,7 @@ impl SourceSpec {
 }
 
 /// Failure posture of one process — Nextflow's `errorStrategy` directive.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorMode {
     /// Default: a failed instance fatally skips its dependents, including
@@ -204,7 +205,7 @@ pub enum ErrorMode {
 }
 
 /// Per-process error strategy. Defaults to fail-closed.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct ErrorStrategy {
     pub mode: ErrorMode,
@@ -245,7 +246,7 @@ impl ErrorStrategy {
 /// the (reused) dag-core node registry; `spec` is the raw template — `{{item}}`
 /// / `{{item.field}}` placeholders are rendered per instance at
 /// materialization time ([`crate::workflow::instance`]), never here.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 /// A process declares WHAT runs, never HOW MANY times — Nextflow semantics:
 /// the instance count is derived from the deliveries on its input channels
 /// (see [`crate::workflow::source`]).
@@ -275,20 +276,15 @@ impl Process {
 
 /// Edge operator. Routing semantics are resolved by [`crate::workflow::source`]; the
 /// model only records intent and enforces the structural rules below.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum WireOp {
-    /// Item-preserving routing:
-    /// - fanout → fanout: zip by item key (key sets must agree at run start);
-    /// - singleton → any: broadcast to every target instance;
-    /// - singleton → singleton: plain 1:1 edge.
-    ///
-    /// `Direct` from fanout into a singleton is invalid — use
-    /// [`WireOp::Collect`].
+    /// Deliver items individually. Queue inputs pair in arrival order and
+    /// value inputs broadcast.
     Direct,
-    /// Collapse every source instance into the target's single input port
-    /// (Nextflow's `collect` as an edge operator). Only meaningful from a
-    /// fanout process into a singleton; the executor aggregates the bindings.
+    /// Wait for upstream closure, then deliver one collected value.
     Collect,
 }
 
@@ -302,7 +298,7 @@ impl std::fmt::Display for WireOp {
 }
 
 /// One wire between two stages' ports.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Wire {
     pub from: ProcessName,
     pub from_port: PortIndex,
@@ -346,9 +342,9 @@ impl Wire {
 /// Process-granular workflow graph: the authored state.
 ///
 /// Structural validation ([`FlowGraph::validate`]) is pure — no registry
-/// lookup (kind existence is checked at install time against the real node
-/// registry), no I/O (source enumeration is run start work).
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+/// lookup or I/O. Static port checks use the node registry, and source
+/// enumeration takes place at run start.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 pub struct FlowGraph {
     #[serde(default)]
     sources: Vec<Source>,

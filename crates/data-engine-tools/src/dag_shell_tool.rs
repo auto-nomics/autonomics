@@ -260,7 +260,7 @@ script = "cat \"$reads\" > /work/out.txt"
     async fn shell_edits_flow_transactionally_and_supports_dry_run() {
         let (client, _handle) =
             data_engine::runtime::spawn_with_engine(DataEngine::builder().build());
-        let script = "from_list(\"reads\", [\"a\", \"b\"]);\nfor (const name of [\"qc\", \"align\"]) {\n    node(name, \"echo\", {});\n}\nedge(\"reads\", 0, \"qc\", 0);\nedge(\"qc\", 0, \"align\", 0);\ncommit();\n";
+        let script = "from_list(\"reads\", [\"a\", \"b\"]);\nfor (const name of [\"qc\", \"align\"]) {\n    node(name, \"channel\", {operator: \"map\", template: \"{{item}}\"});\n}\nedge(\"reads\", 0, \"qc\", 0);\nedge(\"qc\", 0, \"align\", 0);\ncommit();\n";
         let preview = client
             .run_dag_shell(script.into(), true, None)
             .await
@@ -289,7 +289,7 @@ script = "cat \"$reads\" > /work/out.txt"
         assert_eq!(client.get_flow().await.unwrap().processes().len(), 2);
         let edit = client
             .run_dag_shell(
-                "node(\"sink\", \"echo\", {});\ncollect_edge(\"align\", 0, \"sink\", 0);\ncommit();\n".into(),
+                "node(\"sink\", \"channel\", {operator: \"map\", template: \"{{item}}\"});\ncollect_edge(\"align\", 0, \"sink\", 0);\ncommit();\n".into(),
                 false,
                 None,
             )

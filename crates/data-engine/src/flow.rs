@@ -70,6 +70,7 @@ impl From<&FlowRunReport> for FlowRunReportSummary {
 /// A ready-to-run flow scheduler bound to one engine's ingredients. Cheap to
 /// build; holds only `Arc` clones and one closure.
 pub struct FlowRunner {
+    registry: Arc<crate::node_registry::NodeRegistry>,
     scheduler: FlowScheduler,
     storage: Option<Arc<OpendalFileStorage>>,
     /// Cross-run instance results, shared with every other runner this
@@ -94,6 +95,7 @@ impl DataEngine {
             })
         });
         FlowRunner {
+            registry: Arc::clone(&self.node_registry),
             scheduler: FlowScheduler::new(
                 Arc::clone(&self.task_executor),
                 node_builder,
@@ -191,6 +193,7 @@ impl FlowRunner {
         options: &FlowOptions,
         cancel: Option<CancellationToken>,
     ) -> Result<FlowRunReport, crate::error::Error> {
+        crate::workflow::preflight::validate(flow, &self.registry)?;
         let channel_function: crate::workflow::ChannelFunction = Arc::new(|function, input| {
             crate::dag_shell::run_channel_function(function, input, None)
         });
@@ -306,7 +309,11 @@ mod tests {
         // must fail with the explicit no-storage error, not a panic.
         let flow = FlowGraph::builder()
             .source(Source::glob("reads", "data/*.fastq"))
-            .process(Process::new("scan", "echo", serde_json::json!({})))
+            .process(Process::new(
+                "scan",
+                "channel",
+                serde_json::json!({"operator":"map", "template":"{{item}}"}),
+            ))
             .wire(Wire::direct("reads", 0, "scan", 0))
             .build()
             .unwrap();

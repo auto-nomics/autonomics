@@ -7,6 +7,8 @@
 
 - **Transactional graph edits**: use `dag_shell` to bind process inputs to channel references, and for updates or removal. Scripts execute JavaScript with synchronous graph functions. Use `await tools.dag_shell({script: code})` from the agent's `js` tool. For channel callbacks, use `channel_function(fn, {threshold})` and read `captures.threshold` inside `fn`. Graph scripts stage edits and query graph metadata. Every mutation script must call `commit()`; failures leave the DAG unchanged. `dag_shell` does not execute the workflow — call `run_flow` after a committed graph is ready.
 
+- Call `flow_schema` for the machine-readable graph accepted by `run_flow.flow`. A `dag_shell` commit and `run_flow` check known port payload types before scheduling. Use `dag_shell` with `dry_run: true` to check edits without applying them.
+
 - **Visualization**: the `visualization` manifest plugin is a terminal sink for plot-ready data. Perform filtering, aggregation, normalization, modeling, and all other computation in upstream dedicated or SQL nodes. The node rejects arbitrary computation in its R script and downstream edges from the rendered plot.
 
 - Use this when a task requires multi-step data processing or transformation.

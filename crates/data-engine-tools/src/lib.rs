@@ -2,6 +2,7 @@ mod dag_export_run_tool;
 mod dag_runs_log_tool;
 mod dag_shell_tool;
 mod dag_version_tool;
+mod flow_schema_tool;
 mod get_node_doc_tool;
 mod get_node_ports_tool;
 mod get_node_spec_tool;
@@ -77,6 +78,7 @@ pub fn registrations(client: Arc<DataEngineClient>) -> Vec<ToolRegistration> {
         // ── Authored graph ─────────────────────────────────────────────────
         ToolRegistration::from(dag_shell_tool::DagShellTool::new(client.clone())),
         ToolRegistration::from(view_flow_tool::ViewFlowTool::new(client.clone())),
+        ToolRegistration::from(flow_schema_tool::FlowSchemaTool),
         ToolRegistration::from(dag_version_tool::DagVersionTool::new(client.clone())),
         // ── Execution and run history ──────────────────────────────────────
         ToolRegistration::from(run_flow_tool::RunFlowTool::new(client.clone())),

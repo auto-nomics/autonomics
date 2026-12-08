@@ -14,6 +14,7 @@ use crate::value::PortType;
 pub struct NodePorts {
     input_ports: Ports,
     output_ports: Ports,
+    variadic_input_type: Option<PortType>,
 }
 
 impl NodePorts {
@@ -22,6 +23,7 @@ impl NodePorts {
         Self {
             input_ports: Ports::default(),
             output_ports: Ports::default(),
+            variadic_input_type: None,
         }
     }
 
@@ -33,6 +35,20 @@ impl NodePorts {
     pub fn set_fixed_input(mut self, is_fixed: bool) -> Self {
         self.input_ports = self.input_ports.set_fixed(is_fixed);
         self
+    }
+
+    /// Declare the payload type accepted on additional input ports.
+    pub fn with_variadic_input_type(mut self, data_type: PortType) -> Self {
+        self.input_ports = self.input_ports.set_fixed(false);
+        self.variadic_input_type = Some(data_type);
+        self
+    }
+
+    /// Expected payload type for a declared or variadic input.
+    pub fn input_type(&self, index: PortId) -> Option<PortType> {
+        self.input_port(index)
+            .map(|port| port.data_type)
+            .or(self.variadic_input_type)
     }
 
     /// Append an output DataFrame port.
@@ -176,9 +192,15 @@ impl NodePorts {
 
 impl Serialize for NodePorts {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut state = serializer.serialize_struct("NodePorts", 2)?;
+        let mut state = serializer.serialize_struct(
+            "NodePorts",
+            2 + usize::from(self.variadic_input_type.is_some()),
+        )?;
         state.serialize_field("input_ports", &self.input_ports)?;
         state.serialize_field("output_ports", &self.output_ports)?;
+        if let Some(data_type) = self.variadic_input_type {
+            state.serialize_field("variadic_input_type", &data_type)?;
+        }
         state.end()
     }
 }

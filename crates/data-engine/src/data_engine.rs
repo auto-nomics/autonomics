@@ -398,8 +398,7 @@ impl DataEngine {
         }
         let graph: crate::workflow::FlowGraph =
             serde_json::from_value(json).map_err(|e| Error::Custom(e.to_string()))?;
-        graph.validate().map_err(|e| Error::Custom(e.to_string()))?;
-        crate::workflow::dataflow::Dataflow::<()>::new(&graph).map_err(Error::Custom)?;
+        crate::workflow::preflight::validate(&graph, &self.node_registry)?;
         Ok(graph)
     }
 

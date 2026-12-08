@@ -265,8 +265,7 @@ impl AgentEngineActor {
         agent_id: &str,
         flow: crate::workflow::FlowGraph,
     ) -> crate::error::Result<()> {
-        crate::workflow::dataflow::Dataflow::<()>::new(&flow)
-            .map_err(crate::error::Error::Custom)?;
+        crate::workflow::preflight::validate(&flow, &engine.node_registry)?;
         Self::persist_flow_workspace(engine, agent_id, &flow).await?;
         if flow_content_hash(&engine.flow.read().expect("flow lock")) != flow_content_hash(&flow) {
             *engine.flow_report.write().expect("flow report lock") = None;
@@ -463,11 +462,11 @@ impl AgentEngineActor {
                         let engine = engine.lock().await;
                         let flow = match flow {
                             Some(flow) => {
-                                if let Err(error) =
-                                    crate::workflow::dataflow::Dataflow::<()>::new(&flow)
-                                {
-                                    let _ = reply
-                                        .send(Err(crate::error::Error::Custom(error.to_string())));
+                                if let Err(error) = crate::workflow::preflight::validate(
+                                    &flow,
+                                    &engine.node_registry,
+                                ) {
+                                    let _ = reply.send(Err(error));
                                     running.store(false, Ordering::SeqCst);
                                     return;
                                 }
