@@ -64,7 +64,7 @@ try {
   }
   const executablePath = process.env.PDF_TEST_CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined);
   browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 900 } });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('dialog', dialog => dialog.accept());
@@ -89,7 +89,7 @@ try {
   // …and the status keeps "retrying" although the host frame said running
   // (workspace status row + inspector overview row + workbench status bar
   // all show it).
-  assert.equal(await page.getByText('retrying', { exact: true }).count(), 2, 'status must read retrying');
+  assert.equal(await page.getByText('retrying', { exact: true }).count(), 3, 'status must read retrying');
 
   // Stage 2: the request ultimately fails for good.
   sendFrame({ id: 4, event: 'agent', data: { agent: '/root/alpha', event: { Error: 'fatal boom' } } });
@@ -102,7 +102,7 @@ try {
   // The fatal error renders and the status flips to error (both rows).
   await assert.doesNotReject(() => page.getByText('fatal boom').waitFor({ state: 'visible' }));
   await page.waitForTimeout(300);
-  assert.equal(await page.getByText('error', { exact: true }).count(), 2, 'status must read error');
+  assert.equal(await page.getByText('error', { exact: true }).count(), 3, 'status must read error');
   assert.equal(await page.getByText('retrying', { exact: true }).count(), 0, 'retrying must not survive the fatal error');
   assert.equal(await page.locator('pre', { hasText: 'fatal boom' }).count(), 1, 'exactly one fatal error item');
 
@@ -112,32 +112,46 @@ try {
   compactFrame(10, { CompactSummaryDelta: { text: '第一部分' } });
   compactFrame(11, { CompactSummaryDelta: { text: '第二部分' } });
   flush();
-  const compact = page.getByRole('region', { name: '上下文压缩' });
-  await compact.getByText('第一部分第二部分').waitFor();
-  await compact.getByText('正在压缩上下文').waitFor();
+  const compactRows = page.getByRole('region', { name: '上下文压缩' });
+  const completed = compactRows.first();
+  const summary = completed.getByText('第一部分第二部分');
+  const progress = completed.getByRole('button', { name: '正在压缩上下文' });
+  await progress.waitFor();
+  assert.equal(await summary.isVisible(), false, 'the live divider starts collapsed');
+  await progress.click();
+  await summary.waitFor();
   compactFrame(12, { CompactPhase: { phase: 'Rebuilding' } });
   flush();
-  await compact.getByText('正在重建上下文').waitFor();
+  await completed.getByText('正在重建上下文').waitFor();
   compactFrame(13, { CompactFinish: { stats: { messages_before: 16, messages_after: 5, freed_tokens: 2500, summary_tokens: 300, duration_ms: 1200 }, error: null } });
   flush();
-  await compact.waitFor({ state: 'detached' });
-  assert.equal(await compact.count(), 0, 'successful compaction dismisses the entire panel');
+  await completed.getByText('上下文已压缩', { exact: false }).waitFor();
+  await completed.getByText('释放约 2.5k tokens', { exact: false }).waitFor();
+  await summary.waitFor();
   compactFrame(14, { CompactStart: { plan: null } });
   compactFrame(15, { CompactFinish: { stats: null, error: 'summary failed' } });
   flush();
-  await compact.getByText('压缩失败').waitFor();
-  await compact.getByText('summary failed').waitFor();
-  assert.equal(await compact.getByText('第一部分第二部分').count(), 0, 'new compaction clears previous summary');
+  const failed = compactRows.last();
+  await failed.getByText('压缩失败：summary failed').waitFor();
+  assert.equal(await failed.getByText('第一部分第二部分').count(), 0);
+  assert.equal(await compactRows.count(), 2, 'another compaction keeps the previous divider');
 
-  sendFrame({ id: 16, event: 'agent', data: { agent: '/root/alpha', event: { UserMessageAcknowledged: 'my previous prompt' } } });
-  sendFrame({ id: 17, event: 'agent', data: { agent: '/root/alpha', event: { MessageInjected: { text: 'background notice', origin: 'Harness' } } } });
+  compactFrame(16, { CompactStart: { plan: null } });
+  compactFrame(17, { CompactFinish: { stats: null, error: null } });
+  sendFrame({ id: 18, event: 'agent', data: { agent: '/root/alpha', event: { UserMessageAcknowledged: 'my previous prompt' } } });
+  sendFrame({ id: 19, event: 'agent', data: { agent: '/root/alpha', event: { MessageInjected: { text: 'background notice', origin: 'Harness' } } } });
   flush();
   await page.getByText('background notice').waitFor();
+  assert.equal(await compactRows.count(), 2, 'a no-op does not leave a divider');
+  assert.ok(await failed.evaluate(row => {
+    const next = row.nextElementSibling;
+    return next?.textContent?.includes('my previous prompt');
+  }), 'the divider stays before messages sent after compaction');
   await page.keyboard.press('Control+r');
-  const history = page.getByRole('dialog', { name: 'Prompt history' });
+  const history = page.getByRole('dialog', { name: 'Prompt 历史' });
   await history.getByText('my previous prompt').waitFor();
   assert.equal(await history.getByText('background notice').count(), 0, 'injected messages do not enter prompt history');
-  await history.getByPlaceholder('Filter prompts').fill('previous');
+  await history.getByPlaceholder('过滤 prompt').fill('previous');
   await history.getByText('my previous prompt').click();
   assert.equal(await page.getByPlaceholder('输入消息…').inputValue(), 'my previous prompt');
 

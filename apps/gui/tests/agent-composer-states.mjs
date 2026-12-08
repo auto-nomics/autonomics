@@ -3,14 +3,10 @@
 // existing Chromium executable.
 //
 // Covers the composer action/state machine over a live mock gateway:
-//   idle        → round send button, no ring, no terminated chip,
-//   STREAMING   → send swaps to 终止 (cancel) with a rotating status ring
-//                 (sky while streaming); the status chip shows streaming…,
-//   click 终止   → POST /agents/{path}/cancel fires and the draft survives,
-//   CANCELLED   → send returns, the 「已终止」 chip appears until the next
-//                 turn,
-//   composer icons → 压缩对话 POSTs /compact, DAG(fork) icon lives in the
-//                 composer now (not the tab strip).
+//   idle and cancelled → round send button without a status ring
+//   streaming and compacting → cancel button and ring match the lifecycle color
+//   cancel → POST /agents/{path}/cancel fires and the draft survives
+//   composer icons → compact POSTs /compact and the DAG button is present
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -75,7 +71,7 @@ try {
   }
   const executablePath = process.env.PDF_TEST_CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined);
   browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 900 } });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('dialog', dialog => dialog.accept());
@@ -91,7 +87,6 @@ try {
   assert.ok(await send.isDisabled(), 'send is disabled with an empty draft');
   assert.equal(await page.getByRole('button', { name: '终止' }).count(), 0, 'no cancel button while idle');
   assert.equal(await page.locator('[data-status-ring]').count(), 0, 'no ring while idle');
-  assert.equal(await page.getByText('已终止').count(), 0, 'no terminated chip while idle');
 
   // ── a turn starts: send becomes cancel with a rotating status ring. ──
   sendFrame({ id: 1, event: 'agent', data: { agent: '/root/alpha', event: { LifecycleChanged: 'STREAMING' } } });
@@ -101,11 +96,25 @@ try {
   assert.equal(await page.getByRole('button', { name: '发送' }).count(), 0, 'send hides while a turn runs');
   const ring = page.locator('[data-status-ring]');
   await ring.waitFor({ state: 'visible' });
-  assert.ok(
-    await ring.evaluate((el) => el.classList.contains('border-sky-400')),
-    'the streaming ring is sky-colored',
-  );
-  await page.getByText('streaming…').waitFor({ state: 'visible' });
+  const form = page.locator('form').filter({ has: composer });
+  const hint = 'Ctrl+Enter 发送 · Ctrl+R 搜索 prompt 历史';
+  assert.equal(await composer.getAttribute('placeholder'), `输入消息… ${hint}`);
+  assert.equal(await form.getByText(hint, { exact: true }).count(), 0);
+  const assertStatusColor = async (color) => {
+    await page.waitForFunction(({ color, label }) => {
+      const button = document.querySelector(`button[aria-label="${label}"]`);
+      const ring = document.querySelector('[data-status-ring]');
+      if (!button || !ring) return false;
+      return button.classList.contains(`text-${color}`)
+        && getComputedStyle(button).color === getComputedStyle(ring).borderTopColor;
+    }, { color, label: '终止' });
+  };
+  await assertStatusColor('sky-400');
+  assert.equal(await form.getByText('streaming…').count(), 0, 'no streaming text in the composer');
+
+  sendFrame({ id: 2, event: 'agent', data: { agent: '/root/alpha', event: { LifecycleChanged: 'COMPACTING' } } });
+  await assertStatusColor('violet-400');
+  assert.equal(await form.getByText('compacting…').count(), 0, 'no compacting text in the composer');
 
   // ── cancel: fires the POST and keeps the draft (it is not a submit). ──
   await composer.fill('未完成的草稿');
@@ -114,10 +123,11 @@ try {
   assert.equal(posted.cancel, 1, 'cancel POSTed to /agents/{path}/cancel');
   assert.equal(await composer.inputValue(), '未完成的草稿', 'cancel must not clear the draft');
 
-  // ── CANCELLED: send returns, the terminated chip appears. ──
-  sendFrame({ id: 2, event: 'agent', data: { agent: '/root/alpha', event: { LifecycleChanged: 'CANCELLED' } } });
+  // ── CANCELLED: send returns. ──
+  sendFrame({ id: 3, event: 'agent', data: { agent: '/root/alpha', event: { LifecycleChanged: 'CANCELLED' } } });
   flush();
-  await page.getByText('已终止').waitFor({ state: 'visible' });
+  await send.waitFor({ state: 'visible' });
+  assert.equal(await form.getByText('已终止').count(), 0, 'no termination text in the composer');
   assert.equal(await page.getByRole('button', { name: '终止' }).count(), 0, 'cancel button gone after termination');
   assert.equal(await page.locator('[data-status-ring]').count(), 0, 'ring gone after termination');
   assert.ok(!(await send.isDisabled()), 'send is enabled again with a draft');
@@ -127,6 +137,40 @@ try {
   await page.waitForTimeout(200);
   assert.equal(posted.compact, 1, 'compact POSTed to /agents/{path}/compact');
   assert.equal(await page.getByRole('button', { name: '查看 agent DAG' }).count(), 1, 'DAG (fork) icon is in the composer');
+
+  await page.evaluate(async () => {
+    const { registerEditorKind } = await import('/src/app/workbench/editor-registry.ts');
+    const { openEditor } = await import('/src/app/workbench/workbench-store.ts');
+    registerEditorKind({
+      kind: 'composer-document-fixture',
+      title: () => '目标文档',
+      body: () => null,
+      mount: 'keep-alive',
+      agentContext: () => ({ content: '文档预览内容' }),
+    });
+    openEditor({ kind: 'composer-document-fixture', params: {}, activate: false });
+  });
+  const bind = form.getByRole('button', { name: '绑定文档上下文', exact: true });
+  assert.equal(await bind.innerText(), '', 'the binding control is icon-only');
+  await bind.click();
+  await page.getByRole('dialog').getByRole('option', { name: '目标文档', exact: true }).click();
+  const attachments = form.getByRole('region', { name: '本次消息附件' });
+  const bound = attachments.getByRole('button', { name: '预览文档上下文' });
+  assert.equal(await bound.innerText(), '目标文档');
+
+  await composer.evaluate(input => {
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File(['test image'], 'fixture.png', { type: 'image/png' }));
+    input.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  });
+  const image = attachments.getByRole('button', { name: 'fixture.png', exact: true });
+  await image.waitFor();
+  await bound.click();
+  await page.getByRole('dialog').getByText(/文档预览内容/).waitFor();
+  await page.keyboard.press('Escape');
+  await attachments.getByRole('button', { name: '解除文档绑定' }).click();
+  assert.equal(await bound.count(), 0);
+  assert.ok(await image.isVisible(), 'unbinding leaves the pasted image attached');
 
   assert.deepEqual(errors, []);
   console.log('agent-composer-states: all assertions passed');

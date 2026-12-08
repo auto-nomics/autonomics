@@ -160,7 +160,7 @@ try{
  assert.ok(binding.path?.startsWith('/root/illustrator_'));
  assert.equal(specialists.size,3,'reopening a canvas reuses its specialist');
  await activeSurface.getByTestId('main-menu-trigger').click();await page.getByText('打开插画专家对话',{exact:true}).click();
- const composer=page.locator('textarea[placeholder="输入消息…"]:visible');await composer.waitFor();
+ const composer=page.locator('textarea[aria-label="输入消息…"]:visible');await composer.waitFor();
  assert.equal(await page.getByRole('combobox',{name:'Agent 上下文目标',exact:true}).inputValue(),binding.id);
  await composer.fill('请调整这张图的布局');await page.getByRole('button',{name:'发送',exact:true}).click();
  await until(()=>sent.length===1,'native Agent chat sends request');

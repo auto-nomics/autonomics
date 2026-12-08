@@ -3,9 +3,9 @@
     "ariaLabel": "Context compaction",
     "rebuilding": "Rebuilding context",
     "compressing": "Compacting context",
-    "failed": "Compaction failed",
-    "done": "Compaction complete",
-    "noop": "Nothing to compact",
+    "done": "Context compacted",
+    "failureReason": "Compaction failed: {{reason}}",
+    "freed": "freed about {{tokens}} tokens",
     "plan": "Summarizing {{head}} messages (about {{headTokens}} tokens), keeping the last {{tail}}",
     "stats": "{{before}} → {{after}} messages · freed about {{freed}} tokens · {{seconds}}s"
   },
@@ -90,11 +90,8 @@
     "compact": "Compact conversation",
     "compactTitle": "Compact conversation (Compact)",
     "viewDag": "View agent DAG",
-    "turnRunningTitle": "Turn in progress: {{status}}",
     "runningDefault": "running",
-    "terminated": "Cancelled",
-    "terminatedTitle": "The previous turn was cancelled",
-    "hint": "Ctrl+Enter to send · Ctrl+R to search prompt history"
+    "inputPlaceholder": "{{prompt}} Ctrl+Enter to send · Ctrl+R to search prompt history"
   },
   "image": {
     "reading": "Reading image…",

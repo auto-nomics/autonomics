@@ -1,7 +1,6 @@
-import { parseContextMessage, resourceKey, serializeContext } from "@/features/context/context-model";
-import { DraftContextAttachments } from "@/features/context/draft-context-attachments";
+import { DraftContextAttachments, parseContextMessage, resourceKey, serializeContext } from "@/features/context";
 import i18next from "i18next";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Archive,
@@ -9,7 +8,6 @@ import {
   Brain,
   Check,
   ChevronDown,
-  CircleSlash,
   Cpu,
   GitFork,
   Square,
@@ -72,6 +70,8 @@ const TERMINAL_LIFECYCLE = new Set([
 
 export type AgentComposerProps = {
   activeAgent: string;
+  contextControl?: ReactNode;
+  contextAttachments?: ReactNode;
   draft: string;
   /** In-flight POST marker (`"send"` covers the window before the first
    *  lifecycle event arrives). */
@@ -105,9 +105,7 @@ export type AgentComposerProps = {
   onChangeEffort: (path: string, effort: string) => Promise<void>;
   onDraftChange: (value: string) => void;
   onSend: () => void;
-  /** 终止当前回复(POST /agents/{id}/cancel)。回合进行中发送按钮变成
-   *  终止键;取消后后端发 LifecycleChanged(Cancelled),composer 露出
-   *  「已终止」状态直到下一个回合。 */
+  /** 终止当前回复(POST /agents/{id}/cancel)。 */
   onCancel: () => void;
   /** 压缩对话(POST /agents/{id}/compact)——composer 内的 Archive 图标。 */
   onCompact: () => void;
@@ -139,8 +137,6 @@ export function AgentComposer(props: AgentComposerProps) {
   const lifecycle = (status ?? "idle").toLowerCase();
   const turnActive =
     busy === "send" || streamingActive || !TERMINAL_LIFECYCLE.has(lifecycle);
-  const terminated =
-    !turnActive && (lifecycle.includes("cancel") || lifecycle.includes("abort"));
   const tone = agentStatusTone(status);
   const running = statusLabel(status);
   const currentGroup = props.modelGroups.find(group => group.name === props.modelInfo?.group) ?? null;
@@ -324,12 +320,12 @@ export function AgentComposer(props: AgentComposerProps) {
           )}
         </div>
       )}
-      {/* Card-style composer: borderless textarea with a floating
-          round send button, meta row below (model / hints / streaming). */}
       <div className="rounded-xl border border-input bg-background transition-colors focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
         {imageError && <p role="alert" className="px-3 pt-2 text-xs text-destructive">{imageError}</p>}
         {pasting && <p role="status" className="px-3 pt-2 text-xs text-muted-foreground">{t("image.reading")}</p>}
-        <DraftContextAttachments resources={attachedDraft?.resources ?? []} onRemove={resource => props.onDraftChange(visibleDraft + serializeContext((attachedDraft?.resources ?? []).filter(item => resourceKey(item) !== resourceKey(resource))))} />
+        <DraftContextAttachments resources={attachedDraft?.resources ?? []} onRemove={resource => props.onDraftChange(visibleDraft + serializeContext((attachedDraft?.resources ?? []).filter(item => resourceKey(item) !== resourceKey(resource))))}>
+          {props.contextAttachments}
+        </DraftContextAttachments>
         <div className="flex items-end gap-2 px-2.5 pt-2">
           <Textarea
             value={visibleDraft}
@@ -371,7 +367,8 @@ export function AgentComposer(props: AgentComposerProps) {
                 props.onSend();
               }
             }}
-            placeholder={t("composer.placeholder")}
+            aria-label={t("composer.placeholder")}
+            placeholder={t("composer.inputPlaceholder", { prompt: t("composer.placeholder") })}
             className="max-h-48 min-h-9 resize-none overflow-y-auto border-0 bg-transparent px-0 py-1 focus-visible:ring-0 md:text-sm dark:bg-transparent"
           />
           {turnActive ? (
@@ -390,7 +387,7 @@ export function AgentComposer(props: AgentComposerProps) {
                 type="button"
                 size="icon"
                 variant="secondary"
-                className="rounded-full"
+                className={cn("rounded-full", tone.text)}
                 onClick={props.onCancel}
                 aria-label={t("composer.cancel")}
                 title={t("composer.cancelTitle", { status: running || t("composer.runningDefault") })}
@@ -454,10 +451,8 @@ export function AgentComposer(props: AgentComposerProps) {
             <span className="truncate">{effortLabel(props.agentEffort)}</span>
             <ChevronDown className={cn("size-3 shrink-0 transition-transform", effortPickerOpen && "rotate-180")} />
           </button>
-          <span className="truncate">{t("composer.hint")}</span>
-          {/* 回合操作收进 composer:压缩 / DAG(fork);右侧是进行中
-           * 或已终止的状态提示。 */}
           <div className="ml-auto flex shrink-0 items-center gap-0.5">
+            {props.contextControl}
             <Button
               size="icon-xs"
               variant="ghost"
@@ -478,20 +473,6 @@ export function AgentComposer(props: AgentComposerProps) {
             >
               <GitFork className="size-3.5" />
             </Button>
-            {turnActive ? (
-              <span
-                className={cn("flex items-center gap-1 pl-1", tone.text)}
-                title={t("composer.turnRunningTitle", { status: running || t("composer.runningDefault") })}
-              >
-                <span className="size-1.5 animate-pulse rounded-full bg-current motion-reduce:animate-none" />
-                {running || t("composer.runningDefault")}…
-              </span>
-            ) : terminated ? (
-              <span className="flex items-center gap-1 pl-1 text-muted-foreground" title={t("composer.terminatedTitle")}>
-                <CircleSlash className="size-3" />
-                {t("composer.terminated")}
-              </span>
-            ) : null}
           </div>
         </div>
       </div>

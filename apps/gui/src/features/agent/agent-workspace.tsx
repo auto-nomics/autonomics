@@ -22,7 +22,7 @@ import { openResourceLink } from "./resource-links";
 import { attachCitationHoverCards } from "@/features/wiki/citation-hover-card";
 import { useAgentMarkdown } from "./agent-markdown";
 import { IntelligentResponse } from "./intelligent-response";
-import type { AgentInfo, AgentModelInfo, ChatItem, CompactionView, ModelGroup, ModelRow, QueuedMessage, StoredAgent } from "@/types";
+import type { AgentInfo, AgentModelInfo, ChatItem, ModelGroup, ModelRow, QueuedMessage, StoredAgent } from "@/types";
 import { Button } from "@/components/ui/button";
 import {
   Command,
@@ -56,6 +56,7 @@ import {
 } from "./agent";
 import { ToolPayloadPreview, ToolPayloadView, parseMaybeJson } from "./agent-json";
 import { AgentComposer } from "./composer";
+import { CompactionRow } from "./compaction-row";
 
 /** The workspace renders through a portal into the active agent editor
  *  tab's slot (or an off-document container while no slot is attached).
@@ -68,33 +69,6 @@ export type AgentWorkspaceMode = "docked";
 const DEFAULT_WINDOW = 60;
 const LOAD_CHUNK = 80;
 const MAX_WINDOW = 500;
-
-function CompactionPanel({ compaction }: { compaction: CompactionView }) {
-  const { t } = useTranslation("agent");
-  const [open, setOpen] = useState(compaction.running || !!compaction.error);
-
-  useLayoutEffect(() => {
-    setOpen(compaction.running || !!compaction.error);
-  }, [compaction.running, compaction.error]);
-
-  // Progress belongs to the active pass. Keep failures visible, but dismiss
-  // successful (including no-op) passes instead of leaving a stale panel.
-  if (!compaction.running && !compaction.error) return null;
-
-  return (
-    <section aria-label={t("compaction.ariaLabel")} className="rounded-md border bg-muted/30 p-3 text-sm" aria-live="polite">
-      <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-        <summary className="cursor-pointer font-medium">
-          {compaction.running ? (compaction.phase === "Rebuilding" ? t("compaction.rebuilding") : t("compaction.compressing")) : compaction.error ? t("compaction.failed") : compaction.stats ? t("compaction.done") : t("compaction.noop")}
-        </summary>
-        {compaction.plan && <p className="mt-1 text-xs text-muted-foreground">{t("compaction.plan", { head: compaction.plan.head_messages, headTokens: compaction.plan.head_tokens, tail: compaction.plan.tail_messages })}</p>}
-        {compaction.summary && <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words font-sans text-xs">{compaction.summary}</pre>}
-        {compaction.error && <p className="mt-2 text-destructive">{compaction.error}</p>}
-      </details>
-      {compaction.stats && <p className="mt-2 text-xs text-muted-foreground">{t("compaction.stats", { before: compaction.stats.messages_before, after: compaction.stats.messages_after, freed: compaction.stats.freed_tokens, seconds: (compaction.stats.duration_ms / 1000).toFixed(1) })}</p>}
-    </section>
-  );
-}
 
 function formatTime(time: number) {
   return new Date(time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -248,6 +222,8 @@ function ThinkingTrace({
 const MessageItem = memo(function MessageItem({ message, streamingId, display, expanded, onToggle, onCopy }: MessageItemProps) {
   const { t } = useTranslation("agent");
   const isStreaming = message.id === streamingId;
+
+  if (message.compaction) return <CompactionRow compaction={message.compaction} />;
 
   if (message.role === "user") {
     const attached = parseContextMessage(message.text);
@@ -405,8 +381,6 @@ type TranscriptAreaProps = {
   expanded: Record<number, boolean>;
   onToggle: (id: number, open: boolean) => void;
   onCopy: (text: string) => void;
-  compaction?: CompactionView;
-  compactionKey: string;
   empty: boolean;
   loadEarlier: () => void;
   atBottom: boolean;
@@ -414,7 +388,7 @@ type TranscriptAreaProps = {
   setViewport: (node: HTMLDivElement | null) => void;
 };
 
-function TranscriptArea({ historyLoading, hiddenCount, blocks, streamingId, display, expanded, onToggle, onCopy, compaction, compactionKey, empty, loadEarlier, atBottom, onScrollToBottom, setViewport }: TranscriptAreaProps) {
+function TranscriptArea({ historyLoading, hiddenCount, blocks, streamingId, display, expanded, onToggle, onCopy, empty, loadEarlier, atBottom, onScrollToBottom, setViewport }: TranscriptAreaProps) {
   const { t } = useTranslation("agent");
   return <div className="relative flex min-h-0 flex-1">
     <ScrollArea viewportRef={setViewport} className="min-h-0 flex-1" contentClassName="space-y-3 p-3 sm:p-4">
@@ -452,7 +426,6 @@ function TranscriptArea({ historyLoading, hiddenCount, blocks, streamingId, disp
               renderItem(block.message)
             );
           })}
-          {compaction && <CompactionPanel key={compactionKey} compaction={compaction} />}
           {empty && (
             <div className="p-8 text-center text-sm text-muted-foreground">{t("transcript.empty")}</div>
           )}
@@ -477,7 +450,8 @@ export type AgentWorkspaceProps = {
   /** The active agent editor tab's slot DOM node; null while no agent tab
    *  is active (the detached fallback keeps the subtree mounted). */
   dockedSlot: HTMLDivElement | null;
-  contextTarget?: ReactNode;
+  contextControl?: ReactNode;
+  contextAttachments?: ReactNode;
   agents: AgentInfo[];
   activeAgent: string;
   /** False while the host editor tab is occluded (keep-alive hidden). The
@@ -487,7 +461,6 @@ export type AgentWorkspaceProps = {
   statuses: Record<string, string>;
   messages: ChatItem[];
   queuedMessages?: QueuedMessage[];
-  compaction?: CompactionView;
   /** True while the active agent's session history is being fetched;
    *  renders chat-shaped skeleton placeholders instead of the transcript. */
   historyLoading: boolean;
@@ -517,9 +490,7 @@ export type AgentWorkspaceProps = {
   onChangeEffort: (path: string, effort: string) => Promise<void>;
   onDraftChange: (value: string) => void;
   onSendMessage: (context?: string) => Promise<boolean>;
-  /** 终止当前回复(POST /agents/{id}/cancel)。回合进行中发送按钮变成
-   *  终止键;取消后后端发 LifecycleChanged(Cancelled),composer 露出
-   *  「已终止」状态直到下一个回合。 */
+  /** 终止当前回复(POST /agents/{id}/cancel)。 */
   onCancel: () => void;
   /** 压缩对话(POST /agents/{id}/compact)——composer 内的 Archive 图标。 */
   onCompact: () => void;
@@ -761,9 +732,7 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
     expanded,
     onToggle: toggleExpand,
     onCopy: copyMessage,
-    compaction: props.compaction,
-    compactionKey: activeAgent,
-    empty: !messages.length && !streaming && !props.compaction,
+    empty: !messages.length && !streaming,
     loadEarlier,
     atBottom,
     onScrollToBottom: scrollToBottom,
@@ -920,8 +889,10 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
               </ol>
             </section>
           )}
-          <ContextBasket actions={props.contextTarget} />
+          <ContextBasket />
           <AgentComposer
+            contextControl={props.contextControl}
+            contextAttachments={props.contextAttachments}
             activeAgent={activeAgent}
             draft={draft}
             busy={busy}

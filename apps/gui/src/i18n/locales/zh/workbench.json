@@ -212,7 +212,6 @@
     "followDesc": "使用最近查看的文档，切回对话后继续保留",
     "followLabel": "跟随 · {{title}}",
     "noDoc": "待选择文档",
-    "defaultLabel": "绑定文档",
     "pinHeading": "固定文档",
     "candidatesEmpty": "打开知识词条、阅读器或插件项目后，即可在这里选择。",
     "selectionChip": "选区 · {{title}} ({{count}}字)",

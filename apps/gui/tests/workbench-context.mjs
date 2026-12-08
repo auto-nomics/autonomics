@@ -9,7 +9,7 @@ server.stdout.on('data', chunk => output += chunk); server.stderr.on('data', chu
 try {
   for (let n = 0; !output.includes(origin); n++) { if (server.exitCode !== null || n > 1200) throw new Error(output); await new Promise(r => setTimeout(r, 50)); }
   browser = await chromium.launch({ executablePath: process.env.PDF_TEST_CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined), args: ['--no-sandbox'] });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } }); page.setDefaultTimeout(10000); page.setDefaultNavigationTimeout(60000);
+  const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 1000 } }); page.setDefaultTimeout(10000); page.setDefaultNavigationTimeout(60000);
   // Pre-open both agents as view tabs (the persisted open-tab list) so the
   // tab strip exposes /root/beta for switching below.
   await page.addInitScript(() => localStorage.setItem('autonomics.openTabs', JSON.stringify(['/root/alpha', '/root/beta'])));
@@ -130,8 +130,13 @@ try {
     return store.allGroups(store.getWorkbenchState().groups).flatMap(([, group]) => group.editors).find(editor => editor.kind === 'context-fixture').id;
   });
   const targetPicker = page.locator('[data-agent-workspace="/root/alpha"]').getByRole('button', { name: '绑定文档上下文' });
+  const composerForm = page.locator('form').filter({ has: composer });
+  const boundContents = composerForm.getByRole('region', { name: '本次消息附件' });
+  const previewBinding = boundContents.getByRole('button', { name: '预览文档上下文' });
+  assert.equal(await targetPicker.innerText(), '', 'the binding control is icon-only');
   await targetPicker.click();
   await page.getByRole('dialog').getByRole('option', { name: '目标文档', exact: true }).click();
+  assert.equal(await previewBinding.innerText(), '目标文档', 'the bound document appears inside the composer');
   await page.evaluate(async id => {
     const store = await import('/src/app/workbench/workbench-store.ts');
     store.patchEditorState(id, { selection: 'latest selection' });
@@ -141,19 +146,19 @@ try {
   await page.waitForTimeout(100);
   assert.ok(sends.at(-1).text.includes('latest selection'), 'pinned target sends its latest state');
   assert.ok(sends.at(-1).text.includes('latest live document without a layout update'), 'send resolves the live document again');
-  await page.locator('[data-agent-workspace="/root/alpha"]').getByRole('button', { name: '预览文档上下文' }).click();
+  await previewBinding.click();
   await page.getByRole('dialog').getByText(/latest live document without a layout update/).waitFor();
   await page.keyboard.press('Escape');
   await page.evaluate(async id => {
     const store = await import('/src/app/workbench/workbench-store.ts');
     store.closeEditor(id);
   }, targetId);
-  assert.equal(await targetPicker.innerText(), '绑定文档', 'closing the target clears its binding');
+  await boundContents.waitFor({ state: 'hidden' });
   await page.evaluate(async () => {
     const store = await import('/src/app/workbench/workbench-store.ts');
     store.openEditor({ kind: 'context-fixture', params: {}, activate: false });
   });
-  assert.equal(await targetPicker.innerText(), '绑定文档', 'reopening a resource does not restore a closed binding');
+  assert.equal(await boundContents.count(), 0, 'reopening a resource does not restore a closed binding');
   await targetPicker.click();
   await page.getByRole('dialog').getByRole('option', { name: /跟随当前文档/ }).click();
   await page.evaluate(async id => {
@@ -184,7 +189,7 @@ try {
 
   // A new agent has no context ID yet. Bind a real file with unsaved
   // changes before the first message, and retain the binding on activation.
-  const fresh = await browser.newPage({ viewport: { width: 1100, height: 760 } });
+  const fresh = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1100, height: 760 } });
   fresh.setDefaultTimeout(10000);
   fresh.on('pageerror', error => errors.push(error.message));
   await fresh.addInitScript(() => {
@@ -218,8 +223,9 @@ try {
   const freshBinding = fresh.getByRole('button', { name: '绑定文档上下文', exact: true });
   await freshBinding.click();
   await fresh.getByRole('dialog').getByRole('option', { name: 'methylation.md', exact: true }).click();
-  assert.equal(await freshBinding.innerText(), 'methylation.md', 'binding works before a session exists');
-  await fresh.getByRole('button', { name: '预览文档上下文' }).click();
+  const freshPreview = fresh.getByRole('region', { name: '本次消息附件' }).getByRole('button', { name: '预览文档上下文' });
+  assert.equal(await freshPreview.innerText(), 'methylation.md', 'binding works before a session exists');
+  await freshPreview.click();
   await fresh.getByRole('dialog').getByText(/Unsaved methylation protocol/).waitFor();
   await fresh.keyboard.press('Escape');
   await fresh.getByPlaceholder('输入消息…').fill('Review this protocol');
@@ -229,7 +235,7 @@ try {
   const activated = fresh.waitForResponse(response => response.url().endsWith('/agents/a1/sessions/first/history'));
   await fresh.evaluate(() => window.sendContextEvent(`id: 1\nevent: agent\ndata: ${JSON.stringify({ agent: '/root/alpha', event: { ContextActivated: { id: 'first', title: null } } })}\n\n`));
   await activated;
-  assert.equal(await freshBinding.innerText(), 'methylation.md', 'activation retains the chosen document');
+  assert.equal(await freshPreview.innerText(), 'methylation.md', 'activation retains the chosen document');
   await fresh.getByRole('complementary', { name: '工作台侧栏', exact: true }).getByRole('button', { name: '视图位置', exact: true }).click();
   await fresh.getByRole('menuitemradio', { name: '主侧边栏', exact: true }).waitFor();
   await fresh.waitForTimeout(200); // let the menu entrance animation settle

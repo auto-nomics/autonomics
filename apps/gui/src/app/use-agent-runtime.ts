@@ -19,6 +19,7 @@ import type {
   AgentModelInfo,
   BackendMessage,
   ChatItem,
+  CompactionView,
   GatewayFrame,
   ModelGroup,
   ModelRow,
@@ -199,7 +200,6 @@ export function useAgentRuntime() {
   const [statuses, setStatuses] = useState<Record<string, string>>({});
   const [messages, setMessages] = useState<MessageMap>({});
   const [queuedMessages, setQueuedMessages] = useState<Record<string, import("@/types").QueuedMessage[]>>({});
-  const [compactions, setCompactions] = useState<Record<string, import("@/types").CompactionView>>({});
   const [historyLoading, setHistoryLoading] = useState<Record<string, boolean>>({});
   const [streaming, setStreaming] = useState<Record<string, ChatItem | null>>({});
   const [rawMessages, setRawMessages] = useState<RawMessageMap>({});
@@ -469,14 +469,35 @@ export function useAgentRuntime() {
       };
       if (event.Compact !== undefined) {
         const compact = event.Compact.event;
-        setCompactions(current => {
-          const previous = current[agent];
-          if (compact?.CompactStart) return { ...current, [agent]: { running: true, phase: null, summary: "", plan: compact.CompactStart.plan ?? null, stats: null, error: null } };
-          if (!previous) return current;
-          if (compact?.CompactPhase) return { ...current, [agent]: { ...previous, phase: compact.CompactPhase.phase } };
-          if (compact?.CompactSummaryDelta) return { ...current, [agent]: { ...previous, summary: previous.summary + compact.CompactSummaryDelta.text } };
-          if (compact?.CompactFinish) return { ...current, [agent]: { ...previous, running: false, phase: null, stats: compact.CompactFinish.stats ?? null, error: compact.CompactFinish.error ?? null } };
-          return current;
+        if (compact?.CompactStart) {
+          appendMessage(agent, {
+            ...makeItem("status", ""),
+            compaction: { running: true, phase: null, summary: "", plan: compact.CompactStart.plan ?? null, stats: null, error: null },
+          });
+          return;
+        }
+        setMessages(current => {
+          const transcript = current[agent];
+          const row = transcript?.find(item => item.compaction?.running);
+          const previous = row?.compaction;
+          if (!row || !previous) return current;
+
+          let next: CompactionView;
+          if (compact?.CompactPhase) {
+            next = { ...previous, phase: compact.CompactPhase.phase };
+          } else if (compact?.CompactSummaryDelta) {
+            next = { ...previous, summary: previous.summary + compact.CompactSummaryDelta.text };
+          } else if (compact?.CompactFinish) {
+            const { stats, error } = compact.CompactFinish;
+            if (!stats && !error) {
+              return { ...current, [agent]: transcript.filter(item => item !== row) };
+            }
+            next = { ...previous, running: false, phase: null, stats: stats ?? null, error: error ?? null };
+          } else {
+            return current;
+          }
+
+          return { ...current, [agent]: transcript.map(item => item === row ? { ...item, compaction: next } : item) };
         });
       } else if (event.TextDelta !== undefined) {
         appendStreamDelta("assistant", event.TextDelta);
@@ -989,7 +1010,6 @@ export function useAgentRuntime() {
     activeContextId,
     // transcript
     messages,
-    compactions,
     historyLoading,
     streaming,
     rawMessages,

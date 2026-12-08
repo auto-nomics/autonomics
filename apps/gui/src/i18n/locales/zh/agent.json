@@ -3,9 +3,9 @@
     "ariaLabel": "上下文压缩",
     "rebuilding": "正在重建上下文",
     "compressing": "正在压缩上下文",
-    "failed": "压缩失败",
-    "done": "压缩完成",
-    "noop": "无需压缩",
+    "done": "上下文已压缩",
+    "failureReason": "压缩失败：{{reason}}",
+    "freed": "释放约 {{tokens}} tokens",
     "plan": "总结 {{head}} 条消息（约 {{headTokens}} tokens），保留最近 {{tail}} 条",
     "stats": "{{before}} → {{after}} 条消息 · 释放约 {{freed}} tokens · {{seconds}} 秒"
   },
@@ -90,11 +90,8 @@
     "compact": "压缩对话",
     "compactTitle": "压缩对话（Compact）",
     "viewDag": "查看 agent DAG",
-    "turnRunningTitle": "回合进行中：{{status}}",
     "runningDefault": "运行中",
-    "terminated": "已终止",
-    "terminatedTitle": "上一回合已被终止",
-    "hint": "Ctrl+Enter 发送 · Ctrl+R 搜索 prompt 历史"
+    "inputPlaceholder": "{{prompt}} Ctrl+Enter 发送 · Ctrl+R 搜索 prompt 历史"
   },
   "image": {
     "reading": "正在读取图片…",

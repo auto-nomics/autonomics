@@ -90,30 +90,29 @@ export function AgentStatusIcon({ status, className }: { status?: string; classN
   return <Icon aria-hidden className={cn("size-3 shrink-0 motion-reduce:animate-none", tone, className)} />;
 }
 
-/** Status → color tones for composer accents (the rotating ring around
- * the send button while a turn runs, the in-flight chip). Arm order
- * mirrors agentStatusIconMeta so icon color and ring color always agree. */
+/** Status → colors for the composer cancel button and its rotating ring. Arm order
+ * mirrors agentStatusIconMeta. The ring overrides the app-wide border color. */
 export function agentStatusTone(status?: string) {
   const value = (status ?? "idle").toLowerCase();
   if (value.includes("error") || value.includes("fail")) {
-    return { border: "border-destructive", text: "text-destructive" };
+    return { border: "border-destructive!", text: "text-destructive" };
   }
   if (value.includes("retry") || value.includes("tool")) {
-    return { border: "border-amber-400", text: "text-amber-400" };
+    return { border: "border-amber-400!", text: "text-amber-400" };
   }
   if (value.includes("stream") || value.includes("request") || value === "running") {
-    return { border: "border-sky-400", text: "text-sky-400" };
+    return { border: "border-sky-400!", text: "text-sky-400" };
   }
   if (value.includes("compact") || value.includes("waiting")) {
-    return { border: "border-violet-400", text: "text-violet-400" };
+    return { border: "border-violet-400!", text: "text-violet-400" };
   }
   if (value.includes("cancel") || value.includes("abort")) {
-    return { border: "border-muted-foreground/60", text: "text-muted-foreground" };
+    return { border: "border-muted-foreground/60!", text: "text-muted-foreground" };
   }
   if (value.includes("completed")) {
-    return { border: "border-emerald-500/80", text: "text-emerald-500/80" };
+    return { border: "border-emerald-500/80!", text: "text-emerald-500/80" };
   }
-  return { border: "border-muted-foreground/50", text: "text-muted-foreground" };
+  return { border: "border-muted-foreground/50!", text: "text-muted-foreground" };
 }
 
 export function statusLabel(status?: string) {

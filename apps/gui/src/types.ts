@@ -37,6 +37,7 @@ export type ChatItem = {
   role: "user" | "assistant" | "thinking" | "tool" | "error" | "status" | "system";
   text: string;
   usage?: string;
+  compaction?: CompactionView;
   kind?: "thinking" | "tool_call" | "tool_result";
   /** Provenance kind of a system-side item — absent for user/assistant turns. */
   origin?: "system" | "agent";

@@ -212,7 +212,6 @@
     "followDesc": "Uses the most recently viewed document; kept when you switch back to the chat",
     "followLabel": "Follow · {{title}}",
     "noDoc": "No document selected",
-    "defaultLabel": "Bind document",
     "pinHeading": "Pin document",
     "candidatesEmpty": "Open a wiki entry, reader or plugin project to pick it here.",
     "selectionChip": "Selection · {{title}} ({{count}} chars)",

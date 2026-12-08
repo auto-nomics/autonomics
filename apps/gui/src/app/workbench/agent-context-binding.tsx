@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Eye, FileText, Link2, MousePointer2, TextSelect, Unlink, X } from "lucide-react";
+import { FileText, Link2, MousePointer2, TextSelect, Unlink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import type { ContextResource } from "@/features/context/context-model";
+import { DraftAttachmentChip, type ContextResource } from "@/features/context";
 import { editorKind } from "./editor-registry";
 import { clearEditorSelection, getEditorSelections, useEditorSelections, type EditorTextSelection } from "./editor-selection";
 import { allGroups, getWorkbenchState, useWorkbenchState } from "./workbench-store";
@@ -52,53 +52,19 @@ export function useAgentContextBinding() {
         content: selection.text,
       }));
   const resource = getResource();
-  const label = mode === "$follow" ? t("contextBinding.followLabel", { title: resource?.title ?? t("contextBinding.noDoc") }) : resource?.title ?? t("contextBinding.defaultLabel");
+  const label = mode === "$follow" ? t("contextBinding.followLabel", { title: resource?.title ?? t("contextBinding.noDoc") }) : resource?.title ?? "";
   const choose = (value: string) => { setMode(value); setPickerOpen(false); };
 
-  const control = <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1" data-agent-context-binding="">
-    <div className="flex min-w-0 max-w-full items-center gap-0.5">
-      <Button size="xs" variant="secondary" className="min-w-0 max-w-56 justify-start rounded-md font-normal text-muted-foreground"
-        aria-label={t("contextBinding.bindAria")} title={mode ? t("contextBinding.changeTitle", { label }) : t("contextBinding.pickTitle")}
-        onClick={() => setPickerOpen(true)}>
-        {mode === "$follow" ? <MousePointer2 data-icon="inline-start" /> : <Link2 data-icon="inline-start" />}
-        <span className="min-w-0 truncate">{label}</span>
-      </Button>
-      {resource && <Button size="icon-xs" variant="ghost" aria-label={t("contextBinding.previewAria")} title={t("contextBinding.previewTitle")} onClick={() => setPreviewOpen(true)}><Eye /></Button>}
-      {mode && <Button size="icon-xs" variant="ghost" aria-label={t("contextBinding.unbindAria")} title={t("contextBinding.unbindAria")} onClick={() => setMode("")}><X /></Button>}
-    </div>
-    {trackedSelections.map((selection) => {
-      const snippet = selection.text.replace(/\s+/g, " ").trim();
-      return (
-        <div
-          key={selection.editorId}
-          className="flex min-w-0 max-w-64 items-center gap-0.5 overflow-hidden rounded-md border border-border/70 bg-secondary/70 pl-1.5 pr-0.5 text-xs"
-          data-agent-tracked-selection={selection.editorId}
-        >
-          <button
-            type="button"
-            className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden py-0.5 text-left hover:text-foreground"
-            aria-label={t("contextBinding.selectionPreviewAria")}
-            title={t("contextBinding.selectionChipTitle", { title: selection.editorTitle, count: selection.text.length })}
-            onClick={() => setPreviewSelection(selection)}
-          >
-            <TextSelect className="size-3 shrink-0 text-primary" />
-            <span className="max-w-24 shrink truncate font-medium text-foreground">{selection.editorTitle}</span>
-            <span className="min-w-0 flex-1 truncate text-muted-foreground">“{snippet}”</span>
-            <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">({selection.text.length})</span>
-          </button>
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            className="shrink-0"
-            aria-label={t("contextBinding.clearSelectionAria")}
-            title={t("contextBinding.clearSelectionAria")}
-            onClick={() => clearEditorSelection(selection.editorId)}
-          >
-            <X />
-          </Button>
-        </div>
-      );
-    })}
+  const control = <div data-agent-context-binding="">
+    <Button
+      size="icon-xs"
+      variant="ghost"
+      aria-label={t("contextBinding.bindAria")}
+      title={mode ? t("contextBinding.changeTitle", { label }) : t("contextBinding.pickTitle")}
+      onClick={() => setPickerOpen(true)}
+    >
+      {mode === "$follow" ? <MousePointer2 /> : <Link2 />}
+    </Button>
     <Dialog open={pickerOpen} onOpenChange={setPickerOpen}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
@@ -129,21 +95,51 @@ export function useAgentContextBinding() {
         </Command>
       </DialogContent>
     </Dialog>
-    <Dialog open={previewOpen && Boolean(resource)} onOpenChange={setPreviewOpen}>
-      <DialogContent className="max-h-[80dvh] overflow-y-auto sm:max-w-2xl">
-        <DialogHeader><DialogTitle>{resource?.title}</DialogTitle><DialogDescription>{resource?.scope}</DialogDescription></DialogHeader>
-        <pre className="whitespace-pre-wrap break-words text-xs">{resource?.content}</pre>
-      </DialogContent>
-    </Dialog>
-    <Dialog open={Boolean(previewSelection)} onOpenChange={(open) => { if (!open) setPreviewSelection(null); }}>
-      <DialogContent className="max-h-[80dvh] overflow-y-auto sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>{previewSelection ? t("reader.selectionTitle", { title: previewSelection.editorTitle }) : ""}</DialogTitle>
-          <DialogDescription>{t("contextBinding.selectionScope")}</DialogDescription>
-        </DialogHeader>
-        <pre className="whitespace-pre-wrap break-words text-xs">{previewSelection?.text}</pre>
-      </DialogContent>
-    </Dialog>
   </div>;
-  return { control, getResource, getSelectionResources };
+
+  const attachments = mode || trackedSelections.length ? (
+    <div className="contents" data-agent-context-binding="">
+      {mode && (
+        <DraftAttachmentChip
+          icon={mode === "$follow" ? <MousePointer2 className="size-3 shrink-0" /> : <Link2 className="size-3 shrink-0" />}
+          previewLabel={t("contextBinding.previewAria")}
+          previewTitle={t("contextBinding.previewTitle")}
+          removeLabel={t("contextBinding.unbindAria")}
+          onPreview={resource ? () => setPreviewOpen(true) : undefined}
+          onRemove={() => { setMode(""); setPreviewOpen(false); }}
+        >
+          {label}
+        </DraftAttachmentChip>
+      )}
+      {trackedSelections.map(selection => (
+        <DraftAttachmentChip
+          key={selection.editorId}
+          icon={<TextSelect className="size-3 shrink-0" />}
+          previewLabel={t("contextBinding.selectionPreviewAria")}
+          previewTitle={t("contextBinding.selectionChipTitle", { title: selection.editorTitle, count: selection.text.length })}
+          removeLabel={t("contextBinding.clearSelectionAria")}
+          onPreview={() => setPreviewSelection(selection)}
+          onRemove={() => clearEditorSelection(selection.editorId)}
+        >
+          {t("contextBinding.selectionChip", { title: selection.editorTitle, count: selection.text.length })}
+        </DraftAttachmentChip>
+      ))}
+      <Dialog open={previewOpen && Boolean(resource)} onOpenChange={setPreviewOpen}>
+        <DialogContent className="max-h-[80dvh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader><DialogTitle>{resource?.title}</DialogTitle><DialogDescription>{resource?.scope}</DialogDescription></DialogHeader>
+          <pre className="whitespace-pre-wrap break-words text-xs">{resource?.content}</pre>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={Boolean(previewSelection)} onOpenChange={(open) => { if (!open) setPreviewSelection(null); }}>
+        <DialogContent className="max-h-[80dvh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>{previewSelection ? t("reader.selectionTitle", { title: previewSelection.editorTitle }) : ""}</DialogTitle>
+            <DialogDescription>{t("contextBinding.selectionScope")}</DialogDescription>
+          </DialogHeader>
+          <pre className="whitespace-pre-wrap break-words text-xs">{previewSelection?.text}</pre>
+        </DialogContent>
+      </Dialog>
+    </div>
+  ) : null;
+  return { control, attachments, getResource, getSelectionResources };
 }
