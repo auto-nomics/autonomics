@@ -75,11 +75,12 @@ async fn js(toolset: &Toolset, code: &str) -> ToolResult {
 }
 
 #[tokio::test]
-async fn js_is_the_only_direct_model_tool() {
+async fn model_can_call_registered_tools_directly_and_through_js() {
     let (toolset, _) = toolset(Arc::default());
     let advertised = toolset.model_tools();
-    assert_eq!(advertised.len(), 1);
-    assert_eq!(advertised[0].name, "js");
+    for name in ["js", "echo", "gated"] {
+        assert!(advertised.iter().any(|tool| tool.name == name), "{name}");
+    }
 
     let direct = ToolUse {
         id: "direct".to_owned(),
@@ -92,8 +93,12 @@ async fn js_is_the_only_direct_model_tool() {
         .unwrap()
         .remove(0);
     assert_eq!(result.tool_use_id, "direct");
-    assert_eq!(result.is_error, Some(true));
-    assert!(result.text_content().contains("Use 'js'"));
+    assert_eq!(
+        result.content,
+        agentik_core::tools::ToolResultContent::Json(json!({"count": 2}))
+    );
+    let scripted = js(&toolset, "console.log(await tools.echo({count: 2}));").await;
+    assert!(scripted.text_content().contains(r#""count":2"#));
 }
 
 #[tokio::test]

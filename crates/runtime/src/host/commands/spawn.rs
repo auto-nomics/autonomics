@@ -248,8 +248,15 @@ mod spawn_tests {
             registry.register_all(tools).unwrap();
             let toolset = Toolset::from_registry(Arc::new(registry), None);
             let model_tools = toolset.model_tools();
-            assert_eq!(model_tools.len(), 1);
-            assert_eq!(model_tools[0].name, "js");
+            for name in [
+                "js",
+                "dag_shell",
+                "flow_schema",
+                "run_flow",
+                "bib_resolve_citekeys",
+            ] {
+                assert!(model_tools.iter().any(|tool| tool.name == name), "{name}");
+            }
         }
     }
 

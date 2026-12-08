@@ -25,7 +25,7 @@ struct JsInput {
 struct JsTool;
 
 pub fn registration() -> ToolRegistration {
-    ToolRegistration::from(JsTool).as_model_entrypoint()
+    ToolRegistration::from(JsTool).as_script_entrypoint()
 }
 
 #[async_trait]

@@ -22,7 +22,7 @@ use agentik_sdk::types::tools::{ToolResult, ToolUse};
 pub struct ToolRegistration {
     pub definition: ToolDefinition,
     pub implementation: std::sync::Arc<dyn DynToolFunction>,
-    model_entrypoint: bool,
+    script_entrypoint: bool,
 }
 
 impl ToolRegistration {
@@ -33,13 +33,13 @@ impl ToolRegistration {
         Self {
             definition,
             implementation,
-            model_entrypoint: false,
+            script_entrypoint: false,
         }
     }
 
-    /// Expose this registration as the model's only direct tool.
-    pub fn as_model_entrypoint(mut self) -> Self {
-        self.model_entrypoint = true;
+    /// Mark this tool as the session entrypoint for calling tools from scripts.
+    pub fn as_script_entrypoint(mut self) -> Self {
+        self.script_entrypoint = true;
         self
     }
 }
@@ -52,7 +52,7 @@ impl<T: super::ToolFunction + 'static> From<T> for ToolRegistration {
             // T: ToolFunction implies T: DynToolFunction via the blanket impl,
             // so this coercion is automatic.
             implementation: std::sync::Arc::new(tool),
-            model_entrypoint: false,
+            script_entrypoint: false,
         }
     }
 }
@@ -68,7 +68,7 @@ impl<T: super::ToolFunction + 'static> From<T> for ToolRegistration {
 #[derive(Clone)]
 pub struct ToolRegistry {
     tools: HashMap<String, ToolRegistration>,
-    model_entrypoint: Option<String>,
+    script_entrypoint: Option<String>,
 }
 
 impl Default for ToolRegistry {
@@ -81,7 +81,7 @@ impl ToolRegistry {
     pub fn new() -> Self {
         Self {
             tools: HashMap::new(),
-            model_entrypoint: None,
+            script_entrypoint: None,
         }
     }
 
@@ -92,13 +92,13 @@ impl ToolRegistry {
                 message: format!("Tool '{}' is already registered", name),
             });
         }
-        if registration.model_entrypoint {
-            if let Some(existing) = &self.model_entrypoint {
+        if registration.script_entrypoint {
+            if let Some(existing) = &self.script_entrypoint {
                 return Err(ToolError::RegistryError {
-                    message: format!("Model tool entrypoint '{existing}' is already registered"),
+                    message: format!("Script tool entrypoint '{existing}' is already registered"),
                 });
             }
-            self.model_entrypoint = Some(name.clone());
+            self.script_entrypoint = Some(name.clone());
         }
         self.tools.insert(name, registration);
         Ok(())
@@ -645,49 +645,20 @@ impl Toolset {
 
     /// Tools advertised to the model for this session.
     pub fn model_tools(&self) -> Vec<ToolDefinition> {
-        match self.model_entrypoint() {
-            Some(name) => self
-                .registry
-                .get(name)
-                .map(|tool| tool.definition.clone())
-                .into_iter()
-                .collect(),
-            None => self.tools(),
-        }
+        self.tools()
     }
 
-    pub(crate) fn model_entrypoint(&self) -> Option<&str> {
-        self.registry.model_entrypoint.as_deref()
+    pub(crate) fn script_entrypoint(&self) -> Option<&str> {
+        self.registry.script_entrypoint.as_deref()
     }
 
-    /// Dispatch a model tool-use batch through the advertised entrypoint.
+    /// Dispatch direct tools and scripted tool calls through the same toolset.
     pub async fn execute_model(
         &self,
         toolcalls: &[ToolUse],
         notify_tx: Option<super::task_runtime::BgTaskNotifyTx>,
     ) -> Result<Vec<ToolResult>, ToolError> {
-        let Some(entrypoint) = self.model_entrypoint() else {
-            return self.execute(toolcalls, notify_tx).await;
-        };
-
-        let mut allowed = Vec::new();
-        let mut rejected = Vec::new();
-        for call in toolcalls {
-            if call.name == entrypoint {
-                allowed.push(call.clone());
-            } else {
-                rejected.push(ToolResult::error_with_id(
-                    &call.id,
-                    format!("Use '{entrypoint}' to call '{}' from a script.", call.name),
-                ));
-            }
-        }
-        if !allowed.is_empty() {
-            let mut results = self.execute(&allowed, notify_tx).await?;
-            results.extend(rejected);
-            return Ok(results);
-        }
-        Ok(rejected)
+        self.execute(toolcalls, notify_tx).await
     }
 
     pub fn tools(&self) -> Vec<ToolDefinition> {

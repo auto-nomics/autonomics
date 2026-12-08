@@ -113,7 +113,7 @@ mod tests {
         let prompt = SystemPromptBuilder::default()
             .build_js_tooluse_guidance()
             .parse();
-        assert!(prompt.contains("only direct tool call"));
+        assert!(prompt.contains("Call a registered tool directly"));
         assert!(prompt.contains("toolDefinitions()"));
         assert!(prompt.contains("await tools.view_task_results"));
         assert!(prompt.contains("## Task planning"));

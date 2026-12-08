@@ -375,14 +375,8 @@ impl Context {
                         .send_event(AgentEvent::ToolBackgroundComplete { seq, ok });
                     let status = if ok { "completed" } else { "failed" };
                     let details = if ok { "output" } else { "error details" };
-                    let command = match self.toolset.model_entrypoint() {
-                        Some(entrypoint) => format!(
-                            "`{entrypoint}` with `console.log(await tools.view_task_results({{task: {seq}}}));`"
-                        ),
-                        None => format!("`view_task_results` with task={seq}"),
-                    };
                     let note = format!(
-                        "Background task '{name}' (#{seq}) has {status}. Use {command} to view the {details}."
+                        "Background task '{name}' (#{seq}) has {status}. Use `view_task_results` with task={seq} to view the {details}."
                     );
                     let _ = self.remember(Message::injected(note));
                 }
@@ -1258,7 +1252,7 @@ impl Context {
 
     async fn build_context(&mut self) -> Result<Vec<Message>> {
         let builder = system_prompt_builder::SystemPromptBuilder::default().build_wiki_guidance();
-        let mut builder = match self.toolset.model_entrypoint() {
+        let mut builder = match self.toolset.script_entrypoint() {
             Some("js") => builder.build_js_tooluse_guidance(),
             _ => builder.build_tooluse_guidance(),
         };
