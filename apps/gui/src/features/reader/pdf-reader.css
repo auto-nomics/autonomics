@@ -478,6 +478,8 @@
   filter: var(--reader-page-filter);
 }
 .reader-text-layer {
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
   --scale-round-x: .000001px;
   --scale-round-y: .000001px;
   text-size-adjust: none;
@@ -501,6 +503,10 @@
   color: transparent;
   cursor: text;
   transform-origin: 0% 0%;
+}
+.reader-text-layer span:not(.markedContent) {
+  font-size: calc(var(--text-scale-factor) * var(--font-height, 0px));
+  transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(calc(1 / var(--min-font-size)));
 }
 .reader-text-layer ::selection { background: color-mix(in srgb, var(--primary) 42%, transparent); }
 .reader-text-layer br::selection { background: transparent; }
@@ -703,7 +709,7 @@
   color: transparent;
   white-space: pre;
 }
-.reader-text-layer span.markedContent { top: 0; height: 0; }
+.reader-text-layer span.markedContent { display: contents; }
 /* PDF.js creates font measurement canvases outside the reader. */
 .hiddenCanvasElement {
   position: absolute;

@@ -24,7 +24,7 @@ try {
   }
   const executablePath = process.env.PDF_TEST_CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined);
   browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
-  const page = await browser.newPage({ viewport: { width: 1400, height: 1000 }, deviceScaleFactor: 1.5 });
+  const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1400, height: 1000 }, deviceScaleFactor: 1.5 });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   let annotations = [], structureRequests = 0, fail = false, failPatch = false;
@@ -123,7 +123,7 @@ try {
   await page.waitForSelector('.reader-annotation-outline');
   assert.equal(annotations.length, 1, 'Clicking a highlight must not delete it');
   assert.equal(await inspector.getAttribute('data-slot'), 'hover-card-content');
-  await inspector.getByRole('button', { name: '发送到 Agent' }).click();
+  await inspector.getByRole('button', { name: 'Send to agent' }).click();
   assert.deepEqual(await page.evaluate(() => window.references), [{ text: 'The invented sources', page: 1 }]);
   await inspector.hover();
   await page.mouse.move(10, 10);

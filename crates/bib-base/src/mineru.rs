@@ -360,7 +360,10 @@ pub fn markdown_from_zip(zip_bytes: &[u8]) -> Result<MineruZipOutput> {
         let mut entry = archive
             .by_index(index)
             .map_err(|e| Error::Unknown(format!("MinerU zip entry unreadable: {e}")))?;
-        let name = entry.name().to_owned();
+        let name = entry
+            .name()
+            .map_err(|e| Error::Unknown(format!("MinerU zip entry name unreadable: {e}")))?
+            .into_owned();
         all_names.push(name.clone());
         if name.ends_with("/full.md") || name == "full.md" {
             let mut text = String::new();

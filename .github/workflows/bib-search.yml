@@ -54,12 +54,12 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_PROFILE_TEST_DEBUG: '0'
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: '3.12'
       - uses: dtolnay/rust-toolchain@1.96
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           key: bib-search-${{ matrix.os }}
       - name: Locate Windows libclang
@@ -86,7 +86,7 @@ jobs:
           probe=target/debug/examples/search_recovery_probe
           if [ "${{ runner.os }}" = Windows ]; then probe="$probe.exe"; fi
           python scripts/qualify_bib_search_recovery.py --probe "$probe" --output "search-recovery-${{ runner.os }}.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: search-recovery-${{ runner.os }}

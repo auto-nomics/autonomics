@@ -21,7 +21,7 @@
  * DOMPurify profile in `lib/markdown`.
  */
 import type { ElementNode } from "comark";
-import mathPlugin from "comark/plugins/math";
+import mathPlugin from "@comark/plugin-katex";
 import breaksPlugin from "comark/plugins/breaks";
 import katex from "katex";
 import { escapeHtml } from "@/lib/markdown";

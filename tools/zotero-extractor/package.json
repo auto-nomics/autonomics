@@ -10,10 +10,10 @@
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
-    "@napi-rs/canvas": "0.1.100",
+    "@napi-rs/canvas": "1.2.1",
     "fastest-levenshtein": "1.0.16",
-    "onnxruntime-web": "1.27.0",
-    "pako": "2.1.0"
+    "onnxruntime-web": "1.31.1",
+    "pako": "3.0.3"
   },
   "devDependencies": {
     "esbuild": "0.28.2"

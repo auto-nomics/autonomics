@@ -6,6 +6,6 @@ export default defineConfig({
   build: {
     outDir: "dist/sdk",
     lib: { entry: "src/index.ts", formats: ["es"], fileName: "agent-demo", cssFileName: "styles" },
-    rollupOptions: { external: ["react", "react/jsx-runtime", "react/jsx-dev-runtime"] },
+    rolldownOptions: { external: ["react", "react/jsx-runtime", "react/jsx-dev-runtime"] },
   },
 });

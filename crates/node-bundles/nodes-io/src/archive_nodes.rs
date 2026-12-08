@@ -218,7 +218,7 @@ fn inspect_zip(path: &Path, options: InspectOptions) -> Result<Vec<ArchiveEntry>
     let mut total = 0_u64;
     for index in 0..archive.len() {
         let entry = archive.by_index(index).map_err(|error| error.to_string())?;
-        let path = normalize_member(entry.name())?;
+        let path = normalize_member(&entry.name().map_err(|error| error.to_string())?)?;
         if !paths.insert(path.clone()) {
             return Err(format!("archive contains duplicate member `{path}`"));
         }
@@ -714,7 +714,7 @@ fn extract_zip(
     let mut total = 0_u64;
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index).map_err(|error| error.to_string())?;
-        let normalized = normalize_member(entry.name())?;
+        let normalized = normalize_member(&entry.name().map_err(|error| error.to_string())?)?;
         if !selected(&normalized, &options.include, &options.exclude) {
             continue;
         }

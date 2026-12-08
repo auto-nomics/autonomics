@@ -85,7 +85,7 @@ function PdfPage({
         target.style.width = `${viewport.width}px`;
         target.style.height = `${viewport.height}px`;
         task = page.render({
-          canvasContext: target.getContext("2d")!,
+          canvas: target,
           viewport,
           transform: [ratio, 0, 0, ratio, 0, 0],
         });

@@ -4,7 +4,7 @@ import { WikiDemoBlock } from "./demo-attachment";
 
 const codeSelector = 'pre > code[class~="language-wiki-demo" i]';
 
-type MountedBlock = { host: HTMLElement; source: string; key: number; wasHidden: boolean };
+type MountedBlock = { host: HTMLElement; source: string; key: number; wasHidden: HTMLElement["hidden"] };
 
 export function WikiVisualBlocks({ root, splitPreview = false }: {
   root: RefObject<HTMLElement | null>;

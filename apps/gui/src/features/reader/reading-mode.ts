@@ -346,18 +346,21 @@ export class ReadingModeView {
   private async renderCropCanvas(index: number, rect: number[], maxScale: number, maxPixels: number, signal?: AbortSignal): Promise<HTMLCanvasElement> {
     const page = await this.pdf.getPage(index + 1);
     if (this.disposed || signal?.aborted) throw new DOMException('Image rendering cancelled', 'AbortError');
-    const base = page.getViewport({ scale: 1 }).convertToViewportRectangle(rect);
-    const area = Math.max(1, Math.abs((base[2] - base[0]) * (base[3] - base[1])));
+    const [x1, y1, x2, y2] = rect;
+    const base = page.getViewport({ scale: 1 });
+    const [baseX1, baseY1] = base.convertToViewportPoint(x1, y1);
+    const [baseX2, baseY2] = base.convertToViewportPoint(x2, y2);
+    const area = Math.max(1, Math.abs((baseX2 - baseX1) * (baseY2 - baseY1)));
     const scale = Math.min(maxScale, Math.sqrt(maxPixels / area));
     const viewport = page.getViewport({ scale });
-    const bounds = viewport.convertToViewportRectangle(rect);
-    const left = Math.min(bounds[0], bounds[2]), top = Math.min(bounds[1], bounds[3]);
+    const left = Math.min(baseX1, baseX2) * scale;
+    const top = Math.min(baseY1, baseY2) * scale;
     const canvas = document.createElement('canvas');
-    canvas.width = Math.ceil(Math.abs(bounds[2] - bounds[0]));
-    canvas.height = Math.ceil(Math.abs(bounds[3] - bounds[1]));
+    canvas.width = Math.ceil(Math.abs(baseX2 - baseX1) * scale);
+    canvas.height = Math.ceil(Math.abs(baseY2 - baseY1) * scale);
     if (!canvas.width || !canvas.height) throw new Error('Empty image region');
     canvas.style.width = `${canvas.width / scale}px`;
-    const task = page.render({ canvasContext: canvas.getContext('2d')!, viewport, transform: [1, 0, 0, 1, -left, -top] });
+    const task = page.render({ canvas, viewport, transform: [1, 0, 0, 1, -left, -top] });
     const cancel = () => task.cancel();
     signal?.addEventListener('abort', cancel, { once: true });
     this.tasks.add(task);

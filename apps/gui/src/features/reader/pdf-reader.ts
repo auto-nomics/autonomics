@@ -1,7 +1,7 @@
 import { annotationPath, structurePath, readerLocationId, beginReaderSession, isReaderSession, registerReaderSession, releaseReaderSession, findTextRanges, trapReaderFocus, restoreReaderFocus, type ReaderSearchTarget, type ReaderWorkspaceOptions } from "./reader-target";
 import { i18next } from "./i18n";
 import * as pdfjs from "pdfjs-dist";
-import type { PDFDocumentProxy, PDFPageProxy, PageViewport, RenderTask } from "pdfjs-dist";
+import type { PDFDocumentLoadingTask, PDFDocumentProxy, PageViewport, RenderTask } from "pdfjs-dist";
 import { TextLayer } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { bundledPdfAssets } from "@/components/pdf-assets";
@@ -176,6 +176,7 @@ export async function openPdfReader(options: {
 }
 
 class ZoteroStylePdfReader {
+  private documentTask: PDFDocumentLoadingTask | null = null;
   private document: PDFDocumentProxy | null = null;
   private pageInfos = new Map<number, PageInfo>();
   private pageViews = new Map<number, PageView>();
@@ -1128,7 +1129,7 @@ class ZoteroStylePdfReader {
 
   private async load(bytes: Uint8Array) {
     this.setStatus(i18next.t("reader:status.parsing"));
-    this.document = await pdfjs.getDocument({
+    this.documentTask = pdfjs.getDocument({
       data: bytes,
       useSystemFonts: true,
       // CMaps for CJK text and metrics for unembedded standard fonts.
@@ -1139,7 +1140,8 @@ class ZoteroStylePdfReader {
       // warnings are spec-pedantry about the source file, so keep only
       // errors visible.
       verbosity: pdfjs.VerbosityLevel.ERRORS,
-    }).promise;
+    });
+    this.document = await this.documentTask.promise;
     if (this.destroyed) return;
 
     this.pageCount = this.document.numPages;
@@ -1232,7 +1234,7 @@ class ZoteroStylePdfReader {
       canvas.width = Math.ceil(viewport.width);
       canvas.height = Math.ceil(viewport.height);
       await proxy.render({
-        canvasContext: canvas.getContext("2d")!,
+        canvas,
         viewport,
       }).promise;
       const holder = button.querySelector(".reader-thumbnail-canvas");
@@ -1396,12 +1398,8 @@ class ZoteroStylePdfReader {
     const pdfRight = pageX0 + (rect.left + rect.width) * pageWidth;
     const pdfBottom = pageY0 + rect.top * pageHeight;
     const pdfTop = pageY0 + (rect.top + rect.height) * pageHeight;
-    const [left, top, right, bottom] = viewport.convertToViewportRectangle([
-      pdfLeft,
-      pdfBottom,
-      pdfRight,
-      pdfTop,
-    ]);
+    const [left, top] = viewport.convertToViewportPoint(pdfLeft, pdfBottom);
+    const [right, bottom] = viewport.convertToViewportPoint(pdfRight, pdfTop);
     return {
       left: Math.min(left, right) / viewport.width,
       top: Math.min(top, bottom) / viewport.height,
@@ -1998,40 +1996,6 @@ class ZoteroStylePdfReader {
     view.rendering = false;
   }
 
-  private alignTextWidths(
-    textLayer: TextLayer,
-    content: Awaited<ReturnType<PDFPageProxy["getTextContent"]>>,
-    viewport: PageViewport,
-  ) {
-    // PDF.js 4.10 can reuse a cached canvas font after resizing its measurement
-    // canvas (which resets that font). At a measured size of 30px this produces
-    // a scaleX about three times too large. Measure the actual DOM advances and
-    // enforce the PDF's widths instead, keeping PDF.js's rotation/min-font scale.
-    const items = content.items.filter((item) => "str" in item);
-    const measurements: Array<{ div: HTMLElement; transform: string; width: number }> = [];
-    textLayer.textDivs.forEach((div, index) => {
-      const transform = div.style.transform;
-      const item = items[index];
-      if (!item || !/scaleX\(/.test(transform) || !div.isConnected) return;
-      const vertical = content.styles[item.fontName]?.vertical;
-      const width = (vertical ? item.height : item.width) * viewport.scale;
-      if (!(width > 0)) return;
-      measurements.push({ div, transform, width });
-      div.style.transform = transform.replace(/scaleX\([^)]*\)|rotate\([^)]*\)/g, "");
-    });
-    // Batch writes and reads to avoid forcing layout once per text item.
-    const widths = measurements.map(({ div }) => {
-      const rect = div.getBoundingClientRect();
-      return viewport.rotation % 180 ? rect.height : rect.width;
-    });
-    measurements.forEach(({ div, transform, width }, index) => {
-      const measured = widths[index];
-      div.style.transform = measured > 0
-        ? transform.replace(/scaleX\([^)]*\)/, `scaleX(${width / measured})`)
-        : transform;
-    });
-  }
-
   private async renderPage(page: number) {
     const view = this.pageViews.get(page);
     const document = this.document;
@@ -2049,19 +2013,19 @@ class ZoteroStylePdfReader {
       const context = view.canvas.getContext("2d")!;
       const scaleX = view.canvas.width / viewport.width;
       const scaleY = view.canvas.height / viewport.height;
-      context.setTransform(scaleX, 0, 0, scaleY, 0, 0);
-      context.clearRect(0, 0, viewport.width, viewport.height);
+      context.clearRect(0, 0, view.canvas.width, view.canvas.height);
 
       const task = proxy.render({
-        canvasContext: context,
+        canvas: view.canvas,
         viewport,
+        transform: [scaleX, 0, 0, scaleY, 0, 0],
       });
       view.task = task;
       await task.promise;
       if (this.destroyed || view.generation !== generation) return;
 
       view.text.replaceChildren();
-      view.text.style.setProperty("--scale-factor", String(viewport.scale));
+      view.text.style.setProperty("--total-scale-factor", String(viewport.scale * viewport.userUnit));
       const textContent = await proxy.getTextContent();
       if (this.destroyed || view.generation !== generation) return;
       // Match the language of PDF.js's measurement canvas. Inheriting the UI
@@ -2075,7 +2039,6 @@ class ZoteroStylePdfReader {
       view.textTask = textLayer;
       await textLayer.render();
       if (this.destroyed || view.generation !== generation) return;
-      this.alignTextWidths(textLayer, textContent, viewport);
       this.textSelection.register(view.text);
       view.rendered = true;
       this.renderPageAnnotations(page, view);
@@ -2157,7 +2120,7 @@ class ZoteroStylePdfReader {
       this.cancelRender(view);
       view.text.replaceChildren();
     }
-    this.document?.destroy().catch(() => undefined);
+    void this.documentTask?.destroy().catch(() => undefined);
     this.externalSidebar?.remove();
     this.root.remove();
   }
