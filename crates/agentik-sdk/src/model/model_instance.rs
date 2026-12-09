@@ -8,6 +8,7 @@ use crate::model::oauth_context::{OAuthContext, RefreshCallback};
 use crate::model::sanitize::sanitize_messages;
 use crate::provider::client::AnthropicApiClient;
 use crate::provider::client::ApiClient;
+use crate::provider::gemini::oauth::GeminiOAuthType;
 use crate::provider::gemini::oauth::{
     AI_STUDIO_BASE_URL, GEMINI_CLI_BASE_URL, GeminiTokenBlob, LEGACY_GEMINI_CLI_BASE_URL,
     looks_like_token_blob as gemini_looks_like_token_blob,
@@ -31,6 +32,19 @@ pub struct Model {
     /// ChatGPT 订阅 OAuth 运行时（仅 openai provider；其余 provider 为
     /// `None`，401 自愈逻辑整体跳过）。
     oauth: Option<OAuthContext>,
+}
+
+/// Code Assist 通道的 wire 选择：Antigravity 登录使用 Antigravity 客户端身份
+/// （UA + 信封），其余登录类型保持 Gemini CLI 身份。
+fn gemini_code_assist_wire(
+    blob: &crate::provider::gemini::oauth::GeminiTokenBlob,
+    project_id: &str,
+) -> GeminiWire {
+    if blob.oauth_type == GeminiOAuthType::Antigravity {
+        GeminiWire::antigravity(project_id)
+    } else {
+        GeminiWire::code_assist(project_id)
+    }
 }
 
 impl Model {
@@ -97,7 +111,8 @@ impl Model {
                     } else {
                         provider.base_url.clone()
                     };
-                    (url, GeminiWire::code_assist(pid))
+                    // Antigravity 登录的凭据以 Antigravity 客户端身份发请求（UA + 信封）。
+                    (url, gemini_code_assist_wire(&blob, pid))
                 } else {
                     let url = if trimmed_base_url.is_empty()
                         || trimmed_base_url == GEMINI_CLI_BASE_URL
@@ -495,5 +510,33 @@ mod tests {
         let key_model = Model::new(info, &api_key_provider).expect("gemini api key builds");
         assert!(!key_model.is_gemini_oauth());
         assert!(!key_model.is_chatgpt());
+    }
+
+    #[test]
+    fn gemini_wire_identity_follows_oauth_type() {
+        use crate::provider::gemini::oauth::{GeminiOAuthType, GeminiTokenBlob};
+
+        let mut blob = GeminiTokenBlob {
+            access_token: "ya29.test".into(),
+            refresh_token: "1//ref".into(),
+            token_type: "Bearer".into(),
+            scope: None,
+            expires_at: chrono::Utc::now().timestamp() + 3600,
+            oauth_type: GeminiOAuthType::Antigravity,
+            project_id: Some("aicode-consumers".into()),
+            tier_id: None,
+            email: None,
+            last_refresh: chrono::Utc::now(),
+        };
+        let wire = gemini_code_assist_wire(&blob, "aicode-consumers");
+        assert!(wire.is_code_assist());
+        assert!(wire.is_antigravity());
+
+        for other in [GeminiOAuthType::GoogleOne, GeminiOAuthType::CodeAssist] {
+            blob.oauth_type = other;
+            let wire = gemini_code_assist_wire(&blob, "proj-1");
+            assert!(wire.is_code_assist());
+            assert!(!wire.is_antigravity());
+        }
     }
 }

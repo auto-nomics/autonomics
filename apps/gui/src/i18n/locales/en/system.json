@@ -63,6 +63,10 @@
           "label": "Google One",
           "hint": "Personal Gemini subscription, no GCP project required"
         },
+        "antigravity": {
+          "label": "Antigravity",
+          "hint": "Antigravity official OAuth client; paste the callback URL or code after signing in"
+        },
         "code_assist": {
           "label": "GCP Code Assist",
           "hint": "GCP project with Code Assist enabled (auto-detected or manual)"

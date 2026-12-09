@@ -8,6 +8,8 @@
 //!   `POST /v1internal:streamGenerateContent?alt=sse`（流式）或 `/v1internal:generateContent`，
 //!   请求体包一层 `{"model": ..., "project": ..., "request": ...}`，附加 `User-Agent: GeminiCLI/...`，
 //!   响应自动解包 `{"response": ...}`。
+//! - **Antigravity 模式**（[`GeminiWire::antigravity`]）：同一端点，但以 Antigravity 客户端
+//!   身份发请求（Antigravity `User-Agent`，信封含 `requestId` / `userAgent` / `requestType`）。
 //! - **AI Studio 模式**（AI Studio OAuth 无 `project_id` 或 API Key）：
 //!   `POST /v1beta/models/{model}:streamGenerateContent?alt=sse` 或 `:generateContent`，
 //!   请求/响应均为原生 `GenerateContent` 结构。
@@ -16,7 +18,10 @@ use std::collections::HashMap;
 
 use serde_json::{Map, Value, json};
 
-use crate::provider::gemini::oauth::GEMINI_CLI_USER_AGENT;
+use crate::provider::gemini::oauth::{
+    ANTIGRAVITY_REQUEST_TYPE_AGENT, ANTIGRAVITY_USER_AGENT_NAME, GEMINI_CLI_USER_AGENT,
+    antigravity_user_agent,
+};
 use crate::types::errors::{AnthropicError, Result};
 use crate::types::messages::{
     ContentBlock, ContentBlockParam, ImageSource, Message, MessageContent, MessageCreateParams,
@@ -33,32 +38,69 @@ use crate::wire::{ProtocolFeatures, StreamState, ThinkingSupport, WireProtocol, 
 /// Gemini 2.5+/3.x 历史 `functionCall` 缺失真实思考签名时的占位签名（与 sub2api 一致）。
 pub const DUMMY_THOUGHT_SIGNATURE: &str = "skip_thought_signature_validator";
 
+/// Antigravity `requestId` 形态：`agent/<会话 UUID>/<毫秒时间戳>/<轨迹 UUID>/<步序号>`。
+fn antigravity_request_id() -> String {
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    format!(
+        "agent/{}/{}/{}/1",
+        uuid::Uuid::new_v4(),
+        now_ms,
+        uuid::Uuid::new_v4()
+    )
+}
+
 const GEMINI_25_PRO_MAX_THINKING_BUDGET: u32 = 32_768;
 const GEMINI_25_PRO_MIN_THINKING_BUDGET: u32 = 128;
 const GEMINI_25_FLASH_MAX_THINKING_BUDGET: u32 = 24_576;
 const GEMINI_25_FLASH_LITE_MIN_THINKING_BUDGET: u32 = 512;
 
-/// Gemini 协议适配器：通过 `project_id` 决定走 Code Assist (`v1internal`) 还是 AI Studio (`v1beta`)。
+/// Gemini 协议适配器：通过 `project_id` 决定走 Code Assist (`v1internal`) 还是 AI Studio (`v1beta`)，
+/// 并由 `antigravity` 决定是否以 Antigravity 客户端身份发请求（见 [`GeminiWire::antigravity`]）。
 #[derive(Debug, Clone, Default)]
 pub struct GeminiWire {
     project_id: Option<String>,
+    antigravity: bool,
 }
 
 impl GeminiWire {
     /// AI Studio / 标准 `v1beta` 模式。
     #[must_use]
     pub fn ai_studio() -> Self {
-        Self { project_id: None }
+        Self {
+            project_id: None,
+            antigravity: false,
+        }
     }
 
     /// Code Assist `v1internal` 模式（OAuth 且携带 GCP/Google One `project_id`）。
     #[must_use]
     pub fn code_assist(project_id: impl Into<String>) -> Self {
+        Self::code_assist_inner(project_id, false)
+    }
+
+    /// Antigravity 客户端模式：Code Assist `v1internal`，但请求携带 Antigravity 的
+    /// `User-Agent` 与信封字段。
+    ///
+    /// 实测同一 access token 下，`GeminiCLI/...` UA 会被后端以
+    /// `SUBSCRIPTION_REQUIRED` (403) 拒绝，而 Antigravity UA 可以通过。
+    #[must_use]
+    pub fn antigravity(project_id: impl Into<String>) -> Self {
+        Self::code_assist_inner(project_id, true)
+    }
+
+    fn code_assist_inner(project_id: impl Into<String>, antigravity: bool) -> Self {
         let pid = project_id.into();
         let pid = pid.trim().to_string();
         Self {
             project_id: (!pid.is_empty()).then_some(pid),
+            antigravity,
         }
+    }
+
+    /// 是否以 Antigravity 客户端身份发请求。
+    #[must_use]
+    pub fn is_antigravity(&self) -> bool {
+        self.antigravity
     }
 
     #[must_use]
@@ -91,16 +133,32 @@ impl WireProtocol for GeminiWire {
             } else {
                 "/v1internal:generateContent".to_string()
             };
-            let envelope = json!({
-                "model": params.model,
-                "project": project_id,
-                "request": inner,
-            });
-            (
-                endpoint,
-                envelope,
-                vec![("User-Agent", GEMINI_CLI_USER_AGENT)],
-            )
+            let envelope = if self.antigravity {
+                // Antigravity 客户端信封：`userAgent` / `requestType` / `requestId` 与
+                // 官方 CLI 的形态一致（模型 ID 需自带推理档位后缀，如
+                // `gemini-4-neon-high`，不带后缀的 ID 会被后端以 404 拒绝）。
+                json!({
+                    "project": project_id,
+                    "requestId": antigravity_request_id(),
+                    "request": inner,
+                    "model": params.model,
+                    "userAgent": ANTIGRAVITY_USER_AGENT_NAME,
+                    "requestType": ANTIGRAVITY_REQUEST_TYPE_AGENT,
+                })
+            } else {
+                json!({
+                    "model": params.model,
+                    "project": project_id,
+                    "request": inner,
+                })
+            };
+            let user_agent = if self.antigravity {
+                antigravity_user_agent()
+            } else {
+                GEMINI_CLI_USER_AGENT
+            };
+            let headers = vec![("User-Agent", user_agent)];
+            (endpoint, envelope, headers)
         } else {
             let model_segment = params.model.trim_start_matches("models/");
             let endpoint = if streaming {
@@ -1464,5 +1522,66 @@ mod tests {
             }
         ));
         assert!(matches!(all.last(), Some(MessageStreamEvent::MessageStop)));
+    }
+
+    #[test]
+    fn antigravity_wire_sets_antigravity_user_agent_and_envelope() {
+        let wire = GeminiWire::antigravity("aicode-consumers");
+        assert!(wire.is_antigravity());
+        assert!(wire.is_code_assist());
+        let params = MessageCreateBuilder::new("gemini-4-neon-high", 4096)
+            .user("Hello")
+            .build();
+        let req = wire.encode_request(&params, false).unwrap();
+        assert_eq!(req.endpoint_path, "/v1internal:generateContent");
+        assert!(
+            req.headers
+                .iter()
+                .any(|(k, v)| (*k, *v) == ("User-Agent", antigravity_user_agent()))
+        );
+        assert!(
+            antigravity_user_agent().starts_with("antigravity/cli/1.5.27 (aidev_client; os_type=")
+        );
+        assert!(antigravity_user_agent().ends_with("; auth_method=consumer)"));
+
+        let body: Value = serde_json::from_slice(&req.body).unwrap();
+        assert_eq!(body["project"], "aicode-consumers");
+        assert_eq!(body["model"], "gemini-4-neon-high");
+        assert_eq!(body["userAgent"], "antigravity");
+        assert_eq!(body["requestType"], "agent");
+        let request_id = body["requestId"].as_str().unwrap();
+        let parts: Vec<&str> = request_id.split('/').collect();
+        assert_eq!(parts.len(), 5);
+        assert_eq!(parts[0], "agent");
+        assert!(uuid::Uuid::parse_str(parts[1]).is_ok());
+        assert!(parts[2].parse::<i64>().is_ok());
+        assert!(uuid::Uuid::parse_str(parts[3]).is_ok());
+        assert_eq!(parts[4], "1");
+        assert_eq!(body["request"]["contents"][0]["parts"][0]["text"], "Hello");
+        // 推理档位由模型 ID 后缀携带，不再发送 thinkingConfig。
+        assert!(
+            body["request"]["generationConfig"]
+                .get("thinkingConfig")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn gemini_cli_wire_keeps_gemini_cli_user_agent_and_bare_envelope() {
+        let wire = GeminiWire::code_assist("my-gcp-project");
+        assert!(!wire.is_antigravity());
+        let params = MessageCreateBuilder::new("gemini-2.5-pro", 4096)
+            .user("Hello")
+            .build();
+        let req = wire.encode_request(&params, true).unwrap();
+        assert!(
+            req.headers
+                .iter()
+                .any(|(k, v)| (*k, *v) == ("User-Agent", GEMINI_CLI_USER_AGENT))
+        );
+        let body: Value = serde_json::from_slice(&req.body).unwrap();
+        assert!(body.get("requestId").is_none());
+        assert!(body.get("userAgent").is_none());
+        assert!(body.get("requestType").is_none());
     }
 }

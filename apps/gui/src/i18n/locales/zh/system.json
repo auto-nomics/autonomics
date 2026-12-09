@@ -63,6 +63,10 @@
           "label": "Google One",
           "hint": "个人 Gemini 订阅，无需手动配置 GCP 项目"
         },
+        "antigravity": {
+          "label": "Antigravity",
+          "hint": "使用 Antigravity 官方 OAuth 客户端，登录后把回调 URL 或授权码粘贴回来"
+        },
         "code_assist": {
           "label": "GCP Code Assist",
           "hint": "GCP 项目通道，自动发现或手动填写 Project ID"

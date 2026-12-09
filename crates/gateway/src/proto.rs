@@ -693,7 +693,7 @@ pub struct GeminiOAuthCapabilitiesView {
 /// `POST /api/v1/model-config/gemini/oauth/auth-url` body.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct GeminiAuthUrlRequest {
-    /// `google_one` (default), `code_assist`, or `ai_studio`.
+    /// `google_one` (default), `code_assist`, `ai_studio`, or `antigravity`.
     #[serde(default)]
     pub oauth_type: Option<String>,
     #[serde(default)]

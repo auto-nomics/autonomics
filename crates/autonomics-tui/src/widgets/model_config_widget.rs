@@ -170,7 +170,7 @@ pub enum GeminiField {
     CallbackCode,
 }
 
-const GEMINI_OAUTH_TYPES: [&str; 3] = ["google_one", "code_assist", "ai_studio"];
+const GEMINI_OAUTH_TYPES: [&str; 4] = ["google_one", "code_assist", "ai_studio", "antigravity"];
 
 #[derive(Default)]
 pub enum ProviderPanelState {
@@ -1638,6 +1638,7 @@ fn render_gemini_panel(
             match current_oauth_type {
                 "google_one" => "  (Google One / Gemini subscription)",
                 "code_assist" => "  (GCP Code Assist)",
+                "antigravity" => "  (Antigravity official client)",
                 _ => "  (AI Studio custom OAuth client)",
             },
             Style::default().fg(theme.text_faint),

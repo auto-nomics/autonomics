@@ -7,10 +7,15 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-type GeminiOAuthType = "google_one" | "code_assist" | "ai_studio";
+type GeminiOAuthType = "google_one" | "code_assist" | "ai_studio" | "antigravity";
 
 const TIER_OPTIONS: Record<GeminiOAuthType, Array<{ value: string; labelKey: string }>> = {
   google_one: [
+    { value: "google_one_free", labelKey: "config.gemini.tiers.googleOneFree" },
+    { value: "google_ai_pro", labelKey: "config.gemini.tiers.googleAiPro" },
+    { value: "google_ai_ultra", labelKey: "config.gemini.tiers.googleAiUltra" },
+  ],
+  antigravity: [
     { value: "google_one_free", labelKey: "config.gemini.tiers.googleOneFree" },
     { value: "google_ai_pro", labelKey: "config.gemini.tiers.googleAiPro" },
     { value: "google_ai_ultra", labelKey: "config.gemini.tiers.googleAiUltra" },
@@ -60,7 +65,9 @@ export function GeminiOAuthPanel({
 }) {
   const { t } = useTranslation("system");
   const normalizedInitial: GeminiOAuthType =
-    initialOAuthType === "code_assist" || initialOAuthType === "ai_studio"
+    initialOAuthType === "code_assist" ||
+    initialOAuthType === "ai_studio" ||
+    initialOAuthType === "antigravity"
       ? initialOAuthType
       : "google_one";
 
@@ -161,8 +168,8 @@ export function GeminiOAuthPanel({
         </Button>
       </div>
 
-      <div className="grid gap-2 sm:grid-cols-3">
-        {(["google_one", "code_assist", "ai_studio"] as const).map((mode) => {
+      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+        {(["google_one", "code_assist", "ai_studio", "antigravity"] as const).map((mode) => {
           const disabled = mode === "ai_studio" && !aiStudioEnabled;
           const active = oauthType === mode;
           return (

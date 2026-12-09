@@ -5,6 +5,9 @@
 //!   自动按 `project_id` 路由至 Code Assist (`daily-cloudcode-pa.googleapis.com/v1internal`) 或
 //!   AI Studio (`generativelanguage.googleapis.com/v1beta`)，并启用 401 自动刷新自愈。
 //! - API Key 模式：直接填入 AI Studio API Key（`AIza...`），走 `x-goog-api-key` 头访问 `v1beta`。
+//! - Antigravity 模式（[`oauth::GeminiOAuthType::Antigravity`]）：使用 Antigravity 官方 OAuth
+//!   客户端登录，推理请求携带 Antigravity `User-Agent` 与信封字段。后端只接受带推理档位
+//!   后缀的 Gemini 4 模型 ID（如 `gemini-4-neon-high`）。
 
 pub mod oauth;
 
@@ -17,6 +20,7 @@ use crate::wire::WireProtocolKind;
 
 pub const MODEL_GEMINI_4_NEON: &str = "gemini-4-neon";
 pub const MODEL_GEMINI_4_HYDROGEN: &str = "gemini-4-hydrogen";
+pub const MODEL_GEMINI_4_CARBON: &str = "gemini-4-carbon";
 pub const MODEL_GEMINI_2_5_PRO: &str = "gemini-2.5-pro";
 pub const MODEL_GEMINI_2_5_FLASH: &str = "gemini-2.5-flash";
 pub const MODEL_GEMINI_3_FLASH: &str = "gemini-3-flash";
@@ -63,7 +67,7 @@ impl GeminiProvider {
     }
 
     fn model_definitions() -> Vec<ModelInfo> {
-        vec![
+        let mut models = vec![
             entry_with_effort(
                 MODEL_GEMINI_4_NEON,
                 GEMINI_CONTEXT_WINDOW,
@@ -83,8 +87,25 @@ impl GeminiProvider {
             entry(MODEL_GEMINI_3_5_FLASH, GEMINI_CONTEXT_WINDOW, true),
             entry("gemini-3.5-flash-lite", GEMINI_CONTEXT_WINDOW, true),
             entry("gemini-2.0-flash", GEMINI_CONTEXT_WINDOW, false),
-        ]
+        ];
+        // Antigravity 后端只接受带推理档位后缀的 Gemini 4 模型 ID
+        // （如 `gemini-4-neon-high`；不带后缀的 ID 返回 404）。档位由模型 ID 自带，
+        // 请求里不再发送 `thinkingConfig`。
+        models.extend(tiered_entries(MODEL_GEMINI_4_NEON, &TIERS_WITH_XHIGH));
+        models.extend(tiered_entries(MODEL_GEMINI_4_CARBON, &TIERS_STANDARD));
+        models.extend(tiered_entries(MODEL_GEMINI_4_HYDROGEN, &TIERS_WITH_XHIGH));
+        models
     }
+}
+
+const TIERS_WITH_XHIGH: [&str; 4] = ["low", "medium", "high", "xhigh"];
+const TIERS_STANDARD: [&str; 3] = ["low", "medium", "high"];
+
+fn tiered_entries(base: &str, tiers: &[&str]) -> Vec<ModelInfo> {
+    tiers
+        .iter()
+        .map(|tier| entry(&format!("{base}-{tier}"), GEMINI_CONTEXT_WINDOW, false))
+        .collect()
 }
 
 fn entry(name: &str, context_length: u64, thinking: bool) -> ModelInfo {
@@ -106,9 +127,7 @@ fn entry_with_effort(
         .capabilities(true, true, true, thinking)
         .pricing(0.0, 0.0);
     if let Some(effort) = max_effort {
-        builder = builder
-            .thinking_enabled(None)
-            .max_reasoning_effort(effort);
+        builder = builder.thinking_enabled(None).max_reasoning_effort(effort);
     }
     builder.build()
 }
@@ -137,8 +156,16 @@ mod tests {
         assert_eq!(hydrogen.max_reasoning_effort, Some(ReasoningEffort::Xhigh));
 
         assert!(models.iter().any(|m| m.model_name == MODEL_GEMINI_2_5_PRO));
-        assert!(models.iter().any(|m| m.model_name == MODEL_GEMINI_2_5_FLASH));
-        assert!(models.iter().any(|m| m.model_name == MODEL_GEMINI_3_5_FLASH));
+        assert!(
+            models
+                .iter()
+                .any(|m| m.model_name == MODEL_GEMINI_2_5_FLASH)
+        );
+        assert!(
+            models
+                .iter()
+                .any(|m| m.model_name == MODEL_GEMINI_3_5_FLASH)
+        );
         assert_eq!(
             <GeminiProvider as ProviderPreset>::default_auth_method(),
             AuthMethod::GeminiOAuth
@@ -150,6 +177,30 @@ mod tests {
         assert_eq!(
             <GeminiProvider as ProviderPreset>::known_base_urls(),
             vec![oauth::GEMINI_CLI_BASE_URL, oauth::AI_STUDIO_BASE_URL]
+        );
+    }
+
+    #[test]
+    fn preset_contains_antigravity_tier_suffixed_gemini_4_models() {
+        let models = GeminiProvider::preset_models();
+        for name in [
+            "gemini-4-neon-low",
+            "gemini-4-neon-high",
+            "gemini-4-neon-xhigh",
+            "gemini-4-carbon-medium",
+            "gemini-4-hydrogen-high",
+        ] {
+            let info = models
+                .iter()
+                .find(|m| m.model_name == name)
+                .unwrap_or_else(|| panic!("preset contains {name}"));
+            assert!(!info.thinking_enabled, "{name} carries its tier in the id");
+        }
+        assert!(
+            models
+                .iter()
+                .all(|m| m.model_name != "gemini-4-carbon-xhigh"),
+            "carbon has no xhigh tier"
         );
     }
 }

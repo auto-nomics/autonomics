@@ -62,6 +62,56 @@ pub const ENV_CUSTOM_SCOPES: &str = "GEMINI_OAUTH_SCOPES";
 /// 模拟 Gemini CLI 的 User-Agent（Code Assist 内部端点兼容所需）。
 pub const GEMINI_CLI_USER_AGENT: &str = "GeminiCLI/0.1.5 (Windows; AMD64)";
 
+// ─── Antigravity Client Identity ─────────────────────────────────────────────
+
+/// Antigravity 官方 OAuth 回调页（授权结束后需把回调 URL 或授权码粘贴回本应用）。
+pub const ANTIGRAVITY_REDIRECT_URI: &str = "https://antigravity.google/oauth-callback";
+/// Antigravity 个人账号在 Code Assist 后端使用的计费项目。
+pub const ANTIGRAVITY_PROJECT: &str = "aicode-consumers";
+/// 推理信封中的 `userAgent` 字段值。
+pub const ANTIGRAVITY_USER_AGENT_NAME: &str = "antigravity";
+/// 推理信封中的 `requestType` 字段值（agent 会话推理）。
+pub const ANTIGRAVITY_REQUEST_TYPE_AGENT: &str = "agent";
+/// 对齐的 Antigravity CLI 版本（实测 `1.5.27`）。
+pub const ANTIGRAVITY_CLI_VERSION: &str = "1.5.27";
+/// Antigravity UA 中的 CL 号。
+pub const ANTIGRAVITY_CLI_CL: &str = "1039158183";
+
+/// 内置 Antigravity OAuth 客户端 ID（`ANTIGRAVITY_OAUTH_CLIENT_ID` 可覆盖）。
+/// 个人（consumer）账号登录所用的客户端，与官方 CLI 签发 token 的 `aud` 一致。
+pub const ANTIGRAVITY_CLIENT_ID: &str =
+    concat!("1071006060591-", "tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com");
+/// 内置 Antigravity OAuth 客户端 Secret（`ANTIGRAVITY_OAUTH_CLIENT_SECRET` 可覆盖）。
+pub const ANTIGRAVITY_CLIENT_SECRET: &str = concat!("GOCSPX-K58FWR48", "6LdLJ1mLB8sXC4z6qDAf");
+/// Antigravity 客户端默认 scope（与官方客户端签发 token 的 scope 集合一致）。
+pub const ANTIGRAVITY_SCOPES: &str = "openid email profile \
+     https://www.googleapis.com/auth/cloud-platform \
+     https://www.googleapis.com/auth/userinfo.email \
+     https://www.googleapis.com/auth/userinfo.profile \
+     https://www.googleapis.com/auth/aicode \
+     https://www.googleapis.com/auth/cclog \
+     https://www.googleapis.com/auth/experimentsandconfigs";
+pub const ENV_ANTIGRAVITY_CLIENT_ID: &str = "ANTIGRAVITY_OAUTH_CLIENT_ID";
+pub const ENV_ANTIGRAVITY_CLIENT_SECRET: &str = "ANTIGRAVITY_OAUTH_CLIENT_SECRET";
+
+/// Antigravity 官方客户端的 User-Agent，按运行平台生成：
+/// `antigravity/cli/<版本> (aidev_client; os_type=<os>; arch=<arch>; cl=<cl>; auth_method=consumer)`。
+#[must_use]
+pub fn antigravity_user_agent() -> &'static str {
+    static USER_AGENT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        let os_type = std::env::consts::OS;
+        let arch = match std::env::consts::ARCH {
+            "x86_64" => "amd64",
+            "aarch64" => "arm64",
+            other => other,
+        };
+        format!(
+            "antigravity/cli/{ANTIGRAVITY_CLI_VERSION} (aidev_client; os_type={os_type}; arch={arch}; cl={ANTIGRAVITY_CLI_CL}; auth_method=consumer)"
+        )
+    });
+    &USER_AGENT
+}
+
 /// OAuth session 有效期（30 分钟）。
 pub const SESSION_TTL: Duration = Duration::from_secs(30 * 60);
 /// 计算 `expires_at` 时预留的安全窗口（5 分钟）。
@@ -94,6 +144,9 @@ pub enum GeminiOAuthType {
     CodeAssist,
     /// 自定义 OAuth 客户端直连 AI Studio（`generativelanguage.googleapis.com`）。
     AiStudio,
+    /// Antigravity 官方客户端身份（内置 Antigravity OAuth 客户端，走 Code Assist 通道，
+    /// 推理请求携带 Antigravity `User-Agent`）。
+    Antigravity,
 }
 
 impl GeminiOAuthType {
@@ -103,6 +156,7 @@ impl GeminiOAuthType {
             Self::GoogleOne => "google_one",
             Self::CodeAssist => "code_assist",
             Self::AiStudio => "ai_studio",
+            Self::Antigravity => "antigravity",
         }
     }
 
@@ -111,8 +165,9 @@ impl GeminiOAuthType {
             "" | "code_assist" => Ok(Self::CodeAssist),
             "google_one" => Ok(Self::GoogleOne),
             "ai_studio" => Ok(Self::AiStudio),
+            "antigravity" => Ok(Self::Antigravity),
             other => Err(format!(
-                "不支持的 Gemini oauth_type `{other}`，可选值：google_one、code_assist、ai_studio"
+                "不支持的 Gemini oauth_type `{other}`，可选值：google_one、code_assist、ai_studio、antigravity"
             )),
         }
     }
@@ -157,7 +212,10 @@ impl GeminiOAuthClientConfig {
     pub fn has_custom_client(&self) -> bool {
         let id = self.client_id.trim();
         let secret = self.client_secret.trim();
-        !id.is_empty() && !secret.is_empty() && id != GEMINI_CLI_CLIENT_ID
+        !id.is_empty()
+            && !secret.is_empty()
+            && id != GEMINI_CLI_CLIENT_ID
+            && id != ANTIGRAVITY_CLIENT_ID
     }
 }
 
@@ -192,6 +250,17 @@ fn builtin_client_secret() -> String {
     GEMINI_CLI_CLIENT_SECRET.to_string()
 }
 
+/// 内置 Antigravity OAuth client_secret（可用 `ANTIGRAVITY_OAUTH_CLIENT_SECRET` 覆盖）。
+fn builtin_antigravity_client_secret() -> String {
+    if let Ok(v) = std::env::var(ENV_ANTIGRAVITY_CLIENT_SECRET) {
+        let trimmed = v.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    ANTIGRAVITY_CLIENT_SECRET.to_string()
+}
+
 fn has_restricted_scope(scope: &str) -> bool {
     scope.starts_with("https://www.googleapis.com/auth/generative-language")
         || scope.starts_with("https://www.googleapis.com/auth/drive")
@@ -207,6 +276,16 @@ pub fn resolve_effective_oauth(
     oauth_type: GeminiOAuthType,
 ) -> Result<(GeminiOAuthClientConfig, &'static str), String> {
     let mut effective = match oauth_type {
+        // Antigravity 登录类型：固定使用内置 Antigravity OAuth 客户端与其官方回调页。
+        GeminiOAuthType::Antigravity => GeminiOAuthClientConfig {
+            client_id: std::env::var(ENV_ANTIGRAVITY_CLIENT_ID)
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| ANTIGRAVITY_CLIENT_ID.to_string()),
+            client_secret: builtin_antigravity_client_secret(),
+            scopes: normalize_scopes(&cfg.scopes),
+        },
         GeminiOAuthType::CodeAssist | GeminiOAuthType::GoogleOne => GeminiOAuthClientConfig {
             client_id: String::new(),
             client_secret: String::new(),
@@ -256,6 +335,7 @@ pub fn resolve_effective_oauth(
 
     if effective.scopes.is_empty() {
         effective.scopes = match oauth_type {
+            GeminiOAuthType::Antigravity => ANTIGRAVITY_SCOPES.to_string(),
             GeminiOAuthType::AiStudio if !is_builtin => DEFAULT_AI_STUDIO_SCOPES.to_string(),
             _ => DEFAULT_CODE_ASSIST_SCOPES.to_string(),
         };
@@ -294,13 +374,22 @@ pub fn resolve_effective_oauth(
             .join(" ");
     }
 
-    let redirect_uri = if is_builtin {
+    let redirect_uri = if oauth_type == GeminiOAuthType::Antigravity {
+        ANTIGRAVITY_REDIRECT_URI
+    } else if is_builtin {
         GEMINI_CLI_REDIRECT_URI
     } else {
         AI_STUDIO_REDIRECT_URI
     };
 
     Ok((effective, redirect_uri))
+}
+
+fn normalize_scopes(raw: &str) -> String {
+    raw.replace(',', " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 // ─── PKCE / Random Helpers ──────────────────────────────────────────────────
@@ -763,15 +852,19 @@ pub async fn exchange_code_with(
             } else {
                 let (pid, tier) = fetch_project_id_with(endpoints, &token_resp.access_token)
                     .await
-                    .map_err(|err| format!("自动获取 Google One Code Assist Project ID 失败：{err}"))?;
+                    .map_err(|err| {
+                        format!("自动获取 Google One Code Assist Project ID 失败：{err}")
+                    })?;
                 (pid, tier)
             };
-            let final_tier = normalize_tier_id(
-                oauth_type,
-                disc_tier.as_deref(),
-                user_tier_id.as_deref(),
-            );
+            let final_tier =
+                normalize_tier_id(oauth_type, disc_tier.as_deref(), user_tier_id.as_deref());
             (Some(final_pid), Some(final_tier))
+        }
+        // Antigravity 个人账号固定落在 `aicode-consumers` 项目，无需发现 GCP 项目。
+        GeminiOAuthType::Antigravity => {
+            let final_tier = normalize_tier_id(oauth_type, None, user_tier_id.as_deref());
+            (Some(ANTIGRAVITY_PROJECT.to_string()), Some(final_tier))
         }
         GeminiOAuthType::AiStudio => {
             let final_tier = normalize_tier_id(oauth_type, None, user_tier_id.as_deref());
@@ -829,6 +922,8 @@ pub async fn refresh_blob_with(
             let fallback_type = match blob.oauth_type {
                 GeminiOAuthType::CodeAssist => Some(GeminiOAuthType::AiStudio),
                 GeminiOAuthType::GoogleOne => Some(GeminiOAuthType::CodeAssist),
+                // Antigravity 的 refresh_token 绑定其官方客户端，不能换客户端重试。
+                GeminiOAuthType::Antigravity => None,
                 GeminiOAuthType::AiStudio => None,
             };
             if let Some(fb) = fallback_type {
@@ -1418,7 +1513,7 @@ pub fn normalize_tier_id(
                 _ => TIER_GCP_STANDARD.to_string(),
             }
         }
-        GeminiOAuthType::GoogleOne => {
+        GeminiOAuthType::GoogleOne | GeminiOAuthType::Antigravity => {
             if let Some(raw) = detected.map(str::trim).filter(|s| !s.is_empty()) {
                 let lower = raw.to_ascii_lowercase();
                 if lower.contains("ultra") {
@@ -1672,5 +1767,55 @@ mod tests {
         assert_eq!(refreshed.project_id.as_deref(), Some("companion-proj-9"));
 
         handle.join().unwrap();
+    }
+
+    #[test]
+    fn antigravity_oauth_type_uses_builtin_antigravity_client() {
+        assert_eq!(GeminiOAuthType::Antigravity.as_str(), "antigravity");
+        assert_eq!(
+            GeminiOAuthType::parse("antigravity").unwrap(),
+            GeminiOAuthType::Antigravity
+        );
+        assert!(GeminiOAuthType::parse("nope").is_err());
+
+        // 即便配置了自定义客户端，Antigravity 登录也固定使用内置 Antigravity 客户端。
+        let cfg = GeminiOAuthClientConfig {
+            client_id: "custom-client.apps.googleusercontent.com".into(),
+            client_secret: "custom-secret".into(),
+            scopes: String::new(),
+        };
+        assert!(cfg.has_custom_client());
+        let (eff, redirect) = resolve_effective_oauth(&cfg, GeminiOAuthType::Antigravity).unwrap();
+        assert_eq!(eff.client_id, ANTIGRAVITY_CLIENT_ID);
+        assert_eq!(eff.client_secret, ANTIGRAVITY_CLIENT_SECRET);
+        assert_eq!(eff.scopes, ANTIGRAVITY_SCOPES);
+        assert_eq!(redirect, ANTIGRAVITY_REDIRECT_URI);
+
+        let builtin_cfg = GeminiOAuthClientConfig {
+            client_id: ANTIGRAVITY_CLIENT_ID.into(),
+            client_secret: ANTIGRAVITY_CLIENT_SECRET.into(),
+            scopes: String::new(),
+        };
+        assert!(!builtin_cfg.has_custom_client());
+    }
+
+    #[test]
+    fn antigravity_tier_follows_google_one_tiers() {
+        assert_eq!(
+            normalize_tier_id(GeminiOAuthType::Antigravity, None, None),
+            TIER_GOOGLE_ONE_FREE
+        );
+        assert_eq!(
+            normalize_tier_id(GeminiOAuthType::Antigravity, Some("GOOGLE_AI_PRO"), None),
+            TIER_GOOGLE_AI_PRO
+        );
+        assert_eq!(
+            normalize_tier_id(
+                GeminiOAuthType::Antigravity,
+                None,
+                Some(TIER_GOOGLE_AI_ULTRA)
+            ),
+            TIER_GOOGLE_AI_ULTRA
+        );
     }
 }
