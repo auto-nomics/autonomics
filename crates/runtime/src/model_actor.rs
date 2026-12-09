@@ -903,6 +903,18 @@ impl ModelWorker {
 
     // ── strategy groups ────────────────────────────────────────────
 
+    async fn resolve_group_member(
+        &self,
+        provider_name: &str,
+        model_name: &str,
+    ) -> std::result::Result<Model, String> {
+        let model = self.resolve_parts(provider_name, model_name).await?;
+        if model.is_acp() {
+            return Err("ACP models require a dedicated conversation".into());
+        }
+        Ok(model)
+    }
+
     /// Resolve every member of a group, skipping the ones that no longer
     /// resolve (a preset removed by a catalogue refresh, a deleted row).
     async fn load_group(&self, id: &str) -> std::result::Result<GroupRuntime, String> {
@@ -917,7 +929,7 @@ impl ModelWorker {
         let mut members = Vec::new();
         for member in &row.members {
             match self
-                .resolve_parts(&member.provider_name, &member.model_name)
+                .resolve_group_member(&member.provider_name, &member.model_name)
                 .await
             {
                 Ok(model) => members.push(ResolvedMember {
@@ -949,7 +961,7 @@ impl ModelWorker {
         for member in &row.members {
             health.push(
                 match self
-                    .resolve_parts(&member.provider_name, &member.model_name)
+                    .resolve_group_member(&member.provider_name, &member.model_name)
                     .await
                 {
                     Ok(_) => MemberHealth {
@@ -978,7 +990,7 @@ impl ModelWorker {
         }
         for member in &group.members {
             if let Err(reason) = self
-                .resolve_parts(&member.provider_name, &member.model_name)
+                .resolve_group_member(&member.provider_name, &member.model_name)
                 .await
             {
                 return Err(format!("member `{}`: {reason}", member.spec()));

@@ -29,7 +29,7 @@ pub fn preset_models(provider_type: &ProviderType) -> Option<Vec<ModelInfo>> {
         ProviderType::Sensenova => Some(SensenovaProvider::preset_models()),
         ProviderType::Stepfun => Some(StepfunProvider::preset_models()),
         ProviderType::Zai => Some(ZaiProvider::preset_models()),
-        ProviderType::Custom(_) => None,
+        ProviderType::Acp | ProviderType::Custom(_) => None,
     }
 }
 
@@ -49,7 +49,7 @@ pub fn default_base_url(provider_type: &ProviderType) -> Option<&'static str> {
         ProviderType::Sensenova => Some(SensenovaProvider::default_base_url()),
         ProviderType::Stepfun => Some(StepfunProvider::default_base_url()),
         ProviderType::Zai => Some(ZaiProvider::default_base_url()),
-        ProviderType::Custom(_) => None,
+        ProviderType::Acp | ProviderType::Custom(_) => None,
     }
 }
 
@@ -69,7 +69,7 @@ pub fn known_base_urls(provider_type: &ProviderType) -> Vec<&'static str> {
         ProviderType::Sensenova => SensenovaProvider::known_base_urls(),
         ProviderType::Stepfun => StepfunProvider::known_base_urls(),
         ProviderType::Zai => ZaiProvider::known_base_urls(),
-        ProviderType::Custom(_) => Vec::new(),
+        ProviderType::Acp | ProviderType::Custom(_) => Vec::new(),
     }
 }
 
@@ -89,6 +89,7 @@ pub fn default_auth_method(provider_type: &ProviderType) -> AuthMethod {
         ProviderType::Sensenova => SensenovaProvider::default_auth_method(),
         ProviderType::Stepfun => StepfunProvider::default_auth_method(),
         ProviderType::Zai => ZaiProvider::default_auth_method(),
+        ProviderType::Acp => AuthMethod::None,
         ProviderType::Custom(_) => AuthMethod::Anthropic,
     }
 }
@@ -114,7 +115,7 @@ pub fn wire_protocol(provider_type: &ProviderType) -> WireProtocolKind {
         ProviderType::Sensenova => SensenovaProvider::wire_protocol(),
         ProviderType::Stepfun => StepfunProvider::wire_protocol(),
         ProviderType::Zai => ZaiProvider::wire_protocol(),
-        ProviderType::Custom(_) => WireProtocolKind::Anthropic,
+        ProviderType::Acp | ProviderType::Custom(_) => WireProtocolKind::Anthropic,
     }
 }
 

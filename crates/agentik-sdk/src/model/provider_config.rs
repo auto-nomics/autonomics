@@ -11,6 +11,7 @@ use crate::http::auth::AuthMethod;
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderType {
+    Acp,
     Ollama,
     Deepseek,
     Gemini,
@@ -32,6 +33,7 @@ impl ProviderType {
     /// For `Custom(s)` returns `s` unchanged.
     pub fn as_str(&self) -> &str {
         match self {
+            ProviderType::Acp => "acp",
             ProviderType::Deepseek => "deepseek",
             ProviderType::Gemini => "gemini",
             ProviderType::Ollama => "ollama",
@@ -58,6 +60,7 @@ impl std::fmt::Display for ProviderType {
 impl From<&str> for ProviderType {
     fn from(s: &str) -> Self {
         match s.trim().to_lowercase().as_str() {
+            "acp" => ProviderType::Acp,
             "deepseek" => ProviderType::Deepseek,
             "gemini" => ProviderType::Gemini,
             "ollama" => ProviderType::Ollama,

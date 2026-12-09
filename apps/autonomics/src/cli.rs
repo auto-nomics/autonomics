@@ -62,7 +62,8 @@ pub enum Command {
     Run(RunArgs),
 
     /// Run the resident backend gateway daemon (agents keep running
-    /// after frontends disconnect). See `status` / `stop` actions.
+    /// after frontends disconnect). See `status` / `stop` / `restart`
+    /// actions.
     Serve(ServeArgs),
 
     /// Manage the sealed SSH credential vault (passwords and OTP secrets

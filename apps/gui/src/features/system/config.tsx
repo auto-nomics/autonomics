@@ -169,6 +169,22 @@ export function ConfigView({ activeAgent, initialTab = "models" }: { activeAgent
     }
   };
 
+  const addAcpProvider = async (name: "acp-deepseek" | "acp-claude-code") => {
+    try {
+      await gatewayRequest("PUT", "/model-config/provider", {
+        name,
+        provider_type: "acp",
+        base_url: "",
+        api_key: "",
+      });
+      await refreshCatalog();
+      setExpanded((previous) => new Set(previous).add(name));
+      setStatus({ kind: "ok", text: t("config.acpAdded", { provider: name }) });
+    } catch (cause) {
+      setStatus({ kind: "error", text: String(cause) });
+    }
+  };
+
   const saveModel = async () => {
     if (!modelForm) return;
     const modelName = modelForm.model_name.trim();
@@ -380,8 +396,10 @@ export function ConfigView({ activeAgent, initialTab = "models" }: { activeAgent
             </Card>
 
             <ModelGroupsEditor
-              providers={catalog.providers}
-              models={catalog.models}
+              providers={catalog.providers.filter((provider) => provider.provider_type !== "acp")}
+              models={catalog.models.filter((model) =>
+                !catalog.providers.some((provider) => provider.name === model.provider_name && provider.provider_type === "acp")
+              )}
               groups={catalog.groups ?? []}
               activeModel={catalog.active_model}
               draft={groupDraft}
@@ -392,7 +410,21 @@ export function ConfigView({ activeAgent, initialTab = "models" }: { activeAgent
             />
 
             <div className="space-y-1 px-1">
-              <h2 className="text-sm font-semibold">{t("config.providers")}</h2>
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold">{t("config.providers")}</h2>
+                <div className="flex flex-wrap gap-2">
+                  {!catalog.providers.some((provider) => provider.name === "acp-deepseek") && (
+                    <Button size="sm" variant="outline" onClick={() => void addAcpProvider("acp-deepseek")}>
+                      {t("config.addAcp")}
+                    </Button>
+                  )}
+                  {!catalog.providers.some((provider) => provider.name === "acp-claude-code") && (
+                    <Button size="sm" variant="outline" onClick={() => void addAcpProvider("acp-claude-code")}>
+                      {t("config.addClaudeAcp")}
+                    </Button>
+                  )}
+                </div>
+              </div>
               <p className="text-xs text-muted-foreground">{t("config.providersHint")}</p>
             </div>
             {catalog.providers.length === 0 && <Card className="p-4 text-sm text-muted-foreground">{t("config.noProviders")}</Card>}
@@ -400,6 +432,7 @@ export function ConfigView({ activeAgent, initialTab = "models" }: { activeAgent
               const open = expanded.has(provider.name);
               const models = modelsFor(provider.name);
               const token = catalog.openai_token;
+              const isAcp = provider.provider_type === "acp";
               return (
                 <Card key={provider.id} className="p-0">
                   <button
@@ -417,18 +450,19 @@ export function ConfigView({ activeAgent, initialTab = "models" }: { activeAgent
                       <strong className="block truncate text-sm">{provider.name}</strong>
                       <span className="text-xs text-muted-foreground">{models.length} {models.length === 1 ? t("config.modelOne") : t("config.modelOther")} · {provider.provider_type}</span>
                     </span>
-                    <Badge variant="secondary">{provider.api_key ? t("config.configured") : t("config.notConfigured")}</Badge>
+                    <Badge variant="secondary">{isAcp || provider.api_key ? t("config.configured") : t("config.notConfigured")}</Badge>
                     <ChevronDown aria-hidden="true" className={cn("size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-180")} />
                   </button>
                   {open && (
                     <div className="space-y-3 border-t p-3">
+                      {isAcp && <p className="text-xs text-muted-foreground">{t(provider.name === "acp-claude-code" ? "config.claudeAcpRuntimeHint" : "config.acpRuntimeHint")}</p>}
                       {models.map((model) => {
                         const spec = `${provider.name}:${model.model_name}`;
                         return (
                           <div key={spec} className="flex flex-wrap items-center gap-2 rounded-lg border bg-background p-3">
                             <span className={cn("text-xs", catalog.active_model === spec ? "text-primary" : "text-transparent")}>●</span>
                             <span className="min-w-[8rem] flex-1 break-all text-sm font-medium">{model.model_name}</span>
-                            <span className="text-xs text-muted-foreground">{t("config.ctxCount", { count: model.context_length.toLocaleString() })}</span>
+                            {!isAcp && <span className="text-xs text-muted-foreground">{t("config.ctxCount", { count: model.context_length.toLocaleString() })}</span>}
                             <Button size="xs" variant={catalog.active_model === spec ? "secondary" : "outline"} disabled={catalog.active_model === spec} onClick={() => void setActiveModel(spec)}>
                               {catalog.active_model === spec ? t("config.active") : t("config.activate")}
                             </Button>
@@ -461,7 +495,7 @@ export function ConfigView({ activeAgent, initialTab = "models" }: { activeAgent
                       {!models.length && <p className="text-sm text-muted-foreground">{t("config.noModels")}</p>}
 
                       <div className="flex flex-wrap gap-2">
-                        {provider.provider_type !== "openai" && (
+                        {!isAcp && provider.provider_type !== "openai" && (
                           <Button size="sm" variant="secondary" onClick={() => {
                             const opening = credentialProvider !== provider.name;
                             setCredentialProvider(opening ? provider.name : "");
@@ -475,9 +509,9 @@ export function ConfigView({ activeAgent, initialTab = "models" }: { activeAgent
                             {provider.api_key ? t("config.editApiKey") : t("config.addApiKey")}
                           </Button>
                         )}
-                        <Button size="sm" variant="outline" onClick={() => setModelForm(modelForm?.provider_name === provider.name && !modelForm.original_model_name ? null : newModelDraft(provider.name))}>
+                        {!isAcp && <Button size="sm" variant="outline" onClick={() => setModelForm(modelForm?.provider_name === provider.name && !modelForm.original_model_name ? null : newModelDraft(provider.name))}>
                           {modelForm?.provider_name === provider.name && !modelForm.original_model_name ? t("config.cancelAdd") : t("config.addModel")}
-                        </Button>
+                        </Button>}
                         {supportsRemoteCatalog(provider.provider_type) && (
                           <Button size="sm" variant="outline" disabled={catalogBusy === provider.name} onClick={() => void fetchCatalog(provider)}>
                             {catalogBusy === provider.name ? t("config.fetching") : t("config.fetchCatalog")}

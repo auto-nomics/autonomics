@@ -31,6 +31,7 @@ use agentik_sdk::AgentMessageExt;
 use agentik_types::{AgentPlan, TurnExecutionStatus};
 
 use super::Context;
+use super::turn::Turn;
 
 const MAX_RETRY_BACKOFF_SECS: u64 = 30;
 
@@ -73,8 +74,7 @@ impl Context {
             }
             None => {
                 self.telemetry.turn_count += 1;
-                self.turn
-                    .insert(super::Turn::new(delegation_id, self.telemetry))
+                self.turn.insert(Turn::new(delegation_id, self.telemetry))
             }
         };
         turn.timing.start();
@@ -207,6 +207,9 @@ impl Context {
             return TurnOutcome::Cancelled;
         }
 
+        // The wake-up message is already in the context. Include any
+        // additional messages injected by this drain in the same ACP prompt.
+        let prompt_start = self.messages.len().saturating_sub(1);
         // Drain queued events (bg-task notices, etc.)
         while let Ok(event) = rx.try_recv() {
             if !self.apply_internal_event(event).await {
@@ -227,8 +230,19 @@ impl Context {
             return TurnOutcome::Cancelled;
         }
 
-        // Run one iteration of the agent workflow.
-        let session_done = match self.agent_workflow(internal_event_tx).await {
+        let result = if let Some(model) = self.core.model.load_full()
+            && model.is_acp()
+            && self.core.router.load().is_none()
+        {
+            if terminal_during_drain {
+                return TurnOutcome::Finished;
+            }
+            self.run_acp_turn(model.model_spec(), prompt_start).await
+        } else {
+            self.acp_session = None;
+            self.agent_workflow(internal_event_tx).await
+        };
+        let session_done = match result {
             Ok(()) => {
                 // After agent_workflow, if the lifecycle is still
                 // "running" it means tool calls were executed and the

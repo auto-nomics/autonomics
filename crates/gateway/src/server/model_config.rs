@@ -33,11 +33,13 @@ pub(crate) async fn put_provider(
         base_url: req.base_url,
         api_key: req.api_key,
     };
-    state
-        .models
-        .save_provider(&params)
-        .await
-        .map_err(|e| GatewayError::Status(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    state.models.save_provider(&params).await.map_err(|error| {
+        let status = match error {
+            runtime::model_bootstrap::ModelStorageError::Message(_) => StatusCode::BAD_REQUEST,
+            runtime::model_bootstrap::ModelStorageError::Db(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        };
+        GatewayError::Status(status, error.to_string())
+    })?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -335,10 +337,10 @@ pub(crate) async fn gemini_oauth_exchange_code(
     Json(req): Json<GeminiExchangeCodeRequest>,
 ) -> GatewayResult<Json<GeminiLoginInfo>> {
     let oauth_type = match req.oauth_type.as_deref() {
-        Some(raw) if !raw.trim().is_empty() => {
-            Some(agentik_sdk::provider::gemini::oauth::GeminiOAuthType::parse(raw)
-                .map_err(GatewayError::Message)?)
-        }
+        Some(raw) if !raw.trim().is_empty() => Some(
+            agentik_sdk::provider::gemini::oauth::GeminiOAuthType::parse(raw)
+                .map_err(GatewayError::Message)?,
+        ),
         _ => None,
     };
     let info = state

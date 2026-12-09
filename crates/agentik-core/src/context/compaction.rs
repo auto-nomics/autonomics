@@ -99,6 +99,11 @@ impl Context {
         trigger: CompactTrigger,
         lifecycle_after: agentik_types::AgentLifecycleStatus,
     ) -> Result<bool> {
+        if model.is_acp() {
+            return Err(AgentError::Acp(
+                "the harness manages conversation compaction".into(),
+            ));
+        }
         let started = Instant::now();
         let messages_before = self.messages.len();
 

@@ -27,7 +27,7 @@ serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 turso.workspace = true
 regex = "1"
-tokio-util = { version = "0.7", features = ["rt"] }
+tokio-util = { version = "0.7", features = ["rt", "codec"] }
 arc-swap.workspace = true
 chrono = { workspace = true }
 schemars.workspace = true

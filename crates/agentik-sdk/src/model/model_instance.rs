@@ -27,7 +27,7 @@ pub struct Model {
     /// `provider:model` spec. Empty for test-constructed models
     /// ([`Self::with_client`] and friends).
     provider_name: String,
-    client: Arc<dyn ApiClient>,
+    client: Option<Arc<dyn ApiClient>>,
     /// ChatGPT 订阅 OAuth 运行时（仅 openai provider；其余 provider 为
     /// `None`，401 自愈逻辑整体跳过）。
     oauth: Option<OAuthContext>,
@@ -46,6 +46,14 @@ impl Model {
             model_info.provider_id, provider.id,
             "model/provider id mismatch"
         );
+        if provider.provider_type == crate::model::ProviderType::Acp {
+            return Ok(Self {
+                model_info,
+                provider_name: provider.name.clone(),
+                client: None,
+                oauth: None,
+            });
+        }
         let mut client_config = ClientConfig::new(&provider.api_key, &provider.base_url)
             .with_auth_method(provider.auth_method.clone());
         let mut oauth = None;
@@ -135,7 +143,7 @@ impl Model {
         Ok(Self {
             model_info,
             provider_name: provider.name.clone(),
-            client: Arc::new(api_client),
+            client: Some(Arc::new(api_client)),
             oauth,
         })
     }
@@ -145,7 +153,7 @@ impl Model {
         Self {
             model_info,
             provider_name: String::new(),
-            client: Arc::new(client),
+            client: Some(Arc::new(client)),
             oauth: None,
         }
     }
@@ -160,9 +168,22 @@ impl Model {
         Self {
             model_info,
             provider_name: String::new(),
-            client: Arc::new(client),
+            client: Some(Arc::new(client)),
             oauth: Some(oauth),
         }
+    }
+
+    /// Whether this model delegates whole turns to an ACP harness.
+    pub fn is_acp(&self) -> bool {
+        self.client.is_none()
+    }
+
+    fn api_client(&self) -> Result<&dyn ApiClient, AnthropicError> {
+        self.client
+            .as_deref()
+            .ok_or_else(|| AnthropicError::Configuration {
+                message: "ACP models require an agent conversation".into(),
+            })
     }
 
     /// The owning provider's name (empty for test-constructed models).
@@ -243,15 +264,15 @@ impl Model {
         messages: Vec<Message>,
         tools: &[ToolDefinition],
     ) -> Result<Message, AnthropicError> {
+        let client = self.api_client()?;
         let messages = sanitize_messages(messages);
-        let response = match self
-            .client
+        let response = match client
             .request(messages.clone(), tools.to_vec(), &self.model_info)
             .await
         {
             Err(AnthropicError::Authentication { .. }) if self.oauth.is_some() => {
                 self.heal_oauth().await?;
-                self.client
+                client
                     .request(messages, tools.to_vec(), &self.model_info)
                     .await?
             }
@@ -265,15 +286,15 @@ impl Model {
         messages: Vec<Message>,
         tools: &[ToolDefinition],
     ) -> Result<MessageStream, AnthropicError> {
+        let client = self.api_client()?;
         let messages = sanitize_messages(messages);
-        match self
-            .client
+        match client
             .request_stream(messages.clone(), tools.to_vec(), &self.model_info)
             .await
         {
             Err(AnthropicError::Authentication { .. }) if self.oauth.is_some() => {
                 self.heal_oauth().await?;
-                self.client
+                client
                     .request_stream(messages, tools.to_vec(), &self.model_info)
                     .await
             }
@@ -292,9 +313,9 @@ impl Model {
         tools: &[ToolDefinition],
         system: Option<String>,
     ) -> Result<MessageStream, AnthropicError> {
+        let client = self.api_client()?;
         let messages = sanitize_messages(messages);
-        match self
-            .client
+        match client
             .request_stream_with_system(
                 messages.clone(),
                 tools.to_vec(),
@@ -305,7 +326,7 @@ impl Model {
         {
             Err(AnthropicError::Authentication { .. }) if self.oauth.is_some() => {
                 self.heal_oauth().await?;
-                self.client
+                client
                     .request_stream_with_system(messages, tools.to_vec(), &self.model_info, system)
                     .await
             }
@@ -430,8 +451,8 @@ mod tests {
 
     #[test]
     fn gemini_provider_supports_both_oauth_blob_and_plain_api_key() {
-        use crate::provider::gemini::{GeminiProvider, MODEL_GEMINI_2_5_PRO};
         use crate::provider::gemini::oauth::{GeminiOAuthType, GeminiTokenBlob};
+        use crate::provider::gemini::{GeminiProvider, MODEL_GEMINI_2_5_PRO};
 
         let mut info = GeminiProvider::preset_models()
             .into_iter()

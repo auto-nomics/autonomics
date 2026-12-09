@@ -386,6 +386,7 @@ fn row_to_model(row: &rusqlite::Row<'_>) -> rusqlite::Result<ModelRow> {
 /// Provider credentials as needed to build a [`Model`].
 #[derive(Debug, Clone)]
 pub struct ProviderAuth {
+    pub provider_type: String,
     pub api_key: String,
     pub base_url: String,
 }
@@ -393,10 +394,11 @@ pub struct ProviderAuth {
 /// Look up a provider's credentials by row name.
 fn provider_auth(conn: &Connection, name: &str) -> Option<ProviderAuth> {
     conn.query_row(
-        "SELECT api_key, base_url FROM providers WHERE name = ?1",
+        "SELECT api_key, base_url, provider_type FROM providers WHERE name = ?1",
         [name],
         |row| {
             Ok(ProviderAuth {
+                provider_type: row.get(2)?,
                 api_key: row.get(0)?,
                 base_url: row.get(1)?,
             })
@@ -408,8 +410,25 @@ fn provider_auth(conn: &Connection, name: &str) -> Option<ProviderAuth> {
 /// Insert or update a provider row (credentials + base URL). The stored
 /// `auth_method` is derived from the provider type's default — the column
 /// is not user-editable.
-pub fn save_provider(conn: &Connection, params: &SaveProviderParams) -> rusqlite::Result<()> {
+pub fn save_provider(conn: &Connection, params: &SaveProviderParams) -> StorageResult<()> {
     let provider_type = ProviderType::from(params.provider_type.as_str());
+    let existing_type = provider_auth(conn, &params.name).map(|row| row.provider_type);
+    if (provider_type == ProviderType::Acp || existing_type.as_deref() == Some("acp"))
+        && (provider_type != ProviderType::Acp
+            || existing_type.as_deref().is_some_and(|kind| kind != "acp")
+            || params.name.trim() != params.name
+            || params.name.is_empty()
+            || params.name.contains(':')
+            || agentik_sdk::provider::registry::known_provider_types()
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(&params.name))
+            || !params.api_key.is_empty()
+            || !params.base_url.is_empty())
+    {
+        return Err(ModelStorageError::Message(
+            "ACP requires a non-reserved provider name and empty URL and API key".into(),
+        ));
+    }
     let auth_method = if provider_type == ProviderType::Gemini
         && !agentik_sdk::provider::gemini::oauth::looks_like_token_blob(&params.api_key)
     {
@@ -439,14 +458,19 @@ pub fn save_provider(conn: &Connection, params: &SaveProviderParams) -> rusqlite
              VALUES (?1, ?2, ?3, ?4, ?5)",
             rusqlite::params![
                 params.name,
-                params.provider_type,
+                if provider_type == ProviderType::Acp {
+                    "acp"
+                } else {
+                    &params.provider_type
+                },
                 params.base_url,
                 params.api_key,
                 auth_method
             ],
         )
     };
-    result.map(|_| ())
+    result?;
+    Ok(())
 }
 
 /// New-provider parameters (mirrors the HTTP `SaveProviderRequest` without
@@ -477,6 +501,11 @@ pub struct DeleteModelParams {
 }
 
 pub fn save_model(conn: &Connection, params: &SaveModelParams) -> Result<(), ModelStorageError> {
+    if provider_auth(conn, &params.provider_name).is_some_and(|row| row.provider_type == "acp") {
+        return Err(ModelStorageError::Message(
+            "ACP uses the harness's default model".into(),
+        ));
+    }
     let model_name = params.model.model_name.trim();
     if model_name.is_empty() || model_name.contains(':') {
         return Err(ModelStorageError::Message(
@@ -1141,7 +1170,8 @@ impl ModelStorage for SqliteModelStorage {
     }
 
     async fn save_provider(&self, params: &SaveProviderParams) -> StorageResult<()> {
-        self.with_conn(|conn| save_provider(conn, params))
+        let conn = self.conn.lock().expect("model store mutex poisoned");
+        save_provider(&conn, params)
     }
 
     async fn save_model(&self, params: &SaveModelParams) -> StorageResult<()> {
@@ -1248,6 +1278,22 @@ pub fn resolve_from_parts(
 ) -> Option<Model> {
     use agentik_sdk::provider::registry;
 
+    if auth.provider_type == "acp" {
+        if model_name != "default" {
+            return None;
+        }
+        let provider = ProviderConfig::new(
+            provider_name,
+            ProviderType::Acp,
+            "",
+            "",
+            agentik_sdk::http::auth::AuthMethod::None,
+        );
+        let mut model = acp_default_model().to_model_info();
+        model.provider_id = provider.id;
+        return Model::new(model, &provider).ok();
+    }
+
     if auth.api_key.is_empty() && provider_name != "ollama" {
         return None;
     }
@@ -1281,6 +1327,14 @@ pub fn resolve_from_parts(
     Model::new(model_info, &provider_config).ok()
 }
 
+fn acp_default_model() -> ModelRow {
+    ModelRow {
+        model_name: "default".into(),
+        supports_streaming: true,
+        ..ModelRow::default()
+    }
+}
+
 /// Fold the SDK's built-in provider catalogues into a storage catalog view.
 ///
 /// Thin clients (the GUI) have no in-process SDK registry, so the catalog
@@ -1297,6 +1351,17 @@ pub fn catalog_with_sdk_presets(
 ) -> (Vec<ProviderRow>, Vec<ModelRow>) {
     use agentik_sdk::provider::registry;
     use std::collections::HashSet;
+
+    for provider in providers
+        .iter()
+        .filter(|provider| provider.provider_type == "acp")
+    {
+        models.retain(|model| model.provider_name != provider.name);
+        models.push(ModelRow {
+            provider_name: provider.name.clone(),
+            ..acp_default_model()
+        });
+    }
 
     for (index, type_str) in registry::known_provider_types().into_iter().enumerate() {
         let provider_type = ProviderType::from(type_str);
@@ -1358,6 +1423,48 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         ensure_app_schema(&conn).unwrap();
         conn
+    }
+
+    #[test]
+    fn acp_provider_exposes_a_single_default_conversation_model() {
+        let conn = conn();
+        let params = SaveProviderParams {
+            name: "acp-deepseek".into(),
+            provider_type: "ACP".into(),
+            base_url: String::new(),
+            api_key: String::new(),
+        };
+        save_provider(&conn, &params).unwrap();
+        save_provider(&conn, &params).unwrap();
+
+        let (providers, models) = catalog_with_sdk_presets(
+            ProviderRow::all(&conn).unwrap(),
+            ModelRow::all(&conn).unwrap(),
+        );
+        assert_eq!(
+            providers
+                .iter()
+                .filter(|row| row.provider_type == "acp")
+                .count(),
+            1
+        );
+        let acp_models: Vec<_> = models
+            .iter()
+            .filter(|row| row.provider_name == params.name)
+            .collect();
+        assert_eq!(acp_models.len(), 1);
+        assert_eq!(acp_models[0].model_name, "default");
+        let model = resolve_model_spec(&conn, "acp-deepseek:default").unwrap();
+        assert!(model.is_acp());
+        assert_eq!(model.model_spec(), "acp-deepseek:default");
+        assert!(resolve_model_spec(&conn, "acp-deepseek:another").is_none());
+
+        let invalid_update = SaveProviderParams {
+            provider_type: "ollama".into(),
+            ..params
+        };
+        assert!(save_provider(&conn, &invalid_update).is_err());
+        assert!(resolve_model_spec(&conn, "acp-deepseek:default").is_some());
     }
 
     fn seed_custom_provider(conn: &Connection) {

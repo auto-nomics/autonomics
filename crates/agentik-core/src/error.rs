@@ -52,6 +52,9 @@ impl Retryable for ToolError {
 
 #[derive(Debug, Error)]
 pub enum AgentError {
+    #[error("ACP: {0}")]
+    Acp(String),
+
     #[error("ApiClient request error: {0}")]
     ApiRequestError(#[from] AnthropicError),
 
