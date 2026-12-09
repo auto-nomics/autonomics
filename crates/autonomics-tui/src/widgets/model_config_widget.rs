@@ -579,9 +579,8 @@ impl ModelConfigState {
                             api_key_ta.set_text(key);
                         }
                         let mut base_url_ta = TextArea::new();
-                        base_url_ta.set_text(
-                            agentik_sdk::provider::gemini::oauth::AI_STUDIO_BASE_URL,
-                        );
+                        base_url_ta
+                            .set_text(agentik_sdk::provider::gemini::oauth::AI_STUDIO_BASE_URL);
                         self.provider_panel_state = ProviderPanelState::Config {
                             provider_name: provider.name.clone(),
                             api_key: api_key_ta,
@@ -611,8 +610,8 @@ impl ModelConfigState {
                     return consumed(ConfigCommand::None);
                 }
                 KeyCode::Up | KeyCode::Left if *focused_field == GeminiField::OAuthType => {
-                    *oauth_type_idx = (*oauth_type_idx + GEMINI_OAUTH_TYPES.len() - 1)
-                        % GEMINI_OAUTH_TYPES.len();
+                    *oauth_type_idx =
+                        (*oauth_type_idx + GEMINI_OAUTH_TYPES.len() - 1) % GEMINI_OAUTH_TYPES.len();
                     return consumed(ConfigCommand::None);
                 }
                 KeyCode::Down | KeyCode::Right if *focused_field == GeminiField::OAuthType => {
@@ -1630,9 +1629,7 @@ fn render_gemini_panel(
         Span::raw(" "),
         Span::styled(
             current_oauth_type,
-            Style::default()
-                .fg(theme.text)
-                .add_modifier(Modifier::BOLD),
+            Style::default().fg(theme.text).add_modifier(Modifier::BOLD),
         ),
         Span::styled(
             match current_oauth_type {

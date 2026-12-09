@@ -839,11 +839,8 @@ pub async fn exchange_code_with(
             let final_pid = user_project_id.or(disc_pid).ok_or_else(|| {
                 "Code Assist 模式需要有效的 GCP Project ID，请在表单中手动填写后重试".to_string()
             })?;
-            let final_tier = normalize_tier_id(
-                oauth_type,
-                disc_tier.as_deref(),
-                user_tier_id.as_deref(),
-            );
+            let final_tier =
+                normalize_tier_id(oauth_type, disc_tier.as_deref(), user_tier_id.as_deref());
             (Some(final_pid), Some(final_tier))
         }
         GeminiOAuthType::GoogleOne => {
@@ -910,9 +907,13 @@ pub async fn refresh_blob_with(
         return Err("缺少 refresh_token，请重新完成 Gemini OAuth 登录".to_string());
     }
 
-    let first_attempt =
-        refresh_token_with_retry(cfg, &endpoints.token_url, &blob.refresh_token, blob.oauth_type)
-            .await;
+    let first_attempt = refresh_token_with_retry(
+        cfg,
+        &endpoints.token_url,
+        &blob.refresh_token,
+        blob.oauth_type,
+    )
+    .await;
 
     let token_resp = match first_attempt {
         Ok(resp) => resp,
@@ -964,11 +965,7 @@ pub async fn refresh_blob_with(
         let (pid, tier) = fetch_project_id_with(endpoints, &updated.access_token).await?;
         updated.project_id = Some(pid);
         if updated.tier_id.is_none() {
-            updated.tier_id = Some(normalize_tier_id(
-                updated.oauth_type,
-                tier.as_deref(),
-                None,
-            ));
+            updated.tier_id = Some(normalize_tier_id(updated.oauth_type, tier.as_deref(), None));
         }
     }
 
@@ -1016,7 +1013,10 @@ fn is_non_retryable_oauth_error(err: &str) -> bool {
         || lower.contains("access_denied")
 }
 
-async fn post_google_token(token_url: &str, form_body: &str) -> Result<GoogleTokenResponse, String> {
+async fn post_google_token(
+    token_url: &str,
+    form_body: &str,
+) -> Result<GoogleTokenResponse, String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(60))
         .build()
@@ -1148,11 +1148,7 @@ impl LoadCodeAssistResponse {
         {
             return t.id.trim().to_string();
         }
-        if let Some(t) = self
-            .allowed_tiers
-            .iter()
-            .find(|t| !t.id.trim().is_empty())
-        {
+        if let Some(t) = self.allowed_tiers.iter().find(|t| !t.id.trim().is_empty()) {
             return t.id.trim().to_string();
         }
         "LEGACY".to_string()
@@ -1333,7 +1329,10 @@ async fn load_code_assist(
     base_url: &str,
     access_token: &str,
 ) -> Result<LoadCodeAssistResponse, String> {
-    let url = format!("{}/v1internal:loadCodeAssist", base_url.trim_end_matches('/'));
+    let url = format!(
+        "{}/v1internal:loadCodeAssist",
+        base_url.trim_end_matches('/')
+    );
     let resp = client
         .post(&url)
         .header("Authorization", format!("Bearer {access_token}"))
@@ -1501,10 +1500,7 @@ pub fn normalize_tier_id(
                 if lower.contains("enterprise") || lower.contains("ultra") {
                     return TIER_GCP_ENTERPRISE.to_string();
                 }
-                if lower.contains("standard")
-                    || lower.contains("pro")
-                    || lower.contains("legacy")
-                {
+                if lower.contains("standard") || lower.contains("pro") || lower.contains("legacy") {
                     return TIER_GCP_STANDARD.to_string();
                 }
             }
@@ -1636,10 +1632,9 @@ mod tests {
 
     #[test]
     fn load_code_assist_response_parses_both_string_and_object_tiers() {
-        let legacy: LoadCodeAssistResponse = serde_json::from_str(
-            r#"{"currentTier":"LEGACY","cloudaicompanionProject":"proj-1"}"#,
-        )
-        .unwrap();
+        let legacy: LoadCodeAssistResponse =
+            serde_json::from_str(r#"{"currentTier":"LEGACY","cloudaicompanionProject":"proj-1"}"#)
+                .unwrap();
         assert_eq!(legacy.registered_tier(), Some("LEGACY"));
         assert_eq!(legacy.cloudaicompanion_project.as_deref(), Some("proj-1"));
 

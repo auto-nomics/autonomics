@@ -217,7 +217,8 @@ impl OAuthContext {
                 endpoints,
             } => {
                 let current = blob.read().await.clone();
-                let refreshed = refresh_gemini_blob_with(client_config, endpoints, &current).await?;
+                let refreshed =
+                    refresh_gemini_blob_with(client_config, endpoints, &current).await?;
                 self.token_slot
                     .store(Arc::new(refreshed.access_token.clone()));
                 let json = refreshed.to_json()?;

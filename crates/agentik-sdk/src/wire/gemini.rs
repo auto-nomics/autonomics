@@ -242,7 +242,10 @@ impl WireProtocol for GeminiWire {
                     });
                     saw_tool_use = true;
                 } else if let Some(text) = part.get("text").and_then(Value::as_str) {
-                    let is_thought = part.get("thought").and_then(Value::as_bool).unwrap_or(false);
+                    let is_thought = part
+                        .get("thought")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
                     let sig = part
                         .get("thoughtSignature")
                         .and_then(Value::as_str)
@@ -308,10 +311,7 @@ impl WireProtocol for GeminiWire {
         let resp = unwrap_code_assist_response(&raw);
 
         if let Some(err_obj) = resp.get("error") {
-            let status = err_obj
-                .get("code")
-                .and_then(Value::as_u64)
-                .unwrap_or(500) as u16;
+            let status = err_obj.get("code").and_then(Value::as_u64).unwrap_or(500) as u16;
             let msg = err_obj
                 .get("message")
                 .and_then(Value::as_str)
@@ -411,7 +411,10 @@ impl WireProtocol for GeminiWire {
                     continue;
                 }
 
-                let is_thought = part.get("thought").and_then(Value::as_bool).unwrap_or(false);
+                let is_thought = part
+                    .get("thought")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
                 let text = part.get("text").and_then(Value::as_str).unwrap_or("");
                 let signature = part
                     .get("thoughtSignature")
@@ -1075,7 +1078,10 @@ fn build_generation_config(params: &MessageCreateParams, streaming: bool) -> Map
     cfg
 }
 
-fn build_thinking_config(params: &MessageCreateParams, streaming: bool) -> Option<Map<String, Value>> {
+fn build_thinking_config(
+    params: &MessageCreateParams,
+    streaming: bool,
+) -> Option<Map<String, Value>> {
     let param_kind = gemini_thinking_param_for_model(&params.model);
     if param_kind == GeminiThinkingParam::None {
         return None;
@@ -1228,7 +1234,10 @@ mod tests {
             .reasoning_effort(ReasoningEffort::High)
             .build();
         let req = wire.encode_request(&params, true).unwrap();
-        assert_eq!(req.endpoint_path, "/v1internal:streamGenerateContent?alt=sse");
+        assert_eq!(
+            req.endpoint_path,
+            "/v1internal:streamGenerateContent?alt=sse"
+        );
         assert!(
             req.headers
                 .iter()
@@ -1262,7 +1271,10 @@ mod tests {
             .reasoning_effort(ReasoningEffort::Medium)
             .build();
         let req = wire.encode_request(&params, false).unwrap();
-        assert_eq!(req.endpoint_path, "/v1beta/models/gemini-3.5-flash:generateContent");
+        assert_eq!(
+            req.endpoint_path,
+            "/v1beta/models/gemini-3.5-flash:generateContent"
+        );
         assert!(req.headers.is_empty());
 
         let body: Value = serde_json::from_slice(&req.body).unwrap();

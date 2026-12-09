@@ -381,18 +381,15 @@ impl App {
                         }
                         Err(e) => {
                             tracing::warn!(error = %e, "gemini auth url clipboard copy failed");
-                            self.state.toasts.info(
-                                "Gemini OAuth URL ready",
-                                Some(resp.auth_url.clone()),
-                            );
+                            self.state
+                                .toasts
+                                .info("Gemini OAuth URL ready", Some(resp.auth_url.clone()));
                         }
                     }
                 }
                 Err(e) => {
                     tracing::warn!(error = %e, "gemini auth url generation failed");
-                    self.state
-                        .toasts
-                        .error("Gemini OAuth failed", Some(e));
+                    self.state.toasts.error("Gemini OAuth failed", Some(e));
                 }
             },
             crate::app_event::AppEvent::GeminiLoginCompleted { result } => match result {

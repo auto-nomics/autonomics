@@ -370,9 +370,10 @@ impl App {
             tier_id: None,
             project_id,
         };
-        self.state
-            .toasts
-            .info("Gemini OAuth", Some("Exchanging authorization code…".into()));
+        self.state.toasts.info(
+            "Gemini OAuth",
+            Some("Exchanging authorization code…".into()),
+        );
         self.spawn_client_task("gemini_exchange_code", move || async move {
             let result = client
                 .gemini_oauth_exchange_code(&req)
