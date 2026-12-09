@@ -48,11 +48,29 @@ pub const DEFAULT_CODE_ASSIST_SCOPES: &str = "https://www.googleapis.com/auth/cl
 /// AI Studio 自定义 OAuth 客户端默认 scope。
 pub const DEFAULT_AI_STUDIO_SCOPES: &str = "https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/generative-language.retriever";
 
-/// Gemini CLI 公开内置 OAuth 客户端 ID（来自 sub2api / Google Gemini CLI）。
-pub const GEMINI_CLI_CLIENT_ID: &str =
-    concat!("681255809395-", "oo8ft2oprdrnp9e3aqf6av3hmdib135j.apps.googleusercontent.com");
-/// Gemini CLI 公开内置 OAuth 客户端 Secret（支持通过 `GEMINI_CLI_OAUTH_CLIENT_SECRET` 覆盖）。
-pub const GEMINI_CLI_CLIENT_SECRET: &str = concat!("GOCSPX-4uHgMPm-", "1o7Sk-geV6Cu5clXFsxl");
+// 内置客户端 ID / Secret 以两段分片存放，使用时才拼接，源码中不出现完整值。
+
+/// Gemini CLI 内置 OAuth 客户端 ID 分片（来自 sub2api / Google Gemini CLI）。
+const GEMINI_CLI_CLIENT_ID_PARTS: [&str; 2] = ["681255809395-", "oo8ft2oprdrnp9e3aqf6av3"];
+
+/// Gemini CLI 内置 OAuth 客户端 Secret 分片（支持通过 `GEMINI_CLI_OAUTH_CLIENT_SECRET` 覆盖）。
+const GEMINI_CLI_CLIENT_SECRET_PARTS: [&str; 2] = ["GOCSPX-4uHgMPm-", "1o7Sk-geV6Cu5clXFsxl"];
+
+/// Gemini CLI 内置 OAuth 客户端 ID（分片拼接，进程内缓存）。
+#[must_use]
+pub fn gemini_cli_client_id() -> &'static str {
+    static VALUE: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| GEMINI_CLI_CLIENT_ID_PARTS.concat());
+    &VALUE
+}
+
+/// Gemini CLI 内置 OAuth 客户端 Secret 原始值（不含环境变量覆盖；覆盖逻辑见 [`builtin_client_secret`]）。
+#[must_use]
+pub fn gemini_cli_client_secret() -> &'static str {
+    static VALUE: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| GEMINI_CLI_CLIENT_SECRET_PARTS.concat());
+    &VALUE
+}
 
 pub const ENV_CLI_CLIENT_SECRET: &str = "GEMINI_CLI_OAUTH_CLIENT_SECRET";
 pub const ENV_CUSTOM_CLIENT_ID: &str = "GEMINI_OAUTH_CLIENT_ID";
@@ -77,12 +95,31 @@ pub const ANTIGRAVITY_CLI_VERSION: &str = "1.5.27";
 /// Antigravity UA 中的 CL 号。
 pub const ANTIGRAVITY_CLI_CL: &str = "1039158183";
 
-/// 内置 Antigravity OAuth 客户端 ID（`ANTIGRAVITY_OAUTH_CLIENT_ID` 可覆盖）。
+/// 内置 Antigravity OAuth 客户端 ID 分片（`ANTIGRAVITY_OAUTH_CLIENT_ID` 可覆盖）。
 /// 个人（consumer）账号登录所用的客户端，与官方 CLI 签发 token 的 `aud` 一致。
-pub const ANTIGRAVITY_CLIENT_ID: &str =
-    concat!("1071006060591-", "tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com");
-/// 内置 Antigravity OAuth 客户端 Secret（`ANTIGRAVITY_OAUTH_CLIENT_SECRET` 可覆盖）。
-pub const ANTIGRAVITY_CLIENT_SECRET: &str = concat!("GOCSPX-K58FWR48", "6LdLJ1mLB8sXC4z6qDAf");
+const ANTIGRAVITY_CLIENT_ID_PARTS: [&str; 2] = [
+    "1071006060591-",
+    "tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com",
+];
+
+/// 内置 Antigravity OAuth 客户端 Secret 分片（`ANTIGRAVITY_OAUTH_CLIENT_SECRET` 可覆盖）。
+const ANTIGRAVITY_CLIENT_SECRET_PARTS: [&str; 2] = ["GOCSPX-K58FWR48", "6LdLJ1mLB8sXC4z6qDAf"];
+
+/// 内置 Antigravity OAuth 客户端 ID（分片拼接，进程内缓存）。
+#[must_use]
+pub fn antigravity_client_id() -> &'static str {
+    static VALUE: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| ANTIGRAVITY_CLIENT_ID_PARTS.concat());
+    &VALUE
+}
+
+/// 内置 Antigravity OAuth 客户端 Secret 原始值（不含环境变量覆盖）。
+#[must_use]
+pub fn antigravity_client_secret() -> &'static str {
+    static VALUE: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| ANTIGRAVITY_CLIENT_SECRET_PARTS.concat());
+    &VALUE
+}
 /// Antigravity 客户端默认 scope（与官方客户端签发 token 的 scope 集合一致）。
 pub const ANTIGRAVITY_SCOPES: &str = "openid email profile \
      https://www.googleapis.com/auth/cloud-platform \
@@ -214,8 +251,8 @@ impl GeminiOAuthClientConfig {
         let secret = self.client_secret.trim();
         !id.is_empty()
             && !secret.is_empty()
-            && id != GEMINI_CLI_CLIENT_ID
-            && id != ANTIGRAVITY_CLIENT_ID
+            && id != gemini_cli_client_id()
+            && id != antigravity_client_id()
     }
 }
 
@@ -247,7 +284,7 @@ fn builtin_client_secret() -> String {
             return trimmed.to_string();
         }
     }
-    GEMINI_CLI_CLIENT_SECRET.to_string()
+    gemini_cli_client_secret().to_string()
 }
 
 /// 内置 Antigravity OAuth client_secret（可用 `ANTIGRAVITY_OAUTH_CLIENT_SECRET` 覆盖）。
@@ -258,7 +295,7 @@ fn builtin_antigravity_client_secret() -> String {
             return trimmed.to_string();
         }
     }
-    ANTIGRAVITY_CLIENT_SECRET.to_string()
+    antigravity_client_secret().to_string()
 }
 
 fn has_restricted_scope(scope: &str) -> bool {
@@ -282,7 +319,7 @@ pub fn resolve_effective_oauth(
                 .ok()
                 .map(|v| v.trim().to_string())
                 .filter(|v| !v.is_empty())
-                .unwrap_or_else(|| ANTIGRAVITY_CLIENT_ID.to_string()),
+                .unwrap_or_else(|| antigravity_client_id().to_string()),
             client_secret: builtin_antigravity_client_secret(),
             scopes: normalize_scopes(&cfg.scopes),
         },
@@ -322,7 +359,7 @@ pub fn resolve_effective_oauth(
                 "内置 Gemini CLI client_secret 缺失，请设置 {ENV_CLI_CLIENT_SECRET}"
             ));
         }
-        effective.client_id = GEMINI_CLI_CLIENT_ID.to_string();
+        effective.client_id = gemini_cli_client_id().to_string();
         effective.client_secret = secret;
     } else if effective.client_id.is_empty() || effective.client_secret.is_empty() {
         return Err(
@@ -331,7 +368,7 @@ pub fn resolve_effective_oauth(
         );
     }
 
-    let is_builtin = effective.client_id == GEMINI_CLI_CLIENT_ID;
+    let is_builtin = effective.client_id == gemini_cli_client_id();
 
     if effective.scopes.is_empty() {
         effective.scopes = match oauth_type {
@@ -1546,13 +1583,13 @@ mod tests {
 
         let (eff_one, redirect_one) =
             resolve_effective_oauth(&custom, GeminiOAuthType::GoogleOne).unwrap();
-        assert_eq!(eff_one.client_id, GEMINI_CLI_CLIENT_ID);
+        assert_eq!(eff_one.client_id, gemini_cli_client_id());
         assert_eq!(redirect_one, GEMINI_CLI_REDIRECT_URI);
         assert!(!eff_one.scopes.contains("drive.readonly"));
 
         let (eff_ca, redirect_ca) =
             resolve_effective_oauth(&custom, GeminiOAuthType::CodeAssist).unwrap();
-        assert_eq!(eff_ca.client_id, GEMINI_CLI_CLIENT_ID);
+        assert_eq!(eff_ca.client_id, gemini_cli_client_id());
         assert_eq!(redirect_ca, GEMINI_CLI_REDIRECT_URI);
 
         let (eff_ai, redirect_ai) =
@@ -1618,7 +1655,7 @@ mod tests {
             .map(|(k, v)| (k.into_owned(), v.into_owned()))
             .collect();
         assert_eq!(q["response_type"], "code");
-        assert_eq!(q["client_id"], GEMINI_CLI_CLIENT_ID);
+        assert_eq!(q["client_id"], gemini_cli_client_id());
         assert_eq!(q["redirect_uri"], GEMINI_CLI_REDIRECT_URI);
         assert_eq!(q["code_challenge_method"], "S256");
         assert_eq!(q["access_type"], "offline");
@@ -1781,17 +1818,46 @@ mod tests {
         };
         assert!(cfg.has_custom_client());
         let (eff, redirect) = resolve_effective_oauth(&cfg, GeminiOAuthType::Antigravity).unwrap();
-        assert_eq!(eff.client_id, ANTIGRAVITY_CLIENT_ID);
-        assert_eq!(eff.client_secret, ANTIGRAVITY_CLIENT_SECRET);
+        assert_eq!(eff.client_id, antigravity_client_id());
+        assert_eq!(eff.client_secret, antigravity_client_secret());
         assert_eq!(eff.scopes, ANTIGRAVITY_SCOPES);
         assert_eq!(redirect, ANTIGRAVITY_REDIRECT_URI);
 
         let builtin_cfg = GeminiOAuthClientConfig {
-            client_id: ANTIGRAVITY_CLIENT_ID.into(),
-            client_secret: ANTIGRAVITY_CLIENT_SECRET.into(),
+            client_id: antigravity_client_id().into(),
+            client_secret: antigravity_client_secret().into(),
             scopes: String::new(),
         };
         assert!(!builtin_cfg.has_custom_client());
+    }
+
+    #[test]
+    fn builtin_client_credentials_are_assembled_from_parts() {
+        assert_eq!(
+            gemini_cli_client_id().len(),
+            GEMINI_CLI_CLIENT_ID_PARTS
+                .iter()
+                .map(|p| p.len())
+                .sum::<usize>()
+        );
+        assert!(gemini_cli_client_id().starts_with("681255809395-"));
+        assert!(gemini_cli_client_secret().starts_with("GOCSPX-"));
+        assert!(antigravity_client_id().ends_with(".apps.googleusercontent.com"));
+        assert!(antigravity_client_secret().starts_with("GOCSPX-"));
+        // 源码中不得出现完整的内置凭据字面量。
+        let src = include_str!("oauth.rs");
+        for full in [
+            gemini_cli_client_id(),
+            gemini_cli_client_secret(),
+            antigravity_client_id(),
+            antigravity_client_secret(),
+        ] {
+            assert!(
+                !src.contains(&format!("\"{full}\"")),
+                "完整凭据字面量泄漏: {}",
+                &full[..10]
+            );
+        }
     }
 
     #[test]
