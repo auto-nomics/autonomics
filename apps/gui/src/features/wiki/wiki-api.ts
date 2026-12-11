@@ -79,29 +79,13 @@ export async function findEntryByReference(reference: string): Promise<WikiEntry
   return gatewayRequestOptional<WikiEntry>(`/wiki/entries/${encodeURIComponent(target)}`);
 }
 
-/**
- * Create an entry. The default kind is `text`, whose body is Markdown
- * `content`; any other kind takes its structured `body` and is created
- * through the kind route. Prefer `createEntryOfKind`, which fills the body.
- */
-export async function createEntry(request: {
+export async function createEntry(body: {
   title: string;
-  kind?: string;
-  content?: string;
-  body?: unknown;
+  content: string;
   alias?: string[];
   tags?: string[];
 }): Promise<{ id: string; title: string }> {
-  const { kind = "text", content, body, ...rest } = request;
-  if (kind === "text") {
-    return gatewayRequest("POST", "/wiki/entries", { ...rest, content: content ?? `# ${request.title}\n\n` });
-  }
-  return gatewayRequest("POST", `/wiki/kinds/${encodeURIComponent(kind)}/entries`, {
-    title: request.title,
-    body,
-    ...(rest.alias ? { alias: rest.alias } : {}),
-    tags: rest.tags ?? [],
-  });
+  return gatewayRequest("POST", "/wiki/entries", body);
 }
 
 export async function updateEntryMeta(

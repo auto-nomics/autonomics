@@ -1,4 +1,4 @@
-import { NewEntryDialog, useWikiTaskNotices } from "@/features/wiki";
+import { useWikiTaskNotices } from "@/features/wiki";
 import { WorkbenchViewHosts } from "./view-host";
 import { isWorkbenchViewVisible, useViewLayout } from "./view-layout";
 /**
@@ -250,8 +250,6 @@ export function WorkbenchShell({ runtime }: { runtime: AgentRuntime }) {
 
   return (
     <WorkbenchRuntimeContext.Provider value={runtime}>
-      <NewEntryDialog onCreated={(id, title, kind) =>
-        openWikiEntryEditor(id, { title, mode: kind === "text" ? "edit" : "read" })} />
       <main
         data-workbench=""
         data-sidebar-collapsed={state.sidebar.collapsed || undefined}

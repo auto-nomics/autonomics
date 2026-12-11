@@ -1,6 +1,5 @@
 pub mod attachments;
 pub mod error;
-pub mod kinds;
 pub mod markdown;
 pub mod search;
 pub mod service;

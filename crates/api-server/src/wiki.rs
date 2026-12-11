@@ -184,10 +184,6 @@ pub fn router(handle: Arc<WikiHandle>) -> Router {
         .route("/health", get(health))
         .route("/tasks", get(list_tasks).post(create_task))
         .route("/entries", get(list_entries).post(create_entry))
-        .route("/kinds", get(list_kinds))
-        .route("/kinds/{kind}/entries", post(create_kind_entry))
-        .route("/entries/{id}/body", get(get_body).put(put_body))
-        .route("/artifacts", get(list_artifacts).post(create_artifact))
         .route(
             "/entries/{id}",
             get(get_entry).put(update_entry).delete(delete_entry),
@@ -898,8 +894,6 @@ async fn detach_attachment(
 #[derive(Deserialize)]
 struct TaskQuery {
     completed_only: Option<bool>,
-    step_id: Option<String>,
-    plan_id: Option<uuid::Uuid>,
     entry_id: Option<uuid::Uuid>,
     offset: Option<i64>,
 }
@@ -908,8 +902,13 @@ async fn list_tasks(
     State(handle): State<Arc<WikiHandle>>,
     Query(query): Query<TaskQuery>,
 ) -> ApiResult {
-    let board: wiki::task_board::TaskBoard = task_board(&handle)?;
-    let all = board
+    let board = handle.task_board().ok_or_else(|| {
+        error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Wiki task board unavailable",
+        )
+    })?;
+    let tasks = board
         .list(
             query.entry_id,
             query.offset.unwrap_or_default().max(0),
@@ -917,19 +916,6 @@ async fn list_tasks(
         )
         .await
         .map_err(internal)?;
-    let plan_id = query.plan_id.map(|id| id.to_string());
-    let tasks = all
-        .into_iter()
-        .filter(|task| {
-            query
-                .step_id
-                .as_deref()
-                .is_none_or(|step| task.step_id.as_deref() == Some(step))
-                && plan_id
-                    .as_deref()
-                    .is_none_or(|plan| task.plan_id.as_deref() == Some(plan))
-        })
-        .collect::<Vec<_>>();
     Ok(Json(json!({ "tasks": tasks })))
 }
 
@@ -961,148 +947,4 @@ async fn create_task(
         )
     })?;
     Ok(Json(json!({ "id": id })))
-}
-
-async fn list_kinds() -> ApiResult {
-    Ok(Json(json!({ "kinds": wiki::kinds::KINDS })))
-}
-
-#[derive(Deserialize)]
-struct CreateKindEntryBody {
-    title: String,
-    body: serde_json::Value,
-    alias: Option<Vec<String>>,
-    tags: Option<Vec<String>>,
-}
-
-/// Create an entry of a given kind from its structured body.
-async fn create_kind_entry(
-    State(handle): State<Arc<WikiHandle>>,
-    Path(kind): Path<String>,
-    Json(body): Json<CreateKindEntryBody>,
-) -> ApiResult {
-    let Some(content) = encode_body(&kind, &body.body)? else {
-        return Err(error(StatusCode::NOT_FOUND, "Unknown entry kind"));
-    };
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
-    let entry = wiki::storage::types::KnowledgeEntryData {
-        id: uuid::Uuid::new_v4().to_string(),
-        title: body.title,
-        alias: body.alias.unwrap_or_default(),
-        tags: body.tags.unwrap_or_default(),
-        content,
-        ctime: now,
-        mtime: now,
-    };
-    handle.create_entry(entry.clone()).await.map_err(api_err)?;
-    Ok(Json(
-        json!({ "id": entry.id, "title": entry.title, "kind": kind }),
-    ))
-}
-
-/// Encode a structured body as stored content. `None` means the kind is unknown.
-fn encode_body(kind: &str, body: &serde_json::Value) -> Result<Option<String>, ApiErr> {
-    wiki::kinds::encode_kind(kind, body)
-        .map(|content| content.map_err(body_err))
-        .transpose()
-}
-
-fn body_err(cause: impl std::fmt::Display) -> ApiErr {
-    error(
-        StatusCode::BAD_REQUEST,
-        format!("Invalid body for this entry kind: {cause}"),
-    )
-}
-
-/// The structured body of an entry, whichever kind it is.
-async fn get_body(State(handle): State<Arc<WikiHandle>>, Path(id): Path<String>) -> ApiResult {
-    let id = parse_uuid(&id, "entry")?;
-    let entry = handle.get_entry(id).await.map_err(api_err)?;
-    let body = wiki::kinds::EntryBody::parse(&entry.content).map_err(body_err)?;
-    Ok(Json(json!({
-        "id": entry.id,
-        "kind": body.kind(),
-        "body": body.as_json(),
-        "mtime": entry.mtime,
-    })))
-}
-
-#[derive(Deserialize)]
-struct PutBody {
-    kind: String,
-    body: serde_json::Value,
-    /// The `mtime` the caller read; a mismatch means someone else saved first.
-    mtime: i64,
-}
-
-async fn put_body(
-    State(handle): State<Arc<WikiHandle>>,
-    Path(id): Path<String>,
-    Json(update): Json<PutBody>,
-) -> ApiResult {
-    let id = parse_uuid(&id, "entry")?;
-    let Some(content) = encode_body(&update.kind, &update.body)? else {
-        return Err(error(StatusCode::NOT_FOUND, "Unknown entry kind"));
-    };
-    let mut entry = handle.get_entry(id).await.map_err(api_err)?;
-    if entry.mtime != update.mtime {
-        return Err(error(
-            StatusCode::CONFLICT,
-            "The entry changed elsewhere. Reload it and apply your edits again.",
-        ));
-    }
-    entry.content = content;
-    handle.update_entry(entry.clone()).await.map_err(api_err)?;
-    Ok(Json(json!({ "id": entry.id, "mtime": entry.mtime })))
-}
-
-#[derive(Deserialize)]
-struct ArtifactQuery {
-    entry_id: Option<uuid::Uuid>,
-    plan_id: Option<uuid::Uuid>,
-}
-
-async fn list_artifacts(
-    State(handle): State<Arc<WikiHandle>>,
-    Query(query): Query<ArtifactQuery>,
-) -> ApiResult {
-    let board: wiki::task_board::TaskBoard = task_board(&handle)?;
-    let artifacts = board
-        .list_artifacts(query.entry_id, query.plan_id)
-        .await
-        .map_err(internal)?;
-    Ok(Json(json!({ "artifacts": artifacts })))
-}
-
-async fn create_artifact(
-    State(handle): State<Arc<WikiHandle>>,
-    Json(mut artifact): Json<wiki::task_board::NewArtifact>,
-) -> ApiResult {
-    artifact.label = artifact.label.trim().to_string();
-    artifact.kind = artifact.kind.trim().to_string();
-    if artifact.label.is_empty() || artifact.kind.is_empty() {
-        return Err(error(
-            StatusCode::BAD_REQUEST,
-            "label and kind must not be empty",
-        ));
-    }
-    let board: wiki::task_board::TaskBoard = task_board(&handle)?;
-    let artifact_id = board
-        .add_artifact("user", artifact)
-        .await
-        .map_err(internal)?;
-    Ok(Json(json!({ "id": artifact_id })))
-}
-
-fn task_board(handle: &Arc<WikiHandle>) -> Result<wiki::task_board::TaskBoard, ApiErr> {
-    handle.task_board().cloned().ok_or_else(|| {
-        let err: ApiErr = error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "Wiki task board unavailable",
-        );
-        err
-    })
 }

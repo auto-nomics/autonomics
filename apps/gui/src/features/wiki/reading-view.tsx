@@ -18,7 +18,6 @@ import { WikiVisualBlocks } from "./demo-blocks";
 import { attachCitationHoverCards } from "./citation-hover-card";
 import { attachWikilinkHoverCards } from "./wikilink-hover-card";
 import { WikiTaskAnnotations } from "./task-board";
-import { WikiPlanSurface, isPlanEntry } from "./plan-entry";
 import { attachSelectionSend } from "./selection-send";
 import { useContextBasket } from "@/features/context/context-basket";
 import { openContentLink } from "./external-links";
@@ -81,8 +80,7 @@ export function ReadingView({
   onDelete: () => void;
   /** newTab: Ctrl/Cmd+点击或中键 → 在新标签页打开(浏览器习惯)。 */
   onOpenEntry: (id: string, newTab: boolean) => void;
-  /** `kind` is the kind to offer when creating the missing entry. */
-  onMissingLink: (target: string, kind?: string) => void;
+  onMissingLink: (target: string) => void;
   onOpenTaskBoard?: () => void;
 }) {
   const [taskAnchor, setTaskAnchor] = useState("");
@@ -261,9 +259,7 @@ export function ReadingView({
         <WikiVisualBlocks root={containerRef} />
         {imagePreview}
         {onOpenTaskBoard && <div className="mx-auto my-4 max-w-3xl">
-          {isPlanEntry(entry)
-            ? <WikiPlanSurface key={entry.id} entry={entry} onOpenEntry={id => onOpenEntry(id, false)} onMissingLink={onMissingLink} />
-            : <WikiTaskAnnotations key={entry.id} entry={entry} anchor={taskAnchor} onAnchor={setTaskAnchor} onOpenBoard={onOpenTaskBoard} />}
+          <WikiTaskAnnotations key={entry.id} entry={entry} anchor={taskAnchor} onAnchor={setTaskAnchor} onOpenBoard={onOpenTaskBoard} />
         </div>}
         {footer}
       </ScrollArea>

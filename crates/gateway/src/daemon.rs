@@ -359,7 +359,7 @@ fn start_wiki_task_workers(state: &GatewayState) {
                     continue;
                 }
                 let delivery = control.deliver_message_tracked(&path,
-                    "Call wiki_task_claim to pull one task. If none is available, stop. For a claimed task, read the referenced Wiki entry, use the quoted passage and its recorded revision, and perform the requested work. A task filed from a plan step carries plan_id and step_id, and the claim returns that plan's steps as plan_steps; they tell you which step you are serving and what its siblings are. Finish by calling wiki_task_complete with the task ID, claim token and a grounded, concise result. If you ran a flow, pass its run ID and the flow graph and every output file URI to wiki_task_complete so they are tracked as artifacts of the step. If the entry changed or you could only complete part of the task, report that explicitly.");
+                    "Call wiki_task_claim to pull one task. If none is available, stop. For a claimed task, read the referenced Wiki entry, use the quoted passage and its recorded revision, and perform the requested work. Finish by calling wiki_task_complete with the task ID, claim token and a grounded, concise result. If the entry changed or you could only complete part of the task, report that explicitly.");
                 tokio::select! {
                     _ = shutdown.cancelled() => break,
                     response = delivery => {

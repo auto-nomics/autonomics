@@ -21,6 +21,7 @@ import { Input } from "@/components/ui/input";
 import { EditorView } from "./editor-view";
 import { ReadingView, type WikiMode } from "./reading-view";
 import {
+  createEntry,
   deleteEntry,
   detachAttachment,
   formatTime,
@@ -32,8 +33,6 @@ import {
   restoreVersion,
   uploadAttachment,
 } from "./wiki-api";
-import { EntryKindPicker } from "./new-entry-dialog";
-import { createEntryOfKind } from "./entry-kinds";
 import { useOptionalEditorTab } from "@/app/workbench/editor-tab-api";
 import type { AttachmentMeta, VersionSummary, WikiEntry, WikiLinkRef } from "./wiki-types";
 import {
@@ -75,8 +74,6 @@ export function WikiEntrySurface({
     if (entry?.title) tab?.setTitle(entry.title);
   }, [entry?.title, tab]);
   const [missingLink, setMissingLink] = useState<string | null>(null);
-  // The kind the missing-link prompt will create; a plan page asks for a plan.
-  const [missingKind, setMissingKind] = useState("text");
   const [creatingLink, setCreatingLink] = useState(false);
   const revision = useWikiRevision();
   // Live changes (agent writes, other windows) bump the revision and
@@ -176,7 +173,7 @@ export function WikiEntrySurface({
                 })()
               }
               onOpenEntry={(id, newTab) => onNavigate(id, undefined, newTab)}
-              onMissingLink={(title, kind) => { setMissingKind(kind ?? "text"); setMissingLink(title); }}
+              onMissingLink={setMissingLink}
               onOpenTaskBoard={onOpenTaskBoard}
             />
           </div>
@@ -193,7 +190,6 @@ export function WikiEntrySurface({
               {t("surface.missingDescription", { title: missingLink ?? "" })}
             </DialogDescription>
           </DialogHeader>
-          <EntryKindPicker value={missingKind} onChange={setMissingKind} />
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setMissingLink(null)}>
               {t("common.cancel")}
@@ -204,7 +200,11 @@ export function WikiEntrySurface({
                   if (!missingLink) return;
                   setCreatingLink(true);
                   try {
-                    const created = await createEntryOfKind(missingKind, missingLink);
+                    const created = await createEntry({
+                      title: missingLink,
+                      content: `# ${missingLink}\n\n`,
+                      tags: [],
+                    });
                     toast.success(t("surface.createdToast", { title: missingLink }));
                     setMissingLink(null);
                     bumpWikiRevision();

@@ -140,23 +140,6 @@
     "legendLateral": "Between entries at the same depth",
     "hint": "Scroll to zoom · drag to pan · click a node to open the entry"
   },
-    "create": {
-      "title": "New entry",
-      "description": "Choose the kind of entry. Kinds differ only in the body they start from.",
-      "kindLabel": "Entry kind",
-      "titleLabel": "Title",
-      "titlePlaceholder": "Leave empty to name automatically",
-      "submit": "Create",
-      "command": "New {{kind}}",
-      "kind": {
-        "text": "Text entry",
-        "plan": "Plan entry"
-      },
-      "kindDesc": {
-        "text": "Free-form Markdown.",
-        "plan": "A checklist of linked steps; each step can be filed as a task for an Agent."
-      }
-    },
   "surface": {
     "missing": "Entry does not exist or has been deleted.",
     "recycleToast": "Moved to recycle bin (the title stays occupied until purged)",
