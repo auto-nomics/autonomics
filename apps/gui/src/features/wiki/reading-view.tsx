@@ -17,6 +17,7 @@ import { extractWikiTargets, useWikiMarkdown } from "./markdown";
 import { WikiVisualBlocks } from "./demo-blocks";
 import { attachCitationHoverCards } from "./citation-hover-card";
 import { attachWikilinkHoverCards } from "./wikilink-hover-card";
+import { WikiTaskAnnotations } from "./task-board";
 import { attachSelectionSend } from "./selection-send";
 import { useContextBasket } from "@/features/context/context-basket";
 import { openContentLink } from "./external-links";
@@ -70,6 +71,7 @@ export function ReadingView({
   onDelete,
   onOpenEntry,
   onMissingLink,
+  onOpenTaskBoard,
 }: {
   entry: WikiEntry;
   navigation?: ReactNode;
@@ -79,7 +81,9 @@ export function ReadingView({
   /** newTab: Ctrl/Cmd+点击或中键 → 在新标签页打开(浏览器习惯)。 */
   onOpenEntry: (id: string, newTab: boolean) => void;
   onMissingLink: (target: string) => void;
+  onOpenTaskBoard?: () => void;
 }) {
+  const [taskAnchor, setTaskAnchor] = useState("");
   const containerRef = useRef<HTMLDivElement>(null);
   const { t } = useTranslation("wiki");
   // Comark renders async — DOM passes below key on the rendered HTML so
@@ -196,8 +200,8 @@ export function ReadingView({
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
-    return attachSelectionSend(container, entry, basket);
-  }, [html, entry.id, entry.title, entry.mtime, basket]);
+    return attachSelectionSend(container, entry, basket, onOpenTaskBoard ? setTaskAnchor : undefined);
+  }, [html, entry.id, entry.title, entry.mtime, basket, onOpenTaskBoard]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -254,6 +258,9 @@ export function ReadingView({
         />
         <WikiVisualBlocks root={containerRef} />
         {imagePreview}
+        {onOpenTaskBoard && <div className="mx-auto my-4 max-w-3xl">
+          <WikiTaskAnnotations key={entry.id} entry={entry} anchor={taskAnchor} onAnchor={setTaskAnchor} onOpenBoard={onOpenTaskBoard} />
+        </div>}
         {footer}
       </ScrollArea>
     </div>

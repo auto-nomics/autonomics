@@ -30,6 +30,7 @@ import {
 
 function registerShellCommands(): void {
 registerCommands("shell", [
+  { id: "wiki.task-board", title: "任务看板", category: "go", keywords: "wiki task board 词条 任务", run: () => openEditor({ kind: "wiki-task-board" }) },
   { id: "workbench.quick-open", title: i18n.t("workbench:commands.quickOpen"), category: "view", keywords: "quick open switcher palette 快速切换 命令面板", shortcut: "Ctrl + P", run: () => openPalette("all") },
   { id: "workbench.open-command-palette", title: i18n.t("workbench:commands.openCommandPalette"), category: "view", keywords: "命令面板", shortcut: "Ctrl + Shift + P", run: () => openPalette("commands") },
   { id: "workbench.wiki-search", title: i18n.t("workbench:commands.wikiSearch"), category: "go", keywords: "search find fulltext wiki 检索 搜索 全文", shortcut: "Ctrl + K", run: openWikiSearch },

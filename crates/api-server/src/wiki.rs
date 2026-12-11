@@ -182,6 +182,7 @@ fn meta_json(m: &wiki::storage::types::AttachmentMeta) -> Value {
 pub fn router(handle: Arc<WikiHandle>) -> Router {
     Router::new()
         .route("/health", get(health))
+        .route("/tasks", get(list_tasks).post(create_task))
         .route("/entries", get(list_entries).post(create_entry))
         .route(
             "/entries/{id}",
@@ -888,4 +889,62 @@ async fn detach_attachment(
     Ok(Json(
         json!({ "detached": true, "attachment_id": attachment_id }),
     ))
+}
+
+#[derive(Deserialize)]
+struct TaskQuery {
+    completed_only: Option<bool>,
+    entry_id: Option<uuid::Uuid>,
+    offset: Option<i64>,
+}
+
+async fn list_tasks(
+    State(handle): State<Arc<WikiHandle>>,
+    Query(query): Query<TaskQuery>,
+) -> ApiResult {
+    let board = handle.task_board().ok_or_else(|| {
+        error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Wiki task board unavailable",
+        )
+    })?;
+    let tasks = board
+        .list(
+            query.entry_id,
+            query.offset.unwrap_or_default().max(0),
+            query.completed_only.unwrap_or(false),
+        )
+        .await
+        .map_err(internal)?;
+    Ok(Json(json!({ "tasks": tasks })))
+}
+
+async fn create_task(
+    State(handle): State<Arc<WikiHandle>>,
+    Json(mut task): Json<wiki::task_board::NewTask>,
+) -> ApiResult {
+    task.instruction = task.instruction.trim().to_string();
+    if task.quote.trim().is_empty()
+        || task.quote.len() > 16_000
+        || task.instruction.is_empty()
+        || task.instruction.len() > 16_000
+    {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "Quote and instruction must contain 1–16,000 bytes",
+        ));
+    }
+    let board = handle.task_board().ok_or_else(|| {
+        error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Wiki task board unavailable",
+        )
+    })?;
+    let id = board.create(task).await.map_err(internal)?.ok_or_else(|| {
+        error(
+            StatusCode::CONFLICT,
+            "The entry changed or is no longer available. Reload it and select the passage again.",
+        )
+    })?;
+    Ok(Json(json!({ "id": id })))
 }

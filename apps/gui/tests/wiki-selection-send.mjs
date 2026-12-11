@@ -63,7 +63,7 @@ const summary = (entry) => {
 
 const server = spawn(
   process.execPath,
-  ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1434', '--strictPort'],
+  ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1434', '--strictPort', '--bypass-lock'],
   { stdio: ['ignore', 'pipe', 'pipe'] },
 );
 let output = '';
@@ -87,6 +87,7 @@ try {
   browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
   const errors = [];
   const sends = [];
+  const tasks = [];
   const context = await browser.newContext({ locale: "zh-CN", viewport: { width: 1440, height: 900 } });
   // Pre-open the agent as a view tab so it has a basket to receive into.
   await context.addInitScript(() => localStorage.setItem('autonomics.openTabs', JSON.stringify(['/root/alpha'])));
@@ -164,6 +165,16 @@ try {
     const url = new URL(request.url());
     const path = url.pathname;
     const title = url.searchParams.get('title');
+    if (path === '/api/v1/wiki/tasks') {
+      if (request.method() === 'POST') {
+        tasks.push({ id: 'task-1', status: 'pending', ...request.postDataJSON() });
+        await route.fulfill({ json: { id: 'task-1' } });
+      } else {
+        await route.fulfill({ json: { tasks: url.searchParams.has('completed_only')
+          ? tasks.filter(task => task.status === 'completed') : tasks } });
+      }
+      return;
+    }
     if (path === '/api/v1/wiki/entries' && request.method() === 'GET') {
       if (title === '邻居词条') {
         await route.fulfill({ json: { entries: [NEIGHBOR] } });
@@ -259,14 +270,15 @@ try {
     await target.goto(origin, { timeout: 90_000 });
     // Pages in the same browser context share the session cookie.
     const prompt = target.locator('input[type="password"]');
-    await prompt.waitFor({ timeout: 60_000 }).catch(() => {});
+    const connected = target.getByText("Gateway 已连接");
+    await prompt.or(connected).first().waitFor({ timeout: 60_000 });
     if (await prompt.isVisible()) {
       await prompt.fill(TOKEN);
       await target.locator('button[type="submit"]').click();
     }
     // The workbench mounts and remounts while the event stream connects;
     // the status line only settles once it is up.
-    await target.getByText('Gateway 已连接').waitFor({ timeout: 90_000 });
+    await connected.waitFor({ timeout: 90_000 });
   };
   await signIn(page);
 
@@ -399,6 +411,25 @@ try {
   await loneAction.getByRole('button', { name: '发送到 Agent' }).click();
   await lone.getByText('请先选择 Agent 会话').first().waitFor({ timeout: 5_000 });
   assert.equal(sends.length, 1, 'nothing was sent without an agent');
+  await loneAction.getByRole('button', { name: '批注并发任务' }).click();
+  const dialog = lone.getByRole('dialog', { name: '发放任务' });
+  await dialog.getByLabel('请 Agent 做什么').fill('核查这段文字');
+  await dialog.getByRole('button', { name: '发放任务', exact: true }).click();
+  const annotations = lone.getByRole('region', { name: '任务批注' });
+  await annotations.getByText('核查这段文字', { exact: true }).waitFor();
+  assert.equal(tasks[0].entry_id, ENTRY.id);
+  assert.equal(tasks[0].entry_mtime, ENTRY.mtime);
+  assert.ok(ENTRY.content.includes(tasks[0].quote));
+  await lone.bringToFront();
+  tasks[0].status = 'completed';
+  tasks[0].result = '已核查原段';
+  await lone.getByText('词条任务已完成', { exact: true }).waitFor({ timeout: 10_000 });
+  await annotations.getByText('已核查原段', { exact: true }).waitFor();
+  await annotations.getByRole('button', { name: '任务看板', exact: true }).click();
+  await lone.getByRole('heading', { name: '任务看板', exact: true }).waitFor();
+  await lone.getByRole('button', { name: '打开词条', exact: true }).click();
+  await annotations.getByText('已核查原段', { exact: true }).waitFor();
+  assert.equal(sends.length, 1, 'task creation did not send an Agent chat message');
   assert.deepEqual(errors, [], 'no page errors');
 
   await browser.close();

@@ -1,3 +1,4 @@
+import { useWikiTaskNotices } from "@/features/wiki";
 import { WorkbenchViewHosts } from "./view-host";
 import { isWorkbenchViewVisible, useViewLayout } from "./view-layout";
 /**
@@ -126,6 +127,7 @@ export function WorkbenchShell({ runtime }: { runtime: AgentRuntime }) {
   const isDesktop = useMediaQuery("(min-width: 768px)");
   const mobile = !isDesktop;
   useWorkbenchKeybindings();
+  useWikiTaskNotices(openWikiEntryEditor);
 
   const [spawnOpen, setSpawnOpen] = useState(false);
 

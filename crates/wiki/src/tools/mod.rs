@@ -23,7 +23,9 @@ mod purge;
 mod restore;
 mod restore_version;
 mod search;
+mod tasks;
 mod update;
+pub use tasks::registrations as task_registrations;
 mod versions;
 
 pub use attachments::{

@@ -129,7 +129,7 @@ CREATE TABLE IF NOT EXISTS entry_versions (
 
 /// Turso 存储后端。
 pub struct TursoWikiStorage {
-    conn: Mutex<Connection>,
+    conn: Arc<Mutex<Connection>>,
     /// 附件 blob 后端;未配置时 attach/get 报错,list(纯元数据)仍可用。
     blob: Option<Arc<dyn BlobStore>>,
 }
@@ -192,9 +192,18 @@ impl TursoWikiStorage {
             conn.pragma_update("busy_timeout", 5000).await?;
         }
         Ok(Self {
-            conn: Mutex::new(conn),
+            conn: Arc::new(Mutex::new(conn)),
             blob: None,
         })
+    }
+
+    pub async fn task_board(&self) -> Result<crate::task_board::TaskBoard> {
+        self.conn
+            .lock()
+            .await
+            .execute_batch(crate::task_board::SCHEMA)
+            .await?;
+        Ok(crate::task_board::TaskBoard(self.conn.clone()))
     }
 
     /// 配置附件 blob 后端(生产用 `vfs_blob::VfsBlobStore`,测试用

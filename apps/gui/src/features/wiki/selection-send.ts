@@ -82,6 +82,7 @@ export function attachSelectionSend(
   container: HTMLElement,
   entry: Pick<WikiEntry, "id" | "title" | "mtime">,
   basket: ReturnType<typeof useContextBasket>,
+  onTask?: (quote: string) => void,
 ): () => void {
   // The action is a single button outside the selectable body, so clicking it
   // does not disturb the selection it refers to.
@@ -96,6 +97,18 @@ export function attachSelectionSend(
   button.textContent = "发送到 Agent";
   button.title = "把选中内容作为参考资料发给当前 Agent 会话";
   popup.append(button);
+  if (onTask) {
+    const task = document.createElement("button");
+    task.type = "button";
+    task.className = "wiki-selection-send-action";
+    task.textContent = "批注并发任务";
+    task.addEventListener("pointerdown", event => event.preventDefault());
+    task.addEventListener("click", () => {
+      if (passage) onTask(passage.text);
+      hide();
+    });
+    popup.append(task);
+  }
   document.body.append(popup);
 
   let passage: Passage | null = null;

@@ -8,3 +8,4 @@ export {
   useWikiRevision,
   useWikiSearchOpen,
 } from "./wiki-state";
+export { WikiTaskBoard, useWikiTaskNotices } from "./task-board";

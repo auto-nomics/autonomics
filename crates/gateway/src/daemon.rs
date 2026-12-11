@@ -192,6 +192,7 @@ pub async fn run_daemon(
     // Clone for the extraction sweep before the move into the router.
     let sweep_shared = bib_shared.clone();
     let wiki_shared = state.infra.wiki.clone();
+    start_wiki_task_workers(&state);
     crate::hub::spawn_wiki_event_bridge(state.hub.clone(), (*wiki_shared).clone());
     let visualization_store =
         visualization::Store::open(config.app_db_path.with_file_name("visualizations.sqlite"))
@@ -311,5 +312,63 @@ fn write_private_file(path: &std::path::Path, contents: &str) {
         .and_then(|mut file| file.write_all(contents.as_bytes()));
     if let Err(error) = result {
         tracing::warn!(path = %path.display(), error = %error, "failed to write gateway file");
+    }
+}
+
+fn start_wiki_task_workers(state: &GatewayState) {
+    let Some(board) = state.infra.wiki.task_board().cloned() else {
+        return;
+    };
+    for name in wiki::task_board::WORKER_NAMES {
+        let board = board.clone();
+        let control = state.control.clone();
+        let model = state.model_slot.clone();
+        let shutdown = state.shutdown.clone();
+        tokio::spawn(async move {
+            let root = agentik_types::AgentPath::root();
+            let path = format!("/root/{name}");
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(5));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tokio::select! {
+                    _ = shutdown.cancelled() => break,
+                    _ = interval.tick() => {}
+                }
+                if model.load().is_none() || !board.has_pending(&path).await.unwrap_or(false) {
+                    continue;
+                }
+                let Some(agent) = control.get_agent_info(&path).await else {
+                    if let Err(error) = control
+                        .spawn_with_config(
+                            name,
+                            &root,
+                            agentik_core::AgentProfileConfig::new(
+                                agentik_core::AgentKind::Researcher,
+                            ),
+                            None,
+                        )
+                        .await
+                    {
+                        tracing::warn!(%path, %error, "could not start Wiki task worker");
+                    }
+                    continue;
+                };
+                if agent.status.is_active()
+                    || agent.status == agentik_types::AgentLifecycleStatus::Waiting
+                {
+                    continue;
+                }
+                let delivery = control.deliver_message_tracked(&path,
+                    "Call wiki_task_claim to pull one task. If none is available, stop. For a claimed task, read the referenced Wiki entry, use the quoted passage and its recorded revision, and perform the requested work. Finish by calling wiki_task_complete with the task ID, claim token and a grounded, concise result. If the entry changed or you could only complete part of the task, report that explicitly.");
+                tokio::select! {
+                    _ = shutdown.cancelled() => break,
+                    response = delivery => {
+                        if !matches!(response, Some(Ok(()))) {
+                            tracing::warn!(%path, ?response, "Wiki task worker wakeup failed");
+                        }
+                    }
+                }
+            }
+        });
     }
 }

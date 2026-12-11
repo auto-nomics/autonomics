@@ -726,6 +726,13 @@ impl SharedInfra {
             tools.extend(wiki::tools::wiki_write_registrations(self.wiki.clone()));
         }
 
+        if agent_path.parent().is_some_and(|parent| parent.is_root())
+            && wiki::task_board::WORKER_NAMES.contains(&agent_path.name())
+            && let Some(board) = self.wiki.task_board()
+        {
+            tools.extend(wiki::tools::task_registrations(board, agent_path.as_str()));
+        }
+
         // Host control tools (spawn_agent, delegate_to, list_agents, etc.)
         // Pass the agent's own path to scope visibility and child paths.
         tools.extend(crate::host_tools::host_tools(
@@ -1035,7 +1042,13 @@ async fn open_wiki(
             .await
             .map_err(|error| Error::Other(format!("open wiki storage: {error}")))?
             .with_blob_store(blobs);
-    Ok(Arc::new(wiki::service::start(Arc::new(storage))))
+    let board = storage
+        .task_board()
+        .await
+        .map_err(|error| Error::Other(format!("open Wiki task board: {error}")))?;
+    Ok(Arc::new(
+        wiki::service::start(Arc::new(storage)).with_task_board(board),
+    ))
 }
 
 /// Open the dedicated memory knowledge database and build the process-wide

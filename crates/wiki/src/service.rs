@@ -159,7 +159,11 @@ pub fn start<T: WikiStorage + ?Sized + 'static>(store: Arc<T>) -> WikiHandle {
     let (changes, _) = broadcast::channel::<WikiChange>(64);
     let worker = WikiWorker::new(store, rx, changes.clone());
     tokio::spawn(worker.run());
-    WikiHandle { tx, changes }
+    WikiHandle {
+        tx,
+        changes,
+        task_board: None,
+    }
 }
 
 /// wiki worker:持有存储与命令接收端,逐条串行处理。
@@ -434,11 +438,21 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
 /// 后通道关闭,worker 在处理完当前命令后退出。
 #[derive(Clone)]
 pub struct WikiHandle {
+    task_board: Option<crate::task_board::TaskBoard>,
     tx: mpsc::Sender<WikiCommand>,
     changes: broadcast::Sender<WikiChange>,
 }
 
 impl WikiHandle {
+    pub fn with_task_board(mut self, board: crate::task_board::TaskBoard) -> Self {
+        self.task_board = Some(board);
+        self
+    }
+
+    pub fn task_board(&self) -> Option<&crate::task_board::TaskBoard> {
+        self.task_board.as_ref()
+    }
+
     /// 订阅已提交的写入([`WikiChange`])。晚订阅者看不到订阅前的
     /// 变更 —— 调用方应先订阅再读取初态。
     pub fn subscribe_changes(&self) -> broadcast::Receiver<WikiChange> {
