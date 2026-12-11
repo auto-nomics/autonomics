@@ -140,6 +140,23 @@
     "legendLateral": "同级词条之间",
     "hint": "滚轮缩放 · 拖动平移 · 点击节点打开词条"
   },
+    "create": {
+      "title": "新建词条",
+      "description": "选择词条类型。不同类型的区别只在于起始正文。",
+      "kindLabel": "词条类型",
+      "titleLabel": "标题",
+      "titlePlaceholder": "留空则自动命名",
+      "submit": "创建",
+      "command": "新建{{kind}}",
+      "kind": {
+        "text": "文本词条",
+        "plan": "计划词条"
+      },
+      "kindDesc": {
+        "text": "Markdown 正文，自由书写。",
+        "plan": "带链接的步骤清单，可为每一步向 Agent 发任务。"
+      }
+    },
   "surface": {
     "missing": "词条不存在或已被删除。",
     "recycleToast": "已移入回收站(标题在净删前仍被占用)",

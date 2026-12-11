@@ -13,11 +13,11 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { PAGE_SIZE } from "./home-view";
+import { openNewEntryDialog } from "./entry-kinds";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
 import {
-  createEntry,
   formatTime,
   getEntry,
   searchEntries,
@@ -39,7 +39,6 @@ export function WikiSidebarView({ onOpenGraph, onCloseGraph, graphActive, graph 
   const [loading, setLoading] = useState(true);
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [creating, setCreating] = useState(false);
   const [recycleOpen, setRecycleOpen] = useState(false);
   const [recycle, setRecycle] = useState<RecycleItem[] | null>(null);
   const revision = useWikiRevision();
@@ -93,24 +92,6 @@ export function WikiSidebarView({ onOpenGraph, onCloseGraph, graphActive, graph 
     void loadBrowse().catch((error: Error) => toast.error(error.message));
   }, [loadBrowse, revision]);
 
-  async function createNew() {
-    setCreating(true);
-    try {
-      const base = `Untitled ${new Date().toLocaleString()}`;
-      const created = await createEntry({
-        title: base,
-        content: `# ${base}\n\n`,
-        tags: [],
-      });
-      bumpWikiRevision();
-      openWikiEntry(created.id, { title: base, mode: "edit" });
-    } catch (error) {
-      toast.error((error as Error).message);
-    } finally {
-      setCreating(false);
-    }
-  }
-
   async function recycleAction(item: RecycleItem, action: "restore" | "purge") {
     try {
       if (action === "restore") {
@@ -135,7 +116,7 @@ export function WikiSidebarView({ onOpenGraph, onCloseGraph, graphActive, graph 
         <Button size="icon-xs" variant={graphActive ? "secondary" : "ghost"} aria-label={t("sidebar.graph")} title={t("sidebar.graph")} onClick={onOpenGraph}><Network /></Button>
         <span className="flex-1" />
         <Button size="icon-xs" variant="ghost" aria-label={t("sidebar.searchShortcut")} title={t("sidebar.searchShortcut")} onClick={openWikiSearch}><Search /></Button>
-        <Button size="icon-xs" variant="ghost" aria-label={t("sidebar.newEntry")} title={t("sidebar.newEntry")} disabled={creating} onClick={() => void createNew()}>{creating ? <Loader2 className="animate-spin" /> : <FilePlus2 />}</Button>
+        <Button size="icon-xs" variant="ghost" aria-label={t("sidebar.newEntry")} title={t("sidebar.newEntry")} onClick={() => openNewEntryDialog()}><FilePlus2 /></Button>
         <Button size="icon-xs" variant="ghost" aria-label={t("sidebar.recycleBin")} title={t("sidebar.recycleBin")} onClick={() => void (async () => { setRecycleOpen(true); setRecycle(await listRecycle().catch(() => [])); })()}><Trash2 /></Button>
         <ViewLocationMenu id="wiki" primaryOnly />
       </div>

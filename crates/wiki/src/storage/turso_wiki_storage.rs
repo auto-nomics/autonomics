@@ -198,11 +198,13 @@ impl TursoWikiStorage {
     }
 
     pub async fn task_board(&self) -> Result<crate::task_board::TaskBoard> {
-        self.conn
-            .lock()
-            .await
-            .execute_batch(crate::task_board::SCHEMA)
-            .await?;
+        let conn = self.conn.lock().await;
+        conn.execute_batch(crate::task_board::SCHEMA).await?;
+        for migration in crate::task_board::MIGRATIONS {
+            // Fails only when the column already exists.
+            let _ = conn.execute(migration, ()).await;
+        }
+        drop(conn);
         Ok(crate::task_board::TaskBoard(self.conn.clone()))
     }
 

@@ -56,6 +56,17 @@ const NEIGHBOR = {
   mtime: 1760000000,
   content: '# 邻居词条\n\n正文。\n',
 };
+// A plan is its own entry kind: a marker line followed by a checklist.
+const STEP_TITLE = `复核 [[${ENTRY.title}]]`;
+const PLAN = {
+  id: 'plan-1',
+  title: '调研计划',
+  alias: [],
+  tags: [],
+  ctime: 1760000000,
+  mtime: 1760000200,
+  content: `<!-- kind: plan -->\n\n- [ ] ${STEP_TITLE}\n`,
+};
 const summary = (entry) => {
   const { content: _content, ...rest } = entry;
   return rest;
@@ -88,6 +99,8 @@ try {
   const errors = [];
   const sends = [];
   const tasks = [];
+  const artifacts = [];
+  const created = [];
   const context = await browser.newContext({ locale: "zh-CN", viewport: { width: 1440, height: 900 } });
   // Pre-open the agent as a view tab so it has a basket to receive into.
   await context.addInitScript(() => localStorage.setItem('autonomics.openTabs', JSON.stringify(['/root/alpha'])));
@@ -165,6 +178,34 @@ try {
     const url = new URL(request.url());
     const path = url.pathname;
     const title = url.searchParams.get('title');
+    if (path === `/api/v1/wiki/entries/plan-1`) {
+      await route.fulfill({ json: PLAN });
+      return;
+    }
+    if (path === '/api/v1/wiki/entries/plan-1/body') {
+      if (request.method() === 'PUT') {
+        const body = request.postDataJSON();
+        if (body.mtime !== PLAN.mtime) {
+          await route.fulfill({ status: 409, json: { error: 'stale mtime' } });
+          return;
+        }
+        const { steps, notes } = body.body;
+        PLAN.content = `<!-- kind: plan -->\n\n${steps.map(step => `- [ ] ${step.title}`).join('\n')}\n\n${notes}`;
+        PLAN.mtime += 1;
+      }
+      await route.fulfill({ json: {
+        id: PLAN.id, kind: 'plan', mtime: PLAN.mtime,
+        body: { steps: PLAN.content.split('\n').filter(line => line.startsWith('- [ ] '))
+          .map(line => line.slice(6))
+          .map(title => ({ title, targets: [...title.matchAll(/\[\[([^|\]]+)/g)].map(match => match[1]) })), notes: '' },
+      } });
+      return;
+    }
+    if (path === '/api/v1/wiki/artifacts' && request.method() === 'GET') {
+      await route.fulfill({ json: { artifacts: artifacts.filter(artifact =>
+        url.searchParams.get('plan_id') === artifact.plan_id || url.searchParams.get('entry_id') === artifact.entry_id) } });
+      return;
+    }
     if (path === '/api/v1/wiki/tasks') {
       if (request.method() === 'POST') {
         tasks.push({ id: 'task-1', status: 'pending', ...request.postDataJSON() });
@@ -175,16 +216,35 @@ try {
       }
       return;
     }
+    if (path === '/api/v1/wiki/entries' && request.method() === 'POST') {
+      created.push({ kind: 'text', ...request.postDataJSON() });
+      await route.fulfill({ json: { id: 'entry-3', title: request.postDataJSON().title } });
+      return;
+    }
+    if (path === '/api/v1/wiki/entries/entry-3') {
+      await route.fulfill({ json: { ...ENTRY, id: 'entry-3', title: created.at(-1)?.title, content: created.at(-1)?.content } });
+      return;
+    }
+    if (path === '/api/v1/wiki/kinds/plan/entries' && request.method() === 'POST') {
+      created.push({ kind: 'plan', ...request.postDataJSON() });
+      PLAN.title = request.postDataJSON().title;
+      await route.fulfill({ json: { id: 'plan-1', title: request.postDataJSON().title } });
+      return;
+    }
     if (path === '/api/v1/wiki/entries' && request.method() === 'GET') {
       if (title === '邻居词条') {
         await route.fulfill({ json: { entries: [NEIGHBOR] } });
+        return;
+      }
+      if (title === ENTRY.title) {
+        await route.fulfill({ json: { entries: [ENTRY] } });
         return;
       }
       if (title !== null) {
         await route.fulfill({ json: { entries: [] } });
         return;
       }
-      await route.fulfill({ json: { entries: [summary(ENTRY)] } });
+      await route.fulfill({ json: { entries: [summary(ENTRY), summary(PLAN)] } });
       return;
     }
     if (path === '/api/v1/wiki/search') {
@@ -430,6 +490,63 @@ try {
   await lone.getByRole('button', { name: '打开词条', exact: true }).click();
   await annotations.getByText('已核查原段', { exact: true }).waitFor();
   assert.equal(sends.length, 1, 'task creation did not send an Agent chat message');
+
+  // A plan is an entry of its own: its steps file tasks on the entries they point at.
+  await lone.getByRole('navigation').getByRole('button', { name: '知识库', exact: true }).click();
+  await lone.getByRole('button', { name: /调研计划/ }).first().click();
+  const planRegion = lone.getByRole('region', { name: '计划', exact: true });
+  const stepRow = planRegion.getByRole('listitem').filter({ hasText: '复核' }).first();
+  await stepRow.getByText('未发起', { exact: true }).waitFor();
+  await planRegion.getByLabel('新步骤').fill('写总结');
+  await planRegion.getByRole('button', { name: '添加步骤' }).click();
+  await planRegion.getByRole('listitem').filter({ hasText: '写总结' }).waitFor();
+  assert.equal(PLAN.content.split('\n').filter(line => line.startsWith('- [ ] ')).length, 2,
+    'the step was saved into the entry body');
+  await stepRow.getByRole('button', { name: '发任务' }).click();
+  const stepDialog = lone.getByRole('dialog', { name: '发放任务' });
+  await stepDialog.getByLabel('请 Agent 做什么').fill('复核这段结论');
+  await stepDialog.getByRole('button', { name: '发放任务', exact: true }).click();
+  await planRegion.getByText('复核这段结论', { exact: true }).waitFor();
+  assert.equal(tasks[1].entry_id, ENTRY.id, 'the task landed on the entry the step links to');
+  assert.equal(tasks[1].entry_mtime, ENTRY.mtime);
+  assert.equal(tasks[1].step_id, STEP_TITLE);
+  assert.equal(tasks[1].plan_id, PLAN.id);
+  await stepRow.getByText('待认领', { exact: true }).waitFor();
+  tasks[1].status = 'completed';
+  tasks[1].result = '已复核';
+  artifacts.push({ id: 'a-1', entry_id: ENTRY.id, plan_id: PLAN.id, step_id: STEP_TITLE, kind: 'flow_run', label: 'flow',
+    uri: null, run_id: 'run-1', agent: '/root/wiki_task_worker_1', superseded_by: null, created_at: 1 });
+  await stepRow.getByRole('listitem').getByText('流程运行', { exact: true }).waitFor({ timeout: 10_000 });
+  await stepRow.getByText('已完成', { exact: true }).waitFor({ timeout: 10_000 });
+  assert.equal(sends.length, 1, 'plan edits did not send an Agent chat message');
+  // Every entry point creates through one dialog; the kind only picks the starting body.
+  await lone.getByRole('button', { name: '新建词条', exact: true }).click();
+  const newDialog = lone.getByRole('dialog', { name: '新建词条', exact: true });
+  await newDialog.getByRole('radio', { name: /计划词条/ }).check();
+  await newDialog.getByLabel('标题', { exact: true }).fill('试验计划');
+  await newDialog.getByRole('button', { name: '创建', exact: true }).click();
+  await lone.getByRole('heading', { name: '试验计划', exact: true }).waitFor();
+  assert.deepEqual(created.at(-1), { kind: 'plan', title: '试验计划', body: { steps: [], notes: '' }, tags: [] });
+
+  // A link to an entry that does not exist is created as text through the same picker.
+  await planRegion.getByLabel('新步骤').fill('待补 [[缺失词条]]');
+  await planRegion.getByRole('button', { name: '添加步骤' }).click();
+  await planRegion.getByRole('button', { name: '缺失词条', exact: true }).click();
+  const missingDialog = lone.getByRole('dialog', { name: '词条不存在', exact: true });
+  await missingDialog.getByRole('radio', { name: /文本词条/ }).check();
+  await missingDialog.getByRole('button', { name: '创建', exact: true }).click();
+  await lone.getByRole('heading', { name: '缺失词条', exact: true }).waitFor();
+  assert.equal(created.at(-1).kind, 'text');
+  assert.equal(created.at(-1).title, '缺失词条');
+  assert.ok(created.at(-1).content.startsWith('# 缺失词条'));
+  // The command palette opens the same dialog with the kind already chosen.
+  await lone.keyboard.press('Control+Shift+P');
+  await lone.getByRole('dialog', { name: '命令面板', exact: true }).getByPlaceholder('选择命令…').fill('新建计划词条');
+  await lone.keyboard.press('Enter');
+  await newDialog.waitFor();
+  assert.equal(await newDialog.getByRole('radio', { name: /计划词条/ }).isChecked(), true,
+    'the command preselects its kind instead of creating through a separate path');
+  await lone.keyboard.press('Escape');
   assert.deepEqual(errors, [], 'no page errors');
 
   await browser.close();
