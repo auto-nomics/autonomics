@@ -12,7 +12,7 @@ use super::auth::{self, AuthContext, bearer_or_session};
 use super::docs::ApiDoc;
 use super::state::GatewayState;
 use super::{
-    agents, compute, context, events, gui, hpc_config, hpc_jobs, hydration, lifecycle,
+    acp, agents, compute, context, events, gui, hpc_config, hpc_jobs, hydration, lifecycle,
     model_config, plugin_environments, plugins, settings, storage, vfs,
 };
 
@@ -20,6 +20,7 @@ use super::{
 /// caller under `/api/v1` (see [`router_with_bib`]).
 pub fn api_router(state: GatewayState) -> Router {
     Router::new()
+        .merge(acp::routes())
         .merge(compute::routes())
         .merge(hpc_config::routes())
         .merge(hpc_jobs::routes())
@@ -114,10 +115,6 @@ pub fn api_router(state: GatewayState) -> Router {
         .route(
             "/model-config/providers/{name}/catalog",
             post(model_config::fetch_catalog),
-        )
-        .route(
-            "/model-config/providers/{name}/probe",
-            post(model_config::probe_acp_provider),
         )
         .route(
             "/embedding-config",

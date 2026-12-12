@@ -33,6 +33,9 @@ pub(crate) const DEFAULT_KNOWLEDGE_DB: &str = "knowledge.db";
 /// Default file name of the wiki knowledge db under the state dir.
 pub(crate) const DEFAULT_WIKI_DB: &str = "wiki.db";
 
+/// Default file name of the independent ACP harness/session db under the state dir.
+pub(crate) const DEFAULT_ACP_DB: &str = "acp.db";
+
 /// Default bibliography database path.
 ///
 /// Override via builder `.bib_db_path(…)` or env `AUTONOMICS_BIB_DB`.
@@ -65,6 +68,9 @@ pub const ENV_BIB_DB: &str = "AUTONOMICS_BIB_DB";
 
 /// Env var overriding the wiki knowledge DB path.
 pub const ENV_WIKI_DB: &str = "AUTONOMICS_WIKI_DB";
+
+/// Env var overriding the independent ACP harness/session DB path.
+pub const ENV_ACP_DB: &str = "AUTONOMICS_ACP_DB";
 
 /// Env var overriding the persistent-memory knowledge DB path.
 pub const ENV_KNOWLEDGE_DB: &str = "AUTONOMICS_KNOWLEDGE_DB";

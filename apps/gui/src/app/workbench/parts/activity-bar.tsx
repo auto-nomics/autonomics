@@ -21,6 +21,7 @@ import { WindowControls } from "./window-controls";
 import { useWorkbenchViews } from "../view-registry";
 import { moveWorkbenchView, useViewLayout, workbenchViewLocation } from "../view-layout";
 import { setPanelVisible } from "../workbench-store";
+import { useAcpPendingPermissionCount } from "@/features/acp";
 
 function RailButton(props: {
   label: string;
@@ -83,6 +84,7 @@ export function ActivityBar(props: {
   const agentsActive = !collapsed && state.sidebar.container === "agents";
   const vfsActive = !collapsed && state.sidebar.container === "vfs";
   const pendingNotices = state.panel.unreadNotices > 0 && (!state.panel.visible || state.panel.tab !== "notices");
+  const pendingAcpApprovals = useAcpPendingPermissionCount();
 
   return (
     <nav
@@ -122,10 +124,15 @@ export function ActivityBar(props: {
           active={agentsActive}
           onClick={() => containerClick("agents")}
         />
-        {views.filter(view => !["bibliography", "wiki", "projects", "vfs", "agents"].includes(view.id)).map(view => <RailButton key={view.id} label={view.title} title={view.title} icon={view.icon ?? Library} active={!collapsed && state.sidebar.container === view.id} onClick={() => {
+        {views.filter(view => !["bibliography", "wiki", "projects", "vfs", "agents"].includes(view.id)).map(view => <RailButton key={view.id} label={view.title} title={view.title} icon={view.icon ?? Library} active={!collapsed && state.sidebar.container === view.id} badge={view.id === "acp" && pendingAcpApprovals > 0} onClick={() => {
           const location = workbenchViewLocation(view.id, viewLayout);
           moveWorkbenchView(view.id, location);
-          if (location === "panel") setPanelVisible(true);
+          if (location === "primarySidebar") {
+            setContainer(view.id);
+            setSidebarCollapsed(false);
+          } else if (location === "panel") {
+            setPanelVisible(true);
+          }
         }} />)}
       </div>
       <div data-tauri-drag-region="" className="min-h-2 w-full flex-1" />

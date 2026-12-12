@@ -3,6 +3,26 @@
 version = 4
 
 [[package]]
+name = "acp"
+version = "0.1.0"
+dependencies = [
+ "arc-swap",
+ "chrono",
+ "futures",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "turso",
+ "utoipa",
+ "uuid",
+]
+
+[[package]]
 name = "addr2line"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5907,6 +5927,7 @@ dependencies = [
 name = "gateway"
 version = "0.1.0"
 dependencies = [
+ "acp",
  "agentik-core",
  "agentik-sdk",
  "agentik-types",

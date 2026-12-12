@@ -169,12 +169,31 @@ pub async fn run_daemon(
     // after the router is built — so handlers read it through this cell,
     // installed once the server owns its socket (before the token file
     // is published, so no authenticated client can observe it empty).
+    let gateway_token = match env_token.as_deref() {
+        Some(token) => token.to_string(),
+        None => generate_token(),
+    };
     let addr_slot: Arc<ArcSwapOption<String>> = Arc::new(ArcSwapOption::default());
+    let acp_storage = acp::AcpStorage::open(&config.acp_db_path)
+        .await
+        .map_err(|error| DaemonError::Message(format!("open ACP storage: {error}")))?;
+    let acp_manager = acp::AcpManager::new(
+        acp_storage,
+        config.data_dir.clone(),
+        Some(acp::McpEndpointConfig {
+            addr: addr_slot.clone(),
+            bearer_token: gateway_token.clone(),
+        }),
+    )
+    .await
+    .map_err(|error| DaemonError::Message(format!("init ACP manager: {error}")))?;
+    crate::hub::spawn_acp_event_bridge(hub.clone(), acp_manager.clone());
     let state = GatewayState {
         hub: hub.clone(),
         contexts: contexts.clone(),
         control: host.control(),
         infra: host.infra(),
+        acp: acp_manager.clone(),
         dockerhub: Arc::new(DockerHubClient::default()),
         models: models.clone(),
         model_slot: model_slot.clone(),
@@ -182,11 +201,6 @@ pub async fn run_daemon(
         started: std::time::Instant::now(),
         shutdown: shutdown.clone(),
         version: GATEWAY_VERSION,
-    };
-
-    let gateway_token = match env_token.as_deref() {
-        Some(token) => token.to_string(),
-        None => generate_token(),
     };
     let bib_shared = state.infra.bib.as_ref().clone();
     // Clone for the extraction sweep before the move into the router.
@@ -256,6 +270,7 @@ pub async fn run_daemon(
     if let Err(error) = server.shutdown().await {
         tracing::warn!(error = %error, "failed to shut down HTTP server");
     }
+    acp_manager.shutdown_all().await;
     if tokio::time::timeout(
         std::time::Duration::from_secs(30),
         host.shutdown_all_agents_and_wait(),

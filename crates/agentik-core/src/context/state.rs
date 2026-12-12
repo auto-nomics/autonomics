@@ -17,7 +17,6 @@ use crate::lifecycle::AgentLifecycle;
 use crate::storage::{AgentSnapshot, AgentStorage, PersistOp};
 use crate::tools::Toolset;
 
-use super::acp;
 use super::core::AgentCore;
 use super::turn::Turn;
 
@@ -65,7 +64,6 @@ pub struct Context {
     pub toolset: Toolset,
     pub token_budget: TokenBudget,
     pub cancel_token: CancellationToken,
-    pub(super) acp_session: Option<acp::AcpSession>,
 
     /// Active `wait_task` watchers keyed by task seq. Each value is the
     /// child cancel token for the spawned watcher. Before spawning a new
@@ -148,7 +146,6 @@ impl Context {
             toolset,
             token_budget: TokenBudget::default(),
             cancel_token: CancellationToken::new(),
-            acp_session: None,
             active_wait_watchers: HashMap::new(),
             resume_delegation_id: None,
             route: None,

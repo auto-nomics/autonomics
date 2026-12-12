@@ -28,23 +28,6 @@ type Catalog = StateSnapshot["model_catalog"];
 type DisplaySettings = StateSnapshot["display_settings"];
 type Status = { kind: "ok" | "error"; text: string } | null;
 
-/** Harness notices can trail the reply; keep the summary to its first line. */
-function probeReply(reply: string | null) {
-  return (reply ?? "").split("\n")[0].trimEnd();
-}
-
-/** `POST /model-config/providers/{name}/probe` — an ACP harness check. */
-type AcpProbe = {
-  ok: boolean;
-  stage: string;
-  command: string;
-  protocol_version: number | null;
-  models: { currentModelId?: string } | null;
-  reply: string | null;
-  stop_reason: string | null;
-  error: string | null;
-};
-
 const inputClass = "h-8 w-full rounded-md border border-input bg-background px-2 text-sm";
 const selectClass = `${inputClass} appearance-none`;
 
@@ -122,8 +105,6 @@ export function ConfigView({ activeAgent, initialTab = "models" }: { activeAgent
   const [modelForm, setModelForm] = useState<CustomModelDraft | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [catalogBusy, setCatalogBusy] = useState<string | null>(null);
-  const [acpProbing, setAcpProbing] = useState<string | null>(null);
-  const [acpProbes, setAcpProbes] = useState<Record<string, AcpProbe>>({});
   const [status, setStatus] = useState<Status>(null);
   const [runtimeSaving, setRuntimeSaving] = useState(false);
   const [embeddingSaving, setEmbeddingSaving] = useState(false);
@@ -185,50 +166,6 @@ export function ConfigView({ activeAgent, initialTab = "models" }: { activeAgent
       setStatus({ kind: "ok", text: t("config.savedCredentials", { provider: providerName }) });
     } catch (cause) {
       setStatus({ kind: "error", text: String(cause) });
-    }
-  };
-
-  const addAcpProvider = async (name: "acp-deepseek" | "acp-claude-code") => {
-    try {
-      await gatewayRequest("PUT", "/model-config/provider", {
-        name,
-        provider_type: "acp",
-        base_url: "",
-        api_key: "",
-      });
-      await refreshCatalog();
-      setExpanded((previous) => new Set(previous).add(name));
-      setStatus({ kind: "ok", text: t("config.acpAdded", { provider: name }) });
-    } catch (cause) {
-      setStatus({ kind: "error", text: String(cause) });
-    }
-  };
-
-  // Starts the provider's harness in the daemon and asks it for a one-word
-  // reply, so a missing binary, a failed login and a dead harness each show
-  // up as a different failed stage.
-  const probeAcpProvider = async (providerName: string) => {
-    setAcpProbing(providerName);
-    setStatus({ kind: "ok", text: t("config.acpTesting", { provider: providerName }) });
-    try {
-      const probe = await gatewayRequest("POST", `/model-config/providers/${encodeURIComponent(providerName)}/probe`) as AcpProbe;
-      setAcpProbes((current) => ({ ...current, [providerName]: probe }));
-      const text = probe.ok
-        ? t("config.acpTestOk", { provider: providerName, command: probe.command, reply: probeReply(probe.reply) })
-        : t("config.acpTestFailed", {
-            provider: providerName,
-            stage: t(`config.acpStage.${probe.stage}`),
-            error: probe.error ?? probe.stop_reason ?? "",
-          });
-      setStatus({ kind: probe.ok ? "ok" : "error", text });
-    } catch (cause) {
-      setAcpProbes((current) => {
-        const { [providerName]: _dropped, ...rest } = current;
-        return rest;
-      });
-      setStatus({ kind: "error", text: String(cause) });
-    } finally {
-      setAcpProbing(null);
     }
   };
 
@@ -443,10 +380,8 @@ export function ConfigView({ activeAgent, initialTab = "models" }: { activeAgent
             </Card>
 
             <ModelGroupsEditor
-              providers={catalog.providers.filter((provider) => provider.provider_type !== "acp")}
-              models={catalog.models.filter((model) =>
-                !catalog.providers.some((provider) => provider.name === model.provider_name && provider.provider_type === "acp")
-              )}
+              providers={catalog.providers}
+              models={catalog.models}
               groups={catalog.groups ?? []}
               activeModel={catalog.active_model}
               draft={groupDraft}
@@ -457,21 +392,7 @@ export function ConfigView({ activeAgent, initialTab = "models" }: { activeAgent
             />
 
             <div className="space-y-1 px-1">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-semibold">{t("config.providers")}</h2>
-                <div className="flex flex-wrap gap-2">
-                  {!catalog.providers.some((provider) => provider.name === "acp-deepseek") && (
-                    <Button size="sm" variant="outline" onClick={() => void addAcpProvider("acp-deepseek")}>
-                      {t("config.addAcp")}
-                    </Button>
-                  )}
-                  {!catalog.providers.some((provider) => provider.name === "acp-claude-code") && (
-                    <Button size="sm" variant="outline" onClick={() => void addAcpProvider("acp-claude-code")}>
-                      {t("config.addClaudeAcp")}
-                    </Button>
-                  )}
-                </div>
-              </div>
+              <h2 className="text-sm font-semibold">{t("config.providers")}</h2>
               <p className="text-xs text-muted-foreground">{t("config.providersHint")}</p>
             </div>
             {catalog.providers.length === 0 && <Card className="p-4 text-sm text-muted-foreground">{t("config.noProviders")}</Card>}
@@ -479,7 +400,6 @@ export function ConfigView({ activeAgent, initialTab = "models" }: { activeAgent
               const open = expanded.has(provider.name);
               const models = modelsFor(provider.name);
               const token = catalog.openai_token;
-              const isAcp = provider.provider_type === "acp";
               return (
                 <Card key={provider.id} className="p-0">
                   <button
@@ -497,19 +417,18 @@ export function ConfigView({ activeAgent, initialTab = "models" }: { activeAgent
                       <strong className="block truncate text-sm">{provider.name}</strong>
                       <span className="text-xs text-muted-foreground">{models.length} {models.length === 1 ? t("config.modelOne") : t("config.modelOther")} · {provider.provider_type}</span>
                     </span>
-                    <Badge variant="secondary">{isAcp || provider.api_key ? t("config.configured") : t("config.notConfigured")}</Badge>
+                    <Badge variant="secondary">{provider.api_key ? t("config.configured") : t("config.notConfigured")}</Badge>
                     <ChevronDown aria-hidden="true" className={cn("size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-180")} />
                   </button>
                   {open && (
                     <div className="space-y-3 border-t p-3">
-                      {isAcp && <p className="text-xs text-muted-foreground">{t(provider.name === "acp-claude-code" ? "config.claudeAcpRuntimeHint" : "config.acpRuntimeHint")}</p>}
                       {models.map((model) => {
                         const spec = `${provider.name}:${model.model_name}`;
                         return (
                           <div key={spec} className="flex flex-wrap items-center gap-2 rounded-lg border bg-background p-3">
                             <span className={cn("text-xs", catalog.active_model === spec ? "text-primary" : "text-transparent")}>●</span>
                             <span className="min-w-[8rem] flex-1 break-all text-sm font-medium">{model.model_name}</span>
-                            {!isAcp && <span className="text-xs text-muted-foreground">{t("config.ctxCount", { count: model.context_length.toLocaleString() })}</span>}
+                            <span className="text-xs text-muted-foreground">{t("config.ctxCount", { count: model.context_length.toLocaleString() })}</span>
                             <Button size="xs" variant={catalog.active_model === spec ? "secondary" : "outline"} disabled={catalog.active_model === spec} onClick={() => void setActiveModel(spec)}>
                               {catalog.active_model === spec ? t("config.active") : t("config.activate")}
                             </Button>
@@ -542,12 +461,7 @@ export function ConfigView({ activeAgent, initialTab = "models" }: { activeAgent
                       {!models.length && <p className="text-sm text-muted-foreground">{t("config.noModels")}</p>}
 
                       <div className="flex flex-wrap gap-2">
-                        {isAcp && (
-                          <Button size="sm" variant="secondary" disabled={acpProbing !== null} onClick={() => void probeAcpProvider(provider.name)}>
-                            {acpProbing === provider.name ? t("config.acpTesting", { provider: provider.name }) : t("config.acpTest")}
-                          </Button>
-                        )}
-                        {!isAcp && provider.provider_type !== "openai" && (
+                        {provider.provider_type !== "openai" && (
                           <Button size="sm" variant="secondary" onClick={() => {
                             const opening = credentialProvider !== provider.name;
                             setCredentialProvider(opening ? provider.name : "");
@@ -561,40 +475,15 @@ export function ConfigView({ activeAgent, initialTab = "models" }: { activeAgent
                             {provider.api_key ? t("config.editApiKey") : t("config.addApiKey")}
                           </Button>
                         )}
-                        {!isAcp && <Button size="sm" variant="outline" onClick={() => setModelForm(modelForm?.provider_name === provider.name && !modelForm.original_model_name ? null : newModelDraft(provider.name))}>
+                        <Button size="sm" variant="outline" onClick={() => setModelForm(modelForm?.provider_name === provider.name && !modelForm.original_model_name ? null : newModelDraft(provider.name))}>
                           {modelForm?.provider_name === provider.name && !modelForm.original_model_name ? t("config.cancelAdd") : t("config.addModel")}
-                        </Button>}
+                        </Button>
                         {supportsRemoteCatalog(provider.provider_type) && (
                           <Button size="sm" variant="outline" disabled={catalogBusy === provider.name} onClick={() => void fetchCatalog(provider)}>
                             {catalogBusy === provider.name ? t("config.fetching") : t("config.fetchCatalog")}
                           </Button>
                         )}
                       </div>
-
-                      {isAcp && (() => {
-                        const probe = acpProbes[provider.name];
-                        if (!probe) return null;
-                        return (
-                          <div role={probe.ok ? "status" : "alert"} data-acp-probe={probe.ok ? "ok" : "failed"} className={cn("rounded-md border p-3 text-sm", probe.ok ? "border-primary/40" : "border-destructive/40 text-destructive")}>
-                            <p className="font-medium">
-                              {probe.ok
-                                ? t("config.acpTestOk", { provider: provider.name, command: probe.command, reply: probeReply(probe.reply) })
-                                : t("config.acpTestFailed", {
-                                    provider: provider.name,
-                                    stage: t(`config.acpStage.${probe.stage}`),
-                                    error: probe.error ?? probe.stop_reason ?? "",
-                                  })}
-                            </p>
-                            <p className="mt-1 text-xs text-muted-foreground">
-                              {[
-                                t("config.acpProtocol", { version: probe.protocol_version }),
-                                probe.models?.currentModelId ? t("config.acpTestModel", { model: probe.models.currentModelId }) : null,
-                                probe.stop_reason ? t("config.acpStopReason", { reason: probe.stop_reason }) : null,
-                              ].filter(Boolean).join(" · ")}
-                            </p>
-                          </div>
-                        );
-                      })()}
 
                       {provider.provider_type === "openai" && (
                         <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">

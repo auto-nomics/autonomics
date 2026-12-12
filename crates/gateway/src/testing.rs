@@ -43,6 +43,7 @@ pub struct TestGateway {
     /// deterministic infrastructure handles without racing
     /// the process-global singleton other parallel setups swap.
     pub infra: runtime::SharedInfra,
+    pub acp: Arc<acp::AcpManager>,
 }
 
 impl TestGateway {
@@ -51,9 +52,10 @@ impl TestGateway {
         GatewayClient::new(&self.addr.to_string(), Some(&self.token)).unwrap()
     }
 
-    /// Graceful stop (driver cancel + HTTP shutdown).
+    /// Graceful stop (driver cancel + HTTP shutdown + ACP harness teardown).
     pub async fn stop(self) {
         self.shutdown.cancel();
+        self.acp.shutdown_all().await;
         let _ = self.server.shutdown().await;
     }
 }
@@ -68,6 +70,7 @@ pub fn isolate_runtime_paths(config: &mut RuntimeConfig, data_dir: PathBuf, stat
     config.agent_db = state_dir.join("agents.db");
     config.knowledge_db_path = state_dir.join("knowledge.db");
     config.wiki_db_path = state_dir.join("wiki.db");
+    config.acp_db_path = state_dir.join("acp.db");
     config.dag_history_db = state_dir.join("dag_history.db");
     config.bib_db_path = state_dir.join("bib.db");
     config.app_db_path = state_dir.join("app.db");
@@ -293,12 +296,26 @@ async fn start_model_gateway(
     let _ = models.put_setting("active_model", &model_spec).await;
     // Same install-later pattern as the daemon: the bound address exists
     // only after `start()` (tests bind an ephemeral port).
+    let token = uuid::Uuid::new_v4().simple().to_string();
     let addr_slot: Arc<ArcSwapOption<String>> = Arc::new(ArcSwapOption::default());
+    let acp_storage = acp::AcpStorage::open(&config.acp_db_path).await.unwrap();
+    let acp_manager = acp::AcpManager::new(
+        acp_storage,
+        config.data_dir.clone(),
+        Some(acp::McpEndpointConfig {
+            addr: addr_slot.clone(),
+            bearer_token: token.clone(),
+        }),
+    )
+    .await
+    .unwrap();
+    crate::hub::spawn_acp_event_bridge(hub.clone(), acp_manager.clone());
     let state = GatewayState {
         hub: hub.clone(),
         contexts: contexts.clone(),
         control: host.control(),
         infra: host.infra(),
+        acp: acp_manager.clone(),
         dockerhub: Arc::new(DockerHubClient::default()),
         models,
         model_slot,
@@ -311,7 +328,6 @@ async fn start_model_gateway(
     let bib_shared = state.infra.bib.as_ref().clone();
     let wiki_shared = state.infra.wiki.clone();
     crate::hub::spawn_wiki_event_bridge(state.hub.clone(), (*wiki_shared).clone());
-    let token = uuid::Uuid::new_v4().simple().to_string();
     let router = router_with_bib(
         state,
         token.clone(),
@@ -337,6 +353,7 @@ async fn start_model_gateway(
         shutdown,
         _dir: dir,
         infra,
+        acp: acp_manager,
     }
 }
 

@@ -42,6 +42,8 @@ pub enum EventKind {
     /// A committed wiki write (ids only, never content) — the GUI
     /// invalidates and refetches the named entries.
     Wiki(wiki::service::WikiChange),
+    /// An event from the independent ACP external harness/session subsystem.
+    Acp(acp::AcpGatewayEvent),
 }
 
 impl EventKind {
@@ -52,6 +54,7 @@ impl EventKind {
             EventKind::Host(_) => "host",
             EventKind::Notice(_) => "notice",
             EventKind::Wiki(_) => "wiki",
+            EventKind::Acp(_) => "acp",
         }
     }
 }
@@ -158,6 +161,7 @@ pub fn envelope_to_sse(envelope: &Envelope) -> axum::response::sse::Event {
         EventKind::Host(view) => serde_json::to_value(view).unwrap_or_default(),
         EventKind::Notice(notice) => serde_json::to_value(notice).unwrap_or_default(),
         EventKind::Wiki(change) => serde_json::to_value(change).unwrap_or_default(),
+        EventKind::Acp(event) => serde_json::to_value(event).unwrap_or_default(),
     };
     SseEvent::default()
         .id(envelope.seq.to_string())
@@ -186,6 +190,22 @@ pub fn spawn_wiki_event_bridge(hub: EventHub, wiki: wiki::service::WikiHandle) {
             match rx.recv().await {
                 Ok(change) => {
                     hub.publish(EventKind::Wiki(change));
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+            }
+        }
+    });
+}
+
+/// Bridge independent ACP subsystem events onto the hub as `acp` frames.
+pub fn spawn_acp_event_bridge(hub: EventHub, acp: Arc<acp::AcpManager>) {
+    let mut rx = acp.subscribe();
+    tokio::spawn(async move {
+        loop {
+            match rx.recv().await {
+                Ok(event) => {
+                    hub.publish(EventKind::Acp(event));
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => return,

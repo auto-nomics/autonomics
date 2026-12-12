@@ -55,6 +55,10 @@ pub struct RuntimeConfig {
     #[serde(default = "default_wiki_db_path")]
     pub wiki_db_path: PathBuf,
 
+    /// Path to the independent ACP harness/session database (Turso/SQLite).
+    #[serde(default = "default_acp_db_path")]
+    pub acp_db_path: PathBuf,
+
     // ── External service credentials ──────────────────────────────────
     /// OpenGWAS API token. If `None`, the runtime attempts to read it from
     /// the [`ENV_OPENGWAS_TOKEN`] env var at construction time.
@@ -230,6 +234,16 @@ fn default_wiki_db_path() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(DEFAULT_WIKI_DB))
 }
 
+fn default_acp_db_path() -> PathBuf {
+    std::env::var_os("HOME")
+        .map(|h| {
+            PathBuf::from(h)
+                .join(DEFAULT_STATE_DIR)
+                .join(DEFAULT_ACP_DB)
+        })
+        .unwrap_or_else(|| PathBuf::from(DEFAULT_ACP_DB))
+}
+
 fn default_knowledge_db_path() -> PathBuf {
     std::env::var_os("HOME")
         .map(|h| {
@@ -312,6 +326,11 @@ impl RuntimeConfig {
             .or_else(|| env_path(ENV_WIKI_DB))
             .unwrap_or_else(|| state_dir.join(DEFAULT_WIKI_DB));
 
+        let acp_db_path = base
+            .and_then(|b| b.acp_db_path.clone())
+            .or_else(|| env_path(ENV_ACP_DB))
+            .unwrap_or_else(|| state_dir.join(DEFAULT_ACP_DB));
+
         let browser_download_dir = base
             .and_then(|b| b.browser_download_dir.clone())
             .or_else(|| env_path(ENV_BROWSER_DOWNLOAD_DIR));
@@ -359,6 +378,7 @@ impl RuntimeConfig {
             agent_db,
             knowledge_db_path,
             wiki_db_path,
+            acp_db_path,
             opengwas_token,
             opengwas_cache_dir,
             agent_identity,

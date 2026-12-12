@@ -401,34 +401,6 @@ pub(crate) async fn fetch_catalog(
     StatusCode::ACCEPTED
 }
 
-#[utoipa::path(post, path = "/api/v1/model-config/providers/{name}/probe", tag = "model-config", params(("name" = String, Path, description = "ACP provider name")), responses((status = 200, body = AcpProbeView, description = "Probe finished; check `ok`"), (status = 404, description = "Unknown or non-ACP provider"), (status = 500, description = "Catalog read failed")))]
-pub(crate) async fn probe_acp_provider(
-    State(state): State<GatewayState>,
-    Path(name): Path<String>,
-) -> GatewayResult<Json<AcpProbeView>> {
-    let is_acp = state
-        .models
-        .catalog()
-        .await
-        .map_err(|e| GatewayError::Status(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-        .providers
-        .iter()
-        .any(|provider| provider.name == name && provider.provider_type == "acp");
-    if !is_acp {
-        return Err(GatewayError::Status(
-            StatusCode::NOT_FOUND,
-            format!("`{name}` is not a configured ACP provider"),
-        ));
-    }
-    let report = agentik_core::context::acp::probe(&format!("{name}:default")).await;
-    let view = serde_json::from_value(
-        serde_json::to_value(&report)
-            .map_err(|e| GatewayError::Status(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?,
-    )
-    .map_err(|e| GatewayError::Status(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    Ok(Json(view))
-}
-
 #[utoipa::path(get, path = "/api/v1/embedding-config", tag = "model-config", responses((status = 200, body = EmbeddingConfigView)))]
 pub(crate) async fn get_embedding_config(
     State(state): State<GatewayState>,

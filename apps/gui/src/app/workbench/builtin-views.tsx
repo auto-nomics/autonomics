@@ -2,8 +2,10 @@ import { useTranslation } from "react-i18next";
 import i18n from "@/i18n";
 import { WikiLocalGraph } from "./wiki-local-graph";
 import { CanvasSidebar } from "@/features/canvas/canvas-sidebar";
-import { PencilRuler } from "lucide-react";
+import { PencilRuler, Terminal } from "lucide-react";
 import { Compass, Library, FileText, Rss, type LucideIcon } from "lucide-react";
+import { AcpSidebar } from "@/features/acp";
+import { ViewLocationMenu } from "./view-location-menu";
 import type { BibliographyWorkspace } from "@/features/bibliography";
 import { setBibliographySidebarSlot } from "@/features/bibliography/sidebar-slot";
 import { WikiSidebarView } from "@/features/wiki/wiki-sidebar-view";
@@ -76,12 +78,17 @@ function VfsView() {
 
 }
 
+function AcpView() {
+  return <AcpSidebar headerEnd={<ViewLocationMenu id="acp" primaryOnly />} />;
+}
+
 function registerBuiltinViewTitles(): void {
 registerWorkbenchView({ id: "bibliography", title: i18n.t("workbench:views.bibliography"), defaultLocation: "primarySidebar", body: BibliographyView });
 registerWorkbenchView({ id: "projects", title: i18n.t("workbench:views.projects"), defaultLocation: "primarySidebar", body: ProjectsView });
 registerWorkbenchView({ id: "wiki", title: i18n.t("workbench:views.wiki"), defaultLocation: "primarySidebar", body: WikiView });
 registerWorkbenchView({ id: "vfs", title: i18n.t("workbench:views.vfs"), defaultLocation: "primarySidebar", body: VfsView });
 registerWorkbenchView({ id: "agents", title: i18n.t("workbench:views.agents"), defaultLocation: "primarySidebar", body: ({ onSpawn }) => <AgentSidebar onSpawn={onSpawn} /> });
+registerWorkbenchView({ id: "acp", title: i18n.t("workbench:views.acp"), icon: Terminal, defaultLocation: "primarySidebar", body: AcpView });
 registerWorkbenchView({ id: "canvases", title: i18n.t("workbench:views.canvases"), icon: PencilRuler, defaultLocation: "primarySidebar", body: CanvasSidebar });
 }
 

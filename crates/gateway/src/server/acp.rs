@@ -1,0 +1,362 @@
+//! Independent ACP external harness & session REST API (`/api/v1/acp/*`).
+
+use axum::Json;
+use axum::Router;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::routing::{get, post, put};
+use serde::Serialize;
+
+use super::error::{GatewayError, GatewayResult};
+use super::state::GatewayState;
+
+pub(super) fn routes() -> Router<GatewayState> {
+    Router::new()
+        .route("/acp/presets", get(list_presets))
+        .route("/acp/probe", post(probe_draft))
+        .route("/acp/harnesses", get(list_harnesses).post(create_harness))
+        .route(
+            "/acp/harnesses/{id}",
+            put(update_harness).delete(delete_harness),
+        )
+        .route("/acp/harnesses/{id}/probe", post(probe_harness))
+        .route("/acp/sessions", get(list_sessions).post(create_session))
+        .route(
+            "/acp/sessions/{id}",
+            get(get_session)
+                .patch(update_session)
+                .delete(delete_session),
+        )
+        .route("/acp/sessions/{id}/prompt", post(send_prompt))
+        .route("/acp/sessions/{id}/cancel", post(cancel_turn))
+        .route("/acp/sessions/{id}/stop", post(stop_session))
+        .route(
+            "/acp/sessions/{id}/permissions/{request_id}",
+            post(respond_permission),
+        )
+        .route("/acp/sessions/{id}/config", put(set_config_option))
+        .route("/acp/sessions/{id}/mode", put(set_mode))
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub(crate) struct PromptAcceptedResponse {
+    pub turn_id: String,
+}
+
+fn map_err(err: acp::AcpError) -> GatewayError {
+    let status = match &err {
+        acp::AcpError::InvalidConfig(_) => StatusCode::BAD_REQUEST,
+        acp::AcpError::NotFound(_) => StatusCode::NOT_FOUND,
+        acp::AcpError::Conflict(_) | acp::AcpError::Busy(_) => StatusCode::CONFLICT,
+        acp::AcpError::Timeout(_) => StatusCode::GATEWAY_TIMEOUT,
+        acp::AcpError::Cancelled => StatusCode::CONFLICT,
+        acp::AcpError::Process(_) | acp::AcpError::Protocol(_) => StatusCode::BAD_GATEWAY,
+        acp::AcpError::Storage(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    GatewayError::Status(status, err.to_string())
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/acp/presets",
+    tag = "acp",
+    responses((status = 200, body = Vec<acp::HarnessPreset>))
+)]
+pub(crate) async fn list_presets(
+    State(state): State<GatewayState>,
+) -> Json<Vec<acp::HarnessPreset>> {
+    Json(state.acp.list_presets())
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/acp/harnesses",
+    tag = "acp",
+    responses((status = 200, body = Vec<acp::HarnessConfig>))
+)]
+pub(crate) async fn list_harnesses(
+    State(state): State<GatewayState>,
+) -> GatewayResult<Json<Vec<acp::HarnessConfig>>> {
+    let list = state.acp.list_harnesses().await.map_err(map_err)?;
+    Ok(Json(list))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/harnesses",
+    tag = "acp",
+    request_body = acp::HarnessInput,
+    responses((status = 201, body = acp::HarnessConfig))
+)]
+pub(crate) async fn create_harness(
+    State(state): State<GatewayState>,
+    Json(input): Json<acp::HarnessInput>,
+) -> GatewayResult<(StatusCode, Json<acp::HarnessConfig>)> {
+    let created = state.acp.create_harness(&input).await.map_err(map_err)?;
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+#[utoipa::path(
+    put,
+    path = "/api/v1/acp/harnesses/{id}",
+    tag = "acp",
+    params(("id" = String, Path, description = "Harness ID")),
+    request_body = acp::HarnessInput,
+    responses((status = 200, body = acp::HarnessConfig))
+)]
+pub(crate) async fn update_harness(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+    Json(input): Json<acp::HarnessInput>,
+) -> GatewayResult<Json<acp::HarnessConfig>> {
+    let updated = state
+        .acp
+        .update_harness(&id, &input)
+        .await
+        .map_err(map_err)?;
+    Ok(Json(updated))
+}
+
+#[utoipa::path(
+    delete,
+    path = "/api/v1/acp/harnesses/{id}",
+    tag = "acp",
+    params(("id" = String, Path, description = "Harness ID")),
+    responses((status = 204, description = "Harness deleted"))
+)]
+pub(crate) async fn delete_harness(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+) -> GatewayResult<StatusCode> {
+    state.acp.delete_harness(&id).await.map_err(map_err)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/harnesses/{id}/probe",
+    tag = "acp",
+    params(("id" = String, Path, description = "Harness ID")),
+    responses((status = 200, body = acp::ProbeResult))
+)]
+pub(crate) async fn probe_harness(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+) -> GatewayResult<Json<acp::ProbeResult>> {
+    let result = state.acp.probe_harness_id(&id).await.map_err(map_err)?;
+    Ok(Json(result))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/probe",
+    tag = "acp",
+    request_body = acp::HarnessInput,
+    responses((status = 200, body = acp::ProbeResult))
+)]
+pub(crate) async fn probe_draft(
+    State(state): State<GatewayState>,
+    Json(input): Json<acp::HarnessInput>,
+) -> GatewayResult<Json<acp::ProbeResult>> {
+    let result = state
+        .acp
+        .probe_harness_draft(&input)
+        .await
+        .map_err(map_err)?;
+    Ok(Json(result))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/acp/sessions",
+    tag = "acp",
+    responses((status = 200, body = Vec<acp::SessionSummary>))
+)]
+pub(crate) async fn list_sessions(
+    State(state): State<GatewayState>,
+) -> GatewayResult<Json<Vec<acp::SessionSummary>>> {
+    let sessions = state.acp.list_sessions().await.map_err(map_err)?;
+    Ok(Json(sessions))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/sessions",
+    tag = "acp",
+    request_body = acp::CreateSessionRequest,
+    responses((status = 201, body = acp::SessionDetail))
+)]
+pub(crate) async fn create_session(
+    State(state): State<GatewayState>,
+    Json(req): Json<acp::CreateSessionRequest>,
+) -> GatewayResult<(StatusCode, Json<acp::SessionDetail>)> {
+    let session = state.acp.create_session(req).await.map_err(map_err)?;
+    Ok((StatusCode::CREATED, Json(session)))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/acp/sessions/{id}",
+    tag = "acp",
+    params(("id" = String, Path, description = "ACP Session ID")),
+    responses((status = 200, body = acp::SessionDetail))
+)]
+pub(crate) async fn get_session(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+) -> GatewayResult<Json<acp::SessionDetail>> {
+    let detail = state.acp.get_session(&id).await.map_err(map_err)?;
+    Ok(Json(detail))
+}
+
+#[utoipa::path(
+    patch,
+    path = "/api/v1/acp/sessions/{id}",
+    tag = "acp",
+    params(("id" = String, Path, description = "ACP Session ID")),
+    request_body = acp::UpdateSessionRequest,
+    responses((status = 200, body = acp::SessionSummary))
+)]
+pub(crate) async fn update_session(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+    Json(req): Json<acp::UpdateSessionRequest>,
+) -> GatewayResult<Json<acp::SessionSummary>> {
+    let summary = state.acp.update_session(&id, req).await.map_err(map_err)?;
+    Ok(Json(summary))
+}
+
+#[utoipa::path(
+    delete,
+    path = "/api/v1/acp/sessions/{id}",
+    tag = "acp",
+    params(("id" = String, Path, description = "ACP Session ID")),
+    responses((status = 204, description = "ACP session deleted"))
+)]
+pub(crate) async fn delete_session(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+) -> GatewayResult<StatusCode> {
+    state.acp.delete_session(&id).await.map_err(map_err)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/sessions/{id}/prompt",
+    tag = "acp",
+    params(("id" = String, Path, description = "ACP Session ID")),
+    request_body = acp::PromptRequest,
+    responses((status = 202, body = PromptAcceptedResponse))
+)]
+pub(crate) async fn send_prompt(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+    Json(req): Json<acp::PromptRequest>,
+) -> GatewayResult<(StatusCode, Json<PromptAcceptedResponse>)> {
+    let turn_id = state
+        .acp
+        .send_prompt(&id, req.text)
+        .await
+        .map_err(map_err)?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(PromptAcceptedResponse { turn_id }),
+    ))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/sessions/{id}/cancel",
+    tag = "acp",
+    params(("id" = String, Path, description = "ACP Session ID")),
+    responses((status = 204, description = "Cancellation signaled"))
+)]
+pub(crate) async fn cancel_turn(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+) -> GatewayResult<StatusCode> {
+    state.acp.cancel_turn(&id).await.map_err(map_err)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/sessions/{id}/stop",
+    tag = "acp",
+    params(("id" = String, Path, description = "ACP Session ID")),
+    responses((status = 200, body = acp::SessionSummary))
+)]
+pub(crate) async fn stop_session(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+) -> GatewayResult<Json<acp::SessionSummary>> {
+    let summary = state.acp.stop_session(&id).await.map_err(map_err)?;
+    Ok(Json(summary))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/sessions/{id}/permissions/{request_id}",
+    tag = "acp",
+    params(
+        ("id" = String, Path, description = "ACP Session ID"),
+        ("request_id" = String, Path, description = "Permission request ID")
+    ),
+    request_body = acp::PermissionDecision,
+    responses((status = 204, description = "Permission decision delivered"))
+)]
+pub(crate) async fn respond_permission(
+    State(state): State<GatewayState>,
+    Path((id, request_id)): Path<(String, String)>,
+    Json(decision): Json<acp::PermissionDecision>,
+) -> GatewayResult<StatusCode> {
+    state
+        .acp
+        .respond_permission(&id, &request_id, decision)
+        .await
+        .map_err(map_err)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    put,
+    path = "/api/v1/acp/sessions/{id}/config",
+    tag = "acp",
+    params(("id" = String, Path, description = "ACP Session ID")),
+    request_body = acp::SetConfigOptionRequest,
+    responses((status = 200, body = Vec<acp::ConfigOption>))
+)]
+pub(crate) async fn set_config_option(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+    Json(req): Json<acp::SetConfigOptionRequest>,
+) -> GatewayResult<Json<Vec<acp::ConfigOption>>> {
+    let options = state
+        .acp
+        .set_config_option(&id, req.config_id, req.value)
+        .await
+        .map_err(map_err)?;
+    Ok(Json(options))
+}
+
+#[utoipa::path(
+    put,
+    path = "/api/v1/acp/sessions/{id}/mode",
+    tag = "acp",
+    params(("id" = String, Path, description = "ACP Session ID")),
+    request_body = acp::SetModeRequest,
+    responses((status = 200, body = acp::SessionModesState))
+)]
+pub(crate) async fn set_mode(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+    Json(req): Json<acp::SetModeRequest>,
+) -> GatewayResult<Json<acp::SessionModesState>> {
+    let modes = state
+        .acp
+        .set_mode(&id, req.mode_id)
+        .await
+        .map_err(map_err)?;
+    Ok(Json(modes))
+}

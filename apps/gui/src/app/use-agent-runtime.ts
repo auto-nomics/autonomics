@@ -1,4 +1,5 @@
 import { applyWikiChange, bumpWikiRevision } from "@/features/wiki/wiki-state";
+import { applyAcpEvent, bumpAcpRevision, refreshAcpOverview } from "@/features/acp";
 import { mergeDraftContext, restoreFailedContextDraft } from "@/features/context/context-draft";
 import i18n from "@/i18n";
 import { appAlert } from "@/app/app-alert-dialog";
@@ -51,6 +52,10 @@ const NOTICE_LIMIT = 100;
 
 /** Text/Thinking deltas never land in the event log. */
 function isDeltaOnlyFrame(frame: GatewayFrame): boolean {
+  if (frame.kind === "acp") {
+    const k = frame.data?.kind;
+    return k === "message_chunk" || k === "thought_chunk";
+  }
   if (frame.kind !== "agent") return false;
   const event = frame.data?.event;
   return event !== null && typeof event === "object"
@@ -81,6 +86,7 @@ function frameSummary(frame: GatewayFrame): string {
     return Object.keys(data).join(",") || "notice";
   }
   if (frame.kind === "wiki") return `wiki ${frame.data?.kind ?? ""}`;
+  if (frame.kind === "acp") return `acp ${frame.data?.kind ?? ""}`;
   return "events lag — resuming";
 }
 
@@ -506,9 +512,10 @@ export function useAgentRuntime() {
 
   const handleFrame = useCallback((frame: GatewayFrame) => {
     if (frame.kind === "lag") {
-      // The replay ring was overrun: wiki frames in the gap are lost, so
-      // the wiki reloads from scratch alongside the agent snapshot.
+      // The replay ring was overrun: wiki and ACP frames in the gap are lost,
+      // so both stores reload alongside the agent snapshot.
       bumpWikiRevision();
+      bumpAcpRevision();
       void hydrateRef.current?.();
       return;
     }
@@ -516,6 +523,10 @@ export function useAgentRuntime() {
     // the named entries. Ids only — the wiki state refetches.
     if (frame.kind === "wiki") {
       applyWikiChange(frame.data);
+      return;
+    }
+    if (frame.kind === "acp") {
+      applyAcpEvent(frame.data);
       return;
     }
     if (frame.kind === "agent") {
@@ -824,6 +835,7 @@ export function useAgentRuntime() {
       setConnectionError(null);
       setBooting(false);
       void refreshStoredAgents();
+      void refreshAcpOverview({ silent: true });
       await startGatewayEvents(snapshot.last_seq, {
         onFrame: (frame) => {
           recordFrameRef.current(frame);

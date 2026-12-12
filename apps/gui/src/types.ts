@@ -15,7 +15,7 @@ export type PlanStep = {
 
 export type GatewayFrame = {
   seq: number;
-  kind: "agent" | "host" | "notice" | "wiki" | "lag";
+  kind: "agent" | "host" | "notice" | "wiki" | "acp" | "lag";
   data: any;
 };
 

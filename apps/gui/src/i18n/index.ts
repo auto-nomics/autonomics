@@ -34,6 +34,8 @@ import zhVfs from "./locales/zh/vfs.json";
 import enVfs from "./locales/en/vfs.json";
 import zhContext from "./locales/zh/context.json";
 import enContext from "./locales/en/context.json";
+import zhAcp from "./locales/zh/acp.json";
+import enAcp from "./locales/en/acp.json";
 
 export const defaultNS = "common";
 export const resources = {
@@ -51,6 +53,7 @@ export const resources = {
     system: zhSystem,
     vfs: zhVfs,
     context: zhContext,
+    acp: zhAcp,
   },
   en: {
     common: enCommon,
@@ -66,6 +69,7 @@ export const resources = {
     system: enSystem,
     vfs: enVfs,
     context: enContext,
+    acp: enAcp,
   },
 } as const;
 

@@ -54,7 +54,6 @@
     "test:agent-composer": "node tests/agent-composer-states.mjs",
     "test:agent-branch": "node tests/agent-branch.mjs",
     "test:model-groups": "node tests/model-groups.mjs",
-    "test:config-acp-probe": "node tests/config-acp-probe.mjs",
     "test:agent-retry-status": "node tests/agent-retry-status.mjs",
     "test:agent-tab-picker": "node tests/agent-tab-picker.mjs",
     "test:agent-resume-history": "node tests/agent-resume-history.mjs",
@@ -86,7 +85,8 @@
     "test:canvas:layers": "node tests/canvas-layers-model.mjs",
     "test:bib-management": "node tests/bibliography-menu.mjs && node tests/bibliography-transfer.mjs && node tests/zotero-bundle.mjs && node tests/zotero-bundle-gui.mjs",
     "test:bib-management-native": "cargo build -p api-server --example bibliography_management_native --locked && node tests/bibliography-management-native.mjs",
-    "test:manuscripts": "node tests/manuscripts.mjs && node tests/manuscripts-shell.mjs"
+    "test:manuscripts": "node tests/manuscripts.mjs && node tests/manuscripts-shell.mjs",
+    "test:acp": "node tests/acp-workspace.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
