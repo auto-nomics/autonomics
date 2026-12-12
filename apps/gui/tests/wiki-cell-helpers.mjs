@@ -8,8 +8,9 @@ import assert from 'node:assert/strict';
 /** The text a cell adds to the entry body. */
 const cellText = cell => {
   if (cell.kind === 'plan') return cell.body.steps.map(step => `- [ ] ${step.title}`).join('\n');
-  if (cell.kind === 'image') return `![${cell.body.filename}](wiki-attach://${cell.body.entry_id}/${cell.body.attachment_id})`;
-  if (cell.kind === 'demo') return ['```wiki-demo', `wiki-demo://${cell.body.entry_id}/${cell.body.attachment_id}`, `title ${cell.body.filename.replace(/\.tsx$/, '')}`, '```'].join('\n');
+  if (cell.kind === 'image') return cell.body?.attachment_id ? `![${cell.body.filename}](wiki-attach://${cell.body.entry_id}/${cell.body.attachment_id})` : '';
+  if (cell.kind === 'demo') return cell.body?.attachment_id ? ['```wiki-demo', `wiki-demo://${cell.body.entry_id}/${cell.body.attachment_id}`, `title ${cell.body.filename.replace(/\.tsx$/, '')}`, '```'].join('\n') : '';
+  if (cell.kind === 'quiz') return cell.body?.question ?? cell.body?.mainQuestion ?? '';
   return String(cell.body);
 };
 
@@ -58,7 +59,30 @@ export async function saveCell(pane) {
 export const cellDraft = (page, entryId) => page.evaluate(
   async id => (await import('/src/features/wiki/cell-draft.ts')).getCellDraft(id), entryId);
 
-/** The first split-mode column: the source textarea. */
-export const sourceColumn = pane => pane.locator('.vditor-sv');
-export const previewColumn = pane => pane.locator('.vditor-preview');
+/**
+ * The editor has one icon control for its two modes, live render and
+ * source. Turn it until `target`
+ * (the mode's Chinese name) is the mode in use; the control itself has no text.
+ */
+const MODES = { '实时渲染': 'ir', '源码': 'sv' };
+export async function switchMode(pane, target) {
+  const wanted = MODES[target];
+  assert.ok(wanted, `unknown editing mode ${target}`);
+  const toggle = () => pane.getByRole('button', { name: 'Wiki 编辑方式', exact: true });
+  for (let turn = 0; turn < 2; turn++) {
+    const before = await toggle().getAttribute('data-wiki-mode');
+    if (before === wanted) return;
+    await toggle().click();
+    // The control shows the mode in use only once the editor has switched.
+    const deadline = Date.now() + 10_000;
+    while ((await toggle().getAttribute('data-wiki-mode')) === before) {
+      if (Date.now() > deadline) throw new Error(`the editor did not leave ${before}`);
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+  }
+  assert.equal(await toggle().getAttribute('data-wiki-mode'), wanted, 'the editor reached the requested mode');
+}
+
+/** The mode the editor control currently shows. */
+export const shownMode = async pane => (await pane.getByRole('button', { name: 'Wiki 编辑方式', exact: true }).getAttribute('data-wiki-mode'));
 export { assert };

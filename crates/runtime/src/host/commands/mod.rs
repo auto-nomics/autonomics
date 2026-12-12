@@ -12,6 +12,7 @@
 //!   extraction from [`AgentKind`](agentik_core::profile::AgentKind)
 
 mod activation;
+mod branch;
 mod capability;
 mod delegate;
 mod model_config;
@@ -63,6 +64,7 @@ impl RuntimeHost {
                 config,
                 model_override,
                 operator,
+                fork,
                 reply_tx,
             } => {
                 self.handle_spawn(
@@ -71,6 +73,7 @@ impl RuntimeHost {
                     *config,
                     model_override,
                     operator,
+                    fork,
                     reply_tx,
                 );
             }

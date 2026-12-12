@@ -38,7 +38,6 @@
     "cancelAgent": "Cancel agent",
     "compactConversation": "Compact conversation",
     "selectModel": "Select model",
-    "viewDag": "View DAG",
     "openAgentTab": "Open agent tab",
     "toggleThinking": "Toggle thinking blocks",
     "toggleToolCalls": "Toggle tool calls",

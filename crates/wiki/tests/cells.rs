@@ -34,20 +34,49 @@ async fn empty_cells_keep_their_ids_and_can_be_filled_later() {
     let id = uuid::Uuid::new_v4();
     storage.create_entry(entry(id, "Note", "")).await.unwrap();
 
-    let markdown = serde_json::json!("");
-    let plan = serde_json::json!({"steps": [], "notes": ""});
-    let inputs = [("md", markdown), ("plan", plan)].map(|(kind, body)| {
-        let content = wiki::cells::encode_json(kind, &body).unwrap().unwrap();
-        cell(kind, &content)
-    });
+    let empty = [
+        ("md", serde_json::json!("")),
+        ("plan", serde_json::json!({"steps": [], "notes": ""})),
+        (
+            "image",
+            serde_json::json!({"entry_id": "", "attachment_id": "", "filename": ""}),
+        ),
+        (
+            "demo",
+            serde_json::json!({"entry_id": "", "attachment_id": "", "filename": ""}),
+        ),
+        ("quiz", serde_json::Value::Null),
+        (
+            "agent",
+            serde_json::json!({"agent_id": "", "agent_path": ""}),
+        ),
+    ];
+    let inputs: Vec<CellInput> = empty
+        .iter()
+        .map(|(kind, body)| {
+            let content = wiki::cells::encode_json(kind, body).unwrap().unwrap();
+            cell(kind, &content)
+        })
+        .collect();
     let current = storage.get_entry(id).await.unwrap();
     storage.set_cells(current, &inputs).await.unwrap();
 
     let saved = storage.list_cells(id).await.unwrap();
-    assert_eq!(saved.len(), 2);
-    assert_ne!(saved[0].id, saved[1].id);
-    assert_eq!(saved[0].kind, "md");
-    assert_eq!(saved[1].kind, "plan");
+    assert_eq!(saved.len(), 6);
+    assert_eq!(
+        saved.iter().map(|c| c.kind.as_str()).collect::<Vec<_>>(),
+        vec!["md", "plan", "image", "demo", "quiz", "agent"]
+    );
+    let unique_ids: std::collections::HashSet<&str> = saved.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(unique_ids.len(), 6);
+    for cell in &saved {
+        assert_eq!(
+            wiki::cells::CellBody::parse(&cell.kind, &cell.content)
+                .unwrap()
+                .kind(),
+            cell.kind
+        );
+    }
     let current = storage.get_entry(id).await.unwrap();
     assert!(current.content.is_empty());
 
@@ -56,12 +85,28 @@ async fn empty_cells_keep_their_ids_and_can_be_filled_later() {
         input.id = Some(saved.id.clone());
     }
     inputs[0].content = "正文".into();
+    inputs[4].content = wiki::cells::encode_json(
+        "quiz",
+        &serde_json::json!({
+            "_id": "q1",
+            "type": "A1",
+            "question": "题干",
+            "options": [{"oid": "A", "text": "A. 选项"}],
+            "answer": "A"
+        }),
+    )
+    .unwrap()
+    .unwrap();
     storage.set_cells(current, &inputs).await.unwrap();
 
     let updated = storage.list_cells(id).await.unwrap();
     assert_eq!(updated[0].id, saved[0].id);
     assert_eq!(updated[1], saved[1]);
-    assert_eq!(storage.get_entry(id).await.unwrap().content, "正文");
+    assert_eq!(updated[2], saved[2]);
+    assert_eq!(updated[3], saved[3]);
+    assert_eq!(updated[4].id, saved[4].id);
+    let projected = storage.get_entry(id).await.unwrap().content;
+    assert!(projected.starts_with("正文\n\n题干"), "{projected}");
 }
 
 #[tokio::test]
@@ -287,4 +332,246 @@ async fn attachments_become_cells_once_and_only_once() {
     );
 }
 
+#[tokio::test]
+async fn blocks_inside_a_markdown_cell_of_an_entry_that_already_had_cells_are_cut_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("wiki.db");
+    let storage = reopen(&path).await;
+    storage
+        .create_entry(KnowledgeEntryData {
+            id: ENTRY.to_string(),
+            title: "已有 cell".into(),
+            alias: vec![],
+            tags: vec![],
+            content: String::new(),
+            ctime: 1_000,
+            mtime: 1_000,
+        })
+        .await
+        .unwrap();
+    let png: Vec<u8> = b"\x89PNG\r\n\x1a\n0123456789abcdef".to_vec();
+    storage
+        .attach_image(ENTRY, "plot.png".into(), png.clone())
+        .await
+        .unwrap();
+    let loose = storage
+        .attach_image(ENTRY, "loose.png".into(), png)
+        .await
+        .unwrap();
+    let slider = storage
+        .attach_demo(ENTRY, "Slider.tsx".into(), DEMO_SOURCE.to_string())
+        .await
+        .unwrap();
+    let demo_ref =
+        wiki::attachments::demo_markdown_ref(&ENTRY.to_string(), &slider.id, "Slider.tsx");
+    let inline = wiki::attachments::markdown_ref(&ENTRY.to_string(), &loose.id, "loose.png");
+    // Written as one Markdown cell, the way the editor and the agent tools
+    // did before attachments were cells.
+    let text = format!("# 标题\n\n{demo_ref}\n\n结尾一句，带一张图 {inline} 继续写。");
+    storage
+        .set_cells(
+            storage.get_entry(ENTRY).await.unwrap(),
+            &[cell("md", &text)],
+        )
+        .await
+        .unwrap();
+    drop(storage);
+
+    let storage = reopen(&path).await;
+    let cells = storage.list_cells(ENTRY).await.unwrap();
+    let shape: Vec<(&str, bool)> = cells
+        .iter()
+        .map(|cell| (cell.kind.as_str(), cell.stored))
+        .collect();
+    assert_eq!(
+        shape,
+        vec![
+            ("md", false),
+            ("demo", false),
+            ("md", false),
+            // The inline image's cell, then `plot.png`, which the text never names.
+            ("image", true),
+            ("image", true),
+        ],
+        "the demo block leaves the Markdown cell; the inline image does not"
+    );
+    assert_eq!(cells[0].content, "# 标题");
+    assert_eq!(
+        cells[2].content,
+        format!("结尾一句，带一张图 {inline} 继续写。")
+    );
+    assert!(cells[1].content.contains(&slider.id));
+    let body = storage.get_entry(ENTRY).await.unwrap().content;
+    assert_eq!(
+        body,
+        format!("# 标题\n\n{demo_ref}\n\n结尾一句，带一张图 {inline} 继续写。")
+    );
+
+    // Opening again changes nothing.
+    drop(storage);
+    let storage = reopen(&path).await;
+    assert_eq!(storage.list_cells(ENTRY).await.unwrap(), cells);
+}
+
 const DEMO_SOURCE: &str = "export default function Slider() { return null; }\n";
+
+#[tokio::test]
+async fn agent_cell_hydrates_and_syncs_searchable_transcript_from_agent_db() {
+    use agentik_core::TursoAgentStorage;
+    use agentik_core::storage::{AgentRecord, AgentStorage};
+    use agentik_types::{ContentBlock, Message, MessageOrigin, Role};
+    use std::sync::Arc;
+
+    let agent_store = Arc::new(TursoAgentStorage::open_in_memory().await.unwrap());
+    let agent_id = uuid::Uuid::new_v4();
+    let session_id = uuid::Uuid::new_v4();
+    agent_store
+        .upsert_agent(AgentRecord {
+            id: agent_id,
+            name: "/root/bio-analyst".into(),
+            config_json: serde_json::json!({}),
+            created_at: 1_000,
+            last_active: 1_000,
+        })
+        .await
+        .unwrap();
+    agent_store
+        .start_session(agent_id, session_id)
+        .await
+        .unwrap();
+    agent_store
+        .bind_agent_context(agent_id, session_id)
+        .await
+        .unwrap();
+    agent_store
+        .append_message(
+            session_id,
+            &Message {
+                id: "u1".into(),
+                type_: "message".into(),
+                role: Role::User,
+                origin: MessageOrigin::User,
+                content: vec![ContentBlock::Text {
+                    text: "比较单细胞转录组聚类算法".into(),
+                }],
+                model: None,
+                stop_reason: None,
+                stop_sequence: None,
+                usage: None,
+                request_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    agent_store
+        .append_message(
+            session_id,
+            &Message {
+                id: "a1".into(),
+                type_: "message".into(),
+                role: Role::Assistant,
+                origin: MessageOrigin::User,
+                content: vec![
+                    ContentBlock::Thinking {
+                        thinking: "隐藏思考过程不应入检索".into(),
+                        signature: String::new(),
+                    },
+                    ContentBlock::ToolUse {
+                        id: "tool-1".into(),
+                        name: "bash".into(),
+                        input: serde_json::json!({"cmd": "secret_tool_token"}),
+                    },
+                    ContentBlock::Text {
+                        text: "Leiden 算法在模块化聚类中表现稳定。".into(),
+                    },
+                ],
+                model: None,
+                stop_reason: None,
+                stop_sequence: None,
+                usage: None,
+                request_id: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    let wiki_store = Arc::new(TursoWikiStorage::open_in_memory().await.unwrap());
+    let wiki = wiki::service::start_with_agent_storage(wiki_store.clone(), agent_store.clone());
+
+    let entry_id = uuid::Uuid::new_v4();
+    wiki.create_entry(entry(entry_id, "单细胞笔记", ""))
+        .await
+        .unwrap();
+    let initial = wiki.get_entry(entry_id).await.unwrap();
+    let agent_content = wiki::cells::encode_json(
+        "agent",
+        &serde_json::json!({
+            "agent_id": agent_id.to_string(),
+            "agent_path": "/root/bio-analyst"
+        }),
+    )
+    .unwrap()
+    .unwrap();
+    let saved = wiki
+        .set_cells(
+            entry_id,
+            vec![cell("md", "实验记录"), cell("agent", &agent_content)],
+            initial.mtime,
+        )
+        .await
+        .unwrap();
+    let versions_before = wiki.list_versions(entry_id).await.unwrap().len();
+
+    // Hydrated immediately on save and searchable via BM25.
+    let hits = wiki.search("Leiden", 10).await.unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].entry_id, entry_id.to_string());
+    assert!(
+        wiki.search("隐藏思考过程不应入检索", 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        wiki.search("secret_tool_token", 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    // Append another turn in agent.db and run sync_agent_cells.
+    agent_store
+        .append_message(
+            session_id,
+            &Message {
+                id: "a2".into(),
+                type_: "message".into(),
+                role: Role::Assistant,
+                origin: MessageOrigin::User,
+                content: vec![ContentBlock::Text {
+                    text: "补充结论：Harmony 适合批次效应校正。".into(),
+                }],
+                model: None,
+                stop_reason: None,
+                stop_sequence: None,
+                usage: None,
+                request_id: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    let updated_entries = wiki.sync_agent_cells(agent_id, None).await.unwrap();
+    assert_eq!(updated_entries, vec![entry_id.to_string()]);
+
+    // Searchable immediately, without bumping mtime or adding version snapshots.
+    let hits = wiki.search("Harmony", 10).await.unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].entry_id, entry_id.to_string());
+    let after = wiki.get_entry(entry_id).await.unwrap();
+    assert_eq!(after.mtime, saved.mtime);
+    assert_eq!(
+        wiki.list_versions(entry_id).await.unwrap().len(),
+        versions_before
+    );
+}

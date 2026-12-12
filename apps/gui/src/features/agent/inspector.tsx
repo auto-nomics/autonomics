@@ -41,7 +41,6 @@ export type AgentInspectorProps = {
   /** Whether the inspector panel is visibly open (gates the minimap). */
   inspectorOpen: boolean;
   onToggleDisplay: (key: keyof DisplaySettings) => void;
-  onOpenDag: () => void;
   onOpenFlow: () => void;
   onOpenCopy: () => void;
   onOpenHistory: () => void;
@@ -85,7 +84,6 @@ export function AgentInspector(props: AgentInspectorProps) {
         <div className="mb-1.5 flex items-center justify-between">
           <h2 className="text-[10px] font-medium tracking-widest text-muted-foreground uppercase">{t("inspector.dagFlow")}</h2>
           <div className="flex gap-1">
-            <Button size="xs" variant="ghost" disabled={!activeAgent} onClick={props.onOpenDag}>{t("inspector.nodes")}</Button>
             <Button size="xs" variant="ghost" disabled={!activeAgent} onClick={props.onOpenFlow}>{t("inspector.flow")}</Button>
           </div>
         </div>

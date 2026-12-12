@@ -284,6 +284,16 @@ body {
   background: var(--muted);
   font-weight: 600;
 }
+/* Vditor gives every row a light background and light rules regardless of
+   the theme, and paints the hovered row white inline; the editor follows
+   the page theme like the rendered text. */
+:is(.md, .wiki-vditor .vditor-reset) tr {
+  background: transparent !important;
+  border-top: 1px solid var(--border) !important;
+}
+.wiki-vditor .vditor-reset tr:hover {
+  background: var(--vs-hover, color-mix(in oklab, var(--foreground) 5%, transparent)) !important;
+}
 :is(.md, .wiki-vditor .vditor-reset) :not(pre, pre *) > code {
   padding: 0.15em 0.35em;
   border-radius: 4px;
@@ -611,44 +621,42 @@ body {
 .wiki-vditor-modes { float: right; display: flex; flex-wrap: wrap; gap: 2px; padding: 4px 0 4px 8px; }
 .wiki-vditor-modes button { height: 26px; padding: 0 8px; border: 1px solid transparent; border-radius: 5px; color: var(--muted-foreground); font-size: 12px; white-space: nowrap; cursor: pointer; }
 .wiki-vditor-modes button:hover { color: var(--foreground); background: var(--accent); }
+/* The mode control is an icon alone: no border, no background until hovered. */
+.wiki-vditor-modes button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.wiki-vditor-modes-icon { width: 15px; height: 15px; }
 .wiki-vditor-modes button[aria-pressed="true"] { color: var(--foreground); background: var(--muted); border-color: var(--border); }
 .wiki-vditor-modes button:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .wiki-vditor .vditor-content { min-height: 0; }
 .wiki-vditor-document { flex: 1; min-width: 0; min-height: 0; overflow: auto; }
 .wiki-vditor-body { display: flex; align-items: flex-start; min-width: 0; }
 .wiki-vditor .wiki-vditor-body :is(.vditor-ir, .vditor-wysiwyg) > .vditor-reset { height: auto; min-height: 260px; overflow: visible; }
-/* `flex: 0`: Vditor gives the source pane `flex: 1`, and with a growing preview the two split the free space evenly — the basis then only ever widened the source (50% rendered as 75/25). Only the preview absorbs the remainder. */
-.wiki-vditor .wiki-vditor-body > .vditor-sv { flex: 0 0 50%; min-height: 260px; overflow: hidden; }
+/* Source mode: Vditor's source engine alone. Its preview pane is hidden, so
+   the Markdown takes the whole width. */
+.wiki-vditor .vditor-preview { display: none !important; }
+.wiki-vditor .wiki-vditor-body > .vditor-sv {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 260px;
+  overflow: hidden;
+  color: var(--foreground);
+  background: var(--background);
+  padding: 20px max(48px, calc((100% - 768px) / 2));
+  font-family: ui-monospace, "JetBrains Mono", "Fira Code", monospace;
+}
 .wiki-vditor .vditor-content > .vditor-hint { transform: translateY(var(--wiki-editor-hint-offset, 0px)); }
 /* Typography (font size, colors, tables, code, lists…) comes from the shared
    markdown layer above via :is(.md, .wiki-vditor .vditor-reset) — only the
    editor-specific chrome and layout live here. */
 .wiki-vditor .vditor-reset { color: var(--foreground); font-family: inherit; }
 .wiki-vditor :is(.vditor-ir, .vditor-wysiwyg) .vditor-reset { padding: 20px max(48px, calc((100% - 768px) / 2)) !important; }
-.wiki-vditor .vditor-sv { color: var(--foreground); background: var(--background); padding: 20px 24px; }
-/* ── split-mode (sv) draggable divider between source and preview ── */
-.wiki-sv-split-handle {
-  flex: 0 0 7px;
-  cursor: col-resize;
-  background: transparent;
-  position: relative;
-  z-index: 2;
-  touch-action: none;
-  margin-left: -3px;
-  /* The row is `align-items: flex-start`; without this the handle has zero height and cannot be grabbed. */
-  align-self: stretch;
-}
-.wiki-sv-split-handle::after {
-  content: "";
-  position: absolute;
-  inset: 0 3px;
-  border-left: 1px solid var(--border);
-}
-.wiki-sv-split-handle:hover::after,
-.wiki-sv-split-handle:active::after {
-  border-left: 2px solid var(--primary);
-  inset: 0 2.5px;
-}
 .wiki-vditor .vditor-reset img { max-width: 100%; height: auto; }
 /* Code blocks in the editor have no .md-code shell; reuse the reading-mode
    code background so both modes render the same surface. */
@@ -725,21 +733,61 @@ body {
   opacity: 1;
 }
 
-/* The selected cell's left focus indicator: a short bar with rounded ends,
-   just outside the card's left edge. */
+/* The cell's left indicator bar: always visible (muted when unfocused,
+   highlighted when focused/editing), clickable to fold/unfold, and draggable
+   to reorder cells. The button provides a wider hit target around the bar. */
 .j-cell-focus-indicator-left {
   position: absolute;
-  /* Outside the card: in the page margin to its left, with a small gap. */
-  left: calc(-1 * var(--vs-focus-bar) - 3px);
-  top: 8px;
-  bottom: 8px;
-  width: var(--vs-focus-bar);
-  border-radius: 4px;
+  left: calc(-1 * var(--vs-focus-bar) - 14px);
+  top: 4px;
+  bottom: 4px;
+  width: calc(var(--vs-focus-bar) + 8px);
+  padding: 0;
+  border: 0;
   background: transparent;
+  cursor: grab;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
 }
-.j-Cell[data-cell-state="command"] .j-cell-focus-indicator-left,
-.j-Cell[data-cell-state="edit"] .j-cell-focus-indicator-left {
+.j-cell-focus-indicator-left::after {
+  content: "";
+  width: var(--vs-focus-bar);
+  margin: 4px 0;
+  border-radius: 4px;
+  background: color-mix(in oklab, var(--muted-foreground) 28%, transparent);
+  transition: background-color 80ms ease-out, width 80ms ease-out;
+}
+.j-cell-focus-indicator-left:hover::after {
+  background: color-mix(in oklab, var(--muted-foreground) 58%, transparent);
+}
+.j-cell-focus-indicator-left:active {
+  cursor: grabbing;
+}
+.j-Cell[data-cell-state="command"] .j-cell-focus-indicator-left::after,
+.j-Cell[data-cell-state="edit"] .j-cell-focus-indicator-left::after {
   background: var(--vs-accent);
+}
+.j-Cell[data-cell-dragging] {
+  opacity: 0.45;
+}
+.j-Cell[data-cell-drop="before"]::before,
+.j-Cell[data-cell-drop="after"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--vs-accent);
+  pointer-events: none;
+  z-index: 10;
+}
+.j-Cell[data-cell-drop="before"]::before {
+  top: -9px;
+}
+.j-Cell[data-cell-drop="after"]::after {
+  bottom: -9px;
 }
 
 /* The cell body: a one-pixel outline drawn when hovered or selected. */

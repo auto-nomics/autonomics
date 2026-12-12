@@ -25,13 +25,18 @@ fn saved_demo(meta: &AttachmentMeta, previous: Option<Uuid>) -> serde_json::Valu
         "mime": meta.mime,
         "size": meta.size,
         "previous_attachment_id": previous,
+        "cell_body": {
+            "entry_id": meta.entry_id,
+            "attachment_id": meta.id,
+            "filename": meta.filename,
+        },
         "markdown": demo_markdown_ref(&meta.entry_id, &meta.id, &meta.filename)
     })
 }
 
 #[tool(
     name = "wiki_attach_demo",
-    description = "Save a React TSX demonstration as an immutable Wiki attachment. Returns an embeddable wiki-demo Markdown block. Set previous_attachment_id when creating a revision, then use wiki_edit to replace the block where desired."
+    description = "Save a React TSX demonstration as an immutable Wiki attachment. Returns its attachment metadata and `cell_body`. Insert or update a `demo` cell with `wiki_write_cell` (kind: \"demo\", body: `cell_body`) instead of pasting a wiki-demo block into a Markdown cell. Set previous_attachment_id when creating a revision."
 )]
 pub struct AttachDemoInput {
     #[desc = "Wiki entry UUID when title is unavailable"]
@@ -71,7 +76,7 @@ impl ToolFunction for AttachDemoTool {
 
 #[tool(
     name = "wiki_patch_demo",
-    description = "Apply a Codex-format patch to the TSX source of an existing Wiki demo. Read the relevant lines with wiki_get_demo first. Use one *** Update File section with one or more @@ chunks. Returns the new immutable revision and its embeddable wiki-demo block. Use wiki_edit to replace a Wiki reference where desired."
+    description = "Apply a Codex-format patch to the TSX source of an existing Wiki demo. Read the relevant lines with wiki_get_demo first. Use one *** Update File section with one or more @@ chunks. Returns the new immutable revision and its `cell_body`. Update the target `demo` cell with `wiki_write_cell` (operation: \"update\", body: `cell_body`)."
 )]
 pub struct PatchDemoInput {
     #[desc = "Wiki entry UUID when title is unavailable"]

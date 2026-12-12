@@ -852,10 +852,6 @@ impl WikiEntryStorage for TursoWikiStorage {
     ) -> Result<()> {
         let entry = normalize_entry(entry)?;
         let cells = crate::cells::materialize(cells)?;
-        let entry = KnowledgeEntryData {
-            content: crate::cells::project(&cells),
-            ..entry
-        };
         let conn = self.locked().await;
         run_in_txn(&conn, |conn| {
             Box::pin(async move {
@@ -865,10 +861,135 @@ impl WikiEntryStorage for TursoWikiStorage {
                     }
                     protect_cell_anchors(conn, &entry.id, &cells).await?;
                 }
+                let cells = split_embedded_cells_in_txn(conn, &entry.id, cells).await?;
+                let entry = KnowledgeEntryData {
+                    content: crate::cells::project(&cells),
+                    ..entry
+                };
                 replace_cells(conn, &entry.id, &cells).await?;
                 update_entry_row(conn, &entry).await?;
                 write_derived(conn, &entry).await?;
                 Ok(())
+            })
+        })
+        .await
+    }
+
+    async fn has_agent_cells(&self, agent_id: &str, agent_path: Option<&str>) -> Result<bool> {
+        use crate::cells::{AgentCell, CellKind};
+
+        let conn = self.locked().await;
+        let mut rows = conn
+            .query(
+                "SELECT c.content
+                 FROM wiki_cells c
+                 JOIN entries e ON e.id = c.entry_id
+                 WHERE c.kind = ?1 AND e.deleted_at IS NULL",
+                turso::params![AgentCell::NAME],
+            )
+            .await?;
+        while let Some(row) = rows.next().await? {
+            let content = text_col(&row, 0)?;
+            if let Ok(body) = AgentCell::decode(&content)
+                && agent_cell_matches(&body, agent_id, agent_path)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    async fn sync_agent_cells(
+        &self,
+        agent_id: &str,
+        agent_path: Option<&str>,
+        transcript: &str,
+    ) -> Result<Vec<String>> {
+        use crate::cells::{AgentBody, AgentCell, CellKind};
+
+        let agent_id = agent_id.trim().to_string();
+        let agent_path = agent_path
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(str::to_string);
+        let transcript = transcript.trim().to_string();
+
+        let conn = self.locked().await;
+        run_in_txn(&conn, |conn| {
+            Box::pin(async move {
+                let mut rows = conn
+                    .query(
+                        "SELECT c.id, c.entry_id, c.content
+                         FROM wiki_cells c
+                         JOIN entries e ON e.id = c.entry_id
+                         WHERE c.kind = ?1 AND e.deleted_at IS NULL",
+                        turso::params![AgentCell::NAME],
+                    )
+                    .await?;
+                let mut per_entry: HashMap<String, Vec<(String, String)>> = HashMap::new();
+                while let Some(row) = rows.next().await? {
+                    let cell_id = text_col(&row, 0)?;
+                    let entry_id = text_col(&row, 1)?;
+                    let content = text_col(&row, 2)?;
+                    let Ok(body) = AgentCell::decode(&content) else {
+                        continue;
+                    };
+                    if !agent_cell_matches(&body, &agent_id, agent_path.as_deref()) {
+                        continue;
+                    }
+                    let updated = AgentBody {
+                        agent_id: if !agent_id.is_empty() {
+                            agent_id.clone()
+                        } else {
+                            body.agent_id
+                        },
+                        agent_path: agent_path.clone().unwrap_or(body.agent_path),
+                        transcript: transcript.clone(),
+                    };
+                    let encoded = AgentCell::encode(&updated)?;
+                    if encoded == content {
+                        continue;
+                    }
+                    per_entry
+                        .entry(entry_id)
+                        .or_default()
+                        .push((cell_id, encoded));
+                }
+                drop(rows);
+
+                if per_entry.is_empty() {
+                    return Ok(Vec::new());
+                }
+
+                let mut changed = Vec::with_capacity(per_entry.len());
+                for (entry_id, updates) in per_entry {
+                    for (cell_id, encoded) in updates {
+                        conn.execute(
+                            "UPDATE wiki_cells SET content = ?2 WHERE id = ?1",
+                            turso::params![cell_id, encoded],
+                        )
+                        .await?;
+                    }
+                    let Ok(uuid) = uuid::Uuid::parse_str(&entry_id) else {
+                        continue;
+                    };
+                    let mut entry = match load_entry(conn, uuid).await {
+                        Ok(entry) => entry,
+                        Err(Error::NotFound(_)) => continue,
+                        Err(error) => return Err(error),
+                    };
+                    let cells = load_cells(conn, &entry.id).await?;
+                    entry.content = crate::cells::project(&cells);
+                    conn.execute(
+                        "UPDATE entries SET content = ?2 WHERE id = ?1 AND deleted_at IS NULL",
+                        turso::params![entry.id.as_str(), entry.content.as_str()],
+                    )
+                    .await?;
+                    reindex_entry(conn, &entry).await?;
+                    rebuild_out_links(conn, &entry).await?;
+                    changed.push(entry.id);
+                }
+                Ok(changed)
             })
         })
         .await
@@ -1811,6 +1932,23 @@ async fn load_cells(conn: &Connection, id: &str) -> Result<Vec<crate::cells::Cel
     Ok(cells)
 }
 
+fn agent_cell_matches(
+    body: &crate::cells::AgentBody,
+    agent_id: &str,
+    agent_path: Option<&str>,
+) -> bool {
+    if !agent_id.is_empty() && !body.agent_id.is_empty() {
+        return body.agent_id == agent_id;
+    }
+    if body.agent_id.is_empty()
+        && let Some(path) = agent_path
+        && !path.is_empty()
+    {
+        return body.agent_path == path;
+    }
+    false
+}
+
 async fn anchor_tables(conn: &Connection) -> Result<Vec<&'static str>> {
     let mut rows = conn.query(
         "SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('wiki_tasks', 'wiki_artifacts')",
@@ -1879,6 +2017,83 @@ async fn protect_cell_anchors(
         drop(rows);
     }
     Ok(())
+}
+
+/// Cut any standalone `wiki-demo` fence or `wiki-attach://` image out of
+/// non-stored Markdown cells on write so agent/legacy Markdown edits always
+/// materialize real `demo` / `image` cells immediately.
+async fn split_embedded_cells_in_txn(
+    conn: &Connection,
+    entry_id: &str,
+    cells: Vec<crate::cells::Cell>,
+) -> Result<Vec<crate::cells::Cell>> {
+    use crate::cells::CellKind as _;
+
+    let needs_split = cells.iter().any(|cell| {
+        !cell.stored
+            && cell.kind == crate::cells::MdCell::NAME
+            && (cell.content.contains("```wiki-demo") || cell.content.contains("](wiki-attach://"))
+    });
+    if !needs_split {
+        return Ok(cells);
+    }
+    let attachments = load_attachments(conn, entry_id).await?;
+    if attachments.is_empty() {
+        return Ok(cells);
+    }
+    let mut flow_out: Vec<crate::cells::CellInput> = Vec::with_capacity(cells.len());
+    let mut extra_stored: Vec<crate::cells::CellInput> = Vec::new();
+    let mut existing_stored: Vec<crate::cells::CellInput> = Vec::new();
+    for cell in &cells {
+        if cell.stored {
+            existing_stored.push(crate::cells::CellInput {
+                id: Some(cell.id.clone()),
+                kind: cell.kind.clone(),
+                content: cell.content.clone(),
+                stored: true,
+            });
+            continue;
+        }
+        if cell.kind == crate::cells::MdCell::NAME
+            && (cell.content.contains("```wiki-demo") || cell.content.contains("](wiki-attach://"))
+        {
+            let mut pieces = crate::cells::from_body(entry_id, &cell.content, &attachments);
+            if let Some(piece) = pieces
+                .iter_mut()
+                .find(|piece| piece.kind == crate::cells::MdCell::NAME && !piece.stored)
+            {
+                piece.id = Some(cell.id.clone());
+            }
+            for piece in pieces {
+                if piece.stored {
+                    extra_stored.push(piece);
+                } else {
+                    flow_out.push(piece);
+                }
+            }
+        } else {
+            flow_out.push(crate::cells::CellInput {
+                id: Some(cell.id.clone()),
+                kind: cell.kind.clone(),
+                content: cell.content.clone(),
+                stored: false,
+            });
+        }
+    }
+    let shown_keys: HashSet<(String, String)> = flow_out
+        .iter()
+        .filter(|cell| cell.kind != crate::cells::MdCell::NAME)
+        .map(|cell| (cell.kind.clone(), cell.content.trim().to_string()))
+        .collect();
+    let mut kept_stored = HashSet::new();
+    let mut all = flow_out;
+    for stored in existing_stored.into_iter().chain(extra_stored) {
+        let key = (stored.kind.clone(), stored.content.trim().to_string());
+        if !shown_keys.contains(&key) && kept_stored.insert(key) {
+            all.push(stored);
+        }
+    }
+    crate::cells::materialize(&all)
 }
 
 async fn replace_cells(conn: &Connection, id: &str, cells: &[crate::cells::Cell]) -> Result<()> {
@@ -2010,7 +2225,119 @@ async fn migrate_attachment_cells(conn: &Connection) -> Result<()> {
             checkpoint_wal(conn).await?;
         }
     }
+    split_embedded_attachments(conn).await
+}
+
+/// Entries that already had cells when attachments became cells were left
+/// alone, so a demo block, or an image on a line of its own, can still sit
+/// inside a Markdown cell. Cut those out into cells of their kind.
+///
+/// Like the migration, one transaction per cell, and idempotent: a Markdown
+/// cell that holds no such block is not selected again.
+async fn split_embedded_attachments(conn: &Connection) -> Result<()> {
+    let mut rows = conn
+        .query(
+            "SELECT c.entry_id, c.id FROM wiki_cells c
+             JOIN entries e ON e.id = c.entry_id
+             WHERE e.deleted_at IS NULL AND c.kind = 'md' AND c.stored = 0
+               AND (c.content LIKE '%```wiki-demo%' OR c.content LIKE '%](wiki-attach://%')
+             ORDER BY c.entry_id, c.position",
+            (),
+        )
+        .await?;
+    let mut targets = Vec::new();
+    while let Some(row) = rows.next().await? {
+        targets.push((text_col(&row, 0)?, text_col(&row, 1)?));
+    }
+    drop(rows);
+    for (at, (entry, cell)) in targets.iter().enumerate() {
+        split_embedded_attachments_of(conn, entry, cell).await?;
+        if at % MIGRATION_BATCH == MIGRATION_BATCH - 1 {
+            checkpoint_wal(conn).await?;
+        }
+    }
     Ok(())
+}
+
+/// [`split_embedded_attachments`] for one Markdown cell: the cell's own text
+/// is cut by the same rule the whole-body edits use, and the cell keeps its id
+/// for the first piece of text that remains.
+async fn split_embedded_attachments_of<'a>(
+    conn: &'a Connection,
+    entry_id: &'a str,
+    cell_id: &'a str,
+) -> Result<()> {
+    run_in_txn(conn, |conn| {
+        Box::pin(async move {
+            use crate::cells::CellKind as _;
+
+            let cells = load_cells(conn, entry_id).await?;
+            let Some(markdown) = cells.iter().find(|cell| cell.id == cell_id) else {
+                return Ok(());
+            };
+            // The cell's own text is cut on its own: the entry's other cells
+            // are not part of this text and are kept exactly as they are.
+            let attachments = load_attachments(conn, entry_id).await?;
+            let mut pieces = crate::cells::from_body(entry_id, &markdown.content, &attachments);
+            if let Some(piece) = pieces
+                .iter_mut()
+                .find(|cell| cell.kind == crate::cells::MdCell::NAME && !cell.stored)
+            {
+                piece.id = Some(markdown.id.clone());
+            }
+            // A stored piece is only added when no cell owns that attachment yet.
+            let owned = |piece: &crate::cells::CellInput| {
+                cells.iter().any(|cell| {
+                    cell.kind == piece.kind && cell.content.trim() == piece.content.trim()
+                })
+            };
+            let (cut, stored): (Vec<_>, Vec<_>) =
+                pieces.into_iter().partition(|piece| !piece.stored);
+            let at = cells
+                .iter()
+                .position(|cell| cell.id == cell_id)
+                .unwrap_or(0);
+            let as_input = |cell: &crate::cells::Cell| crate::cells::CellInput {
+                id: Some(cell.id.clone()),
+                kind: cell.kind.clone(),
+                content: cell.content.clone(),
+                stored: cell.stored,
+            };
+            let mut next: Vec<crate::cells::CellInput> = cells[..at].iter().map(as_input).collect();
+            next.extend(cut);
+            next.extend(cells[at + 1..].iter().map(as_input));
+            next.extend(stored.into_iter().filter(|piece| !owned(piece)));
+            let next = crate::cells::materialize(&next)?;
+            // Nothing to write when the cut changes nothing: the references
+            // in the cell are all inline, which is where they belong.
+            let same = next.len() == cells.len()
+                && next.iter().zip(&cells).all(|(new, old)| {
+                    new.kind == old.kind
+                        && new.stored == old.stored
+                        && new.content.trim() == old.content.trim()
+                });
+            if same {
+                return Ok(());
+            }
+            let mut rows = conn
+                .query(
+                    "SELECT id, title, alias, content, ctime, mtime FROM entries WHERE id = ?1",
+                    turso::params![entry_id],
+                )
+                .await?;
+            let mut entry = match rows.next().await? {
+                Some(row) => entry_from_row(&row)?,
+                None => return Ok(()),
+            };
+            drop(rows);
+            entry.content = crate::cells::project(&next);
+            replace_cells(conn, entry_id, &next).await?;
+            update_entry_row(conn, &entry).await?;
+            write_derived(conn, &entry).await?;
+            Ok(())
+        })
+    })
+    .await
 }
 
 /// [`migrate_attachment_cells`] for one entry. An entry that has cells by the

@@ -207,12 +207,10 @@
     "placeholder": "Start writing — type [[ to link other entries…",
     "bodyAria": "Wiki body",
     "modesAria": "Wiki editing mode",
-    "modeWysiwyg": "WYSIWYG",
-    "modeWysiwygDesc": "Edit the rendered body directly · Alt+Ctrl+7",
     "modeIr": "Live render",
     "modeIrDesc": "Edit Markdown with live rendering · Alt+Ctrl+8",
-    "modeSv": "Split view",
-    "modeSvDesc": "Markdown source on the left, live preview on the right · Alt+Ctrl+9",
+    "modeSource": "Source",
+    "modeSourceDesc": "Edit the Markdown source directly · Alt+Ctrl+9",
     "pastedImage": "Pasted image",
     "uploadFailed": "Upload failed: {{error}}",
     "uploading": "Uploading…",
@@ -223,8 +221,7 @@
     "wikilinkPreview": "{{title}}\n{{excerpt}}\nCtrl/Cmd+click to open",
     "wikilinkMissing": "{{target}} · entry does not exist yet",
     "wikilinkToast": "Entry \"{{title}}\" does not exist yet",
-    "layoutDragAria": "Drag to adjust source and preview column widths",
-    "layoutDragTitle": "Drag to adjust split-view widths",
-    "metadataAria": "Document metadata"
+    "metadataAria": "Document metadata",
+    "switchModeTo": "Switch to {{mode}}"
   }
 }

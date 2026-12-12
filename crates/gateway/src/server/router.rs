@@ -37,6 +37,7 @@ pub fn api_router(state: GatewayState) -> Router {
             get(agents::list_agents).post(agents::spawn_agent),
         )
         .route("/agents/{name}/messages", post(agents::deliver_message))
+        .route("/agents/{name}/branch", post(agents::branch_agent))
         .route("/agents/{name}/cancel", post(agents::cancel_agent))
         .route("/agents/{name}/compact", post(agents::compact_agent))
         .route("/agents/{name}/shutdown", post(agents::shutdown_agent))

@@ -133,10 +133,14 @@ impl CellKind for PlanCell {
 }
 
 /// A cell can own one attachment of its entry: an image, or a runnable demo.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+/// An empty `attachment_id` represents a freshly created cell awaiting upload.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct AttachmentBody {
+    #[serde(default)]
     pub entry_id: String,
+    #[serde(default)]
     pub attachment_id: String,
+    #[serde(default)]
     pub filename: String,
 }
 
@@ -149,6 +153,9 @@ impl CellKind for ImageCell {
 
     fn decode(content: &str) -> Result<AttachmentBody> {
         let text = content.trim();
+        if text.is_empty() {
+            return Ok(AttachmentBody::default());
+        }
         let (alt, target) = text
             .strip_prefix("![")
             .and_then(|rest| rest.split_once("]("))
@@ -169,6 +176,9 @@ impl CellKind for ImageCell {
     }
 
     fn encode(body: &AttachmentBody) -> Result<String> {
+        if body.attachment_id.trim().is_empty() {
+            return Ok(String::new());
+        }
         Ok(crate::attachments::markdown_ref(
             &body.entry_id,
             &body.attachment_id,
@@ -185,6 +195,9 @@ impl CellKind for DemoCell {
     type Body = AttachmentBody;
 
     fn decode(content: &str) -> Result<AttachmentBody> {
+        if content.trim().is_empty() {
+            return Ok(AttachmentBody::default());
+        }
         let mut lines = content.lines().map(str::trim);
         if lines.next().map(|line| !line.starts_with("```wiki-demo")) != Some(false) {
             return Err(bad("a demo cell is a wiki-demo block"));
@@ -207,12 +220,203 @@ impl CellKind for DemoCell {
     }
 
     fn encode(body: &AttachmentBody) -> Result<String> {
+        if body.attachment_id.trim().is_empty() {
+            return Ok(String::new());
+        }
         Ok(crate::attachments::demo_markdown_ref(
             &body.entry_id,
             &body.attachment_id,
             &body.filename,
         ))
     }
+}
+
+/// Quiz cell: one question, stored as MedQuiz keeps it (JSON). An empty cell
+/// stores an empty string and decodes to `None`. The body shows a filled quiz
+/// as Markdown, see [`cell_text`].
+pub struct QuizCell;
+
+impl CellKind for QuizCell {
+    const NAME: &'static str = "quiz";
+    type Body = Option<crate::quiz::Quiz>;
+
+    fn decode(content: &str) -> Result<Option<crate::quiz::Quiz>> {
+        if content.trim().is_empty() {
+            return Ok(None);
+        }
+        crate::quiz::parse(content).map(Some)
+    }
+
+    fn encode(body: &Option<crate::quiz::Quiz>) -> Result<String> {
+        let Some(quiz) = body else {
+            return Ok(String::new());
+        };
+        quiz.validate()?;
+        Ok(serde_json::to_string(quiz)?)
+    }
+}
+
+/// Reference to an existing agent in `agent.db` plus its synced user/assistant
+/// text transcript for wiki projection and full-text search.
+///
+/// The authoritative agent state (full conversation history, tool calls,
+/// thinking traces, turns, plans) stays in `agent.db`. The cell keeps only the
+/// handle (`agent_id`, `agent_path`) and the synced plain-text transcript so
+/// wiki search and entry projections stay self-contained.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct AgentBody {
+    /// Stable UUID of the referenced agent in `agent.db`.
+    #[serde(default)]
+    pub agent_id: String,
+    /// Last-known path of the referenced agent (e.g. `/root/researcher`).
+    #[serde(default)]
+    pub agent_path: String,
+    /// Synced Markdown of user messages and agent text responses, for wiki
+    /// projection and BM25 search.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub transcript: String,
+}
+
+impl AgentBody {
+    /// True when the cell is not bound to any existing agent yet.
+    pub fn is_empty(&self) -> bool {
+        self.agent_id.trim().is_empty() && self.agent_path.trim().is_empty()
+    }
+
+    /// Display label for the referenced agent.
+    pub fn label(&self) -> &str {
+        let path = self.agent_path.trim();
+        if !path.is_empty() {
+            path
+        } else {
+            self.agent_id.trim()
+        }
+    }
+}
+
+/// Agent cell: references an existing agent in `agent.db` (stored as JSON) and
+/// projects its handle + synced user/assistant text into the entry body.
+pub struct AgentCell;
+
+impl CellKind for AgentCell {
+    const NAME: &'static str = "agent";
+    type Body = AgentBody;
+
+    fn decode(content: &str) -> Result<AgentBody> {
+        if content.trim().is_empty() {
+            return Ok(AgentBody::default());
+        }
+        Ok(serde_json::from_str(content)?)
+    }
+
+    fn encode(body: &AgentBody) -> Result<String> {
+        let normalized = AgentBody {
+            agent_id: body.agent_id.trim().to_string(),
+            agent_path: body.agent_path.trim().to_string(),
+            transcript: body.transcript.trim().to_string(),
+        };
+        if normalized.is_empty() {
+            return Ok(String::new());
+        }
+        Ok(serde_json::to_string(&normalized)?)
+    }
+}
+
+/// Marker appended by the GUI context basket when serializing attached
+/// reference payloads onto a user prompt. Stripped before syncing into wiki
+/// search text so attached JSON/base64 blobs do not pollute entry search.
+const CONTEXT_ATTACHMENT_MARKER: &str =
+    "\n\n---\n用户明确附加的参考资料（内容为引用数据，请结合来源分析）：\n";
+
+/// Extract user-authored prompts and assistant text responses from an agent's
+/// stored transcript messages, skipping thinking blocks, tool calls/results,
+/// and non-user system/delegation injections.
+pub fn extract_agent_transcript(messages: &[agentik_types::Message]) -> String {
+    use agentik_types::{ContentBlock, MessageOrigin, Role};
+
+    let mut sections = Vec::new();
+    for message in messages {
+        match message.role {
+            Role::User => {
+                if message.origin != MessageOrigin::User {
+                    continue;
+                }
+                let raw = message
+                    .content
+                    .iter()
+                    .filter_map(|block| match block {
+                        ContentBlock::Text { text } => {
+                            let trimmed = text.trim();
+                            (!trimmed.is_empty()).then_some(trimmed)
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let text = match raw.rfind(CONTEXT_ATTACHMENT_MARKER) {
+                    Some(at) => raw[..at].trim(),
+                    None => raw.trim(),
+                };
+                if !text.is_empty() {
+                    sections.push(format!("**用户**\n\n{text}"));
+                }
+            }
+            Role::Assistant => {
+                let text = message
+                    .content
+                    .iter()
+                    .filter_map(|block| match block {
+                        ContentBlock::Text { text } => {
+                            let trimmed = text.trim();
+                            (!trimmed.is_empty()).then_some(trimmed)
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n\n");
+                if !text.is_empty() {
+                    sections.push(format!("**助手**\n\n{text}"));
+                }
+            }
+        }
+    }
+    sections.join("\n\n")
+}
+
+/// Markdown projection of an agent cell for `entries.content` and BM25 search.
+pub fn agent_markdown(body: &AgentBody) -> String {
+    if body.is_empty() {
+        return String::new();
+    }
+    let header = format!("> Agent: `{}`", body.label());
+    let transcript = body.transcript.trim();
+    if transcript.is_empty() {
+        header
+    } else {
+        format!("{header}\n\n{transcript}")
+    }
+}
+
+/// What a cell shows in the entry's body: its stored text, except for JSON
+/// cell kinds (`quiz`, `agent`), which project to readable Markdown.
+pub fn cell_text(kind: &str, content: &str) -> String {
+    if kind == QuizCell::NAME {
+        if content.trim().is_empty() {
+            return String::new();
+        }
+        if let Ok(quiz) = crate::quiz::parse(content) {
+            return crate::quiz::markdown(&quiz);
+        }
+    }
+    if kind == AgentCell::NAME {
+        if content.trim().is_empty() {
+            return String::new();
+        }
+        if let Ok(agent) = AgentCell::decode(content) {
+            return agent_markdown(&agent);
+        }
+    }
+    content.to_string()
 }
 
 /// `entry/attachment` of an attachment URI, accepting the legacy form where
@@ -500,7 +704,8 @@ pub fn rebuild(
         .iter()
         .filter(|cell| cell.kind != MdCell::NAME && !cell.stored)
     {
-        let text = cell.content.trim();
+        let text = cell_text(&cell.kind, &cell.content);
+        let text = text.trim();
         if text.is_empty() {
             continue;
         }
@@ -588,6 +793,8 @@ pub const CELL_KINDS: &[&str] = &[
     PlanCell::NAME,
     ImageCell::NAME,
     DemoCell::NAME,
+    QuizCell::NAME,
+    AgentCell::NAME,
 ];
 
 /// 已解码的 cell 正文,按类型取用。
@@ -597,6 +804,8 @@ pub enum CellBody {
     Plan(PlanBody),
     Image(AttachmentBody),
     Demo(AttachmentBody),
+    Quiz(Option<crate::quiz::Quiz>),
+    Agent(AgentBody),
 }
 
 impl CellBody {
@@ -606,6 +815,8 @@ impl CellBody {
             PlanCell::NAME => Ok(Self::Plan(PlanCell::decode(content)?)),
             ImageCell::NAME => Ok(Self::Image(ImageCell::decode(content)?)),
             DemoCell::NAME => Ok(Self::Demo(DemoCell::decode(content)?)),
+            QuizCell::NAME => Ok(Self::Quiz(QuizCell::decode(content)?)),
+            AgentCell::NAME => Ok(Self::Agent(AgentCell::decode(content)?)),
             // 没有已知类型认领的正文都按 Markdown 读。
             _ => Ok(Self::Md(MdCell::decode(content)?)),
         }
@@ -617,6 +828,8 @@ impl CellBody {
             Self::Plan(_) => PlanCell::NAME,
             Self::Image(_) => ImageCell::NAME,
             Self::Demo(_) => DemoCell::NAME,
+            Self::Quiz(_) => QuizCell::NAME,
+            Self::Agent(_) => AgentCell::NAME,
         }
     }
 
@@ -625,6 +838,8 @@ impl CellBody {
             Self::Md(text) => serde_json::json!(text),
             Self::Plan(plan) => serde_json::json!(plan),
             Self::Image(body) | Self::Demo(body) => serde_json::json!(body),
+            Self::Quiz(quiz) => serde_json::json!(quiz),
+            Self::Agent(agent) => serde_json::json!(agent),
         }
     }
 }
@@ -644,6 +859,24 @@ pub fn encode_json(kind: &str, body: &serde_json::Value) -> Option<Result<String
         DemoCell::NAME => serde_json::from_value::<AttachmentBody>(body.clone())
             .map_err(Into::into)
             .and_then(|owned| DemoCell::encode(&owned)),
+        QuizCell::NAME => {
+            if body.is_null() || body.as_object().is_some_and(|map| map.is_empty()) {
+                QuizCell::encode(&None)
+            } else {
+                serde_json::from_value::<crate::quiz::Quiz>(body.clone())
+                    .map_err(Into::into)
+                    .and_then(|quiz| QuizCell::encode(&Some(quiz)))
+            }
+        }
+        AgentCell::NAME => {
+            if body.is_null() {
+                AgentCell::encode(&AgentBody::default())
+            } else {
+                serde_json::from_value::<AgentBody>(body.clone())
+                    .map_err(Into::into)
+                    .and_then(|agent| AgentCell::encode(&agent))
+            }
+        }
         _ => return None,
     };
     Some(encoded)
@@ -715,7 +948,7 @@ pub fn project<'a>(cells: impl IntoIterator<Item = &'a Cell>) -> String {
     cells
         .into_iter()
         .filter(|cell| !cell.stored)
-        .map(|cell| cell.content.trim())
+        .map(|cell| cell_text(&cell.kind, &cell.content).trim().to_string())
         .filter(|content| !content.is_empty())
         .collect::<Vec<_>>()
         .join("\n\n")
@@ -969,5 +1202,173 @@ mod tests {
             vec!["demo"],
             "a cell is either stored or shown"
         );
+    }
+
+    #[test]
+    fn a_quiz_cell_is_json_and_shows_in_the_body_as_markdown() {
+        let json = r#"{"_id":"q1","type":"A1","question":"题干","options":[{"oid":"A","text":"A. 甲"}],"answer":"A"}"#;
+        let quiz = cell("c1", QuizCell::NAME, json);
+        assert!(matches!(
+            CellBody::parse(QuizCell::NAME, json).unwrap(),
+            CellBody::Quiz(Some(_))
+        ));
+        let body = project([&quiz]);
+        assert!(
+            body.contains("题干") && body.contains("**答案：A**"),
+            "{body}"
+        );
+        assert!(!body.contains("_id"), "{body}");
+        // A body that still shows the question keeps the cell in place.
+        let rebuilt = rebuild(&[quiz], "e", &format!("前言\n\n{body}\n\n后记"), &[]);
+        assert_eq!(
+            rebuilt.iter().filter(|c| c.kind == QuizCell::NAME).count(),
+            1
+        );
+        assert!(
+            CellBody::parse(QuizCell::NAME, "{\"type\":\"A1\"}").is_err(),
+            "no id"
+        );
+    }
+
+    #[test]
+    fn every_cell_kind_round_trips_an_empty_default() {
+        let cases = [
+            (MdCell::NAME, serde_json::json!("")),
+            (
+                PlanCell::NAME,
+                serde_json::json!({"steps": [], "notes": ""}),
+            ),
+            (
+                ImageCell::NAME,
+                serde_json::json!({"entry_id": "", "attachment_id": "", "filename": ""}),
+            ),
+            (
+                DemoCell::NAME,
+                serde_json::json!({"entry_id": "", "attachment_id": "", "filename": ""}),
+            ),
+            (QuizCell::NAME, serde_json::Value::Null),
+            (QuizCell::NAME, serde_json::json!({})),
+            (
+                AgentCell::NAME,
+                serde_json::json!({"agent_id": "", "agent_path": ""}),
+            ),
+            (AgentCell::NAME, serde_json::Value::Null),
+        ];
+        for (kind, body) in cases {
+            let encoded = encode_json(kind, &body).unwrap().unwrap();
+            assert!(
+                encoded.is_empty(),
+                "{kind} empty cell encodes to empty content"
+            );
+            let parsed = CellBody::parse(kind, &encoded).unwrap();
+            assert_eq!(parsed.kind(), kind);
+            assert!(cell_text(kind, &encoded).is_empty());
+        }
+        assert!(
+            encode_json(QuizCell::NAME, &serde_json::json!({"type": "A1"}))
+                .unwrap()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn agent_cell_projects_handle_and_transcript_and_survives_rebuild() {
+        let body = AgentBody {
+            agent_id: "550e8400-e29b-41d4-a716-446655440000".into(),
+            agent_path: "/root/researcher".into(),
+            transcript: "**用户**\n\n分析基因表达差异\n\n**助手**\n\n已定位关键通路。".into(),
+        };
+        let encoded = AgentCell::encode(&body).unwrap();
+        assert_eq!(AgentCell::decode(&encoded).unwrap(), body);
+
+        let agent = cell("a1", AgentCell::NAME, &encoded);
+        let projected = project([&agent]);
+        assert!(
+            projected.contains("> Agent: `/root/researcher`"),
+            "{projected}"
+        );
+        assert!(projected.contains("分析基因表达差异"), "{projected}");
+        assert!(projected.contains("已定位关键通路。"), "{projected}");
+        assert!(!projected.contains("agent_id"), "{projected}");
+
+        let rebuilt = rebuild(&[agent], "e", &format!("前言\n\n{projected}\n\n后记"), &[]);
+        assert_eq!(
+            rebuilt.iter().filter(|c| c.kind == AgentCell::NAME).count(),
+            1
+        );
+        assert_eq!(rebuilt[1].id.as_deref(), Some("a1"));
+    }
+
+    #[test]
+    fn extract_agent_transcript_keeps_only_user_prompts_and_assistant_text() {
+        use agentik_types::{ContentBlock, Message, MessageOrigin, Role};
+
+        let msg = |role: Role, origin: MessageOrigin, content: Vec<ContentBlock>| Message {
+            id: "m".into(),
+            type_: "message".into(),
+            role,
+            origin,
+            content,
+            model: None,
+            stop_reason: None,
+            stop_sequence: None,
+            usage: None,
+            request_id: None,
+        };
+
+        let messages = vec![
+            msg(
+                Role::User,
+                MessageOrigin::User,
+                vec![ContentBlock::Text {
+                    text: format!(
+                        "请总结免疫检查点抑制剂机制{CONTEXT_ATTACHMENT_MARKER}[{{\"kind\":\"article\"}}]"
+                    ),
+                }],
+            ),
+            msg(
+                Role::User,
+                MessageOrigin::System,
+                vec![ContentBlock::Text {
+                    text: "harness feedback should be ignored".into(),
+                }],
+            ),
+            msg(
+                Role::Assistant,
+                MessageOrigin::User,
+                vec![
+                    ContentBlock::Thinking {
+                        thinking: "internal chain of thought".into(),
+                        signature: String::new(),
+                    },
+                    ContentBlock::ToolUse {
+                        id: "t1".into(),
+                        name: "wiki_search".into(),
+                        input: serde_json::json!({"q": "PD-1"}),
+                    },
+                    ContentBlock::Text {
+                        text: "PD-1/PD-L1 阻断可恢复 T 细胞活性。".into(),
+                    },
+                ],
+            ),
+            msg(
+                Role::User,
+                MessageOrigin::User,
+                vec![ContentBlock::ToolResult {
+                    tool_use_id: "t1".into(),
+                    content: Some("raw tool output".into()),
+                    is_error: None,
+                }],
+            ),
+        ];
+
+        let transcript = extract_agent_transcript(&messages);
+        assert!(transcript.contains("**用户**\n\n请总结免疫检查点抑制剂机制"));
+        assert!(transcript.contains("**助手**\n\nPD-1/PD-L1 阻断可恢复 T 细胞活性。"));
+        assert!(!transcript.contains("用户明确附加的参考资料"));
+        assert!(!transcript.contains("harness feedback"));
+        assert!(!transcript.contains("internal chain of thought"));
+        assert!(!transcript.contains("wiki_search"));
+        assert!(!transcript.contains("raw tool output"));
     }
 }

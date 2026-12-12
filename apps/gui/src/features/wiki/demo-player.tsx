@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
+import { Maximize2, Minimize2, Play, RotateCcw, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useContextBasket } from "@/features/context/context-basket";
 import { clearDemoDiagnostic, recordDemoDiagnostic } from "./demo-diagnostics";
@@ -153,12 +154,14 @@ export function DemoPlayer({ title, loadSource, actions, autoRun = true, entryId
         <span className="min-w-0 break-words font-medium">{title}</span>
         <div className="flex flex-wrap items-center gap-1">
           {document || busy ? <>
-            <Button size="xs" variant="ghost" onClick={() => void run()}>{t("demo.restart")}</Button>
-            <Button size="xs" variant="ghost" onClick={stop}>{t("demo.stop")}</Button>
-            {document && <Button size="xs" variant="ghost" onClick={() => void toggleFullscreen()}>
-              {t(fullscreen ? "demo.exitFullscreen" : "demo.fullscreen")}
+            {/* Icons only; the name on each button is what a tooltip shows and a screen reader says. */}
+            <Button size="icon-xs" variant="ghost" aria-label={t("demo.restart")} title={t("demo.restart")} onClick={() => void run()}><RotateCcw /></Button>
+            <Button size="icon-xs" variant="ghost" aria-label={t("demo.stop")} title={t("demo.stop")} onClick={stop}><Square /></Button>
+            {document && <Button size="icon-xs" variant="ghost" aria-label={fullscreen ? t("demo.exitFullscreen") : t("demo.fullscreen")}
+              title={fullscreen ? t("demo.exitFullscreen") : t("demo.fullscreen")} onClick={() => void toggleFullscreen()}>
+              {fullscreen ? <Minimize2 /> : <Maximize2 />}
             </Button>}
-          </> : <Button size="xs" onClick={() => void run()}>{t("demo.run")}</Button>}
+          </> : <Button size="icon-sm" aria-label={t("demo.run")} title={t("demo.run")} onClick={() => void run()}><Play /></Button>}
           {actions}
         </div>
       </div>

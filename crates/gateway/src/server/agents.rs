@@ -127,6 +127,104 @@ pub(crate) async fn deliver_message(
     }
 }
 
+/// Branch the conversation at one of its messages: a new child agent is
+/// spawned whose context is a copy of this agent's, up to and including that
+/// message. The agent's own conversation is not touched.
+#[utoipa::path(
+    post,
+    path = "/api/v1/agents/{name}/branch",
+    tag = "agents",
+    request_body = BranchAgentRequest,
+    responses(
+        (status = 200, description = "The branch was created", body = BranchAgentResponse),
+        (status = 400, description = "The message to branch at is not in the conversation"),
+        (status = 404, description = "Agent is not in the live registry"),
+        (status = 409, description = "No model configured, or the conversation has not started"),
+        (status = 503, description = "Host runtime did not answer in time")
+    )
+)]
+pub(crate) async fn branch_agent(
+    State(state): State<GatewayState>,
+    Path(name): Path<String>,
+    Json(req): Json<BranchAgentRequest>,
+) -> GatewayResult<Json<BranchAgentResponse>> {
+    let info = state.control.get_agent_info(&name).await.ok_or_else(|| {
+        GatewayError::Status(StatusCode::NOT_FOUND, format!("agent '{name}' is not live"))
+    })?;
+    let parent_path: agentik_types::AgentPath = info
+        .path
+        .parse()
+        .map_err(|e| format!("invalid agent path `{}`: {e}", info.path))?;
+    // The branch is of the same kind and preferences as its parent.
+    let mut config = state
+        .infra
+        .storage
+        .get_agent_by_name(info.path.as_str())
+        .await
+        .ok()
+        .flatten()
+        .map(|record| agentik_core::AgentProfileConfig::from_json(&record.config_json))
+        .unwrap_or_else(|| {
+            agentik_core::AgentProfileConfig::new(agentik_core::AgentKind::Researcher)
+        });
+    // The model override follows the spawn endpoint's rules.
+    let model_override = match config.preferred_model.take() {
+        Some(spec) if !spec.is_empty() => {
+            config.preferred_model = Some(spec.clone());
+            Some(
+                state
+                    .models
+                    .bind(&spec)
+                    .await
+                    .map_err(GatewayError::Message)?,
+            )
+        }
+        _ => {
+            if state.model_slot.load_full().is_none() {
+                return Err(GatewayError::Status(
+                    StatusCode::CONFLICT,
+                    "No model configured on host.".to_string(),
+                ));
+            }
+            None
+        }
+    };
+    let fork = runtime::control::ForkRequest {
+        message_id: req.message_id,
+        role: if req.role.as_deref() == Some("assistant") {
+            runtime::control::ForkRole::Assistant
+        } else {
+            runtime::control::ForkRole::User
+        },
+        ordinal: req.ordinal.unwrap_or(1).max(1),
+    };
+    // The name is the caller's, or the first free one of the default series.
+    let wanted = req.name.clone().unwrap_or_else(|| "branch".to_string());
+    let mut last_error = String::new();
+    for candidate in std::iter::once(wanted.clone()).chain((1..=50).map(|n| format!("branch-{n}")))
+    {
+        match state
+            .control
+            .branch_agent(
+                &candidate,
+                &parent_path,
+                config.clone(),
+                model_override.clone(),
+                fork.clone(),
+            )
+            .await
+        {
+            Ok(path) => return Ok(Json(BranchAgentResponse { path })),
+            Err(error) if error.contains(runtime::control::BRANCH_NAME_TAKEN) => {
+                last_error = error;
+                continue;
+            }
+            Err(error) => return Err(GatewayError::Status(StatusCode::CONFLICT, error)),
+        }
+    }
+    Err(GatewayError::Status(StatusCode::CONFLICT, last_error))
+}
+
 #[utoipa::path(post, path = "/api/v1/agents/{name}/cancel", tag = "agents", responses((status = 202, description = "Cancel requested")))]
 pub(crate) async fn cancel_agent(
     State(state): State<GatewayState>,

@@ -13,6 +13,30 @@
     "streaming": "思考中…",
     "done": "思考过程"
   },
+  "work": {
+    "working": "处理中…",
+    "workingFor": "已工作 {{duration}}",
+    "worked": "工作过程",
+    "workedFor": "工作了 {{duration}}",
+    "toggleDetails": "展开或收起工作过程",
+    "failedCount": "{{count}} 项失败",
+    "runCommand": "运行了 {{count}} 条命令",
+    "runRead": "读取了 {{count}} 个文件",
+    "runEdit": "编辑了 {{count}} 个文件",
+    "runSearch": "搜索了 {{count}} 次",
+    "runListDirs": "列出了 {{count}} 个目录",
+    "runBrowserOne": "使用了浏览器",
+    "runBrowser": "使用了浏览器 {{count}} 次",
+    "runAgent": "运行了 {{count}} 个 agent",
+    "runPlanOne": "更新了计划",
+    "runPlan": "更新了计划 {{count}} 次",
+    "runTool": "调用了 {{count}} 个工具",
+    "runResult": "{{count}} 条工具结果",
+    "runStep": "{{count}} 个工具步骤",
+    "runPair": "{{first}}、{{second}}",
+    "runList": "{{head}}、{{last}}",
+    "runListSeparator": "、"
+  },
   "message": {
     "attachedRefs": "随消息发送的引用（{{count}}）",
     "generating": "生成中…",
@@ -22,7 +46,11 @@
     "failed": "失败",
     "agentLabel": "Agent",
     "agentFromLabel": "Agent · {{from}}",
-    "systemLabel": "系统"
+    "systemLabel": "系统",
+    "createBranch": "创建分支",
+    "branchNoConversation": "这个会话还没有可分支的消息",
+    "branchMessageGone": "这条消息不在会话记录里，请重新打开会话后再试",
+    "copyMessage": "复制消息"
   },
   "transcript": {
     "loadEarlier": "加载更早的消息（{{count}}）",
@@ -53,7 +81,13 @@
     "messageN": "消息 {{n}}",
     "sending": "发送中…",
     "queuedWaiting": "已排队 · 等待 Agent 接收",
-    "attachedRefs": "附带 {{count}} 条引用"
+    "attachedRefs": "附带 {{count}} 条引用",
+    "queued": "排队消息",
+    "queuedCount": "{{count}} 条排队",
+    "toggle": "展开或折叠排队消息",
+    "copy": "复制这条消息",
+    "copied": "已复制",
+    "copyFailed": "复制失败"
   },
   "workspace": {
     "selectAgent": "从侧栏选择一个 agent，或点击 + 新建"
@@ -89,7 +123,6 @@
     "noThinking": "当前模型不支持思考",
     "compact": "压缩对话",
     "compactTitle": "压缩对话（Compact）",
-    "viewDag": "查看 agent DAG",
     "runningDefault": "运行中",
     "inputPlaceholder": "{{prompt}} Ctrl+Enter 发送 · Ctrl+R 搜索 prompt 历史"
   },
@@ -149,7 +182,6 @@
     "status": "状态",
     "tokens": "Token 用量",
     "dagFlow": "DAG / Flow",
-    "nodes": "节点",
     "flow": "流程",
     "noAgentSelected": "未选择 agent",
     "browser": "浏览器",

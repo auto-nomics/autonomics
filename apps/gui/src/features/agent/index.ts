@@ -19,6 +19,9 @@ export {
   type DisplaySettings,
 } from "./agent";
 export { AgentWorkspace, type AgentWorkspaceMode } from "./agent-workspace";
+export { AgentTranscript } from "./agent-transcript";
+export { QueuedMessages } from "./queued-messages";
+export { TokenUsageBadge } from "./token-usage";
 export { AgentComposer, EFFORT_OPTIONS, effortLabel, modelPillLabel, modelShortLabel } from "./composer";
 export { AgentInspector } from "./inspector";
 export { AgentDialogs, openAgentDialog, type AgentDialogKind } from "./dialogs";

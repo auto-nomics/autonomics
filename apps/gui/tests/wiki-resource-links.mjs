@@ -9,9 +9,10 @@
 //     source through the editor's markdown round trip.
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
-import { cellsRoute, openCellEditor } from './wiki-cell-helpers.mjs';
+import { cellDraft, cellsRoute, openCellEditor } from './wiki-cell-helpers.mjs';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { switchMode } from './wiki-cell-helpers.mjs';
 
 const NEIGHBOR_ID = '3fbf46a8-6c4e-4847-8889-a1921686f902';
 const TOKEN = 'test-token-123';
@@ -407,28 +408,10 @@ try {
   assert.equal(recordLoads(), loadsBeforePlain + 1, 'Ctrl+click opens the record');
   await wikiTab().click();
 
-  // WYSIWYG renders real anchors: a plain click navigates.
-  const mode = (name) => wiki.getByRole('button', { name, exact: true }).click();
-  await mode('所见即所得');
-  await page.waitForTimeout(3000);
-  const wysiwygAnchors = (selector) => page.locator('pre.vditor-reset:visible ' + selector);
-  const editorBib = wysiwygAnchors('a[href^="bib://"]');
-  await editorBib.first().waitFor({ timeout: 15_000 });
-  assert.deepEqual(
-    await editorBib.evaluateAll((nodes) => nodes.map((node) => [node.getAttribute('href'), node.textContent])),
-    [['bib://art-smith2024a-k3x9', 'Smith 2024'], ['bib://art-smith2024a-k3x9?page=3', '第 3 页']],
-    'WYSIWYG renders the same resource links as anchors');
-  assert.equal(await wysiwygAnchors('a[href^="wiki://"]').count(), 2, 'both wiki:// links survive WYSIWYG');
-  await editorBib.first().click();
-  await library().waitFor({ timeout: 10_000 });
-  assert.equal(recordLoads(), loadsBeforePlain + 2, 'WYSIWYG click opens the record');
-  await wikiTab().click();
 
-  await mode('双列编辑');
-  const sourceEditor = wiki.locator('textarea.vditor-sv');
-  await sourceEditor.waitFor({ timeout: 15_000 });
-  const original = await sourceEditor.inputValue();
-  for (const source of SOURCES) assert.ok(original.includes(source), `source mode keeps ${source}`);
+  // The Markdown behind the anchors keeps every link.
+  const source = await cellDraft(page, 'entry-1');
+  for (const link of SOURCES) assert.ok(source.includes(link), `the Markdown keeps ${link}`);
 
   assert.deepEqual(errors, [], 'no page errors');
 

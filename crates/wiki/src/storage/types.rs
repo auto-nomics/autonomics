@@ -200,6 +200,25 @@ pub trait WikiEntryStorage: Send + Sync {
         let _ = (entry, cells);
         Err(Error::Unknown("this storage has no cells".into()))
     }
+    /// Returns true if any live entry has an `agent` cell referencing the
+    /// given `agent_id` (or an unbound-id cell matching `agent_path`).
+    async fn has_agent_cells(&self, agent_id: &str, agent_path: Option<&str>) -> Result<bool> {
+        let _ = (agent_id, agent_path);
+        Ok(false)
+    }
+    /// Sync the handle path and plain-text transcript of every `agent` cell
+    /// referencing `agent_id` across live entries, re-projecting
+    /// `entries.content` and re-indexing search/links without bumping `mtime`
+    /// or appending version snapshots. Returns updated entry IDs.
+    async fn sync_agent_cells(
+        &self,
+        agent_id: &str,
+        agent_path: Option<&str>,
+        transcript: &str,
+    ) -> Result<Vec<String>> {
+        let _ = (agent_id, agent_path, transcript);
+        Ok(Vec::new())
+    }
     /// 版本历史(新→旧),只有元信息;正文用
     /// [`WikiEntryStorage::get_version`] 取。
     async fn list_versions(&self, id: uuid::Uuid) -> Result<Vec<EntryVersionSummary>>;

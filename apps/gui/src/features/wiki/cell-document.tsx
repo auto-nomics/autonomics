@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type FocusEvent as ReactFocusEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
-import { Archive, ArrowDown, ArrowUp, ChevronDown, ChevronRight, Image as ImageIcon, ListChecks, Pencil, Play, Plus, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type DragEvent as ReactDragEvent, type FocusEvent as ReactFocusEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { Archive, ArrowDown, ArrowUp, Bot, ChevronDown, ChevronRight, FileQuestion, Image as ImageIcon, ListChecks, Pencil, Play, Plus, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -15,10 +15,12 @@ import { openContentLink } from "./external-links";
 import { VditorEditor } from "./vditor-editor";
 import { ArtifactList, TaskDialog, TaskList, usePolled, useTasks, type Artifact, type Task } from "./task-board";
 import { setCellDraft } from "./cell-draft";
-import { INSERTABLE, attachmentOf, cellKind, markdownOf, planOf, type PlanBody, type PlanStep } from "./cell-kinds";
-import { findEntryByReference, getCells, putCells, uploadAttachment, type WikiCell, type WikiCells } from "./wiki-api";
-import { DemoEditorDialog } from "./demo-attachment";
-import { WIKI_DEMO_MIME } from "./demo-reference";
+import { INSERTABLE, agentOf, attachmentOf, cellKind, planOf, quizOf, type AttachmentBody, type PlanBody, type PlanStep, type Quiz } from "./cell-kinds";
+import { attachmentRawUrl, findEntryByReference, getCells, putCells, uploadAttachment, type WikiCell, type WikiCells } from "./wiki-api";
+import { AgentCell } from "./agent-cell";
+import { QuizCellEditor, QuizView } from "./quiz-cell";
+import { DemoAttachment, DemoCellEditor } from "./demo-attachment";
+import { leafName } from "@/features/agent";
 import type { WikiEntry } from "./wiki-types";
 
 /** The body to send back for a cell; the placeholder cell of an entry without cells has no id yet. */
@@ -182,10 +184,207 @@ function stepStatus(step: PlanStep, tasks: Task[]) {
   return own.some(task => task.status === "claimed") ? "进行中" : "待认领";
 }
 
+/** Inline editor for a plan cell's steps and notes. */
+function PlanCellEditor({ initialPlan, saving, onCancel, onSave }: {
+  initialPlan: PlanBody;
+  saving?: boolean;
+  onCancel: () => void;
+  onSave: (body: PlanBody) => Promise<boolean>;
+}) {
+  const [steps, setSteps] = useState<string[]>(() => initialPlan.steps.map(step => step.title));
+  const [newStep, setNewStep] = useState("");
+  const [notes, setNotes] = useState(() => initialPlan.notes);
+  const [error, setError] = useState("");
+
+  function appendStep() {
+    const title = newStep.trim();
+    if (!title) return;
+    if (steps.some(step => step.trim() === title)) {
+      setError(`步骤「${title}」已存在`);
+      return;
+    }
+    setSteps(current => [...current, title]);
+    setNewStep("");
+    setError("");
+  }
+
+  async function commit() {
+    const raw = [...steps];
+    const pending = newStep.trim();
+    if (pending) raw.push(pending);
+    const cleaned: string[] = [];
+    const seen = new Set<string>();
+    for (const item of raw) {
+      const title = item.trim();
+      if (!title) {
+        setError("步骤标题不能为空");
+        return;
+      }
+      if (/[\r\n]/.test(title)) {
+        setError("步骤标题不能包含换行");
+        return;
+      }
+      if (seen.has(title)) {
+        setError(`步骤「${title}」重复`);
+        return;
+      }
+      seen.add(title);
+      cleaned.push(title);
+    }
+    setError("");
+    if (await onSave({ steps: cleaned.map(title => ({ title, targets: [] })), notes: notes.trim() })) {
+      setNewStep("");
+    }
+  }
+
+  return <div className="flex flex-col gap-2 text-sm">
+    {steps.length > 0 && <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+      {steps.map((title, at) => <li key={at} className="flex items-center gap-2">
+        <input aria-label={`步骤 ${at + 1}`} className="flex-1 rounded border bg-background px-2 py-1 text-sm" value={title}
+          onChange={event => {
+            const value = event.target.value;
+            setSteps(current => current.map((item, idx) => idx === at ? value : item));
+            setError("");
+          }} />
+        <Button type="button" variant="ghost" size="xs" aria-label={`删除步骤 ${title}`}
+          onClick={() => { setSteps(current => current.filter((_, idx) => idx !== at)); setError(""); }}>删除</Button>
+      </li>)}
+    </ul>}
+    <form className="flex gap-2" onSubmit={event => { event.preventDefault(); appendStep(); }}>
+      <input aria-label="新步骤" autoFocus className="flex-1 rounded border bg-background px-2 py-1 text-sm" value={newStep}
+        onChange={event => { setNewStep(event.target.value); setError(""); }} placeholder="添加步骤，可写 [[词条名]]" />
+      <Button type="submit" variant="outline" size="sm" disabled={!newStep.trim()}>添加步骤</Button>
+    </form>
+    <textarea aria-label="计划备注" rows={2} value={notes} placeholder="可选备注…"
+      onChange={event => setNotes(event.target.value)}
+      className="w-full rounded border bg-background px-2 py-1 text-sm" />
+    {error && <p role="alert" className="m-0 text-xs text-destructive">{error}</p>}
+    <div className="flex justify-end gap-2 border-t pt-2">
+      <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={onCancel}>取消</Button>
+      <Button type="button" size="sm" disabled={saving} onClick={() => void commit()}>保存 cell</Button>
+    </div>
+  </div>;
+}
+
+/** Rendered image cell: loads via the wiki image loader (web & desktop) without hijacking double-clicks. */
+function ImageCellView({ body }: { body: AttachmentBody }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useWikiImages(ref, `${body.entry_id}/${body.attachment_id}`, false);
+  return <div ref={ref} className="flex flex-col items-start gap-1">
+    <img
+      data-wiki-entry={body.entry_id}
+      data-wiki-attachment={body.attachment_id}
+      src={"__TAURI_INTERNALS__" in window ? undefined : attachmentRawUrl(body.entry_id, body.attachment_id)}
+      alt={body.filename}
+      className="h-auto max-w-full rounded"
+    />
+  </div>;
+}
+
+/** Inline editor for an image cell: choose, drop or paste an image, preview it and save. */
+function ImageCellEditor({ entryId, initialBody, saving, onCancel, onSave }: {
+  entryId: string;
+  initialBody: AttachmentBody | null;
+  saving?: boolean;
+  onCancel: () => void;
+  onSave: (body: AttachmentBody) => Promise<boolean>;
+}) {
+  const [body, setBody] = useState<AttachmentBody | null>(initialBody);
+  const [filename, setFilename] = useState(() => initialBody?.filename ?? "");
+  const [uploading, setUploading] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [error, setError] = useState("");
+  const fileInput = useRef<HTMLInputElement>(null);
+  const editorRef = useRef<HTMLDivElement>(null);
+  const previewRef = useRef<HTMLDivElement>(null);
+  const previewKey = body ? `${body.entry_id}/${body.attachment_id}` : "";
+  useWikiImages(previewRef, previewKey, false);
+  useEffect(() => { editorRef.current?.focus(); }, []);
+
+  async function handleFile(file: File) {
+    setUploading(true);
+    setError("");
+    try {
+      const meta = await uploadAttachment(entryId, file);
+      const attachmentId = meta.attachment_id ?? meta.id ?? "";
+      setBody({ entry_id: entryId, attachment_id: attachmentId, filename: meta.filename });
+      setFilename(meta.filename);
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  function onDrop(event: ReactDragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    setDragging(false);
+    const file = event.dataTransfer.files?.[0];
+    if (file) void handleFile(file);
+  }
+
+  function onPaste(event: ReactClipboardEvent<HTMLDivElement>) {
+    const items = Array.from(event.clipboardData?.items ?? []);
+    const imageItem = items.find(item => item.type.startsWith("image/"));
+    const file = imageItem?.getAsFile() ?? Array.from(event.clipboardData?.files ?? []).find(candidate => candidate.type.startsWith("image/"));
+    if (!file) return;
+    event.preventDefault();
+    void handleFile(file);
+  }
+
+  async function commit() {
+    if (!body?.attachment_id) return;
+    await onSave({ ...body, filename: filename.trim() || body.filename });
+  }
+
+  const busy = uploading || Boolean(saving);
+  return <div ref={editorRef} className="flex flex-col gap-3 text-sm outline-none" tabIndex={-1} onPaste={onPaste}>
+    <input ref={fileInput} type="file" accept="image/*" className="hidden" aria-label="上传图片"
+      onChange={event => {
+        const file = event.target.files?.[0];
+        event.target.value = "";
+        if (file) void handleFile(file);
+      }} />
+    <div
+      onDragOver={event => { event.preventDefault(); setDragging(true); }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={onDrop}
+      className={`flex flex-col items-center justify-center gap-2 rounded-md border border-dashed p-4 text-center transition-colors ${dragging ? "border-primary bg-primary/5" : "border-border"}`}>
+      {body?.attachment_id && <div ref={previewRef} className="max-w-full">
+        <img
+          data-wiki-entry={body.entry_id}
+          data-wiki-attachment={body.attachment_id}
+          src={"__TAURI_INTERNALS__" in window ? undefined : attachmentRawUrl(body.entry_id, body.attachment_id)}
+          alt={filename || body.filename}
+          className="max-h-64 max-w-full rounded object-contain"
+        />
+      </div>}
+      <p className="m-0 text-xs text-muted-foreground">
+        {uploading ? "上传中…" : body?.attachment_id ? "拖拽、粘贴或点击更换图片" : "拖拽、粘贴图片到此处，或点击选择本地图片"}
+      </p>
+      <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => fileInput.current?.click()}>
+        <Upload />{body?.attachment_id ? "更换图片" : "选择图片"}
+      </Button>
+    </div>
+    {body?.attachment_id && <label className="grid gap-1 text-xs font-medium">图片名称
+      <input aria-label="图片名称" className="rounded border bg-background px-2 py-1 text-sm font-normal" value={filename}
+        onChange={event => setFilename(event.target.value)} />
+    </label>}
+    {error && <p role="alert" className="m-0 text-xs text-destructive">{error}</p>}
+    <div className="flex justify-end gap-2 border-t pt-2">
+      <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={onCancel}>取消</Button>
+      <Button type="button" size="sm" disabled={busy || !body?.attachment_id} onClick={() => void commit()}>保存 cell</Button>
+    </div>
+  </div>;
+}
+
 /** A plan cell: a checklist of steps. Each step files its task on the entry it links to. */
-function PlanCell({ entry, cell, save, onOpenEntry, onMissingLink, toolbar, state, collapsed, onToggleCollapse }: {
+function PlanCell({ entry, cell, editing, saving: docSaving, onCancelEdit, save, onOpenEntry, onMissingLink, toolbar, state, collapsed, onToggleCollapse, dragging, dropPosition, onDragStart, onDragEnd }: {
   entry: WikiEntry;
   cell: WikiCell;
+  editing: boolean;
+  saving: boolean;
+  onCancelEdit: () => void;
   save: (body: PlanBody) => Promise<boolean>;
   onOpenEntry: (id: string, newTab: boolean) => void;
   onMissingLink: (title: string) => void;
@@ -193,10 +392,13 @@ function PlanCell({ entry, cell, save, onOpenEntry, onMissingLink, toolbar, stat
   state: CellState;
   collapsed: boolean;
   onToggleCollapse: () => void;
+  dragging?: boolean;
+  dropPosition?: "before" | "after" | null;
+  onDragStart?: (event: ReactDragEvent<HTMLButtonElement>) => void;
+  onDragEnd?: () => void;
 }) {
   const plan = planOf(cell);
   const steps = plan.steps;
-  const [newStep, setNewStep] = useState("");
   const [filing, setFiling] = useState<PlanStep | null>(null);
   const [instruction, setInstruction] = useState("");
   const [submitError, setSubmitError] = useState("");
@@ -213,11 +415,6 @@ function PlanCell({ entry, cell, save, onOpenEntry, onMissingLink, toolbar, stat
   // Tasks and artifacts of this cell only; a cell that is not saved yet has none.
   const own = (task: Task) => persisted && task.cell_id === cell.id;
 
-  async function addStep() {
-    const title = newStep.trim();
-    if (!title || steps.some(step => step.title === title)) return;
-    if (await save({ ...plan, steps: [...steps, { title, targets: [] }] })) setNewStep("");
-  }
   async function submit() {
     if (!filing) return;
     setSaving(true);
@@ -247,45 +444,60 @@ function PlanCell({ entry, cell, save, onOpenEntry, onMissingLink, toolbar, stat
   const filed = tasks.filter(own);
   return <CellFrame kind="plan" state={state} toolbar={toolbar}
     collapsed={collapsed} onToggleCollapse={onToggleCollapse} preview={`计划 · ${steps.length} 个步骤`}
+    dragging={dragging} dropPosition={dropPosition} onDragStart={onDragStart} onDragEnd={onDragEnd}
     output={persisted && <details className="j-OutputDetails text-sm">
       <summary className="cursor-pointer text-muted-foreground">本计划的任务（{filed.length}）</summary>
       {tasksError && <p role="alert" className="text-sm text-destructive">{tasksError}</p>}
       <TaskList tasks={filed} onNavigateEntry={onOpenEntry} onMissingLink={onMissingLink} />
     </details>}
-    outputHidden={collapsed || !persisted || (filed.length === 0 && !tasksError)}>
-    {steps.length === 0 && <p className="j-PlaceholderContent">尚无步骤。在下面添加一步，可写 [[词条名]] 指向目标词条。</p>}
-    {steps.length > 0 && <ul className="j-PlanSteps">{steps.map(step => {
-      const ownTasks = tasks.filter(own);
-      const status = stepStatus(step, ownTasks);
-      const mark = status === "已完成" ? "☑" : status === "进行中" ? "◐" : "☐";
-      const produced = persisted ? artifacts.filter(artifact => artifact.step_id === step.title) : [];
-      return <li key={step.title} className="j-PlanStep text-sm">
-        <div className="flex items-center gap-2">
-          <span className="j-PlanStep-mark" data-status={status} aria-hidden="true">{mark}</span>
-          <span className="min-w-0 flex-1">
-            {partsOf(step).map((part, index) => part.target
-              ? <button key={index} type="button" className="text-primary underline-offset-2 hover:underline"
-                  onClick={() => void openTarget(part.target!)}>{part.label}</button>
-              : <span key={index}>{part.text}</span>)}
-          </span>
-          <span className="j-PlanStep-status shrink-0 text-xs text-muted-foreground" data-status={status}>{status}</span>
-          <Button variant="ghost" size="xs" disabled={!persisted} title={!persisted ? "先保存词条" : undefined}
-            onClick={() => { setFiling(step); setSubmitError(""); setInstruction(""); }}>发任务</Button>
-          <Button variant="ghost" size="xs" aria-label={`删除步骤 ${step.title}`}
-            onClick={() => void save({ ...plan, steps: steps.filter(other => other.title !== step.title) })}>删除</Button>
-        </div>
-        {produced.length > 0 && <div className="ml-6"><ArtifactList artifacts={produced} /></div>}
-      </li>;
-    })}</ul>}
-    <form className="flex gap-2 border-t pt-2" onSubmit={event => { event.preventDefault(); void addStep(); }}>
-      <input aria-label="新步骤" className="flex-1 rounded border bg-background px-2 py-1 text-sm" value={newStep}
-        onChange={event => setNewStep(event.target.value)} placeholder="添加步骤，可写 [[词条名]]" />
-      <Button type="submit" variant="outline" size="sm" disabled={!newStep.trim()}>添加步骤</Button>
-    </form>
+    outputHidden={collapsed || editing || !persisted || (filed.length === 0 && !tasksError)}>
+    {editing
+      ? <PlanCellEditor initialPlan={plan} saving={docSaving} onCancel={onCancelEdit}
+          onSave={async next => {
+            const ok = await save(next);
+            if (ok) onCancelEdit();
+            return ok;
+          }} />
+      : <>
+        {steps.length === 0 && !plan.notes.trim() && <p className="j-PlaceholderContent">空计划 cell，双击添加步骤</p>}
+        {steps.length > 0 && <ul className="j-PlanSteps">{steps.map(step => {
+          const ownTasks = tasks.filter(own);
+          const status = stepStatus(step, ownTasks);
+          const mark = status === "已完成" ? "☑" : status === "进行中" ? "◐" : "☐";
+          const produced = persisted ? artifacts.filter(artifact => artifact.step_id === step.title) : [];
+          return <li key={step.title} className="j-PlanStep text-sm">
+            <div className="flex items-center gap-2">
+              <span className="j-PlanStep-mark" data-status={status} aria-hidden="true">{mark}</span>
+              <span className="min-w-0 flex-1">
+                {partsOf(step).map((part, index) => part.target
+                  ? <button key={index} type="button" className="text-primary underline-offset-2 hover:underline"
+                      onClick={() => void openTarget(part.target!)}>{part.label}</button>
+                  : <span key={index}>{part.text}</span>)}
+              </span>
+              <span className="j-PlanStep-status shrink-0 text-xs text-muted-foreground" data-status={status}>{status}</span>
+              <Button variant="ghost" size="xs" disabled={!persisted} title={!persisted ? "先保存词条" : undefined}
+                onClick={() => { setFiling(step); setSubmitError(""); setInstruction(""); }}>发任务</Button>
+            </div>
+            {produced.length > 0 && <div className="ml-6"><ArtifactList artifacts={produced} /></div>}
+          </li>;
+        })}</ul>}
+        {plan.notes.trim() && <p className="mt-2 whitespace-pre-wrap text-sm text-muted-foreground">{plan.notes}</p>}
+      </>}
     <TaskDialog open={Boolean(filing)} anchor={filing?.title ?? ""} saving={saving} submitError={submitError}
       instruction={instruction} onInstruction={setInstruction} onAnchor={value => { if (!value) setFiling(null); }}
       onSubmit={() => void submit()} />
   </CellFrame>;
+}
+
+function KindIcon({ kind }: { kind: string }) {
+  switch (kind) {
+    case "plan": return <ListChecks />;
+    case "image": return <ImageIcon />;
+    case "demo": return <Play />;
+    case "quiz": return <FileQuestion />;
+    case "agent": return <Bot />;
+    default: return <Plus />;
+  }
 }
 
 /**
@@ -313,14 +525,14 @@ function CellToolbar({ kind, canEdit, canStore, onEdit, onMove, onStore, onDelet
     {INSERTABLE.map(candidate => <Button key={candidate.name} variant="ghost" size="icon-xs" className={action}
         title={`在下方插入${candidate.label}`} aria-label={`在下方插入${candidate.label}`}
         onClick={() => onInsert(candidate.name)}>
-        {candidate.name === "plan" ? <ListChecks /> : <Plus />}
+        <KindIcon kind={candidate.name} />
       </Button>)}
     <Button variant="ghost" size="icon-xs" className={action} title="删除 cell" aria-label="删除 cell" onClick={onDelete}><Trash2 /></Button>
   </div>;
 }
 
 /** Elements inside a cell that handle clicks themselves. */
-const LIVE_ELEMENTS = "a, button, input, textarea, select, iframe, summary, [contenteditable], [data-wiki-visual-mount]";
+const LIVE_ELEMENTS = "a, button, input, textarea, select, iframe, summary, [contenteditable], [data-wiki-visual-mount], .j-OutputArea";
 
 /** Which mode a cell is in, as in VS Code: none, selected, or its editor focused. */
 type CellState = "none" | "command" | "edit";
@@ -339,7 +551,7 @@ function previewOf(markdown: string) {
  * the bottom-right corner, and — while the cell is selected — a short
  * accent-colored bar along the left edge.
  */
-function CellFrame({ kind, state = "none", toolbar, output, outputHidden, collapsed, onToggleCollapse, preview, children }: {
+function CellFrame({ kind, state = "none", toolbar, output, outputHidden, collapsed, onToggleCollapse, preview, dragging, dropPosition, onDragStart, onDragEnd, children }: {
   kind: string;
   state?: CellState;
   toolbar: ReactNode;
@@ -349,17 +561,33 @@ function CellFrame({ kind, state = "none", toolbar, output, outputHidden, collap
   collapsed: boolean;
   onToggleCollapse: () => void;
   preview: string;
+  dragging?: boolean;
+  dropPosition?: "before" | "after" | null;
+  onDragStart?: (event: ReactDragEvent<HTMLButtonElement>) => void;
+  onDragEnd?: () => void;
   children: ReactNode;
 }) {
   const FoldIcon = collapsed ? ChevronRight : ChevronDown;
   return <div data-cell-kind={kind} data-cell-state={state} data-cell-folded={collapsed ? "" : undefined}
+      data-cell-dragging={dragging ? "" : undefined}
+      data-cell-drop={dropPosition ?? undefined}
       className="j-Cell j-Notebook-cell group/cell">
     <div className="j-cell-margin">
       <button type="button" className="j-folding-indicator" aria-expanded={!collapsed}
         aria-label={collapsed ? "展开 cell" : "折叠 cell"} title={collapsed ? "展开 cell" : "折叠 cell"}
         onClick={onToggleCollapse}><FoldIcon /></button>
     </div>
-    <div className="j-cell-focus-indicator j-cell-focus-indicator-left" aria-hidden="true" />
+    <button
+      type="button"
+      draggable={Boolean(onDragStart)}
+      onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
+      onClick={onToggleCollapse}
+      aria-expanded={!collapsed}
+      aria-label={collapsed ? "展开 cell，拖拽可调整顺序" : "折叠 cell，拖拽可调整顺序"}
+      title={collapsed ? "点击展开 cell，拖拽调整顺序" : "点击折叠 cell，拖拽调整顺序"}
+      className="j-cell-focus-indicator j-cell-focus-indicator-left"
+    />
     <div className="j-cell-body">
       {toolbar}
       {collapsed
@@ -390,7 +618,7 @@ export function CellDocument({ entry, onOpenEntry, onMissingLink, onTaskAnchor, 
   const [doc, setDoc] = useState<WikiCells | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  // The Markdown cell open in the editor, and its draft.
+  // The cell open in its inline editor, and the Markdown editor's draft.
   const [editing, setEditing] = useState<number | null>(null);
   const [draft, setDraft] = useState("");
   const [uploading, setUploading] = useState(false);
@@ -407,9 +635,6 @@ export function CellDocument({ entry, onOpenEntry, onMissingLink, onTaskAnchor, 
   const editingIndex = useRef<number | null>(null);
   // Image cells placed by uploads while the current cell is being edited.
   const placedHere = useRef(new Set<string>());
-  // The "add a demo" dialog, and the file picker behind "add an image".
-  const [demoOpen, setDemoOpen] = useState(false);
-  const imageInput = useRef<HTMLInputElement>(null);
   const editDraft = (text: string) => {
     if (!editOpen.current) return;
     setCellDraft(entry.id, text);
@@ -419,6 +644,7 @@ export function CellDocument({ entry, onOpenEntry, onMissingLink, onTaskAnchor, 
     editOpen.current = false;
     setCellDraft(entry.id, null);
     editingRef.current = null;
+    editingIndex.current = null;
     setEditing(null);
   };
   // Keep the identity of the cell being edited across reloads.
@@ -468,6 +694,8 @@ export function CellDocument({ entry, onOpenEntry, onMissingLink, onTaskAnchor, 
   }, [activeIndex]);
   // Folded cells, by id. View state only, like VS Code's per-editor folding.
   const [folded, setFolded] = useState<Set<string>>(() => new Set());
+  const [draggingIndex, setDraggingIndex] = useState<number | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ index: number; position: "before" | "after" } | null>(null);
   const toggleFold = (key: string) => setFolded(current => {
     const next = new Set(current);
     if (next.has(key)) next.delete(key); else next.add(key);
@@ -551,8 +779,18 @@ export function CellDocument({ entry, onOpenEntry, onMissingLink, onTaskAnchor, 
     [next[index], next[to]] = [next[to], next[index]];
     void compose(next);
   };
+  const reorder = (from: number, to: number) => {
+    if (from === to || from < 0 || from >= shown.length || to < 0 || to > shown.length) return;
+    const next = [...shown];
+    const [moved] = next.splice(from, 1);
+    const insertAt = from < to ? to - 1 : to;
+    if (insertAt === from) return;
+    next.splice(insertAt, 0, moved);
+    void compose(next);
+  };
   const remove = (index: number) => {
     if (shown.length === 1) { toast.error("正文至少保留一个 cell"); return; }
+    if (editing === index) closeEdit();
     void compose(shown.filter((_, at) => at !== index));
   };
   const insert = (index: number, kind: string) => void compose([
@@ -569,29 +807,20 @@ export function CellDocument({ entry, onOpenEntry, onMissingLink, onTaskAnchor, 
   /** Put a stored cell back, at the end of the flow. */
   const restore = (cell: WikiCell) => void compose([...shown, { ...cell, stored: false }], storedCells.filter(other => other.id !== cell.id));
   const discardStored = (cell: WikiCell) => void compose(shown, storedCells.filter(other => other.id !== cell.id));
-  /** Add an image or a demo the entry now owns: into the flow, or stored with it. */
-  const addOwned = (meta: { attachment_id?: string; id?: string; filename: string; mime?: string }, stored: boolean) => {
-    const cell = {
-      id: "", position: 0, stored,
-      kind: meta.mime === WIKI_DEMO_MIME ? "demo" : "image",
-      body: { entry_id: entry.id, attachment_id: meta.attachment_id ?? meta.id ?? "", filename: meta.filename },
-    } as WikiCell;
-    return stored ? compose(shown, [...storedCells, cell]) : compose([...shown, cell]);
-  };
-  const addImage = (file: File) => void (async () => {
-    try {
-      await addOwned(await uploadAttachment(entry.id, file), false);
-    } catch (cause) {
-      toast.error((cause as Error).message);
-    }
-  })();
 
   function startEdit(index: number) {
-    editingRef.current = shown[index].id || null;
+    const target = shown[index];
+    if (!target) return;
+    editingRef.current = target.id || null;
     editingIndex.current = index;
     placedHere.current = new Set();
-    editOpen.current = true;
-    editDraft(String(shown[index].body ?? ""));
+    if (target.kind === "md") {
+      editOpen.current = true;
+      editDraft(String(target.body ?? ""));
+    } else {
+      editOpen.current = false;
+      setCellDraft(entry.id, null);
+    }
     setEditing(index);
   }
   async function commitEdit() {
@@ -601,6 +830,21 @@ export function CellDocument({ entry, onOpenEntry, onMissingLink, onTaskAnchor, 
     if (await update(editing, draft)) {
       closeEdit();
     }
+  }
+  async function saveQuizzes(index: number, quizzes: Quiz[]): Promise<boolean> {
+    const [first, ...rest] = quizzes;
+    if (!first) return false;
+    const next: WikiCell[] = [
+      ...shown.slice(0, index),
+      { ...shown[index], body: first },
+      ...rest.map(quiz => ({ id: "", position: 0, kind: "quiz", body: quiz }) as WikiCell),
+      ...shown.slice(index + 1),
+    ];
+    if (await compose(next)) {
+      closeEdit();
+      return true;
+    }
+    return false;
   }
   type Upload = { attachment_id?: string; id?: string; filename: string };
   /**
@@ -658,30 +902,120 @@ export function CellDocument({ entry, onOpenEntry, onMissingLink, onTaskAnchor, 
       const key = dataCellId || `new-${index}`;
       const state: CellState = editingHere ? "edit" : activeIndex === index ? "command" : "none";
       const activate = () => setActiveIndex(current => current === index ? current : index);
-      const toolbar = <CellToolbar key={`toolbar-${cell.id || index}`} kind={cell.kind} canEdit={cell.kind === "md" && !editingHere}
+      const toolbar = <CellToolbar key={`toolbar-${cell.id || index}`} kind={cell.kind} canEdit={!editingHere}
         canStore={shown.length > 1}
-        onEdit={() => { startEdit(index); }} onMove={direction => move(index, direction)}
+        onEdit={() => startEdit(index)} onMove={direction => move(index, direction)}
         onStore={() => store(index)} onDelete={() => remove(index)} onInsert={kind => insert(index, kind)} />;
-      const frame = { collapsed: folded.has(key) && !editingHere, onToggleCollapse: () => toggleFold(key) };
-      // Double-clicking a Markdown cell opens it in the editor, as in a notebook.
+      const frame = {
+        collapsed: folded.has(key) && !editingHere,
+        onToggleCollapse: () => toggleFold(key),
+        dragging: draggingIndex === index,
+        dropPosition: dropTarget?.index === index ? dropTarget.position : null,
+        onDragStart: (event: ReactDragEvent<HTMLButtonElement>) => {
+          event.dataTransfer.effectAllowed = "move";
+          event.dataTransfer.setData("text/plain", String(index));
+          setDraggingIndex(index);
+        },
+        onDragEnd: () => {
+          setDraggingIndex(null);
+          setDropTarget(null);
+        },
+      };
+      // Double-clicking any cell opens its inline editor, as in a notebook.
       const editOnDoubleClick = (event: ReactMouseEvent<HTMLDivElement>) => {
-        if (cell.kind !== "md" || editingHere || frame.collapsed) return;
-        // Links, demos and other live widgets keep their own double-clicks.
+        if (editingHere || frame.collapsed) return;
+        // Links, buttons and other live widgets keep their own double-clicks.
         if (event.target instanceof Element && event.target.closest(LIVE_ELEMENTS)) return;
         startEdit(index);
       };
-      // An image or demo cell is shown by the Markdown that refers to it, so
-      // it renders, previews and plays exactly as it does inside a text cell.
-      const attachmentText = cell.kind === "image" || cell.kind === "demo" ? markdownOf(cell) : "";
+      const owned = attachmentOf(cell);
+      const quiz = quizOf(cell);
+      const agent = agentOf(cell);
+      const agentLabel = agent ? (leafName(agent.agent_path) || agent.agent_path || agent.agent_id) : "";
+      const demoTitle = owned?.filename.replace(/\.tsx$/i, "") || "交互演示";
       return <div key={cell.id || `new-${index}`} data-cell-id={dataCellId} onFocus={activate} onMouseDown={activate}
-        onDoubleClick={editOnDoubleClick}>
+        onDoubleClick={editOnDoubleClick}
+        onDragOver={event => {
+          if (draggingIndex === null || draggingIndex === index) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "move";
+          const rect = event.currentTarget.getBoundingClientRect();
+          const position: "before" | "after" = event.clientY < rect.top + rect.height / 2 ? "before" : "after";
+          setDropTarget(current => (current?.index === index && current.position === position ? current : { index, position }));
+        }}
+        onDrop={event => {
+          if (draggingIndex === null) return;
+          event.preventDefault();
+          const rect = event.currentTarget.getBoundingClientRect();
+          const position: "before" | "after" = event.clientY < rect.top + rect.height / 2 ? "before" : "after";
+          const targetIndex = position === "before" ? index : index + 1;
+          reorder(draggingIndex, targetIndex);
+          setDraggingIndex(null);
+          setDropTarget(null);
+        }}>
         {cell.kind === "plan"
-          ? <PlanCell entry={entry} cell={cell} save={async body => (await update(index, body)) !== null} onOpenEntry={onOpenEntry} onMissingLink={onMissingLink}
+          ? <PlanCell entry={entry} cell={cell} editing={editingHere} saving={saving} onCancelEdit={closeEdit}
+              save={async body => (await update(index, body)) !== null} onOpenEntry={onOpenEntry} onMissingLink={onMissingLink}
               toolbar={toolbar} state={state} {...frame} />
-          : cell.kind === "image" || cell.kind === "demo"
-            ? <CellFrame kind={cell.kind} state={state} toolbar={toolbar} {...frame} preview={previewOf(attachmentText)}>
-                <MarkdownBlock entry={entry} content={attachmentText} cacheKey={`${entry.id}:${cell.id || index}`}
-                  onOpenEntry={onOpenEntry} onMissingLink={onMissingLink} onTaskAnchor={onTaskAnchor} />
+          : cell.kind === "agent"
+            ? <CellFrame kind="agent" state={state} toolbar={toolbar} {...frame}
+                preview={agentLabel ? `Agent · ${agentLabel}` : "空 Agent"}>
+                <AgentCell
+                  body={agent}
+                  editing={editingHere}
+                  saving={saving}
+                  onStartEdit={() => startEdit(index)}
+                  onCancelEdit={closeEdit}
+                  onBind={async next => (await update(index, next)) !== null}
+                />
+              </CellFrame>
+          : cell.kind === "quiz"
+            ? <CellFrame kind="quiz" state={state} toolbar={toolbar} {...frame}
+                preview={quiz ? previewOf(quiz.question ?? quiz.mainQuestion ?? quiz._id) : "空题目"}>
+                {editingHere
+                  ? <QuizCellEditor key={cell.id || `new-${index}`} initialQuiz={quiz} saving={saving} onCancel={closeEdit}
+                      onSave={quizzes => saveQuizzes(index, quizzes)} />
+                  : quiz
+                    ? <QuizView key={cell.id} quiz={quiz} />
+                    : <p className="j-PlaceholderContent">空题目 cell，双击粘贴或编辑 MedQuiz JSON</p>}
+              </CellFrame>
+          : cell.kind === "image"
+            ? <CellFrame kind="image" state={state} toolbar={toolbar} {...frame}
+                preview={owned?.filename || "空图片"}>
+                {editingHere
+                  ? <ImageCellEditor key={cell.id || `new-${index}`} entryId={entry.id} initialBody={owned} saving={saving}
+                      onCancel={closeEdit}
+                      onSave={async body => {
+                        const ok = (await update(index, body)) !== null;
+                        if (ok) closeEdit();
+                        return ok;
+                      }} />
+                  : owned
+                    ? <ImageCellView body={owned} />
+                    : <p className="j-PlaceholderContent">空图片 cell，双击选择、拖拽或粘贴图片</p>}
+              </CellFrame>
+          : cell.kind === "demo"
+            ? <CellFrame kind="demo" state={state} toolbar={toolbar} {...frame}
+                preview={owned ? demoTitle : "空演示"}>
+                {editingHere
+                  ? <DemoCellEditor key={cell.id || `new-${index}`} entryId={entry.id}
+                      attachmentId={owned?.attachment_id} initialFilename={owned?.filename} saving={saving}
+                      onCancel={closeEdit}
+                      onSave={async result => {
+                        const attachmentId = result.attachment.attachment_id ?? result.attachment.id ?? "";
+                        const ok = (await update(index, {
+                          entry_id: entry.id,
+                          attachment_id: attachmentId,
+                          filename: result.attachment.filename,
+                        })) !== null;
+                        if (ok) closeEdit();
+                        return ok;
+                      }} />
+                  : owned
+                    ? <DemoAttachment key={`${owned.entry_id}/${owned.attachment_id}`}
+                        reference={{ entryId: owned.entry_id, attachmentId: owned.attachment_id }}
+                        title={demoTitle} onEdit={() => startEdit(index)} />
+                    : <p className="j-PlaceholderContent">空演示 cell，双击编写 TSX 演示源码</p>}
               </CellFrame>
           : editingHere
             ? <CellFrame kind="md" state={state} toolbar={toolbar} {...frame} preview={previewOf(draft)}>
@@ -712,8 +1046,15 @@ export function CellDocument({ entry, onOpenEntry, onMissingLink, onTaskAnchor, 
           const owned = attachmentOf(cell);
           // What to call a stored cell: the file it owns, the first line of
           // its text, or its first step.
+          const quiz = quizOf(cell);
+          const agent = agentOf(cell);
           const name = owned?.filename
-            ?? (cell.kind === "plan" ? planOf(cell).steps[0]?.title ?? "空计划" : previewOf(cell.kind === "md" ? String(cell.body ?? "") : markdownOf(cell)));
+            ?? (cell.kind === "image" ? "空图片"
+              : cell.kind === "demo" ? "空演示"
+              : cell.kind === "quiz" ? (quiz ? previewOf(quiz.question ?? quiz.mainQuestion ?? quiz._id) : "空题目")
+              : cell.kind === "agent" ? (agent ? (leafName(agent.agent_path) || agent.agent_path || agent.agent_id) : "空 Agent")
+              : cell.kind === "plan" ? planOf(cell).steps[0]?.title ?? "空计划"
+              : previewOf(String(cell.body ?? "")));
           return <li key={cell.id} data-stored-cell={cell.id}>
             <span className="j-cell-kind-label">{cellKind(cell.kind).label}</span>
             <span className="j-StoredCells-name" title={name}>{name}</span>
@@ -727,22 +1068,10 @@ export function CellDocument({ entry, onOpenEntry, onMissingLink, onTaskAnchor, 
     <div className="j-Notebook-footer">
       <div role="toolbar" aria-label="添加 cell" className="j-toolbar">
         {INSERTABLE.map(kind => <Button key={kind.name} variant="ghost" size="sm" disabled={saving}
+          title={`添加${kind.label} cell`}
           onClick={() => void compose([...shown, { id: "", position: 0, kind: kind.name, body: kind.emptyBody() }])}>
-          {kind.name === "plan" ? <ListChecks /> : <Plus />}{kind.label}</Button>)}
-        {/* An image is uploaded first, then added as a cell; a demo is written in a dialog. */}
-        <input ref={imageInput} type="file" accept="image/*" className="hidden" aria-label="上传图片"
-          onChange={event => {
-            const file = event.target.files?.[0];
-            event.target.value = "";
-            if (file) addImage(file);
-          }} />
-        <Button variant="ghost" size="sm" disabled={saving} aria-label="添加图片 cell" onClick={() => imageInput.current?.click()}>
-          <ImageIcon />图片</Button>
-        <Button variant="ghost" size="sm" disabled={saving} aria-label="添加演示 cell" onClick={() => setDemoOpen(true)}>
-          <Play />演示</Button>
+          <KindIcon kind={kind.name} />{kind.label}</Button>)}
       </div>
     </div>
-    {demoOpen && <DemoEditorDialog entryId={entry.id} onClose={() => setDemoOpen(false)}
-      onSaved={(result, insert) => void addOwned(result.attachment, !insert)} />}
   </div>;
 }

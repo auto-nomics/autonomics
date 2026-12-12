@@ -9,7 +9,6 @@ import {
   Check,
   ChevronDown,
   Cpu,
-  GitFork,
   Square,
   Layers,
 } from "lucide-react";
@@ -109,7 +108,6 @@ export type AgentComposerProps = {
   onCancel: () => void;
   /** 压缩对话(POST /agents/{id}/compact)——composer 内的 Archive 图标。 */
   onCompact: () => void;
-  onOpenDag: () => void;
 };
 
 /** 回合操作中心:消息输入 + 发送/终止键 + 模型/推理力度切换 + 压缩/DAG。
@@ -193,7 +191,7 @@ export function AgentComposer(props: AgentComposerProps) {
 
   return (
     <form
-      className="relative shrink-0 border-t bg-muted p-2 sm:p-3"
+      className="relative shrink-0 px-2 pb-2 pt-0 sm:px-3 sm:pb-3"
       onSubmit={(event) => {
         event.preventDefault();
         if (!pasting) props.onSend();
@@ -320,7 +318,7 @@ export function AgentComposer(props: AgentComposerProps) {
           )}
         </div>
       )}
-      <div className="rounded-xl border border-input bg-background transition-colors focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
+      <div className="rounded-2xl border border-border bg-card shadow-xs transition-colors focus-within:border-muted-foreground/50">
         {imageError && <p role="alert" className="px-3 pt-2 text-xs text-destructive">{imageError}</p>}
         {pasting && <p role="status" className="px-3 pt-2 text-xs text-muted-foreground">{t("image.reading")}</p>}
         <DraftContextAttachments resources={attachedDraft?.resources ?? []} onRemove={resource => props.onDraftChange(visibleDraft + serializeContext((attachedDraft?.resources ?? []).filter(item => resourceKey(item) !== resourceKey(resource))))}>
@@ -462,16 +460,6 @@ export function AgentComposer(props: AgentComposerProps) {
               onClick={props.onCompact}
             >
               <Archive className="size-3.5" />
-            </Button>
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              aria-label={t("composer.viewDag")}
-              title={t("composer.viewDag")}
-              disabled={!activeAgent}
-              onClick={props.onOpenDag}
-            >
-              <GitFork className="size-3.5" />
             </Button>
           </div>
         </div>

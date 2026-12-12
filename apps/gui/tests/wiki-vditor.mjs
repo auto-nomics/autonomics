@@ -2,7 +2,7 @@ import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
-import { cellDraft, cellsRoute, openCellEditor, saveCell } from './wiki-cell-helpers.mjs';
+import { cellDraft, cellsRoute, openCellEditor, saveCell, shownMode, switchMode } from './wiki-cell-helpers.mjs';
 
 const origin = 'http://127.0.0.1:1441';
 const owner = 'a2666ff7-a305-456e-8f4e-a7733b7bc2f0';
@@ -43,12 +43,7 @@ const errors = [], external = [], missing = [];
 const draft = () => cellDraft(page, owner);
 const first = () => page.locator('[data-wiki-pane="first"]');
 const editor = () => first().locator('.vditor-ir [contenteditable="true"]');
-const mode = async name => {
-  const label = { wysiwyg: '所见即所得', ir: '实时渲染', sv: '双列编辑' }[name];
-  const button = first().getByRole('group', { name: 'Wiki 编辑方式' }).getByRole('button', { name: label, exact: true });
-  await button.click();
-  assert.equal(await button.getAttribute('aria-pressed'), 'true');
-};
+const mode = async name => switchMode(first(), { source: '源码', ir: '实时渲染' }[name]);
 try {
   const deadline = Date.now() + 30000;
   while (!output.includes(origin)) {
@@ -99,11 +94,13 @@ try {
   await editor().waitFor();
   await first().locator('.vditor-ir strong').waitFor();
   await first().locator('.vditor-ir table').waitFor();
+  // Optional: the editor's own rendering, to compare with the page theme.
+  if (process.env.WIKI_EDIT_SCREENSHOT) await page.screenshot({ path: process.env.WIKI_EDIT_SCREENSHOT });
   await first().locator('.vditor-ir .katex').first().waitFor();
   await first().locator('.vditor-ir .language-mermaid svg').waitFor();
   await page.waitForFunction(() => document.querySelector('[data-wiki-pane="first"] .vditor-ir img')?.naturalWidth > 0);
   assert.equal(await draft(), initial, 'opening the editor must not normalize the stored document');
-  for (const name of ['wysiwyg', 'sv', 'ir']) await mode(name);
+  for (const name of ['source', 'ir']) await mode(name);
   assert.equal(await draft(), initial, 'switching modes alone must not change the draft');
   await editor().locator('[data-wikilink="相关词条"]').filter({ hasText: '别名显示' }).waitFor();
   await editor().locator('[data-wikilink="未建立"].md-wikilink--missing').waitFor();
@@ -170,34 +167,33 @@ try {
 
   await openCellEditor(first());
   await editor().waitFor();
-  await mode('wysiwyg');
-  const richEditor = first().locator('.vditor-wysiwyg [contenteditable="true"]');
-  await richEditor.press('Control+End');
-  await page.keyboard.type('所见即所得编辑验证');
-  await mode('sv');
-  const source = first().locator('.vditor-sv');
-  const preview = first().locator('.vditor-preview');
-  await source.waitFor({ state: 'visible' });
-  await preview.waitFor({ state: 'visible' });
-  const columns = await Promise.all([source.boundingBox(), preview.boundingBox()]);
-  assert.ok(columns.every(column => column.width > 100), JSON.stringify(columns));
-  assert.ok(columns[1].x >= columns[0].x + columns[0].width - 1, 'source and preview sit side by side');
-  assert.ok((await source.inputValue()).includes('所见即所得编辑验证'));
-  const preEditSource = await source.inputValue();
-  // The sandbox reports its steps to the host, which renders a step picker.
-  await preview.getByRole('region', { name: '原始演示' }).getByRole('combobox').selectOption('1');
-  assert.equal(await source.inputValue(), preEditSource, 'using the demo does not change Markdown');
-  await preview.getByRole('region', { name: '原始演示' }).locator('iframe').waitFor();
-  await source.fill(preEditSource + '\n\n双列实时预览验证');
-  await preview.getByText('双列实时预览验证', { exact: true }).waitFor();
+  // Source mode is the Markdown itself in a plain text editor, with no
+  // preview beside it.
+  await mode('source');
+  const sourceEditor = first().locator('.vditor-sv');
+  await sourceEditor.waitFor({ state: 'visible' });
+  // Optional: what source mode looks like.
+  if (process.env.WIKI_SOURCE_SCREENSHOT) await page.screenshot({ path: process.env.WIKI_SOURCE_SCREENSHOT });
+  assert.equal(await first().locator('.vditor-preview').count().catch(() => 0) > 0 && await first().locator('.vditor-preview').first().isVisible(), false, 'no preview beside the source');
+  await sourceEditor.press('Control+End');
+  await page.keyboard.type('源码编辑验证');
+  assert.ok((await sourceEditor.inputValue()).includes('源码编辑验证'));
+  await page.keyboard.type(' 源码【【相关词条】】 保留【单括号】\n```\n【【代码块】】\n```\n\n源码尾段');
+  const sourceVal = await sourceEditor.inputValue();
+  assert.ok(sourceVal.includes('源码[[相关词条]]'), `source mode converts 【【/】】 to [[/]]: ${sourceVal}`);
+  assert.ok(sourceVal.includes('保留【单括号】'), `single Chinese brackets stay untouched: ${sourceVal}`);
+  assert.ok(sourceVal.includes('【【代码块】】'), `fenced code stays untouched in source mode: ${sourceVal}`);
+  // Switching modes carries the text along: what was typed as source is
+  // still there in instant-render mode.
   await mode('ir');
-  await editor().getByText('双列实时预览验证', { exact: true }).waitFor();
+  await editor().waitFor();
+  assert.ok((await draft()).includes('源码编辑验证'), (await draft()));
   await editor().press('Control+End');
   await page.keyboard.type('模式切换后继续编辑');
   await saveCell(first());
   await first().getByRole('heading', { name: entry.title, exact: true }).waitFor();
   assert.ok(entry.content.includes('模式切换后继续编辑'), entry.content);
-  assert.ok(entry.content.includes('所见即所得编辑验证') && entry.content.includes('双列实时预览验证'), entry.content);
+  assert.ok(entry.content.includes('源码编辑验证'), entry.content);
   assert.ok(entry.content.includes('[[相关词条]]'), entry.content);
   assert.ok(entry.content.includes(`wiki-attach://${owner}/${image}`), entry.content);
   assert.ok(entry.content.includes('E=mc^2') && entry.content.includes('\\int_0^1 x^2 dx'), entry.content);
@@ -212,6 +208,44 @@ try {
   await page.keyboard.type('[[');
   await first().locator('.vditor-hint button').filter({ hasText: target.title }).click();
   await page.waitForFunction(async ({ owner, previousLinks }) => (await import('/src/features/wiki/cell-draft.ts')).getCellDraft(owner).split('[[相关词条]]').length > previousLinks, { owner, previousLinks });
+
+  // Chinese IME double brackets `【【` convert to `[[` and open the wikilink hint
+  // even right after Chinese text without a space; `】】` closes an open `[[`.
+  await editor().press('Control+End');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('参见【【');
+  await first().locator('.vditor-hint button').filter({ hasText: target.title }).click();
+  await page.waitForFunction(async ({ owner }) => (await import('/src/features/wiki/cell-draft.ts')).getCellDraft(owner).includes('参见[[相关词条]]'), { owner });
+  // Typing immediately after picking a hint must land to the right of the link.
+  await page.keyboard.type('之后');
+  assert.ok((await draft()).includes('参见[[相关词条]] 之后') || (await draft()).includes('参见[[相关词条]]之后'), `caret must sit to the right of inserted wikilink: ${await draft()}`);
+  await page.keyboard.type('又见【【手工词条】】保留【单括号】 `【【行内代码】】`');
+  const irChineseDraft = await draft();
+  assert.ok(irChineseDraft.includes('又见[[手工词条]]'), `IR mode converts 【【/】】 to [[/]]: ${irChineseDraft}`);
+  assert.ok(irChineseDraft.includes('保留【单括号】'), `IR mode keeps single 【】: ${irChineseDraft}`);
+  assert.ok(irChineseDraft.includes('`【【行内代码】】`'), `IR mode skips inline code: ${irChineseDraft}`);
+
+  // Auto-pairing Chinese IME (`【【|】】`) converts to `[[|]]` and hint selection
+  // consumes the auto-paired `]]` without leaving `]]]]`.
+  await editor().press('Control+End');
+  await page.keyboard.press('Enter');
+  await page.evaluate(() => {
+    const ir = document.querySelector('[data-wiki-pane="first"] .vditor-ir [contenteditable="true"]');
+    const p = ir.lastElementChild;
+    const text = document.createTextNode('成对【【】】');
+    p.textContent = '';
+    p.append(text);
+    const range = document.createRange();
+    range.setStart(text, 4);
+    range.collapse(true);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    ir.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '【' }));
+  });
+  await first().locator('.vditor-hint button').filter({ hasText: target.title }).click();
+  await page.waitForFunction(async ({ owner }) => (await import('/src/features/wiki/cell-draft.ts')).getCellDraft(owner).includes('成对[[相关词条]]'), { owner });
+  assert.ok(!(await draft()).includes('成对[[相关词条]]]]'), `auto-paired ]] must not duplicate: ${await draft()}`);
 
   // The other pane is not editing this cell. It follows the entry once the
   // cell is saved, and reopening the cell continues from the saved text.
@@ -244,6 +278,8 @@ try {
   assert.equal(light.border, light.expectedBorder);
   await page.evaluate(async () => { const theme = await import('/src/lib/theme.ts'); theme.setThemeMode('dark'); });
   await first().locator('.vditor--dark').waitFor();
+  // Optional: the editor under the dark theme, with its table.
+  if (process.env.WIKI_EDIT_SCREENSHOT) await page.screenshot({ path: process.env.WIKI_EDIT_SCREENSHOT });
   const dark = await tableColors();
   assert.equal(dark.color, dark.expectedColor);
   assert.equal(dark.background, dark.expectedBackground);
@@ -253,26 +289,31 @@ try {
 
   // Native keyboard commands and the visible selector share the current mode.
   await editor().press('Control+End');
-  await page.keyboard.press('Alt+Control+7');
-  await first().locator('[data-wiki-mode="wysiwyg"][aria-pressed="true"]').waitFor();
-  assert.equal(await page.evaluate(() => localStorage.getItem('autonomics.wiki.editingMode')), 'wysiwyg');
+  await page.keyboard.press('Alt+Control+9');
+  await first().getByRole('button', { name: 'Wiki 编辑方式', exact: true }).and(first().locator('[data-wiki-mode="sv"]')).waitFor();
+  assert.equal(await page.evaluate(() => localStorage.getItem('autonomics.wiki.editingMode')), 'sv');
   await page.evaluate(async owner => {
     const fixture = await import('/tests/wiki-images-mount.tsx');
     fixture.unmount(); fixture.mount(owner, true);
   }, owner);
   await openCellEditor(first());
-  await first().locator('.vditor-wysiwyg [contenteditable="true"]').waitFor({ state: 'visible' });
-  assert.equal(await first().getByRole('button', { name: '所见即所得', exact: true }).getAttribute('aria-pressed'), 'true', 'the selected mode survives reopening');
+  await first().locator('.vditor-sv').waitFor({ state: 'visible' });
+  assert.equal(await shownMode(first()), 'sv', 'the selected mode survives reopening');
 
   await saveCell(first());
   await first().getByRole('heading', { name: entry.title, exact: true }).waitFor();
-  // A demo is added like any other cell, from the toolbar at the end of the entry.
-  await first().getByRole('button', { name: '添加演示 cell', exact: true }).click();
-  const createDemo = page.getByRole('dialog', { name: '创建演示' });
-  await createDemo.getByLabel('文件名').fill('新演示.tsx');
-  await createDemo.getByLabel('TSX 源码').fill(demoSource);
+  // A demo is added directly as an empty cell, then authored in place on double-click.
+  await first().getByRole('button', { name: '演示', exact: true }).click();
+  const demoCellEl = first().locator('[data-cell-kind="demo"]');
+  await demoCellEl.waitFor();
+  assert.equal(await page.getByRole('dialog').count(), 0, 'adding a demo cell opens no dialog');
+  assert.equal(entry.cells.length, 2, 'the empty demo became a cell of its own');
+  await demoCellEl.getByText('空演示 cell，双击编写 TSX 演示源码').dblclick();
+  assert.equal(await demoCellEl.getAttribute('data-cell-state'), 'edit', 'double-clicking opens inline demo editor');
+  await demoCellEl.getByLabel('文件名').fill('新演示.tsx');
+  await demoCellEl.getByLabel('TSX 源码').fill(demoSource);
   const exported = page.waitForEvent('download');
-  await createDemo.getByRole('button', { name: '导出独立 HTML' }).click();
+  await demoCellEl.getByRole('button', { name: '导出独立 HTML' }).click();
   const download = await exported;
   assert.equal(download.suggestedFilename(), '新演示.html');
   const offline = await browser.newContext({ offline: true });
@@ -284,33 +325,36 @@ try {
   } finally {
     await offline.close();
   }
-  await createDemo.getByRole('button', { name: '保存演示' }).click();
-  // Inserting the demo adds a Markdown cell at the end, saved at once.
-  const insertCells = page.waitForResponse(response => response.url().endsWith(`/entries/${owner}/cells`) && response.request().method() === 'PUT');
-  await createDemo.getByRole('button', { name: '插入正文' }).click();
-  await insertCells;
-  // The cell owns the new attachment; its Markdown is the demo block.
+  const saveDemoCells = page.waitForResponse(response => response.url().endsWith(`/entries/${owner}/cells`) && response.request().method() === 'PUT');
+  await demoCellEl.getByRole('button', { name: '保存 cell', exact: true }).click();
+  await saveDemoCells;
+  // The cell owns the new attachment; its Markdown projection is the demo block.
   const demoCell = entry.cells.at(-1);
   assert.equal(demoCell.kind, 'demo', JSON.stringify(entry.cells));
   assert.equal(demoCell.body.attachment_id, savedDemoId);
-  assert.equal(entry.cells.length, 2, 'the demo became a cell of its own');
+  assert.equal(entry.cells.length, 2, 'saving updated the existing demo cell in place');
   assert.ok(entry.content.includes(demoFence(savedDemoId, '新演示')), entry.content);
-  const newDemo = first().locator('.wiki-md').getByRole('region', { name: '新演示' });
-  await newDemo.getByRole('button', { name: '查看源码' }).click();
-  const reviseDemo = page.getByRole('dialog', { name: '演示源码' });
-  const editSource = reviseDemo.getByLabel('TSX 源码');
+  const newDemo = demoCellEl.getByRole('region', { name: '新演示' });
+  await newDemo.waitFor();
+  // Double-clicking the demo header edits its source in place too (no dialog).
+  await newDemo.getByText('新演示', { exact: true }).dblclick();
+  assert.equal(await demoCellEl.getAttribute('data-cell-state'), 'edit');
+  assert.equal(await page.getByRole('dialog').count(), 0, 'editing a demo opens no dialog');
+  const editSource = demoCellEl.getByLabel('TSX 源码');
   await editSource.waitFor();
   assert.equal(await editSource.inputValue(), demoSource);
   const revisedSource = demoSource.replace('演示里的图', '新版本里的图');
   await editSource.fill(revisedSource);
   const revisionPost = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/demos'));
-  await reviseDemo.getByRole('button', { name: '另存修订' }).click();
+  const reviseCells = page.waitForResponse(response => response.url().endsWith(`/entries/${owner}/cells`) && response.request().method() === 'PUT');
+  await demoCellEl.getByRole('button', { name: '保存 cell', exact: true }).click();
   assert.equal((await revisionPost).postDataJSON().previous_attachment_id, savedDemoId);
-  await page.waitForFunction(id => document.querySelector('[role="dialog"] textarea[readonly]')?.value.includes(id), revisedDemoId);
+  await reviseCells;
   assert.equal(demos.get(revisedDemoId).source, revisedSource);
-  await page.keyboard.press('Escape');
-  await newDemo.frameLocator('iframe').frameLocator('iframe').locator('.ad-demo').waitFor();
-  await newDemo.getByRole('button', { name: '停止演示' }).click();
+  assert.equal(entry.cells.at(-1).body.attachment_id, revisedDemoId, 'the demo cell points at the new revision');
+  const revisedDemo = demoCellEl.getByRole('region', { name: '新演示' });
+  await revisedDemo.frameLocator('iframe').frameLocator('iframe').locator('.ad-demo').waitFor();
+  await revisedDemo.getByRole('button', { name: '停止演示' }).click();
 
   assert.deepEqual(errors, []);
   assert.deepEqual(external, [], 'editing must work without a CDN');

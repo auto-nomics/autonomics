@@ -256,6 +256,19 @@ pub trait AgentStorage: Send + Sync {
     /// history bound on first boot).
     async fn agent_context_id(&self, agent_id: Uuid) -> Result<Option<Uuid>, StorageError>;
 
+    /// Record where a context was branched from: the context it was copied
+    /// out of, and the last message of that context it contains. Storages
+    /// without lineage keep the fields empty.
+    async fn set_session_lineage(
+        &self,
+        session_id: Uuid,
+        parent_session_id: Option<Uuid>,
+        fork_point_message_id: Option<&str>,
+    ) -> Result<(), StorageError> {
+        let _ = (session_id, parent_session_id, fork_point_message_id);
+        Ok(())
+    }
+
     /// Bind an agent to its sole context. First writer wins atomically —
     /// this never updates an existing binding; a mismatching binding is a
     /// [`StorageError::RecoveryRequired`].

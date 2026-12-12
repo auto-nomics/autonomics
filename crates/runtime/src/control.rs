@@ -356,6 +356,7 @@ impl HostControl {
             config: Box::new(agentik_core::AgentProfileConfig::new(kind)),
             model_override: None,
             operator: false,
+            fork: None,
             reply_tx: tx,
         })
         .await
@@ -379,6 +380,32 @@ impl HostControl {
             config: Box::new(config),
             model_override,
             operator: true,
+            fork: None,
+            reply_tx: tx,
+        })
+        .await
+        .unwrap_or(Err("host command channel closed".into()))
+    }
+
+    /// Spawn a child that continues the caller's conversation from one of
+    /// its messages: the new agent's context is a copy of the caller's, up
+    /// to and including that message. The caller's own conversation is not
+    /// touched. Reply: the new agent's path.
+    pub async fn branch_agent(
+        &self,
+        name: &str,
+        caller_path: &agentik_types::AgentPath,
+        config: agentik_core::AgentProfileConfig,
+        model_override: Option<ModelBinding>,
+        fork: ForkRequest,
+    ) -> Result<String, String> {
+        self.ask(|tx| HostCommand::Spawn {
+            name: name.into(),
+            caller_path: caller_path.clone(),
+            config: Box::new(config),
+            model_override,
+            operator: true,
+            fork: Some(fork),
             reply_tx: tx,
         })
         .await
@@ -442,6 +469,27 @@ impl HostControl {
 
 /// Commands sent from agent tools to RuntimeHost via [`HostControl`].
 #[allow(clippy::large_enum_variant)]
+/// Where a branched conversation starts.
+#[derive(Clone, Debug)]
+pub struct ForkRequest {
+    /// The stored message to branch at, when the caller knows it.
+    pub message_id: Option<String>,
+    /// Which kind of message `ordinal` counts, when `message_id` is unknown.
+    pub role: ForkRole,
+    /// 1-based: the n-th message of that role in the conversation.
+    pub ordinal: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ForkRole {
+    User,
+    Assistant,
+}
+
+/// Error text of a refused branch: the name belongs to an agent that has a
+/// conversation of its own, so another name has to be chosen.
+pub const BRANCH_NAME_TAKEN: &str = "that agent already has a conversation of its own";
+
 pub enum HostCommand {
     /// Spawn and register an agent. Reply: Ok(path_string) or Err(msg).
     /// `caller_path` is the parent agent's path; the child's path is
@@ -455,6 +503,9 @@ pub enum HostCommand {
         config: Box<agentik_core::AgentProfileConfig>,
         model_override: Option<ModelBinding>,
         operator: bool,
+        /// Start the new agent from a copy of the caller's conversation, up
+        /// to one message in it. `None` for an ordinary spawn.
+        fork: Option<ForkRequest>,
         reply_tx: oneshot::Sender<Result<String, String>>,
     },
 

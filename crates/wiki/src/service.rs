@@ -168,6 +168,13 @@ pub enum WikiCommand {
         attachment_id: uuid::Uuid,
         reply: oneshot::Sender<Result<()>>,
     },
+    /// Refresh handle path and synced plain-text transcript for every `agent`
+    /// cell referencing `agent_id` across live entries.
+    SyncAgentCells {
+        agent_id: uuid::Uuid,
+        agent_path: Option<String>,
+        reply: oneshot::Sender<Result<Vec<String>>>,
+    },
 }
 
 /// 一次**已提交**的 wiki 写入。worker 在存储事务成功之后、回执之前
@@ -189,10 +196,26 @@ pub enum WikiChange {
 /// (内部 `tokio::spawn`)。容量 128:命令突发
 /// 时进缓冲,不把调用方顶出局。
 pub fn start<T: WikiStorage + ?Sized + 'static>(store: Arc<T>) -> WikiHandle {
+    start_inner(store, None)
+}
+
+/// Start the wiki worker with access to `agent.db` so `agent` cells can hydrate
+/// and sync their user/assistant plain-text transcript for wiki search.
+pub fn start_with_agent_storage<T: WikiStorage + ?Sized + 'static>(
+    store: Arc<T>,
+    agent_storage: Arc<dyn agentik_core::storage::AgentStorage>,
+) -> WikiHandle {
+    start_inner(store, Some(agent_storage))
+}
+
+fn start_inner<T: WikiStorage + ?Sized + 'static>(
+    store: Arc<T>,
+    agent_storage: Option<Arc<dyn agentik_core::storage::AgentStorage>>,
+) -> WikiHandle {
     let (tx, rx) = mpsc::channel::<WikiCommand>(128);
     // 无订阅者时 send 只是返回 Err,零成本。
     let (changes, _) = broadcast::channel::<WikiChange>(64);
-    let worker = WikiWorker::new(store, rx, changes.clone());
+    let worker = WikiWorker::new(store, rx, changes.clone(), agent_storage);
     tokio::spawn(worker.run());
     WikiHandle {
         tx,
@@ -236,6 +259,7 @@ impl WikiCommand {
             WikiCommand::ListAttachments { .. } => "ListAttachments",
             WikiCommand::GetAttachment { .. } => "GetAttachment",
             WikiCommand::DetachAttachment { .. } => "DetachAttachment",
+            WikiCommand::SyncAgentCells { .. } => "SyncAgentCells",
         }
     }
 }
@@ -245,6 +269,7 @@ pub struct WikiWorker<T: WikiStorage + ?Sized> {
     store: Arc<T>,
     rx: mpsc::Receiver<WikiCommand>,
     changes: broadcast::Sender<WikiChange>,
+    agent_storage: Option<Arc<dyn agentik_core::storage::AgentStorage>>,
 }
 
 impl<T: WikiStorage + ?Sized> WikiWorker<T> {
@@ -272,8 +297,124 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
         store: Arc<T>,
         rx: mpsc::Receiver<WikiCommand>,
         changes: broadcast::Sender<WikiChange>,
+        agent_storage: Option<Arc<dyn agentik_core::storage::AgentStorage>>,
     ) -> Self {
-        Self { store, rx, changes }
+        Self {
+            store,
+            rx,
+            changes,
+            agent_storage,
+        }
+    }
+
+    /// Resolve a referenced agent's current path and user/assistant plain-text
+    /// transcript from `agent.db`. Returns `None` when the agent does not exist.
+    async fn fetch_agent_snapshot(
+        storage: &dyn agentik_core::storage::AgentStorage,
+        agent_id: Option<uuid::Uuid>,
+        agent_path: Option<&str>,
+    ) -> Option<(uuid::Uuid, String, String)> {
+        let record = if let Some(id) = agent_id {
+            match storage.get_agent(id).await {
+                Ok(Some(rec)) => Some(rec),
+                Ok(None) => None,
+                Err(error) => {
+                    tracing::warn!(%id, %error, "wiki agent cell: failed to read agent record");
+                    None
+                }
+            }
+        } else if let Some(path) = agent_path.filter(|p| !p.trim().is_empty()) {
+            match storage.get_agent_by_name(path.trim()).await {
+                Ok(rec) => rec,
+                Err(error) => {
+                    tracing::warn!(path, %error, "wiki agent cell: failed to look up agent by path");
+                    None
+                }
+            }
+        } else {
+            None
+        }?;
+
+        let bound_id = storage.agent_context_id(record.id).await.ok().flatten();
+        let sessions = storage
+            .list_session_records(record.id)
+            .await
+            .unwrap_or_default();
+        let context_id = agentik_core::storage::select_agent_context_record(bound_id, sessions)
+            .ok()
+            .flatten()
+            .map(|session| session.session_id)
+            .or(bound_id);
+
+        let transcript = if let Some(session_id) = context_id {
+            match storage.get_transcript_messages(session_id).await {
+                Ok(messages) => crate::cells::extract_agent_transcript(&messages),
+                Err(error) => {
+                    tracing::warn!(
+                        agent_id = %record.id,
+                        %session_id,
+                        %error,
+                        "wiki agent cell: failed to read transcript messages"
+                    );
+                    String::new()
+                }
+            }
+        } else {
+            String::new()
+        };
+
+        Some((record.id, record.name, transcript))
+    }
+
+    /// Populate handle metadata and synced plain-text transcript on any `agent`
+    /// cells before saving them to `wiki.db`.
+    async fn hydrate_agent_cells(&self, entry_id: Option<uuid::Uuid>, cells: &mut [CellInput]) {
+        use crate::cells::{AgentCell, CellKind};
+
+        let Some(storage) = self.agent_storage.as_deref() else {
+            return;
+        };
+        if !cells.iter().any(|cell| cell.kind == AgentCell::NAME) {
+            return;
+        }
+        let existing_cells = match entry_id {
+            Some(id) => self.store.list_cells(id).await.unwrap_or_default(),
+            None => Vec::new(),
+        };
+
+        for cell in cells.iter_mut().filter(|c| c.kind == AgentCell::NAME) {
+            let Ok(mut body) = AgentCell::decode(&cell.content) else {
+                continue;
+            };
+            if body.is_empty() {
+                continue;
+            }
+            let parsed_id = uuid::Uuid::parse_str(body.agent_id.trim()).ok();
+            let path = (!body.agent_path.trim().is_empty()).then_some(body.agent_path.as_str());
+            if let Some((id, current_path, transcript)) =
+                Self::fetch_agent_snapshot(storage, parsed_id, path).await
+            {
+                body.agent_id = id.to_string();
+                body.agent_path = current_path;
+                body.transcript = transcript;
+                if let Ok(encoded) = AgentCell::encode(&body) {
+                    cell.content = encoded;
+                }
+            } else if body.transcript.is_empty()
+                && let Some(cell_id) = cell.id.as_deref()
+                && let Some(prev) = existing_cells
+                    .iter()
+                    .find(|old| old.id == cell_id && old.kind == AgentCell::NAME)
+                && let Ok(prev_body) = AgentCell::decode(&prev.content)
+                && prev_body.agent_id == body.agent_id
+                && !prev_body.transcript.is_empty()
+            {
+                body.transcript = prev_body.transcript;
+                if let Ok(encoded) = AgentCell::encode(&body) {
+                    cell.content = encoded;
+                }
+            }
+        }
     }
 
     /// 发布已提交的变更。订阅者掉队(`send` 报错)只影响该订阅方,
@@ -295,9 +436,10 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
             match command {
                 WikiCommand::CreateEntry {
                     entry,
-                    cells,
+                    mut cells,
                     reply,
                 } => {
+                    self.hydrate_agent_cells(None, &mut cells).await;
                     let result = self
                         .store
                         .create_entry_with_cells(entry.clone(), &cells)
@@ -417,7 +559,7 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
                 }
                 WikiCommand::SetCells {
                     id,
-                    cells,
+                    mut cells,
                     expected_mtime,
                     expected_revision,
                     reply,
@@ -432,6 +574,7 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
                                 "an entry needs at least one cell".into(),
                             ));
                         }
+                        self.hydrate_agent_cells(Some(id), &mut cells).await;
                         entry.mtime = chrono::Utc::now()
                             .timestamp()
                             .max(entry.mtime.saturating_add(1));
@@ -593,6 +736,41 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
                             id: entry_id.to_string(),
                         });
                     }
+                    let _ = reply.send(result);
+                }
+                WikiCommand::SyncAgentCells {
+                    agent_id,
+                    agent_path,
+                    reply,
+                } => {
+                    let result = async {
+                        let id_str = agent_id.to_string();
+                        if !self
+                            .store
+                            .has_agent_cells(&id_str, agent_path.as_deref())
+                            .await?
+                        {
+                            return Ok(Vec::new());
+                        }
+                        let Some(storage) = self.agent_storage.as_deref() else {
+                            return Ok(Vec::new());
+                        };
+                        let Some((id, current_path, transcript)) = Self::fetch_agent_snapshot(
+                            storage,
+                            Some(agent_id),
+                            agent_path.as_deref(),
+                        )
+                        .await
+                        else {
+                            return Ok(Vec::new());
+                        };
+                        let effective_path = agent_path.unwrap_or(current_path);
+                        self.store
+                            .sync_agent_cells(&id.to_string(), Some(&effective_path), &transcript)
+                            .await
+                            .map_err(Error::from)
+                    }
+                    .await;
                     let _ = reply.send(result);
                 }
             }
@@ -845,6 +1023,21 @@ impl WikiHandle {
             cells,
             expected_mtime: None,
             expected_revision: Some(revision),
+            reply,
+        })
+        .await
+    }
+
+    /// Sync the handle path and user/assistant plain-text transcript of every
+    /// `agent` cell referencing `agent_id` across live entries.
+    pub async fn sync_agent_cells(
+        &self,
+        agent_id: uuid::Uuid,
+        agent_path: Option<String>,
+    ) -> Result<Vec<String>> {
+        self.call(|reply| WikiCommand::SyncAgentCells {
+            agent_id,
+            agent_path,
             reply,
         })
         .await

@@ -38,7 +38,6 @@
     "cancelAgent": "取消 Agent",
     "compactConversation": "压缩会话",
     "selectModel": "选择模型",
-    "viewDag": "查看 DAG",
     "openAgentTab": "打开 Agent 标签页",
     "toggleThinking": "切换思考块显示",
     "toggleToolCalls": "切换工具调用显示",

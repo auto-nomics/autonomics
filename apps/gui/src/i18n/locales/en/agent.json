@@ -13,6 +13,42 @@
     "streaming": "Thinking…",
     "done": "Thought process"
   },
+  "work": {
+    "working": "Working…",
+    "workingFor": "Working for {{duration}}",
+    "worked": "Worked",
+    "workedFor": "Worked for {{duration}}",
+    "toggleDetails": "Toggle work details",
+    "failedCount_one": "{{count}} failed",
+    "failedCount_other": "{{count}} failed",
+    "runCommand_one": "Ran {{count}} command",
+    "runCommand_other": "Ran {{count}} commands",
+    "runRead_one": "Read {{count}} file",
+    "runRead_other": "Read {{count}} files",
+    "runEdit_one": "Edited {{count}} file",
+    "runEdit_other": "Edited {{count}} files",
+    "runSearch_one": "Searched {{count}} time",
+    "runSearch_other": "Searched {{count}} times",
+    "runListDirs_one": "Listed {{count}} directory",
+    "runListDirs_other": "Listed {{count}} directories",
+    "runBrowserOne": "Used the browser",
+    "runBrowser_one": "Used the browser {{count}} time",
+    "runBrowser_other": "Used the browser {{count}} times",
+    "runAgent_one": "Ran {{count}} agent",
+    "runAgent_other": "Ran {{count}} agents",
+    "runPlanOne": "Updated the plan",
+    "runPlan_one": "Updated the plan {{count}} time",
+    "runPlan_other": "Updated the plan {{count}} times",
+    "runTool_one": "Used {{count}} tool",
+    "runTool_other": "Used {{count}} tools",
+    "runResult_one": "{{count}} tool result",
+    "runResult_other": "{{count}} tool results",
+    "runStep_one": "{{count}} tool step",
+    "runStep_other": "{{count}} tool steps",
+    "runPair": "{{first}} and {{second}}",
+    "runList": "{{head}}, and {{last}}",
+    "runListSeparator": ", "
+  },
   "message": {
     "attachedRefs": "References sent with the message ({{count}})",
     "generating": "Generating…",
@@ -22,7 +58,11 @@
     "failed": "Failed",
     "agentLabel": "Agent",
     "agentFromLabel": "Agent · {{from}}",
-    "systemLabel": "System"
+    "systemLabel": "System",
+    "createBranch": "Branch here",
+    "branchNoConversation": "This conversation has nothing to branch from yet",
+    "branchMessageGone": "That message is no longer in the stored conversation; reopen the conversation and try again",
+    "copyMessage": "Copy message"
   },
   "transcript": {
     "loadEarlier": "Load earlier messages ({{count}})",
@@ -53,7 +93,13 @@
     "messageN": "Message {{n}}",
     "sending": "Sending…",
     "queuedWaiting": "Queued · waiting for the agent to pick up",
-    "attachedRefs": "{{count}} attached references"
+    "attachedRefs": "{{count}} attached references",
+    "queued": "Queued",
+    "queuedCount": "{{count}} queued",
+    "toggle": "Expand or fold queued messages",
+    "copy": "Copy this message",
+    "copied": "Copied",
+    "copyFailed": "Could not copy"
   },
   "workspace": {
     "selectAgent": "Select an agent from the sidebar, or click + to create one"
@@ -89,7 +135,6 @@
     "noThinking": "The current model does not support thinking",
     "compact": "Compact conversation",
     "compactTitle": "Compact conversation (Compact)",
-    "viewDag": "View agent DAG",
     "runningDefault": "running",
     "inputPlaceholder": "{{prompt}} Ctrl+Enter to send · Ctrl+R to search prompt history"
   },
@@ -149,7 +194,6 @@
     "status": "Status",
     "tokens": "Tokens",
     "dagFlow": "DAG / Flow",
-    "nodes": "Nodes",
     "flow": "Flow",
     "noAgentSelected": "No agent selected",
     "browser": "Browser",

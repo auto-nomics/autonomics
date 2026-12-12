@@ -494,6 +494,25 @@ pub struct DeliverMessageRequest {
     pub text: String,
 }
 
+/// Branch an agent's conversation at one of its messages.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct BranchAgentRequest {
+    /// The stored id of the message to branch at, when the client knows it.
+    pub message_id: Option<String>,
+    /// `user` or `assistant`: which messages `ordinal` counts. Defaults to `user`.
+    pub role: Option<String>,
+    /// 1-based position among the messages of that role. Defaults to 1.
+    pub ordinal: Option<usize>,
+    /// Name of the new agent. Defaults to `branch`.
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct BranchAgentResponse {
+    /// Path of the new agent, which continues the conversation.
+    pub path: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct SetAgentModelRequest {
     /// `provider:model`, or `group:<id>` to run the agent on a strategy group.

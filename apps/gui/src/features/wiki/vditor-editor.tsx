@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import Vditor from "vditor";
+import { Code, PenLine } from "lucide-react";
 import { createPortal } from "react-dom";
 import "vditor/dist/index.css";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
-import { escapeHtml } from "@/lib/markdown";
 import { wikiImageMarkdown } from "@/lib/wiki-attachment-ref";
 import { getResolvedTheme, subscribeTheme } from "@/lib/theme";
-import { getEntry, listEntries, searchEntries, uploadAttachment } from "./wiki-api";
+import { uploadAttachment } from "./wiki-api";
 import { prepareVditor, setVditorCodeTheme } from "./vditor-runtime";
 import { observeWikiEditorImages } from "./vditor-images";
 import { attachWikiDocumentLayout } from "./vditor-layout";
@@ -19,16 +19,20 @@ import { WikiVisualBlocks } from "./demo-blocks";
 type ImageUpload = { token: string; file: File; error?: string; done?: { attachment_id?: string; id?: string; filename: string } };
 type EditingMode = ReturnType<Vditor["getCurrentMode"]>;
 const modePreferenceKey = "autonomics.wiki.editingMode";
+// The two editing modes, in the order the control cycles through them.
 const editingModes = [
-  { value: "wysiwyg", labelKey: "vditor.modeWysiwyg", descriptionKey: "vditor.modeWysiwygDesc" },
-  { value: "ir", labelKey: "vditor.modeIr", descriptionKey: "vditor.modeIrDesc" },
-  { value: "sv", labelKey: "vditor.modeSv", descriptionKey: "vditor.modeSvDesc" },
+  // "sv" is Vditor's source engine; its preview pane is hidden, so this is
+  // plain Markdown editing.
+  { value: "sv", labelKey: "vditor.modeSource", descriptionKey: "vditor.modeSourceDesc", Icon: Code },
+  { value: "ir", labelKey: "vditor.modeIr", descriptionKey: "vditor.modeIrDesc", Icon: PenLine },
 ] as const;
 
 function preferredEditingMode(): EditingMode {
   try {
     const saved = localStorage.getItem(modePreferenceKey);
-    if (saved === "wysiwyg" || saved === "ir" || saved === "sv") return saved;
+    // "wysiwyg" is a preference from before that mode was dropped.
+    if (saved === "sv" || saved === "ir") return saved;
+    if (saved === "wysiwyg") return "ir";
   } catch { /* Editing also works when browser storage is unavailable. */ }
   return "ir";
 }
@@ -57,6 +61,8 @@ export function VditorEditor({ entryId, initialContent, onChange, onUploadsChang
   const [toolbarHost, setToolbarHost] = useState<HTMLElement | null>(null);
   const [metadataHost, setMetadataHost] = useState<HTMLElement | null>(null);
   const [uploads, setUploads] = useState<ImageUpload[]>([]);
+  const currentMode = editingModes.find(mode => mode.value === editingMode) ?? editingModes[1];
+  const nextMode = editingModes[(editingModes.indexOf(currentMode) + 1) % editingModes.length];
   const actions = useRef({ retry: (_token: string) => {}, remove: (_token: string) => {} });
   const { t } = useTranslation("wiki");
 
@@ -226,16 +232,8 @@ export function VditorEditor({ entryId, initialContent, onChange, onUploadsChang
       },
       hint: {
         parse: false,
-        extend: [{ key: "[[", async hint(query) {
-          if (query.includes("]]")) return [];
-          try {
-            const entries = query.trim()
-              ? await Promise.all((await searchEntries(query.trim(), { limit: 8 })).map(hit => getEntry(hit.entry_id)))
-              : await listEntries({ limit: 8 });
-            if (disposed) return [];
-            return entries.map(entry => ({ html: `<span>${escapeHtml(entry.title)}</span>`, value: `[[${escapeHtml(entry.title)}]]` }));
-          } catch { return []; }
-        } }],
+        // `observeWikiEditorLinks` drives instant + streaming `[[` hints directly.
+        extend: [{ key: "[[", hint: () => [] }],
       },
       upload: { accept: "image/*", multiple: true, max: 50 * 1024 * 1024, handler(files) { uploadImages(files); return null; } },
       input: publish,
@@ -267,7 +265,6 @@ export function VditorEditor({ entryId, initialContent, onChange, onUploadsChang
             // Reuse Vditor's mode commands to retain its selection handling,
             // undo stacks and document conversion.
             nativeModeMenu.querySelector<HTMLButtonElement>(`button[data-mode="${next}"]`)!.click();
-            if (next === "sv") instance.setPreviewMode("both");
             refreshMode();
             documentLayout?.layout();
           },
@@ -309,7 +306,7 @@ export function VditorEditor({ entryId, initialContent, onChange, onUploadsChang
       queueMicrotask(publish);
     };
     const keydown = (event: KeyboardEvent) => {
-      const shortcuts: Record<string, EditingMode> = { Digit7: "wysiwyg", Digit8: "ir", Digit9: "sv" };
+      const shortcuts: Record<string, EditingMode> = { Digit9: "sv", Digit8: "ir" };
       const next = shortcuts[event.code];
       if (next && (event.ctrlKey || event.metaKey) && event.altKey && !event.shiftKey && !event.isComposing
         && event.target instanceof Element && event.target.closest('[contenteditable="true"], .vditor-sv')) {
@@ -361,17 +358,20 @@ export function VditorEditor({ entryId, initialContent, onChange, onUploadsChang
   useEffect(() => { control.current?.sync(callbacks.current.getContent()); }, [initialContent]);
   return <div className="wiki-vditor flex min-h-0 flex-1 flex-col">
     {metadataHost && createPortal(header, metadataHost)}
-    {toolbarHost && createPortal(<div className="wiki-vditor-modes" role="group" aria-label={t("vditor.modesAria")}>
-      {editingModes.map(mode => <button
-        key={mode.value}
+    {toolbarHost && createPortal(<div className="wiki-vditor-modes">
+      {/* One control for the two editing modes: its icon is the mode in use
+          and clicking switches to the other. The keyboard shortcuts still
+          pick a mode directly. */}
+      <button
         type="button"
-        data-wiki-mode={mode.value}
-        aria-pressed={editingMode === mode.value}
-        title={t(mode.descriptionKey)}
+        data-wiki-mode={editingMode}
+        data-wiki-mode-next={nextMode.value}
+        aria-label={t("vditor.modesAria")}
+        title={t("vditor.switchModeTo", { mode: t(nextMode.labelKey) })}
         disabled={!ready}
         onMouseDown={event => event.preventDefault()}
-        onClick={() => control.current?.switchMode(mode.value)}
-      >{t(mode.labelKey)}</button>)}
+        onClick={() => control.current?.switchMode(nextMode.value)}
+      ><currentMode.Icon className="wiki-vditor-modes-icon" /><span className="sr-only">{t(currentMode.labelKey)}</span></button>
     </div>, toolbarHost)}
     {uploads.length > 0 && <div className="shrink-0 space-y-1 px-6 py-2 text-xs" aria-live="polite">
       {uploads.map(job => <div key={job.token} className="flex flex-wrap items-center gap-2">

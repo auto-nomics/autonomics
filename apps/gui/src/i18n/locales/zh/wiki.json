@@ -207,12 +207,10 @@
     "placeholder": "开始编写，输入 [[ 链接其他词条…",
     "bodyAria": "Wiki 正文",
     "modesAria": "Wiki 编辑方式",
-    "modeWysiwyg": "所见即所得",
-    "modeWysiwygDesc": "直接编辑排版后的正文 · Alt+Ctrl+7",
     "modeIr": "实时渲染",
     "modeIrDesc": "编辑 Markdown，实时显示排版 · Alt+Ctrl+8",
-    "modeSv": "双列编辑",
-    "modeSvDesc": "左侧 Markdown 源码，右侧实时预览 · Alt+Ctrl+9",
+    "modeSource": "源码",
+    "modeSourceDesc": "直接编辑 Markdown 源码 · Alt+Ctrl+9",
     "pastedImage": "粘贴的图片",
     "uploadFailed": "上传失败：{{error}}",
     "uploading": "上传中…",
@@ -223,8 +221,7 @@
     "wikilinkPreview": "{{title}}\n{{excerpt}}\nCtrl/Cmd+点击打开",
     "wikilinkMissing": "{{target}} · 词条尚不存在",
     "wikilinkToast": "词条「{{title}}」尚不存在",
-    "layoutDragAria": "拖动调整源码与预览列宽",
-    "layoutDragTitle": "拖动调整双列宽度",
-    "metadataAria": "文档元数据"
+    "metadataAria": "文档元数据",
+    "switchModeTo": "切换到{{mode}}"
   }
 }

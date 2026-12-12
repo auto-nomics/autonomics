@@ -472,23 +472,72 @@ export function TaskDialog({ open, anchor, saving, submitError, instruction, onI
   </Dialog>;
 }
 
-export function useWikiTaskNotices(onOpenEntry: (id: string) => void) {
+/**
+ * Tell the user when a task they filed from an entry has been completed.
+ *
+ * Only tasks completed from now on are announced. The ones that were already
+ * done when the workbench opened are history, not news: announcing them
+ * would greet every new window with a stack of notifications. What has been
+ * announced is remembered across windows, so a task is never announced twice,
+ * and several completions arriving together are announced as one.
+ */
+export function useWikiTaskNotices(onOpenEntry: (id: string) => void, onOpenBoard: () => void) {
   const { tasks } = useTasks("?completed_only=true");
-  const seen = useRef(new Set<string>());
+  // The newest completion seen when the workbench opened; null until known.
+  const baseline = useRef<number | null>(null);
+  const announced = useRef(new Set<string>());
+
   useEffect(() => {
+    if (!tasks.length) return;
+    const newest = Math.max(...tasks.map(task => task.completed_at ?? 0));
+    if (baseline.current === null) {
+      // The first answer is the history this window starts from.
+      baseline.current = newest;
+      return;
+    }
+    const fresh = tasks.filter(task =>
+      task.status === "completed"
+      && (task.completed_at ?? 0) > (baseline.current ?? newest)
+      && !announced.current.has(task.id)
+      && !wasAnnounced(task.id),
+    );
+    if (!fresh.length) return;
+    // A completion that arrived while the window was in the background was
+    // not seen the moment it happened; it stays on the board, quietly.
     if (document.visibilityState !== "visible" || !document.hasFocus()) return;
-    for (const task of tasks) {
-      if (task.status !== "completed" || seen.current.has(task.id)) continue;
-      seen.current.add(task.id);
-      const key = `autonomics.wiki-task-notice:${task.id}`;
-      try {
-        if (sessionStorage.getItem(key)) continue;
-        sessionStorage.setItem(key, "seen");
-      } catch { /* In-memory deduplication still applies. */ }
+    baseline.current = newest;
+    for (const task of fresh) {
+      announced.current.add(task.id);
+      rememberAnnounced(task.id);
+    }
+    if (fresh.length === 1) {
+      const [task] = fresh;
       toast.success("词条任务已完成", {
         description: task.instruction.slice(0, 120),
         action: { label: "查看词条", onClick: () => onOpenEntry(task.entry_id) },
       });
+      return;
     }
-  }, [tasks, onOpenEntry]);
+    const entries = new Set(fresh.map(task => task.entry_id));
+    toast.success(`${fresh.length} 个词条任务已完成`, {
+      description: entries.size === 1 ? "都来自同一篇词条" : `来自 ${entries.size} 篇词条`,
+      action: { label: "查看任务看板", onClick: onOpenBoard },
+    });
+  }, [tasks, onOpenEntry, onOpenBoard]);
+}
+
+const ANNOUNCED_PREFIX = "autonomics.wiki-task-notice:";
+
+function wasAnnounced(id: string): boolean {
+  try {
+    return localStorage.getItem(ANNOUNCED_PREFIX + id) !== null;
+  } catch {
+    return false; /* Storage unavailable: this window still remembers. */
+  }
+}
+
+function rememberAnnounced(id: string): void {
+  try {
+    localStorage.setItem(ANNOUNCED_PREFIX + id, "seen");
+  } catch { /* In-memory bookkeeping still applies. */ }
 }

@@ -55,7 +55,7 @@ const mock = http.createServer((req, res) => {
 
 const sendFrame = (frame) => (pushFrame ? pushFrame(frame) : buffered.push(frame));
 
-const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1438', '--strictPort'], {
+const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1438', '--strictPort', '--bypass-lock'], {
   stdio: ['ignore', 'pipe', 'pipe'],
   env: { ...process.env, AUTONOMICS_HTTP_API_ADDR: `127.0.0.1:${MOCK_PORT}` },
 });
@@ -72,11 +72,14 @@ try {
   }
   const executablePath = process.env.PDF_TEST_CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined);
   browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  // The strings this test looks for are Chinese; the UI follows the browser language.
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('dialog', dialog => dialog.accept());
 
+  // The workbench opens only what is asked for: start with the agent's view open.
+  await page.addInitScript(() => localStorage.setItem('autonomics.openTabs', JSON.stringify(['/root/alpha'])));
   await page.goto(origin);
   await page.getByPlaceholder('输入消息…').waitFor({ state: 'visible' });
   // The history response (instant mock) has settled; flushing later frames
@@ -92,6 +95,22 @@ try {
   while (!releaseSend) await new Promise(resolve => setTimeout(resolve, 10));
   releaseSend(); releaseSend = null;
   await queue.getByText('已排队 · 等待 Agent 接收').waitFor();
+  // The queue is a low card above the composer: one header row that folds the list,
+  // and one single-line row per message (as in Orca).
+  const queueToggle = queue.getByRole('button', { name: '展开或折叠排队消息' });
+  assert.equal(await queueToggle.getAttribute('aria-expanded'), 'true', 'open while there is something queued');
+  await queue.getByText('排队消息', { exact: true }).waitFor();
+  const row = queue.locator('ol > li').first();
+  assert.equal(await row.getAttribute('data-queued-message-state'), 'queued');
+  await row.hover();
+  await row.getByRole('button', { name: '复制这条消息' }).waitFor({ state: 'visible' });
+  if (process.env.WIKI_SCREENSHOT) await page.screenshot({ path: process.env.WIKI_SCREENSHOT });
+  await queueToggle.click();
+  await queue.getByText('1 条排队', { exact: true }).waitFor();
+  assert.equal(await queue.locator('ol').isVisible(), false, 'the header folds the list to a count');
+  await queueToggle.click();
+  await queue.getByText('排队消息', { exact: true }).waitFor();
+  assert.equal(await queue.locator('ol').isVisible(), true);
   await composer.fill('First queued message');
   await page.getByRole('button', { name: '发送', exact: true }).click();
   await queue.getByText('发送中…').waitFor();

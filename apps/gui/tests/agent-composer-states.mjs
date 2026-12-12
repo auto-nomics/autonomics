@@ -54,7 +54,7 @@ const mock = http.createServer((req, res) => {
 
 const sendFrame = (frame) => (pushFrame ? pushFrame(frame) : buffered.push(frame));
 
-const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1427', '--strictPort'], {
+const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1427', '--strictPort', '--bypass-lock'], {
   stdio: ['ignore', 'pipe', 'pipe'],
   env: { ...process.env, AUTONOMICS_HTTP_API_ADDR: `127.0.0.1:${MOCK_PORT}` },
 });
@@ -132,11 +132,11 @@ try {
   assert.equal(await page.locator('[data-status-ring]').count(), 0, 'ring gone after termination');
   assert.ok(!(await send.isDisabled()), 'send is enabled again with a draft');
 
-  // ── composer action icons: compact POSTs, DAG icon lives here now. ──
+  // ── composer action icons: compact POSTs; the DAG graph has no button here. ──
   await page.getByRole('button', { name: '压缩对话' }).click();
   await page.waitForTimeout(200);
   assert.equal(posted.compact, 1, 'compact POSTed to /agents/{path}/compact');
-  assert.equal(await page.getByRole('button', { name: '查看 agent DAG' }).count(), 1, 'DAG (fork) icon is in the composer');
+  assert.equal(await page.getByRole('button', { name: '查看 agent DAG' }).count(), 0, 'the DAG graph button is gone from the composer');
 
   await page.evaluate(async () => {
     const { registerEditorKind } = await import('/src/app/workbench/editor-registry.ts');

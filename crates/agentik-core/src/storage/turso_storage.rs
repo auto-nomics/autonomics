@@ -191,11 +191,46 @@ impl LockedConn {
 #[derive(Clone)]
 pub struct TursoAgentStorage {
     conn: LockedConn,
+    transcript_tx: tokio::sync::broadcast::Sender<Uuid>,
 }
 
 const TRANSCRIPT_WAL_BACKFILL_MARKER: &str = "transcript_wal_backfill_v1";
 
+fn message_has_searchable_text(message: &Message) -> bool {
+    use agentik_types::{ContentBlock, MessageOrigin, Role};
+    match message.role {
+        Role::User if message.origin != MessageOrigin::User => false,
+        Role::User | Role::Assistant => message
+            .content
+            .iter()
+            .any(|block| matches!(block, ContentBlock::Text { text } if !text.trim().is_empty())),
+    }
+}
+
 impl TursoAgentStorage {
+    /// Subscribe to `session_id` notifications emitted after a user prompt or
+    /// assistant text message is durably committed to `transcript_messages`.
+    pub fn subscribe_transcript_updates(&self) -> tokio::sync::broadcast::Receiver<Uuid> {
+        self.transcript_tx.subscribe()
+    }
+
+    /// Resolve the owning `agent_id` for a persisted `session_id`.
+    pub async fn session_agent_id(&self, session_id: Uuid) -> Result<Option<Uuid>, StorageError> {
+        let mut rows = self
+            .conn
+            .query(
+                "SELECT agent_id FROM sessions WHERE id = ?1",
+                params_from_iter([Value::Text(session_id.to_string())]),
+            )
+            .await?;
+        let Some(row) = rows.next().await? else {
+            return Ok(None);
+        };
+        let raw = text_col(&row, 0)?;
+        let parsed = Uuid::parse_str(&raw)
+            .map_err(|e| StorageError::Other(format!("invalid agent_id {raw}: {e}").into()))?;
+        Ok(Some(parsed))
+    }
     /// Open (or create) an on-disk agent database at `path`.
     ///
     /// If the on-disk files are in a torn-WAL state (e.g. the process was
@@ -262,8 +297,10 @@ impl TursoAgentStorage {
             "agent storage busy timeout set"
         );
 
+        let (transcript_tx, _) = tokio::sync::broadcast::channel(256);
         let storage = Self {
             conn: LockedConn(Arc::new(Mutex::new(conn))),
+            transcript_tx,
         };
         storage.init_schema().await?;
         tracing::info!(
@@ -286,8 +323,10 @@ impl TursoAgentStorage {
             .connect()
             .map_err(|e| StorageError::Other(format!("connect in-memory db: {e}").into()))?;
 
+        let (transcript_tx, _) = tokio::sync::broadcast::channel(256);
         let storage = Self {
             conn: LockedConn(Arc::new(Mutex::new(conn))),
+            transcript_tx,
         };
         storage.init_schema().await?;
         Ok(storage)
@@ -1055,6 +1094,9 @@ impl AgentStorage for TursoAgentStorage {
             .await?;
         self.append_transcript_message(session_id, message, now)
             .await?;
+        if message_has_searchable_text(message) {
+            let _ = self.transcript_tx.send(session_id);
+        }
         Ok(())
     }
 
@@ -1214,6 +1256,25 @@ impl AgentStorage for TursoAgentStorage {
             }
             None => Ok(None),
         }
+    }
+
+    async fn set_session_lineage(
+        &self,
+        session_id: Uuid,
+        parent_session_id: Option<Uuid>,
+        fork_point_message_id: Option<&str>,
+    ) -> Result<(), StorageError> {
+        self.conn
+            .execute(
+                "UPDATE sessions SET parent_session_id = ?1, fork_point_message_id = ?2 WHERE id = ?3",
+                params_from_iter([
+                    parent_session_id.map(|id| Value::Text(id.to_string())).unwrap_or(Value::Null),
+                    fork_point_message_id.map(|id| Value::Text(id.to_string())).unwrap_or(Value::Null),
+                    Value::Text(session_id.to_string()),
+                ]),
+            )
+            .await?;
+        Ok(())
     }
 
     async fn bind_agent_context(

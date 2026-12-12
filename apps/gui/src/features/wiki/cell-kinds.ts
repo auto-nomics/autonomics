@@ -15,11 +15,35 @@ export type CellKindDef = {
 /** An image or demo cell owns one attachment of its entry. */
 export type AttachmentBody = { entry_id: string; attachment_id: string; filename: string };
 
+/** An agent cell references an existing agent in `agent.db` (handle only) plus
+ *  its server-synced plain-text transcript for wiki search projection. */
+export type AgentBody = { agent_id: string; agent_path: string; transcript?: string };
+
+export type QuizOption = { oid: string; text: string };
+/** A question as MedQuiz keeps it; the fields a type does not use are absent. */
+export type Quiz = {
+  _id: string;
+  type: "A1" | "A2" | "A3" | "X" | "B";
+  class?: string | null;
+  unit?: string | null;
+  tags?: string[];
+  source?: string | null;
+  analysis?: { point?: string | null; discuss?: string | null; ai_analysis?: string | null; link?: string[] };
+  question?: string;
+  options?: QuizOption[];
+  answer?: string & string[];
+  mainQuestion?: string;
+  subQuizs?: { subQuizId: number; question: string; options: QuizOption[]; answer: string }[];
+  questions?: { questionId: number; questionText: string; answer: string }[];
+};
+
 export const CELL_KINDS: CellKindDef[] = [
   { name: "md", label: "Markdown", description: "自由书写的 Markdown 段落。", emptyBody: () => "" },
   { name: "plan", label: "计划", description: "带链接的步骤清单，可为每一步向 Agent 发任务。", emptyBody: () => ({ steps: [], notes: "" }) },
-  { name: "image", label: "图片", description: "词条拥有的一张图片。", emptyBody: () => ({ entry_id: "", attachment_id: "", filename: "" }), insertable: false },
-  { name: "demo", label: "演示", description: "词条拥有的一个可运行的演示。", emptyBody: () => ({ entry_id: "", attachment_id: "", filename: "" }), insertable: false },
+  { name: "image", label: "图片", description: "词条拥有的一张图片。", emptyBody: () => ({ entry_id: "", attachment_id: "", filename: "" }) },
+  { name: "demo", label: "演示", description: "词条拥有的一个可运行的演示。", emptyBody: () => ({ entry_id: "", attachment_id: "", filename: "" }) },
+  { name: "quiz", label: "题目", description: "一道 MedQuiz 格式的题目，可作答并判分。", emptyBody: () => null },
+  { name: "agent", label: "Agent", description: "引用一个现有 Agent 对话，编辑模式下可直接继续对话。", emptyBody: () => ({ agent_id: "", agent_path: "" }) },
 ];
 
 /** The kinds the insert menu offers. */
@@ -57,4 +81,25 @@ export type PlanBody = { steps: PlanStep[]; notes: string };
 export function planOf(cell: { body: unknown }): PlanBody {
   const body = (cell.body ?? {}) as Partial<PlanBody>;
   return { steps: body.steps ?? [], notes: body.notes ?? "" };
+}
+
+/** The question a quiz cell holds; `null` while the body is not a question. */
+export function quizOf(cell: { kind: string; body: unknown }): Quiz | null {
+  if (cell.kind !== "quiz") return null;
+  const body = cell.body as Partial<Quiz> | null;
+  return body && body._id && body.type ? (body as Quiz) : null;
+}
+
+/** The existing agent handle an agent cell references; `null` while unbound. */
+export function agentOf(cell: { kind: string; body: unknown }): AgentBody | null {
+  if (cell.kind !== "agent") return null;
+  const body = (cell.body ?? {}) as Partial<AgentBody>;
+  const agentId = (body.agent_id ?? "").trim();
+  const agentPath = (body.agent_path ?? "").trim();
+  if (!agentId && !agentPath) return null;
+  return {
+    agent_id: agentId,
+    agent_path: agentPath,
+    transcript: typeof body.transcript === "string" ? body.transcript : undefined,
+  };
 }

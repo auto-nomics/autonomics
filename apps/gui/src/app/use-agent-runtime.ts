@@ -153,6 +153,7 @@ function convertMessage(message: any): ChatItem[] {
     }
   }
   pushText();
+  for (const item of output) item.fromHistory = true;
   return output;
 }
 
@@ -242,12 +243,51 @@ export function useAgentRuntime() {
   const loadedHistory = useRef<Record<string, string>>({});
   const historyInFlight = useRef(new Map<string, Promise<void>>());
   const contextRequests = useRef(new Map<string, object>());
+  const embeddedContextRequests = useRef(new Map<string, Promise<{ ok: boolean; missing?: boolean }>>());
   // Events received while a transcript is being fetched must be applied
   // after the snapshot, otherwise the response replaces the live updates.
   const historyEventBuffers = useRef<Record<string, { contextId: string; events: GatewayFrame[] }>>({});
 
   const appendMessage = useCallback((agent: string, item: ChatItem) => {
     setMessages((current) => ({ ...current, [agent]: [...(current[agent] ?? []), item] }));
+  }, []);
+
+  /**
+   * Branch an agent's conversation at one of the rows its transcript shows:
+   * a new child agent is spawned whose conversation is a copy of this one, up
+   * to the exchange that row belongs to. Resolves with the new agent's path.
+   *
+   * Transcript rows carry no stored message id, so the row is matched
+   * against the agent's stored conversation by role and text.
+   */
+  const branchFrom = useCallback(async (agentPath: string, role: "user" | "assistant", text: string) => {
+    const info = stateRef.current.agents.find((agent) => agent.path === agentPath);
+    const contextId = stateRef.current.activeContexts[agentPath]
+      ?? stateRef.current.contexts[agentPath]?.id ?? null;
+    const agentId = info?.agent_id ?? stateRef.current.storedIds[agentPath];
+    if (!agentId || !contextId) throw new Error(i18n.t("agent:message.branchNoConversation"));
+    const response = await gatewayRequest(
+      "GET",
+      `/agents/${agentId}/sessions/${contextId}/history`,
+    );
+    const history: any[] = Array.isArray(response) ? response : response.messages ?? [];
+    const textOf = (message: any) => (message.content ?? [])
+      .filter((block: any) => block.type === "text" && block.text)
+      .map((block: any) => block.text)
+      .join("\n");
+    const wanted = text.trim();
+    const stored = history.find((message) =>
+      role === "user"
+        // Harness-injected notices ride in user-role messages; only what the
+        // user typed is a place to branch from.
+        ? message.role === "user" && (message.origin === "user" || !message.origin) && textOf(message).trim() === wanted
+        : message.role === "assistant" && textOf(message).trim() === wanted
+    );
+    if (!stored) throw new Error(i18n.t("agent:message.branchMessageGone"));
+    const branch = await gatewayRequest("POST", `/agents/${agentPath}/branch`, {
+      message_id: stored.id, role, ordinal: 1,
+    });
+    return String(branch?.path ?? "");
   }, []);
 
   const loadHistory = useCallback(async (agentPath: string, explicitContextId?: string) => {
@@ -318,6 +358,70 @@ export function useAgentRuntime() {
     historyInFlight.current.set(key, pending);
     return pending;
   }, [loadHistory]);
+
+  /** Hydrate an existing agent's identity, bound context and transcript
+   *  history without opening a standalone workbench tab (used by embedded
+   *  views such as wiki agent cells). */
+  const ensureAgentContext = useCallback((
+    path: string,
+    knownAgentId?: string,
+  ): Promise<{ ok: boolean; missing?: boolean }> => {
+    if (!path) return Promise.resolve({ ok: false });
+    if (knownAgentId && stateRef.current.storedIds[path] !== knownAgentId) {
+      stateRef.current = {
+        ...stateRef.current,
+        storedIds: { ...stateRef.current.storedIds, [path]: knownAgentId },
+      };
+      setStoredIds((current) => current[path] === knownAgentId ? current : { ...current, [path]: knownAgentId });
+    }
+    const existingAgentId = stateRef.current.agents.find((agent) => agent.path === path)?.agent_id
+      ?? stateRef.current.storedIds[path];
+    const existingContextId = stateRef.current.activeContexts[path] ?? stateRef.current.contexts[path]?.id;
+    if (existingAgentId && existingContextId) {
+      return Promise.resolve(ensureAgentHistory(path, existingContextId)).then(() => ({ ok: true }));
+    }
+    const inflight = embeddedContextRequests.current.get(path);
+    if (inflight) return inflight;
+    const pending = (async (): Promise<{ ok: boolean; missing?: boolean }> => {
+      try {
+        const response: { agent_id: string; context: ContextInfo | null } = await gatewayRequest(
+          "GET",
+          `/agents/${encodeURIComponent(path)}/context`,
+        );
+        if (!response?.agent_id) return { ok: false };
+        stateRef.current = {
+          ...stateRef.current,
+          storedIds: { ...stateRef.current.storedIds, [path]: response.agent_id },
+        };
+        setStoredIds((current) => current[path] === response.agent_id ? current : { ...current, [path]: response.agent_id });
+        if (response.context) {
+          const context = response.context;
+          stateRef.current = {
+            ...stateRef.current,
+            contexts: stateRef.current.contexts[path]
+              ? stateRef.current.contexts
+              : { ...stateRef.current.contexts, [path]: context },
+            activeContexts: stateRef.current.activeContexts[path]
+              ? stateRef.current.activeContexts
+              : { ...stateRef.current.activeContexts, [path]: context.id },
+          };
+          setContexts((current) => current[path] ? current : { ...current, [path]: context });
+          setActiveContexts((current) => current[path] ? current : { ...current, [path]: context.id });
+          await ensureAgentHistory(path, context.id);
+        }
+        return { ok: true };
+      } catch (error) {
+        if (error instanceof GatewayHttpError && error.status === 404) {
+          return { ok: false, missing: true };
+        }
+        return { ok: false };
+      } finally {
+        embeddedContextRequests.current.delete(path);
+      }
+    })();
+    embeddedContextRequests.current.set(path, pending);
+    return pending;
+  }, [ensureAgentHistory]);
 
   // A resumed agent and its context are announced asynchronously. Selecting
   // the tab can happen before either ID is available, so load once both are
@@ -981,6 +1085,7 @@ export function useAgentRuntime() {
   const activeContextId = activeContexts[activeAgent] ?? contexts[activeAgent]?.id ?? null;
 
   return {
+    branchFrom,
     // connection & login
     booting,
     connected,
@@ -1021,6 +1126,8 @@ export function useAgentRuntime() {
     toggleDisplay,
     refreshHistory: () => void loadHistory(activeAgent),
     ensureAgentHistory,
+    ensureAgentContext,
+    storedIds,
     // composer
     draft,
     setDraft,

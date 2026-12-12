@@ -90,15 +90,26 @@ try {
   const tasks = [];
   const artifacts = [];
   const metaPuts = [];
+  // A task completed long before this window was opened: history, not news.
+  // It is served with the task list and belongs to no entry this test opens.
+  const HISTORY = [{ id: 'old-1', entry_id: 'entry-9', entry_mtime: 1, quote: '旧', instruction: '很久以前完成的任务',
+    status: 'completed', claimant: null, result: null, completed_at: 1, step_id: null, cell_id: null }];
   // The entry's cells. Empty until the first save: until then the entry is
   // read as one Markdown cell holding its whole body.
   const doc = { mtime: ENTRY.mtime, cells: [] };
-  const cellText = cell => cell.kind === 'plan'
-    ? cell.body.steps.map(step => `- [ ] ${step.title}`).join('\n') : String(cell.body);
+  const cellText = cell => {
+    if (cell.kind === 'plan') return cell.body.steps.map(step => `- [ ] ${step.title}`).join('\n');
+    if (cell.kind === 'image') return cell.body?.attachment_id ? `![${cell.body.filename}](wiki-attach://${cell.body.entry_id}/${cell.body.attachment_id})` : '';
+    if (cell.kind === 'demo') return cell.body?.attachment_id ? ['```wiki-demo', `wiki-demo://${cell.body.entry_id}/${cell.body.attachment_id}`, `title ${cell.body.filename.replace(/\.tsx$/, '')}`, '```'].join('\n') : '';
+    if (cell.kind === 'quiz') return cell.body?.question ?? cell.body?.mainQuestion ?? '';
+    return String(cell.body ?? '');
+  };
   const project = () => {
-    ENTRY.content = doc.cells.filter(cell => !cell.stored).map(cell => cellText(cell).trim()).join('\n\n');
+    ENTRY.content = doc.cells.filter(cell => !cell.stored).map(cell => cellText(cell).trim()).filter(Boolean).join('\n\n');
     ENTRY.mtime = doc.mtime;
   };
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNQaHjwHwAExAKAc00zmAAAAABJRU5ErkJggg==', 'base64');
+  let attachmentSeq = 0;
   const context = await browser.newContext({ locale: "zh-CN", viewport: { width: 1440, height: 900 } });
   // Pre-open the agent as a view tab so it has a basket to receive into.
   await context.addInitScript(() => localStorage.setItem('autonomics.openTabs', JSON.stringify(['/root/alpha'])));
@@ -193,7 +204,7 @@ try {
         await route.fulfill({ json: { id: 'task-1' } });
       } else {
         await route.fulfill({ json: { tasks: url.searchParams.has('completed_only')
-          ? tasks.filter(task => task.status === 'completed') : tasks } });
+          ? [...tasks, ...HISTORY].filter(task => task.status === 'completed') : [...tasks, ...HISTORY] } });
       }
       return;
     }
@@ -203,6 +214,16 @@ try {
       if (body.new_title) ENTRY.title = body.new_title;
       ENTRY.mtime += 1;
       await route.fulfill({ json: { entry: ENTRY, renamed_count: 0 } });
+      return;
+    }
+    if (path === `/api/v1/wiki/entries/${ENTRY.id}/attachments` && request.method() === 'POST') {
+      const filename = /filename="([^"]+)"/.exec(request.postDataBuffer().toString())?.[1] ?? 'upload.png';
+      const attachment_id = `b2666ff7-a305-456e-8f4e-${String(++attachmentSeq).padStart(12, '0')}`;
+      await route.fulfill({ json: { attachment_id, entry_id: ENTRY.id, filename, mime: 'image/png', size: png.length } });
+      return;
+    }
+    if (path.endsWith('/raw')) {
+      await route.fulfill({ contentType: 'image/png', body: png });
       return;
     }
     if (path === `/api/v1/wiki/entries/${ENTRY.id}/cells`) {
@@ -482,12 +503,17 @@ try {
   await lone.getByRole('heading', { name: '任务看板', exact: true }).waitFor();
   await lone.getByText('核查这段文字', { exact: true }).waitFor();
   await lone.bringToFront();
+  await lone.waitForTimeout(1500);
+  assert.equal(await lone.getByText('词条任务已完成', { exact: true }).count(), 0,
+    'a task completed before the window opened is not announced');
   tasks[0].status = 'completed';
+  tasks[0].completed_at = Math.floor(Date.now() / 1000) + 1;
   tasks[0].result = '已完成 **原段核查** 并关联 [[番茄栽培]]';
   await lone.getByText('词条任务已完成', { exact: true }).waitFor({ timeout: 10_000 });
   await lone.locator('.wiki-task-md strong', { hasText: '原段核查' }).waitFor({ timeout: 10_000 });
   await lone.locator('.wiki-task-md a[data-wikilink="番茄栽培"]').waitFor({ timeout: 10_000 });
-  await lone.getByRole('button', { name: '打开词条', exact: true }).click();
+  // The board lists the historical task too; the first one is this entry's.
+  await lone.getByRole('button', { name: '打开词条', exact: true }).first().click();
   await lone.locator('.wiki-properties').waitFor();
   assert.equal(sends.length, 1, 'task creation did not send an Agent chat message');
 
@@ -511,16 +537,20 @@ try {
   await cellsOf().first().waitFor({ state: 'attached' });
   assert.equal(await cellsOf().first().getAttribute('data-cell-state'), 'none', 'clicking outside the notebook clears the selection');
 
-  // A plan cell is added, and its step files a task on the entry the step links to.
+  // A plan cell is added directly as an empty cell, edited in place on double-click, and its step files a task on the entry the step links to.
   await lone.getByRole('button', { name: '计划', exact: true }).click();
   const planCell = lone.locator('[data-cell-kind="plan"]');
   await planCell.waitFor();
+  assert.equal(await lone.getByRole('dialog').count(), 0, 'adding a plan cell opens no dialog');
   assert.equal(doc.cells.length, 2);
   assert.equal(doc.cells[0].kind, 'md', 'the existing body became the first Markdown cell');
   assert.equal(doc.cells[1].kind, 'plan');
   const planId = doc.cells[1].id;
+  await planCell.getByText('空计划 cell，双击添加步骤').dblclick();
+  assert.equal(await planCell.getAttribute('data-cell-state'), 'edit', 'double-clicking enters inline plan editing');
   await planCell.getByLabel('新步骤').fill('复核结论 [[番茄栽培]]');
   await planCell.getByRole('button', { name: '添加步骤' }).click();
+  await planCell.getByRole('button', { name: '保存 cell', exact: true }).click();
   const stepRow = planCell.getByRole('listitem').filter({ hasText: '复核结论' });
   await stepRow.getByText('未发起', { exact: true }).first().waitFor();
   assert.equal(doc.cells[1].body.steps[0].title, '复核结论 [[番茄栽培]]');
@@ -534,6 +564,7 @@ try {
   assert.equal(tasks.at(-1).step_id, '复核结论 [[番茄栽培]]');
   assert.equal(tasks.at(-1).cell_id, planId);
   tasks.at(-1).status = 'completed';
+  tasks.at(-1).completed_at = Math.floor(Date.now() / 1000) + 1;
   tasks.at(-1).result = '已完成 **步骤复核**，详见 [[番茄栽培]]';
   artifacts.push({ id: 'a-1', entry_id: ENTRY.id, cell_id: planId, step_id: '复核结论 [[番茄栽培]]', kind: 'flow_run',
     label: 'flow', uri: null, run_id: 'run-1', agent: '/root/wiki_task_worker_1', superseded_by: null, created_at: 1 });
@@ -593,6 +624,68 @@ try {
   await storedCells.getByRole('button', { name: '放入正文', exact: true }).click();
   await lone.locator('[data-cell-kind="md"]').waitFor();
   assert.deepEqual(doc.cells.map(cell => [cell.kind, Boolean(cell.stored)]), [['plan', false], ['md', false]]);
+
+  // An image cell is created directly as an empty default cell and filled in place on double-click.
+  await lone.getByRole('button', { name: '图片', exact: true }).click();
+  const imageCell = lone.locator('[data-cell-kind="image"]');
+  await imageCell.waitFor();
+  assert.equal(await lone.getByRole('dialog').count(), 0, 'adding an image cell opens no dialog');
+  assert.equal(doc.cells.at(-1).kind, 'image');
+  assert.equal(doc.cells.at(-1).body.attachment_id, '');
+  await imageCell.getByText('空图片 cell，双击选择、拖拽或粘贴图片').dblclick();
+  assert.equal(await imageCell.getAttribute('data-cell-state'), 'edit', 'double-clicking opens inline image editor');
+  await imageCell.locator('input[type="file"]').setInputFiles({ name: 'tomato.png', mimeType: 'image/png', buffer: png });
+  await imageCell.getByLabel('图片名称').waitFor();
+  await imageCell.getByRole('button', { name: '保存 cell', exact: true }).click();
+  await imageCell.getByRole('button', { name: '保存 cell', exact: true }).waitFor({ state: 'detached' });
+  await imageCell.locator('img[alt="tomato.png"]').waitFor();
+  assert.ok(doc.cells.find(cell => cell.kind === 'image')?.body.attachment_id, 'image cell saved its attachment');
+  // Double-clicking a filled image cell re-opens the inline editor instead of a preview dialog.
+  await imageCell.locator('img[alt="tomato.png"]').dblclick();
+  assert.equal(await imageCell.getAttribute('data-cell-state'), 'edit', 'double-clicking a filled image enters edit mode');
+  assert.equal(await lone.getByRole('dialog').count(), 0, 'no preview dialog intercepts double-click');
+  await imageCell.getByRole('button', { name: '取消', exact: true }).click();
+  assert.equal(await imageCell.getAttribute('data-cell-state'), 'command');
+
+  // A quiz cell is created directly as an empty default cell, then edited in place on double-click.
+  const quizzes = [
+    { _id: 'q1', type: 'A1', class: '内科', question: '胃溃疡最常见的并发症？', options: [{ oid: 'A', text: 'A. 出血' }, { oid: 'B', text: 'B. 穿孔' }], answer: 'A', analysis: { discuss: '出血占首位' } },
+    { _id: 'q2', type: 'X', question: '哪些是感染性疾病？', options: [{ oid: 'A', text: 'A. 结核' }, { oid: 'B', text: 'B. 骨折' }, { oid: 'C', text: 'C. 肝炎' }], answer: ['A', 'C'] },
+  ];
+  await lone.getByRole('button', { name: '题目', exact: true }).click();
+  const quizCells = lone.locator('[data-cell-kind="quiz"]');
+  await quizCells.first().waitFor();
+  assert.equal(await lone.getByRole('dialog').count(), 0, 'adding a quiz cell opens no dialog');
+  await quizCells.first().getByText('空题目 cell，双击粘贴或编辑 MedQuiz JSON').dblclick();
+  assert.equal(await quizCells.first().getAttribute('data-cell-state'), 'edit', 'double-clicking opens inline quiz editor');
+  await quizCells.first().getByLabel('题目 JSON').fill('{"type":"A1"}');
+  await quizCells.first().getByRole('button', { name: '保存 cell', exact: true }).click();
+  await quizCells.first().getByRole('alert').waitFor();
+  await quizCells.first().getByLabel('题目 JSON').fill(JSON.stringify(quizzes));
+  await quizCells.first().getByRole('button', { name: '保存 cell', exact: true }).click();
+  await quizCells.nth(1).waitFor();
+  assert.deepEqual(doc.cells.filter(cell => cell.kind === 'quiz').map(cell => cell.body._id), ['q1', 'q2'], 'one cell per question');
+  const first = quizCells.first();
+  // Double-clicking a filled quiz cell enters inline editing without opening a dialog.
+  await first.getByText('胃溃疡最常见的并发症？').dblclick();
+  assert.equal(await first.getAttribute('data-cell-state'), 'edit');
+  assert.equal(await lone.getByRole('dialog').count(), 0, 'editing a quiz opens no dialog');
+  await first.getByRole('button', { name: '取消', exact: true }).click();
+  assert.equal(await first.getAttribute('data-cell-state'), 'command');
+  assert.equal(await first.getByRole('button', { name: '提交', exact: true }).isDisabled(), true, 'nothing to submit before choosing');
+  await first.locator('[data-quiz-option="B"]').click();
+  await first.getByRole('button', { name: '提交', exact: true }).click();
+  assert.equal(await first.locator('[data-quiz-result]').getAttribute('data-quiz-result'), 'wrong');
+  assert.equal(await first.locator('[data-quiz-option="A"]').getAttribute('data-state'), 'right', 'the right option is shown');
+  await first.getByText('出血占首位').waitFor();
+  await first.getByRole('button', { name: '重做', exact: true }).click();
+  await first.locator('[data-quiz-option="A"]').click();
+  await first.getByRole('button', { name: '提交', exact: true }).click();
+  assert.equal(await first.locator('[data-quiz-result]').getAttribute('data-quiz-result'), 'right');
+  const multi = quizCells.nth(1);
+  await multi.locator('[data-quiz-option="A"]').click();
+  await multi.getByRole('button', { name: '提交', exact: true }).click();
+  assert.equal(await multi.locator('[data-quiz-result]').getAttribute('data-quiz-result'), 'wrong', 'a partial answer to a multiple-answer question is wrong');
 
   // There is no whole-document editor any more: no read/edit switch, and the
   // entry's own title and tags are edited from a small dialog.

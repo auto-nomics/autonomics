@@ -43,6 +43,8 @@ export type ChatItem = {
   origin?: "system" | "agent";
   /** Authoring agent path when origin === "agent". */
   originFrom?: string;
+  /** True when reconstructed from persisted session history (timestamps are load-time synthetic). */
+  fromHistory?: boolean;
   time: number;
 };
 

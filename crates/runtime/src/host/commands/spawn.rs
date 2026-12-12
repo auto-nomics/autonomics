@@ -27,6 +27,7 @@ impl RuntimeHost {
         config: AgentProfileConfig,
         model_override: Option<crate::model_actor::ModelBinding>,
         operator: bool,
+        fork: Option<crate::control::ForkRequest>,
         reply_tx: tokio::sync::oneshot::Sender<std::result::Result<String, String>>,
     ) {
         let cause = if operator {
@@ -80,6 +81,17 @@ impl RuntimeHost {
 
         self.infra.runtime_handle.spawn(async move {
             let result = AssertUnwindSafe(async {
+                // A branch starts from the parent's conversation: the copy is
+                // written to storage first, so the agent restores it on start.
+                if let Some(fork) = &fork {
+                    super::branch::seed_branch(
+                        infra.storage.as_ref(),
+                        caller_path.as_str(),
+                        &child_path,
+                        fork,
+                    )
+                    .await?;
+                }
                 infra
                     .spawn_agent(&path_for_spawn, &config, model, model_override)
                     .await

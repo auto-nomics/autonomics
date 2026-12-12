@@ -1,27 +1,19 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import {
-  AlertTriangle,
-  ArrowDown,
-  ArrowUp,
-  Brain,
-  CheckCircle2,
   CircleDashed,
-  Copy,
   Plus,
   Search,
-  Terminal,
-  Wrench,
-  XCircle,
 } from "lucide-react";
+import { toast } from "sonner";
+import i18next from "@/i18n";
 import { ContextBasket, useContextBasket } from "@/features/context/context-basket";
 import { TokenUsageBadge } from "./token-usage";
-import { serializeContext, parseContextMessage, contextKindLabel } from "@/features/context/context-model";
+import { serializeContext } from "@/features/context/context-model";
+import { QueuedMessages } from "./queued-messages";
 import { openResourceLink } from "./resource-links";
 import { attachCitationHoverCards } from "@/features/wiki/citation-hover-card";
-import { useAgentMarkdown } from "./agent-markdown";
-import { IntelligentResponse } from "./intelligent-response";
 import type { AgentInfo, AgentModelInfo, ChatItem, ModelGroup, ModelRow, QueuedMessage, StoredAgent } from "@/types";
 import { Button } from "@/components/ui/button";
 import {
@@ -33,417 +25,29 @@ import {
   CommandList,
   CommandDialog,
 } from "@/components/ui/command";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { Skeleton } from "@/components/ui/skeleton";
-import {
-  Trace,
-  TraceCollapsible,
-  TraceCollapsibleContent,
-  TraceCollapsibleTrigger,
-  TraceDescription,
-  TraceIcon,
-  TraceLine,
-  TraceTitle,
-} from "@/components/ui/trace";
-import { cn } from "@/lib/utils";
 import {
   AgentStatusIcon,
   type DisplaySettings,
   copyText,
   leafName,
-  preview,
   statusLabel,
 } from "./agent";
-import { ToolPayloadPreview, ToolPayloadView, parseMaybeJson } from "./agent-json";
+import {
+  DEFAULT_WINDOW,
+  LOAD_CHUNK,
+  MAX_WINDOW,
+  TranscriptArea,
+  groupTraceSteps,
+  type TranscriptAreaProps,
+} from "./agent-transcript";
 import { AgentComposer } from "./composer";
-import { CompactionRow } from "./compaction-row";
+import { isAgentWorkingStatus } from "./work-container";
 
 /** The workspace renders through a portal into the active agent editor
  *  tab's slot (or an off-document container while no slot is attached).
  *  The single component instance survives slot changes — only the portal
  *  target moves, and per-agent state lives in the runtime store. */
 export type AgentWorkspaceMode = "docked";
-
-/** Sliding-window transcript rendering: only the tail of the message list
- *  stays mounted; earlier messages load on demand (button or scroll-to-top). */
-const DEFAULT_WINDOW = 60;
-const LOAD_CHUNK = 80;
-const MAX_WINDOW = 500;
-
-function formatTime(time: number) {
-  return new Date(time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-}
-
-function parseToolCall(text: string): { name: string; input: string; inputJson: object | undefined } {
-  const match = text.match(/^([\w.:-]+):\s*([\s\S]*)$/);
-  if (!match) return { name: text, input: "", inputJson: undefined };
-  const input = match[2];
-  return { name: match[1], input, inputJson: parseMaybeJson(input) };
-}
-
-function parseToolResult(text: string) {
-  if (text.startsWith("ERR ")) return { ok: false, content: text.slice(4) };
-  if (text.startsWith("OK ")) return { ok: true, content: text.slice(3) };
-  return { ok: true, content: text };
-}
-
-/** Consecutive reasoning/tool steps render as one Trace list; text
- *  messages sit between Trace lists (the shadcn whole-turn shape). */
-type TranscriptBlock = { message: ChatItem } | { trace: ChatItem[] };
-
-function groupTraceSteps(messages: ChatItem[]): TranscriptBlock[] {
-  const blocks: TranscriptBlock[] = [];
-  for (const message of messages) {
-    const last = blocks[blocks.length - 1];
-    if (message.role === "thinking" || message.role === "tool") {
-      if (last && "trace" in last) last.trace.push(message);
-      else blocks.push({ trace: [message] });
-    } else {
-      blocks.push({ message });
-    }
-  }
-  return blocks;
-}
-
-/** Chat-shaped placeholders shown while a session's history loads; the
- *  block shapes mirror real transcript rows (user bubbles right, assistant
- *  text left, trace lines at the same edge) so the swap-in is calm. */
-function TranscriptSkeleton() {
-  return (
-    <>
-      <div className="flex justify-end" aria-hidden>
-        <Skeleton className="h-9 w-2/5 rounded-2xl rounded-br-md" />
-      </div>
-      <div className="flex flex-col gap-1.5" aria-hidden>
-        <Skeleton className="h-3 w-24" />
-        <Skeleton className="h-3 w-full max-w-md" />
-        <Skeleton className="h-3 w-3/4" />
-      </div>
-      <div className="flex items-center gap-2" aria-hidden>
-        <Skeleton className="size-3.5 rounded-sm" />
-        <Skeleton className="h-3 w-44" />
-      </div>
-      <div className="flex justify-end" aria-hidden>
-        <Skeleton className="h-12 w-1/3 rounded-2xl rounded-br-md" />
-      </div>
-      <div className="flex flex-col gap-1.5" aria-hidden>
-        <Skeleton className="h-3 w-20" />
-        <Skeleton className="h-3 w-full max-w-lg" />
-        <Skeleton className="h-3 w-2/3" />
-      </div>
-    </>
-  );
-}
-
-/** Assistant message body — Comark-rendered markdown (async render keeps the
- *  last frame while streaming, so the message never blanks mid-update).
- *  While streaming, the cursor rides the tail of the last rendered block
- *  (`.md-streaming > :last-child::after`) instead of a detached span. */
-function AssistantMarkdown({ text, streaming }: { text: string; streaming: boolean }) {
-  const html = useAgentMarkdown(text, streaming);
-  return (
-    <div
-      className={`md${streaming && html ? " md-streaming" : ""}`}
-      dangerouslySetInnerHTML={{ __html: html }}
-    />
-  );
-}
-
-type MessageItemProps = {
-  message: ChatItem;
-  streamingId: number | null;
-  display: DisplaySettings;
-  expanded: Record<number, boolean>;
-  onToggle: (id: number, open: boolean) => void;
-  onCopy: (text: string) => void;
-};
-
-/** Thinking trace row. While streaming and expanded, the content pane
- *  stickies to the bottom as new reasoning deltas arrive — unless the user
- *  has scrolled up to read, in which case we stop following until they
- *  return near the bottom (the standard terminal-follow heuristic). */
-function ThinkingTrace({
-  message,
-  streaming,
-  expanded,
-  display,
-  onToggle,
-}: {
-  message: ChatItem;
-  streaming: boolean;
-  expanded: Record<number, boolean>;
-  display: DisplaySettings;
-  onToggle: (id: number, open: boolean) => void;
-}) {
-  const { t } = useTranslation("agent");
-  const open = expanded[message.id] ?? !display.collapse_thinking;
-  const contentRef = useRef<HTMLDivElement | null>(null);
-  const followRef = useRef(true);
-
-  // A user scroll (anywhere but the very bottom) suspends following; landing
-  // near the bottom (within a small margin, covering wheel overshoot and
-  // programmatic clamping) resumes it.
-  const handleScroll = useCallback(() => {
-    const el = contentRef.current;
-    if (!el) return;
-    followRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
-  }, []);
-
-  useLayoutEffect(() => {
-    const el = contentRef.current;
-    if (!el || !streaming || !open || !followRef.current) return;
-    el.scrollTop = el.scrollHeight;
-  }, [message.text, streaming, open]);
-
-  return (
-    <TraceCollapsible open={open} onOpenChange={(next) => onToggle(message.id, next)}>
-      <TraceCollapsibleTrigger>
-        <TraceLine status={streaming ? "running" : undefined}>
-          <TraceIcon>
-            <Brain className="size-3.5" />
-          </TraceIcon>
-          <TraceTitle>{streaming ? t("thinking.streaming") : t("thinking.done")}</TraceTitle>
-          <TraceDescription>{formatTime(message.time)}</TraceDescription>
-        </TraceLine>
-      </TraceCollapsibleTrigger>
-      <TraceCollapsibleContent className="text-xs">
-        <div ref={contentRef} onScroll={handleScroll} className="max-h-64 overflow-y-auto">
-          <div className="whitespace-pre-wrap">{message.text}</div>
-        </div>
-      </TraceCollapsibleContent>
-    </TraceCollapsible>
-  );
-}
-
-/** Memoized per-row: streaming deltas change only the one streaming item's
- *  identity (see appendStreamDelta's immutability note), so every other row
- *  bails here instead of re-running markdown/tool rendering per token. All
- *  props must keep stable identities across renders for this to hold. */
-const MessageItem = memo(function MessageItem({ message, streamingId, display, expanded, onToggle, onCopy }: MessageItemProps) {
-  const { t } = useTranslation("agent");
-  const isStreaming = message.id === streamingId;
-
-  if (message.compaction) return <CompactionRow compaction={message.compaction} />;
-
-  if (message.role === "user") {
-    const attached = parseContextMessage(message.text);
-    return (
-      <div className="flex justify-end">
-        <div className="max-w-[85%] rounded-2xl rounded-br-md border border-primary/25 bg-primary/10 px-3.5 py-2.5 text-sm whitespace-pre-wrap sm:max-w-[75%]">
-          {attached?.text ?? message.text}
-          {attached && <details className="mt-2 whitespace-normal border-t pt-2 text-xs">
-            <summary className="cursor-pointer">{t("message.attachedRefs", { count: attached.resources.length })}</summary>
-            <div className="mt-2 flex max-h-64 flex-col gap-2 overflow-y-auto">
-              {attached.resources.map((resource, index) => <details key={index}>
-                <summary className="cursor-pointer">{contextKindLabel[resource.kind]} · {resource.title}</summary>
-                <p className="break-all text-muted-foreground">{resource.scope} · {resource.source}</p>
-                {resource.kind === "image" && resource.content.startsWith("data:image/") ? <img src={resource.content} alt={resource.title} className="mt-1 max-h-64 max-w-full object-contain" /> : <pre className="mt-1 whitespace-pre-wrap break-words">{resource.content}</pre>}
-              </details>)}
-            </div>
-          </details>}
-        </div>
-      </div>
-    );
-  }
-
-  if (message.role === "assistant") {
-    return (
-      <div className="group min-w-0">
-        <div className="mb-0.5 flex items-center gap-2 text-[11px] text-muted-foreground">
-          <span className="font-medium">{isStreaming ? t("message.generating") : t("message.assistant")}</span>
-          {isStreaming && <span className="size-1.5 animate-pulse rounded-full bg-sky-400" />}
-          <span>{formatTime(message.time)}</span>
-          {message.usage && <span className="truncate">{message.usage}</span>}
-          <button
-            type="button"
-            className="ml-auto shrink-0 opacity-0 transition hover:text-foreground group-hover:opacity-100"
-            aria-label={t("message.copyReply")}
-            onClick={() => onCopy(message.text)}
-          >
-            <Copy className="size-3" />
-          </button>
-        </div>
-        <IntelligentResponse text={message.text} streaming={isStreaming} fallback={<AssistantMarkdown text={message.text} streaming={isStreaming} />} />
-      </div>
-    );
-  }
-
-  if (message.role === "thinking") {
-    return <ThinkingTrace message={message} streaming={isStreaming} expanded={expanded} display={display} onToggle={onToggle} />;
-  }
-
-  if (message.role === "tool") {
-    if (message.kind === "tool_call") {
-      const { name, input, inputJson } = parseToolCall(message.text);
-      const open = expanded[message.id] ?? !display.collapse_tool_calls;
-      return (
-        <TraceCollapsible open={open} onOpenChange={(next) => onToggle(message.id, next)}>
-          <TraceCollapsibleTrigger>
-            <TraceLine status={isStreaming ? "running" : undefined}>
-              <TraceIcon>
-                <Wrench className="size-3.5" />
-              </TraceIcon>
-              <TraceTitle>{name}</TraceTitle>
-              {input && (
-                <TraceDescription className="min-w-0 shrink max-w-[min(32rem,55vw)] truncate text-xs">
-                  {inputJson ? <ToolPayloadPreview value={inputJson} /> : preview(input)}
-                </TraceDescription>
-              )}
-            </TraceLine>
-          </TraceCollapsibleTrigger>
-          {input && (
-            <TraceCollapsibleContent className="max-h-48 overflow-y-auto font-mono text-[11px]">
-              <ToolPayloadView value={inputJson} fallback={input} />
-            </TraceCollapsibleContent>
-          )}
-        </TraceCollapsible>
-      );
-    }
-    if (message.kind === "tool_result") {
-      const { ok, content } = parseToolResult(message.text);
-      const resultJson = parseMaybeJson(content);
-      const open = expanded[message.id] ?? !display.collapse_tool_results;
-      return (
-        <TraceCollapsible open={open} onOpenChange={(next) => onToggle(message.id, next)}>
-          <TraceCollapsibleTrigger>
-            <TraceLine status={ok ? undefined : "error"}>
-              <TraceIcon>
-                {ok ? <CheckCircle2 className="text-emerald-500" /> : <XCircle />}
-              </TraceIcon>
-              <TraceTitle>{ok ? t("message.result") : t("message.failed")}</TraceTitle>
-              {content && (
-                <TraceDescription className="min-w-0 shrink max-w-[min(32rem,55vw)] truncate text-xs">
-                  {resultJson ? <ToolPayloadPreview value={resultJson} /> : preview(content)}
-                </TraceDescription>
-              )}
-            </TraceLine>
-          </TraceCollapsibleTrigger>
-          {content && (
-            <TraceCollapsibleContent className="max-h-48 overflow-y-auto font-mono text-[11px]">
-              {resultJson !== undefined ? (
-                <ToolPayloadView value={resultJson} fallback={content} />
-              ) : (
-                <div className={cn("whitespace-pre-wrap", !ok && "text-destructive")}>{content}</div>
-              )}
-            </TraceCollapsibleContent>
-          )}
-        </TraceCollapsible>
-      );
-    }
-    return (
-      <TraceLine>
-        <TraceIcon>
-          <Terminal />
-        </TraceIcon>
-        <TraceTitle>{message.text}</TraceTitle>
-      </TraceLine>
-    );
-  }
-
-  if (message.role === "error") {
-    return (
-      <div className="flex items-start gap-2.5 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-destructive">
-        <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-        <pre className="min-w-0 flex-1 font-sans text-xs whitespace-pre-wrap">{message.text}</pre>
-      </div>
-    );
-  }
-
-  if (message.role === "system") {
-    const label =
-      message.origin === "agent"
-        ? message.originFrom
-          ? t("message.agentFromLabel", { from: message.originFrom })
-          : t("message.agentLabel")
-        : t("message.systemLabel");
-    return (
-      <div className="mx-auto max-w-[85%] rounded-lg border border-border/60 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-        <span className="mr-2 font-medium">{label}</span>
-        <span className="whitespace-pre-wrap">{message.text}</span>
-      </div>
-    );
-  }
-
-  return <div className="text-center text-[11px] text-muted-foreground">{message.text}</div>;
-});
-
-/** The transcript viewport, extracted so it can be frozen by element
- *  identity: AgentWorkspace memoizes this element and reuses the committed
- *  one while its host tab is occluded (see the freeze gate in
- *  AgentWorkspace). Consumes no ambient context on purpose — a context
- *  update inside would defeat the element-identity bailout. */
-type TranscriptAreaProps = {
-  historyLoading: boolean;
-  hiddenCount: number;
-  blocks: ReturnType<typeof groupTraceSteps>;
-  streamingId: number | null;
-  display: DisplaySettings;
-  expanded: Record<number, boolean>;
-  onToggle: (id: number, open: boolean) => void;
-  onCopy: (text: string) => void;
-  empty: boolean;
-  loadEarlier: () => void;
-  atBottom: boolean;
-  onScrollToBottom: () => void;
-  setViewport: (node: HTMLDivElement | null) => void;
-};
-
-function TranscriptArea({ historyLoading, hiddenCount, blocks, streamingId, display, expanded, onToggle, onCopy, empty, loadEarlier, atBottom, onScrollToBottom, setViewport }: TranscriptAreaProps) {
-  const { t } = useTranslation("agent");
-  return <div className="relative flex min-h-0 flex-1">
-    <ScrollArea viewportRef={setViewport} className="min-h-0 flex-1" contentClassName="space-y-3 p-3 sm:p-4">
-      {historyLoading ? (
-        <TranscriptSkeleton />
-      ) : (
-        <>
-          {hiddenCount > 0 && (
-            <div className="flex justify-center pb-2">
-              <Button size="xs" variant="outline" onClick={loadEarlier}>
-                <ArrowUp />
-                {t("transcript.loadEarlier", { count: hiddenCount })}
-              </Button>
-            </div>
-          )}
-          {blocks.map((block) => {
-            const renderItem = (message: ChatItem) => (
-              <MessageItem
-                key={message.id}
-                message={message}
-                streamingId={streamingId}
-                display={display}
-                expanded={expanded}
-                onToggle={onToggle}
-                onCopy={onCopy}
-              />
-            );
-            return "trace" in block ? (
-              // Trace lists start at the same edge as assistant
-              // text — the avatar indent they used to clear is gone.
-              <Trace key={block.trace[0].id}>
-                {block.trace.map(renderItem)}
-              </Trace>
-            ) : (
-              renderItem(block.message)
-            );
-          })}
-          {empty && (
-            <div className="p-8 text-center text-sm text-muted-foreground">{t("transcript.empty")}</div>
-          )}
-        </>
-      )}
-    </ScrollArea>
-    {!atBottom && (
-      <button
-        type="button"
-        aria-label={t("transcript.scrollToBottom")}
-        onClick={onScrollToBottom}
-        className="absolute right-4 bottom-4 grid size-8 place-items-center rounded-full border bg-popover text-muted-foreground shadow-lg hover:bg-accent hover:text-foreground"
-      >
-        <ArrowDown className="size-4" />
-      </button>
-    )}
-  </div>;
-}
 
 export type AgentWorkspaceProps = {
   mode?: AgentWorkspaceMode;
@@ -494,6 +98,8 @@ export type AgentWorkspaceProps = {
   onCancel: () => void;
   /** 压缩对话(POST /agents/{id}/compact)——composer 内的 Archive 图标。 */
   onCompact: () => void;
+  /** Start a branch of the conversation at a message the transcript shows. */
+  onBranch: (role: "user" | "assistant", text: string) => void;
   /** Open view windows (paths) — mirrored into workbench agent tabs by
    *  the shell; shown here in the merged picker. */
   openTabs: string[];
@@ -510,7 +116,6 @@ export type AgentWorkspaceProps = {
   /** Activates a stored identity (switch if live, respawn otherwise)
    *  and makes it the active tab. */
   onResumeAgent: (agent: StoredAgent) => void;
-  onOpenDag: () => void;
   onOpenFlow: () => void;
 };
 
@@ -547,6 +152,7 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
 
   const target = dockedSlot ?? detachedRef.current!;
   const [expanded, setExpanded] = useState<Record<number, boolean>>({});
+  const [expandedWork, setExpandedWork] = useState<Record<number, boolean>>({});
   const [agentPickerOpen, setAgentPickerOpen] = useState(false);
   // Server-side identity search: keystrokes debounce into one bounded
   // `GET /storage/agents?q=…` page instead of loading the whole table.
@@ -596,10 +202,19 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
     setExpanded((current) => ({ ...current, [id]: open }));
   }, []);
 
+  const toggleWork = useCallback((id: number, open: boolean) => {
+    setExpandedWork((current) => ({ ...current, [id]: open }));
+  }, []);
+
   // Stable copy callback — MessageItem is memoized and an inline closure
   // here would break every row's memo on every render.
+  // Copying says how it went: the copy helper reports the outcome as text.
   const copyMessage = useCallback((text: string) => {
-    void copyText(text);
+    void copyText(text).then((outcome) => {
+      const failed = i18next.t("agent:copy.failed", { reason: "" });
+      if (outcome.startsWith(failed)) toast.error(outcome);
+      else toast.success(outcome);
+    });
   }, []);
 
   const applyWindowStart = useCallback((next: number) => {
@@ -728,10 +343,14 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
     hiddenCount,
     blocks: traceBlocks,
     streamingId: streaming?.id ?? null,
+    agentWorking: isAgentWorkingStatus(running),
     display,
     expanded,
     onToggle: toggleExpand,
+    expandedWork,
+    onToggleWork: toggleWork,
     onCopy: copyMessage,
+    onBranch: props.onBranch,
     empty: !messages.length && !streaming,
     loadEarlier,
     atBottom,
@@ -874,21 +493,7 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
         <>
           {transcriptElement}
 
-          {!!props.queuedMessages?.length && (
-            <section aria-label={t("queued.ariaLabel")} className="mx-3 mt-2 shrink-0 overflow-hidden rounded-lg border border-primary/20 bg-primary/5">
-              <div className="flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground" role="status"><CircleDashed className="size-3.5" aria-hidden="true" />{t("queued.title")}<span className="tabular-nums">{props.queuedMessages.length}</span></div>
-              <ol className="max-h-40 space-y-2 overflow-y-auto px-3 pb-3">
-                {props.queuedMessages.map((item, index) => {
-                  const parsed = parseContextMessage(item.text);
-                  return <li key={item.id} className="rounded-md border bg-background/60 px-2.5 py-2 text-xs">
-                    <div className="mb-1 flex items-center justify-between gap-2 text-[10px] text-muted-foreground"><span>{t("queued.messageN", { n: index + 1 })}</span><span>{item.status === "sending" ? t("queued.sending") : t("queued.queuedWaiting")}</span></div>
-                    <p className="max-h-24 overflow-y-auto whitespace-pre-wrap leading-relaxed [overflow-wrap:anywhere]">{parsed?.text ?? item.text}</p>
-                    {!!parsed?.resources.length && <p className="mt-1 text-[10px] text-muted-foreground">{t("queued.attachedRefs", { count: parsed.resources.length })}</p>}
-                  </li>;
-                })}
-              </ol>
-            </section>
-          )}
+          <QueuedMessages messages={props.queuedMessages ?? []} />
           <ContextBasket />
           <AgentComposer
             contextControl={props.contextControl}
@@ -911,7 +516,6 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
             onSend={sendMessage}
             onCancel={props.onCancel}
             onCompact={props.onCompact}
-            onOpenDag={props.onOpenDag}
           />
         </>
       ) : (

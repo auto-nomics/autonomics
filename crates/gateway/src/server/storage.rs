@@ -105,6 +105,14 @@ pub(crate) async fn rename_storage_agent(
     // against. The identity re-activates under the new path on demand.
     if renamed {
         state.control.evict_agent(&old_name);
+        if let Err(error) = state
+            .infra
+            .wiki
+            .sync_agent_cells(id, Some(new_name.clone()))
+            .await
+        {
+            tracing::warn!(%id, %error, "failed to sync wiki agent cells after rename");
+        }
     }
     // Identity event: every connected frontend rebinds its views from the
     // old path to the new one, not just the caller that issued the rename.

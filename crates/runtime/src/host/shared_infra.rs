@@ -341,7 +341,8 @@ impl SharedInfra {
         let rcsb = Arc::new(RcsbClient::new());
         let memory = open_memory(config).await?;
         let bib = open_bibliography(config, &file_storage).await?;
-        let wiki = open_wiki(config, &file_storage).await?;
+        let wiki = open_wiki(config, &file_storage, storage.clone()).await?;
+        spawn_wiki_agent_sync(&turso_store, &wiki);
 
         tracing::info!("SharedInfra::open: all infrastructure ready");
 
@@ -1027,6 +1028,7 @@ async fn open_agent_storage(config: &RuntimeConfig) -> Result<Arc<TursoAgentStor
 async fn open_wiki(
     config: &RuntimeConfig,
     file_storage: &Arc<OpendalFileStorage>,
+    agent_storage: Arc<dyn AgentStorage>,
 ) -> Result<Arc<WikiHandle>> {
     let wiki_db = config.wiki_db_path.clone();
     tracing::info!(
@@ -1047,8 +1049,40 @@ async fn open_wiki(
         .await
         .map_err(|error| Error::Other(format!("open Wiki task board: {error}")))?;
     Ok(Arc::new(
-        wiki::service::start(Arc::new(storage)).with_task_board(board),
+        wiki::service::start_with_agent_storage(Arc::new(storage), agent_storage)
+            .with_task_board(board),
     ))
+}
+
+/// Forward durable user/assistant text commits in `agent.db` into any wiki
+/// `agent` cells referencing that agent so wiki search stays up to date.
+fn spawn_wiki_agent_sync(agent_store: &Arc<TursoAgentStorage>, wiki: &Arc<WikiHandle>) {
+    let mut rx = agent_store.subscribe_transcript_updates();
+    let store = Arc::clone(agent_store);
+    let wiki = Arc::clone(wiki);
+    tokio::spawn(async move {
+        loop {
+            match rx.recv().await {
+                Ok(session_id) => {
+                    let agent_id = match store.session_agent_id(session_id).await {
+                        Ok(Some(id)) => id,
+                        Ok(None) => continue,
+                        Err(error) => {
+                            tracing::debug!(%session_id, %error, "wiki agent sync: session lookup failed");
+                            continue;
+                        }
+                    };
+                    if let Err(error) = wiki.sync_agent_cells(agent_id, None).await {
+                        tracing::debug!(%agent_id, %error, "wiki agent sync failed");
+                    }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                    tracing::debug!(skipped, "wiki agent sync listener lagged");
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    });
 }
 
 /// Open the dedicated memory knowledge database and build the process-wide

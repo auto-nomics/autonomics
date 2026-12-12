@@ -10,10 +10,11 @@
 //     editor's markdown round trip, and navigates the same way.
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
-import { cellsRoute, openCellEditor } from './wiki-cell-helpers.mjs';
+import { cellDraft, cellsRoute, openCellEditor } from './wiki-cell-helpers.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
+import { switchMode } from './wiki-cell-helpers.mjs';
 
 const TOKEN = 'test-token-123';
 const SESSION = 'session-abc-123';
@@ -388,20 +389,10 @@ try {
   assert.equal(await editorBody.locator('code .md-citation, code .md-citation-group').count(), 0, 'code stays literal in the editor');
   await page.screenshot({ path: '/tmp/wiki-citation-edit.png' });
 
-  const mode = (name) => wiki.getByRole('button', { name, exact: true }).click();
-  await mode('所见即所得');
-  await editorGroups.nth(3).waitFor();
-  assert.deepEqual(await editorGroups.allTextContents(), GROUPS, 'WYSIWYG uses the same numbering');
-  await mode('双列编辑');
-  const sourceEditor = wiki.locator('textarea.vditor-sv');
-  const preview = wiki.locator('.vditor-preview');
-  const original = await sourceEditor.inputValue();
-  for (const source of SOURCES) assert.ok(original.includes(source), `source mode shows ${source}`);
-  await sourceEditor.fill(`前言 [@jones2021.ab]。\n\n${original}`);
-  await preview.locator('sup.md-citation-group').nth(4).waitFor();
-  assert.deepEqual(await preview.locator('sup.md-citation-group').allTextContents(), ['1', '2', '2,1', '3–5,2', '4'], 'inserting a first reference renumbers the preview');
-  await sourceEditor.fill(original);
-  await mode('实时渲染');
+  const mode = (name) => switchMode(wiki, name);
+  // The Markdown behind the marks keeps every citekey.
+  const source = await cellDraft(page, 'entry-1');
+  for (const citation of SOURCES) assert.ok(source.includes(citation), `the Markdown keeps ${citation}`);
   await editorGroups.nth(3).waitFor();
 
   // Typing and converting back to Markdown keeps every original citekey.

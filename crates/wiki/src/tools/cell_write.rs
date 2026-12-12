@@ -36,9 +36,9 @@ pub struct WikiWriteCellInput {
     operation: Operation,
     #[desc = "Target cell ID for update, move, or delete"]
     cell_id: Option<String>,
-    #[desc = "Cell kind for insert: md or plan"]
+    #[desc = "Cell kind for insert: md, plan, image, demo, quiz, or agent"]
     kind: Option<String>,
-    #[desc = "Markdown string or structured plan, required for insert and update"]
+    #[desc = "Cell body matching kind (string for md; {steps, notes} for plan; {entry_id, attachment_id, filename} for image/demo; MedQuiz JSON for quiz; {agent_id, agent_path} for agent), required for insert and update"]
     body: Option<Value>,
     #[desc = "Zero-based final position for move or insert. Insert defaults to the end"]
     position: Option<usize>,

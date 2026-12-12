@@ -109,13 +109,16 @@ function AgentWorkspaceHost({ path, visible, runtime, onSpawn }: { path: string;
         return runtime.sendMessageTo(path, extras.length ? serializeContext([...attached, ...extras]) : context);
       }}
       onCancel={() => void gatewayRequest("POST", `/agents/${path}/cancel`).catch(cause => void appAlert({ title: i18n.t("common:alert.operationFailed"), description: String(cause), destructive: true }))}
+      onBranch={(role, text) => void runtime.branchFrom(path, role, text)
+        // Select, then open: the same way a click in the agent list opens one.
+        .then(branchPath => { if (branchPath) select(branchPath); })
+        .catch(cause => void appAlert({ title: i18n.t("common:alert.operationFailed"), description: String(cause), destructive: true }))}
       onCompact={() => void gatewayRequest("POST", `/agents/${path}/compact`).catch(cause => void appAlert({ title: i18n.t("common:alert.operationFailed"), description: String(cause), destructive: true }))}
       modelCatalog={runtime.modelCatalog} modelGroups={runtime.modelGroups} modelInfo={runtime.agentModels[path]} onLoadModelCatalog={runtime.loadModelCatalog} onChangeModel={runtime.setAgentModel}
       agentEffort={runtime.agentEfforts[path]} onRefreshEffort={refreshEffort} onChangeEffort={runtime.setAgentEffort}
       onSelectAgent={select} openTabs={runtime.openTabs} onCloseAgent={runtime.closeTab} onSpawn={onSpawn}
       storedAgents={runtime.storedAgents} onSearchStoredAgents={query => void runtime.refreshStoredAgents(query)}
       onResumeAgent={agent => { void runtime.resumeAgent(agent).then(() => openAgentEditor(runtime.agents.find(item => item.agent_id === agent.id)?.path ?? agent.name)).catch(cause => void appAlert({ title: i18n.t("common:alert.operationFailed"), description: String(cause), destructive: true })); }}
-      onOpenDag={() => openEditor({ kind: "dag", params: { agentPath: path } })}
       onOpenFlow={() => openEditor({ kind: "flow", params: { agentPath: path } })} />
   </ContextBasketScope>;
 }
@@ -127,7 +130,7 @@ export function WorkbenchShell({ runtime }: { runtime: AgentRuntime }) {
   const isDesktop = useMediaQuery("(min-width: 768px)");
   const mobile = !isDesktop;
   useWorkbenchKeybindings();
-  useWikiTaskNotices(openWikiEntryEditor);
+  useWikiTaskNotices(openWikiEntryEditor, () => openEditor({ kind: "wiki-task-board" }));
 
   const [spawnOpen, setSpawnOpen] = useState(false);
 
@@ -214,17 +217,12 @@ export function WorkbenchShell({ runtime }: { runtime: AgentRuntime }) {
     void gatewayRequest("POST", `/agents/${runtime.activeAgent}/compact`).catch((cause) => void appAlert({ title: i18n.t("common:alert.operationFailed"), description: String(cause), destructive: true }));
   }, [runtime.activeAgent]);
 
-  const openDag = useCallback(() => {
-    if (runtime.activeAgent) openEditor({ kind: "dag", params: { agentPath: runtime.activeAgent } });
-  }, [runtime.activeAgent]);
-
   // Runtime-dependent commands (owner "shell-runtime").
   useEffect(() => registerCommands("shell-runtime", [
     { id: "agent.new", title: t("commands.newAgent"), category: "agent", keywords: "spawn create start profile", run: () => setSpawnOpen(true) },
     { id: "agent.cancel", title: t("commands.cancelAgent"), category: "agent", keywords: "stop abort interrupt", run: cancel },
     { id: "agent.compact", title: t("commands.compactConversation"), category: "agent", keywords: "compress summarize context", run: compact },
     { id: "agent.model", title: t("commands.selectModel"), category: "config", keywords: "model provider api key activate", run: () => openEditor({ kind: "config" }) },
-    { id: "agent.dag", title: t("commands.viewDag"), category: "data", keywords: "graph pipeline topology node edge", run: openDag },
     { id: "agent.open", title: t("commands.openAgentTab"), category: "agent", keywords: "open chat transcript window", run: () => openAgentEditor(runtime.activeAgent) },
     { id: "view.thinking", title: t("commands.toggleThinking"), category: "view", keywords: "collapse fold reasoning", run: () => void runtime.toggleDisplay("collapse_thinking") },
     { id: "view.tool-calls", title: t("commands.toggleToolCalls"), category: "view", keywords: "collapse fold function call", run: () => void runtime.toggleDisplay("collapse_tool_calls") },
@@ -233,7 +231,7 @@ export function WorkbenchShell({ runtime }: { runtime: AgentRuntime }) {
     { id: "go.library", title: t("commands.library"), category: "research", keywords: "papers articles fulltext collections", run: () => openBibliographyEditor("library") },
     { id: "go.discover", title: t("commands.discover"), category: "research", keywords: "federated search sources subscriptions", run: () => openBibliographyEditor("discover") },
     { id: "go.subscriptions", title: t("commands.subscriptions"), category: "research", keywords: "feeds rss atom inbox", run: () => openBibliographyEditor("subscriptions") },
-  ]), [runtime, cancel, compact, openDag, t, i18n.language]);
+  ]), [runtime, cancel, compact, t, i18n.language]);
 
   const logout = useCallback(() => void runtime.logout(), [runtime]);
 

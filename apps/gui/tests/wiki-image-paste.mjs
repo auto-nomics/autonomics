@@ -218,10 +218,9 @@ try {
   await native.waitForFunction(() => [...document.querySelectorAll('[data-wiki-pane="first"] img')].some(img => img.alt === 'desktop.png' && img.naturalWidth > 0));
   const upload = await native.evaluate(() => window.nativeCalls.find(call => call.command === 'upload_wiki_image'));
   assert.equal(upload.args.dataBase64, pngBase64);
-  for (const mode of ['wysiwyg', 'sv', 'ir']) {
-    const shortcut = { wysiwyg: '7', sv: '9', ir: '8' }[mode];
-    await native.keyboard.press(`Alt+Control+${shortcut}`);
-    await first(native).locator(mode === 'sv' ? '.vditor-sv' : `.vditor-${mode} [contenteditable="true"]`).waitFor({ state: 'visible' });
+  for (const [mode, selector] of [['ir', '.vditor-ir [contenteditable="true"]'], ['sv', '.vditor-sv']]) {
+    await native.keyboard.press(`Alt+Control+${mode === 'ir' ? '8' : '9'}`);
+    await first(native).locator(selector).waitFor({ state: 'visible' });
   }
   await saveButton(native).click();
   await native.waitForFunction(() => window.cellPuts.length > 0);

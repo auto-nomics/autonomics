@@ -11,7 +11,7 @@
 
 import { lazy, Suspense, useCallback, useEffect, useRef } from "react";
 import i18n from "@/i18n";
-import { ArrowLeft, ArrowRight, Bot, Compass, FileText, FolderCode, GitFork, Library, ListChecks, Network, NotebookText, Rss, Server, Settings } from "lucide-react";
+import { ArrowLeft, ArrowRight, Bot, Compass, FileText, FolderCode, Library, ListChecks, Network, NotebookText, Rss, Server, Settings } from "lucide-react";
 import type { BibliographyWorkspace } from "@/features/bibliography";
 import { BibliographyView } from "@/features/bibliography";
 import { useBibliographySidebarSlot } from "@/features/bibliography/sidebar-slot";
@@ -29,7 +29,7 @@ import { getEntryDemoDiagnostics } from "@/features/wiki/demo-diagnostics";
 import { boundedContextText, editorContextSnapshot } from "./editor-context-snapshots";
 import { PluginManager } from "@/features/plugins/plugin-manager";
 import { VfsFileEditorBody } from "@/features/vfs";
-import { ConfigView, DagView, FlowView } from "@/features/system";
+import { ConfigView, FlowView } from "@/features/system";
 import { HpcJobsEditorView } from "@/features/hpc";
 import { leafName } from "@/features/agent";
 import { registerEditorKind, editorKind, type EditorContext } from "./editor-registry";
@@ -117,15 +117,6 @@ function ConfigEditorBody({ initialTab }: { initialTab?: string }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-3">
       <ConfigView activeAgent={runtime.activeAgent} initialTab={initialTab} />
-    </div>
-  );
-}
-
-function DagEditorBody({ editor }: EditorContext) {
-  const agentPath = String(editor.params.agentPath ?? "");
-  return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <DagView key={agentPath} activeAgent={agentPath} />
     </div>
   );
 }
@@ -450,15 +441,6 @@ export function registerWorkbenchEditorKinds(): void {
   // Non-PDF attachments (images, tables, media, arbitrary files) open in the
   // attachment viewer kind.
   registerAttachmentViewerEditorKind();
-
-  registerEditorKind({
-    kind: "dag",
-    title: (editor) => `DAG · ${leafName(String(editor.params.agentPath ?? ""))}`,
-    name: (editor) => `Agent DAG (${String(editor.params.agentPath ?? "")})`,
-    icon: () => GitFork,
-    body: DagEditorBody,
-    mount: "keep-alive",
-  });
 
   registerEditorKind({
     kind: "flow",
