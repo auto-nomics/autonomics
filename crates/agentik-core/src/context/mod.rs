@@ -33,7 +33,6 @@
 //! - `compaction` — context compaction: head/tail selection, summarization
 //!   prompt, token estimation, old-tool-output pruning.
 //! - `tool_images` — re-attaching tool-returned images for vision models.
-//! - `acp` — ACP session integration.
 //! - `workflow` — the agent loop: `run_context`, `agent_workflow`, the
 //!   streaming `request`, retries, and background wait watchers.
 //!
@@ -43,7 +42,6 @@
 
 pub mod error;
 
-mod acp;
 mod compaction;
 mod core;
 mod messages;

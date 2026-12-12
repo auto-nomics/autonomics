@@ -21,6 +21,8 @@ pub struct GatewayState {
     pub contexts: ContextCache,
     pub control: HostControl,
     pub infra: SharedInfra,
+    /// Independent external ACP harness & session manager.
+    pub acp: Arc<acp::AcpManager>,
     /// Read-only Docker Hub lookup client used by the user approval flow.
     pub dockerhub: Arc<DockerHubClient>,
     /// Handle to the model actor (owns the app DB, the default model

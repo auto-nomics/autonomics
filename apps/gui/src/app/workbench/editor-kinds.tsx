@@ -11,7 +11,8 @@
 
 import { lazy, Suspense, useCallback, useEffect, useRef } from "react";
 import i18n from "@/i18n";
-import { ArrowLeft, ArrowRight, Bot, Compass, FileText, FolderCode, GitFork, Library, ListChecks, Network, NotebookText, Rss, Server, Settings } from "lucide-react";
+import { ArrowLeft, ArrowRight, Bot, Compass, FileText, FolderCode, GitFork, Library, ListChecks, Network, NotebookText, Rss, Server, Settings, SlidersHorizontal, Terminal } from "lucide-react";
+import { AcpHarnessesView, AcpSessionView, registerAcpOpeners } from "@/features/acp";
 import type { BibliographyWorkspace } from "@/features/bibliography";
 import { BibliographyView } from "@/features/bibliography";
 import { useBibliographySidebarSlot } from "@/features/bibliography/sidebar-slot";
@@ -43,7 +44,9 @@ import {
   setContainerView,
   setSidebarCollapsed,
   closeEditor,
+  editorKey,
   allGroups,
+  openEditor,
   openWikiEntryEditor,
   patchEditorState,
   useWorkbenchState,
@@ -134,6 +137,27 @@ function FlowEditorBody({ editor }: EditorContext) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <FlowView key={agentPath} activeAgent={agentPath} />
+    </div>
+  );
+}
+
+function AcpSessionEditorBody({ editor, tab }: EditorContext) {
+  const sessionId = String(editor.params.sessionId ?? "");
+  const focused = useActiveEditorContext().editor?.id === editor.id;
+  useEffect(() => {
+    if (focused) setContainer("acp");
+  }, [focused]);
+  const onTitleChange = useCallback(
+    (title: string) => {
+      tab?.setTitle(title);
+      const current = (editor.state as { title?: string } | null)?.title;
+      if (current !== title) patchEditorState(editor.id, { title });
+    },
+    [editor.id, editor.state, tab],
+  );
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <AcpSessionView sessionId={sessionId} onTitleChange={onTitleChange} />
     </div>
   );
 }
@@ -462,6 +486,45 @@ export function registerWorkbenchEditorKinds(): void {
     name: (editor) => `Agent Flow (${String(editor.params.agentPath ?? "")})`,
     icon: () => Network,
     body: FlowEditorBody,
+    mount: "keep-alive",
+  });
+
+  // Independent external ACP harnesses & sessions
+  registerAcpOpeners({
+    openSession: (sessionId, title) => {
+      openEditor({
+        kind: "acp-session",
+        params: { sessionId },
+        state: title ? { title } : undefined,
+      });
+    },
+    openHarnesses: () => {
+      openEditor({ kind: "acp-harnesses" });
+    },
+    closeSession: (sessionId) => {
+      closeEditor(`acp-session:${editorKey({ sessionId })}`);
+    },
+  });
+
+  registerEditorKind({
+    kind: "acp-harnesses",
+    title: () => i18n.t("workbench:editorKinds.acpHarnesses"),
+    name: () => "ACP Harnesses",
+    icon: () => SlidersHorizontal,
+    body: () => <AcpHarnessesView />,
+    mount: "keep-alive",
+  });
+
+  registerEditorKind({
+    kind: "acp-session",
+    title: (editor) =>
+      (editor.state as { title?: string } | null)?.title ||
+      i18n.t("workbench:editorKinds.acpSession"),
+    name: (editor) =>
+      (editor.state as { title?: string } | null)?.title ||
+      String(editor.params.sessionId ?? ""),
+    icon: () => Terminal,
+    body: AcpSessionEditorBody,
     mount: "keep-alive",
   });
 }

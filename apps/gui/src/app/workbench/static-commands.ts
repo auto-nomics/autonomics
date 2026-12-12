@@ -58,6 +58,11 @@ registerCommands("shell", [
     setContainer("agents");
     setContainerView("agents", "overview");
   } },
+  { id: "workbench.open-acp", title: i18n.t("workbench:commands.openAcp"), category: "go", keywords: "acp external harness sessions claude codex dsh", run: () => {
+    setContainer("acp");
+    setSidebarCollapsed(false);
+  } },
+  { id: "workbench.open-acp-harnesses", title: i18n.t("workbench:commands.openAcpHarnesses"), category: "go", keywords: "acp harness config probe claude-agent-acp codex dsh", run: () => openEditor({ kind: "acp-harnesses" }) },
   { id: "workbench.open-config", title: i18n.t("workbench:commands.openConfig"), category: "go", keywords: "config model provider preferences", run: () => openEditor({ kind: "config" }) },
   { id: "workbench.open-hpc-jobs", title: i18n.t("workbench:commands.openHpcJobs"), category: "go", keywords: "hpc slurm jobs monitors queue 任务", run: () => openEditor({ kind: "hpc-jobs" }) },
   { id: "workbench.open-vfs", title: i18n.t("workbench:commands.openVfs"), category: "go", keywords: "vfs files browse mounts upload downloads 文件 浏览", run: () => {

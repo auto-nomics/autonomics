@@ -1,0 +1,526 @@
+//! Domain and wire types for the independent ACP harness & session subsystem.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// How an ACP session handles `session/request_permission` requests from
+/// the external harness.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub enum PermissionMode {
+    /// Pause and ask the user for every permission request.
+    #[default]
+    Ask,
+    /// Auto-approve read/search/think calls and edits confined within the
+    /// session working directory; ask for shell execution, deletion, or
+    /// outside-workspace paths.
+    AutoAllowWorkspace,
+    /// Auto-approve every permission request using the harness's allow option.
+    AutoAllowAll,
+}
+
+impl PermissionMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Ask => "ask",
+            Self::AutoAllowWorkspace => "auto_allow_workspace",
+            Self::AutoAllowAll => "auto_allow_all",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim() {
+            "auto_allow_workspace" => Self::AutoAllowWorkspace,
+            "auto_allow_all" => Self::AutoAllowAll,
+            _ => Self::Ask,
+        }
+    }
+}
+
+/// Persisted external ACP harness definition.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct HarnessConfig {
+    pub id: String,
+    pub name: String,
+    /// Optional preset slug (`claude-code`, `codex`, `dsh`, `opencode`, `gemini`, `custom`).
+    #[serde(default)]
+    pub preset: Option<String>,
+    /// Executable name or absolute path (e.g. `claude-agent-acp`, `ssh`).
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// Extra environment variables injected when spawning the harness.
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    /// Environment variables explicitly removed before spawning (e.g. `CLAUDECODE`).
+    #[serde(default)]
+    pub env_remove: Vec<String>,
+    /// Optional default working directory used when creating new sessions.
+    #[serde(default)]
+    pub default_cwd: Option<String>,
+    #[serde(default)]
+    pub permission_mode: PermissionMode,
+    /// Whether new sessions attach Autonomics's local Streamable HTTP `/mcp`
+    /// endpoint when the harness advertises `mcpCapabilities.http`.
+    #[serde(default = "default_true")]
+    pub attach_mcp: bool,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Input payload for creating, updating, or probing a harness configuration.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct HarnessInput {
+    pub name: String,
+    #[serde(default)]
+    pub preset: Option<String>,
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    #[serde(default)]
+    pub env_remove: Vec<String>,
+    #[serde(default)]
+    pub default_cwd: Option<String>,
+    #[serde(default)]
+    pub permission_mode: PermissionMode,
+    #[serde(default = "default_true")]
+    pub attach_mcp: bool,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+/// Built-in harness template enriched with local executable availability.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct HarnessPreset {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub command: String,
+    pub args: Vec<String>,
+    pub env: BTreeMap<String, String>,
+    pub env_remove: Vec<String>,
+    pub detected: bool,
+    pub resolved_path: Option<String>,
+}
+
+/// External harness identity reported during `initialize`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct AgentInfo {
+    pub name: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub version: Option<String>,
+}
+
+/// Negotiated ACP v1 capabilities summarized for UI display and runtime decisions.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct AgentCapabilitiesView {
+    #[serde(default)]
+    pub load_session: bool,
+    #[serde(default)]
+    pub resume_session: bool,
+    #[serde(default)]
+    pub close_session: bool,
+    #[serde(default)]
+    pub fork_session: bool,
+    #[serde(default)]
+    pub prompt_image: bool,
+    #[serde(default)]
+    pub prompt_embedded_context: bool,
+    #[serde(default)]
+    pub mcp_http: bool,
+    #[serde(default)]
+    pub mcp_sse: bool,
+    #[serde(default)]
+    pub raw: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct AuthMethodView {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+/// Result of probing a harness configuration via ACP `initialize`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct ProbeResult {
+    pub ok: bool,
+    pub latency_ms: u64,
+    #[serde(default)]
+    pub protocol_version: Option<u64>,
+    #[serde(default)]
+    pub agent_info: Option<AgentInfo>,
+    #[serde(default)]
+    pub capabilities: Option<AgentCapabilitiesView>,
+    #[serde(default)]
+    pub auth_methods: Vec<AuthMethodView>,
+    #[serde(default)]
+    pub stderr: Vec<String>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+/// One selectable value inside an ACP `configOption`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct ConfigOptionChoice {
+    pub value: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub group: Option<String>,
+}
+
+/// ACP v1 session configuration option (model, mode, reasoning level, etc.).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct ConfigOption {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub category: Option<String>,
+    pub current_value: String,
+    #[serde(default)]
+    pub options: Vec<ConfigOptionChoice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct SessionModeInfo {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct SessionModesState {
+    pub current_mode_id: String,
+    #[serde(default)]
+    pub available_modes: Vec<SessionModeInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct AvailableCommand {
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub input_hint: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct PlanEntry {
+    pub content: String,
+    #[serde(default)]
+    pub priority: Option<String>,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct ToolCallLocation {
+    pub path: String,
+    #[serde(default)]
+    pub line: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct PermissionOption {
+    pub option_id: String,
+    pub name: String,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct PendingPermission {
+    pub request_id: String,
+    pub session_id: String,
+    #[serde(default)]
+    pub tool_call_id: Option<String>,
+    pub title: String,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub locations: Vec<ToolCallLocation>,
+    #[serde(default)]
+    pub raw_input: Option<Value>,
+    #[serde(default)]
+    pub options: Vec<PermissionOption>,
+    pub created_at: i64,
+}
+
+/// User (or automatic policy) answer to an ACP permission request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub enum PermissionDecision {
+    Selected { option_id: String },
+    Cancelled,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct UsageInfo {
+    #[serde(default)]
+    pub used: Option<u64>,
+    #[serde(default)]
+    pub size: Option<u64>,
+    #[serde(default)]
+    pub cost_amount: Option<f64>,
+    #[serde(default)]
+    pub cost_currency: Option<String>,
+    #[serde(default)]
+    pub raw: Value,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub enum SessionStatus {
+    #[default]
+    Stopped,
+    Starting,
+    Idle,
+    Running,
+    WaitingPermission,
+    Error,
+}
+
+impl SessionStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Stopped => "stopped",
+            Self::Starting => "starting",
+            Self::Idle => "idle",
+            Self::Running => "running",
+            Self::WaitingPermission => "waiting_permission",
+            Self::Error => "error",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim() {
+            "starting" => Self::Starting,
+            "idle" => Self::Idle,
+            "running" => Self::Running,
+            "waiting_permission" => Self::WaitingPermission,
+            "error" => Self::Error,
+            _ => Self::Stopped,
+        }
+    }
+}
+
+/// Compact summary of one ACP session for sidebar lists and updates.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct SessionSummary {
+    pub id: String,
+    pub harness_id: String,
+    pub harness_name: String,
+    pub title: String,
+    pub cwd: String,
+    #[serde(default)]
+    pub external_session_id: Option<String>,
+    pub permission_mode: PermissionMode,
+    pub attach_mcp: bool,
+    pub mcp_attached: bool,
+    pub status: SessionStatus,
+    pub live: bool,
+    pub pending_permissions_count: usize,
+    #[serde(default)]
+    pub last_error: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// One persisted timeline record for an ACP session.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct StoredSessionEvent {
+    pub seq: i64,
+    pub session_id: String,
+    #[serde(default)]
+    pub turn_id: Option<String>,
+    pub kind: String,
+    pub payload: Value,
+    pub created_at: i64,
+}
+
+/// Full hydrated view of an ACP session for its editor tab.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct SessionDetail {
+    #[serde(flatten)]
+    pub summary: SessionSummary,
+    #[serde(default)]
+    pub agent_info: Option<AgentInfo>,
+    #[serde(default)]
+    pub capabilities: Option<AgentCapabilitiesView>,
+    #[serde(default)]
+    pub config_options: Vec<ConfigOption>,
+    #[serde(default)]
+    pub modes: Option<SessionModesState>,
+    #[serde(default)]
+    pub available_commands: Vec<AvailableCommand>,
+    #[serde(default)]
+    pub plan: Vec<PlanEntry>,
+    #[serde(default)]
+    pub usage: Option<UsageInfo>,
+    #[serde(default)]
+    pub pending_permissions: Vec<PendingPermission>,
+    #[serde(default)]
+    pub stderr: Vec<String>,
+    #[serde(default)]
+    pub events: Vec<StoredSessionEvent>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct CreateSessionRequest {
+    pub harness_id: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub permission_mode: Option<PermissionMode>,
+    #[serde(default)]
+    pub attach_mcp: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct UpdateSessionRequest {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub permission_mode: Option<PermissionMode>,
+    #[serde(default)]
+    pub attach_mcp: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct PromptRequest {
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct SetConfigOptionRequest {
+    pub config_id: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct SetModeRequest {
+    pub mode_id: String,
+}
+
+/// Real-time ACP events bridged onto the gateway SSE stream (`event: acp`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub enum AcpGatewayEvent {
+    HarnessesChanged,
+    SessionCreated {
+        session: SessionSummary,
+    },
+    SessionUpdated {
+        session: SessionSummary,
+    },
+    SessionDeleted {
+        session_id: String,
+    },
+    SessionEvent {
+        session_id: String,
+        event: StoredSessionEvent,
+    },
+    MessageChunk {
+        session_id: String,
+        turn_id: String,
+        text: String,
+    },
+    ThoughtChunk {
+        session_id: String,
+        turn_id: String,
+        text: String,
+    },
+    ToolCall {
+        session_id: String,
+        turn_id: String,
+        tool_call: Value,
+    },
+    PlanUpdated {
+        session_id: String,
+        entries: Vec<PlanEntry>,
+    },
+    ConfigOptionsUpdated {
+        session_id: String,
+        config_options: Vec<ConfigOption>,
+    },
+    ModeUpdated {
+        session_id: String,
+        current_mode_id: String,
+        modes: Option<SessionModesState>,
+    },
+    CommandsUpdated {
+        session_id: String,
+        commands: Vec<AvailableCommand>,
+    },
+    UsageUpdated {
+        session_id: String,
+        usage: UsageInfo,
+    },
+    PermissionRequested {
+        session_id: String,
+        permission: PendingPermission,
+    },
+    PermissionResolved {
+        session_id: String,
+        request_id: String,
+        decision: PermissionDecision,
+        auto_approved: bool,
+    },
+    StderrLine {
+        session_id: String,
+        line: String,
+    },
+    TurnFinished {
+        session_id: String,
+        turn_id: String,
+        stop_reason: String,
+        error: Option<String>,
+    },
+}

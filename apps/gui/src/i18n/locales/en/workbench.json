@@ -30,6 +30,8 @@
     "openWiki": "Open knowledge base",
     "openWikiGraph": "Open knowledge graph",
     "openAgents": "Show agent overview",
+    "openAcp": "Open external ACP sidebar",
+    "openAcpHarnesses": "Configure external ACP harnesses",
     "openConfig": "Open settings",
     "openHpcJobs": "Open HPC jobs",
     "openVfs": "Open VFS browser",
@@ -56,6 +58,7 @@
     "vfs": "Files",
     "canvases": "Canvases",
     "agents": "Agent",
+    "acp": "External ACP",
     "events": "Events",
     "notices": "Notices",
     "view": "view",
@@ -79,7 +82,9 @@
     "vfsDirty": "This file has unsaved changes; closing will discard them. Continue?",
     "loadCanvas": "Loading canvas editor…",
     "computeTargets": "Compute targets",
-    "hpcJobs": "HPC jobs"
+    "hpcJobs": "HPC jobs",
+    "acpHarnesses": "ACP Harnesses",
+    "acpSession": "ACP Session"
   },
   "panel": {
     "eventsEmpty": "No events yet — gateway frames appear here once you interact with an agent",

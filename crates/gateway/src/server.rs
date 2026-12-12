@@ -1,6 +1,7 @@
 //! The gateway's axum server: agent control surface, hydration queries,
 //! storage access, model-config API, and the SSE event stream.
 
+mod acp;
 mod agents;
 mod auth;
 mod compute;

@@ -119,6 +119,7 @@ members = [
   "crates/text-embedding",
   "crates/browser-use",
   "crates/wiki",
+  "crates/acp",
   "crates/research-protocol",
 ]
 resolver = "3"

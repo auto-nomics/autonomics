@@ -30,6 +30,8 @@
     "openWiki": "打开知识库",
     "openWikiGraph": "打开知识图谱",
     "openAgents": "显示 Agent 概览",
+    "openAcp": "打开外部 ACP 面板",
+    "openAcpHarnesses": "配置外部 ACP Harness",
     "openConfig": "打开设置",
     "openHpcJobs": "打开 HPC 任务",
     "openVfs": "打开 VFS 文件浏览器",
@@ -56,6 +58,7 @@
     "vfs": "文件",
     "canvases": "画布",
     "agents": "Agent",
+    "acp": "外部 ACP",
     "events": "事件流",
     "notices": "通知",
     "view": "视图",
@@ -79,7 +82,9 @@
     "vfsDirty": "该文件有未保存的修改，关闭将丢弃修改。继续？",
     "loadCanvas": "加载画布编辑器…",
     "computeTargets": "计算目标",
-    "hpcJobs": "HPC 任务"
+    "hpcJobs": "HPC 任务",
+    "acpHarnesses": "ACP Harness 管理",
+    "acpSession": "ACP 会话"
   },
   "panel": {
     "eventsEmpty": "暂无事件 — 与 agent 交互后这里显示网关帧流",
