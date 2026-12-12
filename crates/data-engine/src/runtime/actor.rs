@@ -77,10 +77,10 @@ impl AgentEngineActor {
             None => Ok(None),
         };
         if let Ok(Some(name)) = active {
-            if name != "main" {
-                if let Err(error) = self.switch_flow_ref(name, false).await {
-                    tracing::warn!(agent_id = %self.agent_id, %error, "could not restore active DAG ref");
-                }
+            if name != "main"
+                && let Err(error) = self.switch_flow_ref(name, false).await
+            {
+                tracing::warn!(agent_id = %self.agent_id, %error, "could not restore active DAG ref");
             }
         } else if let Err(error) = active {
             tracing::warn!(agent_id = %self.agent_id, %error, "could not read active DAG ref");

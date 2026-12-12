@@ -204,7 +204,7 @@ pub fn scan_image_refs(markdown: &str) -> Vec<String> {
 /// this internal object key. Hashing long names also preserves their identity.
 fn stored_filename(filename: &str) -> String {
     let encoded = encode_component(filename);
-    if encoded.len() <= 255 - 64 - 1 {
+    if encoded.len() < 255 - 64 {
         return encoded;
     }
     let name_hash = hex(&Sha256::digest(filename.as_bytes()));

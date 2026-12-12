@@ -177,10 +177,8 @@ impl Parser {
                         plain.push_str(&t);
                     }
                 }
-                Event::SoftBreak | Event::HardBreak => {
-                    if !in_code_block {
-                        plain.push('\n');
-                    }
+                Event::SoftBreak | Event::HardBreak if !in_code_block => {
+                    plain.push('\n');
                 }
                 _ => {}
             }

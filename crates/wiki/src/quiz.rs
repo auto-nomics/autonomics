@@ -171,9 +171,8 @@ impl Quiz {
 
 /// Parse a question as MedQuiz stores it. Anything else is refused.
 pub fn parse(content: &str) -> Result<Quiz> {
-    let quiz: Quiz = serde_json::from_str(content).map_err(|cause| {
-        crate::storage::error::Error::Unknown(format!("not a quiz: {cause}"))
-    })?;
+    let quiz: Quiz = serde_json::from_str(content)
+        .map_err(|cause| crate::storage::error::Error::Unknown(format!("not a quiz: {cause}")))?;
     quiz.validate()?;
     Ok(quiz)
 }
@@ -218,17 +217,32 @@ fn option_lines(out: &mut String, options: &[QuizOption]) {
 }
 
 fn analysis_section(out: &mut String, analysis: &QuizAnalysis) {
-    if let Some(point) = analysis.point.as_deref().map(str::trim).filter(|text| !text.is_empty()) {
+    if let Some(point) = analysis
+        .point
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+    {
         out.push_str("\n**要点**\n\n");
         out.push_str(point);
         out.push('\n');
     }
-    if let Some(discuss) = analysis.discuss.as_deref().map(str::trim).filter(|text| !text.is_empty()) {
+    if let Some(discuss) = analysis
+        .discuss
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+    {
         out.push_str("\n**解析**\n\n");
         out.push_str(discuss);
         out.push('\n');
     }
-    if let Some(ai) = analysis.ai_analysis.as_deref().map(str::trim).filter(|text| !text.is_empty()) {
+    if let Some(ai) = analysis
+        .ai_analysis
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+    {
         out.push_str("\n**AI 分析**\n\n");
         out.push_str(ai);
         out.push('\n');
@@ -266,11 +280,36 @@ fn single_answer(
 pub fn markdown(quiz: &Quiz) -> String {
     let mut out = String::new();
     match quiz {
-        Quiz::A1 { question, options, answer, origin, .. }
-        | Quiz::A2 { question, options, answer, origin, .. } => {
-            single_answer(&mut out, quiz.kind(), question, options, answer, &origin.analysis);
+        Quiz::A1 {
+            question,
+            options,
+            answer,
+            origin,
+            ..
         }
-        Quiz::X { question, options, answer, origin, .. } => {
+        | Quiz::A2 {
+            question,
+            options,
+            answer,
+            origin,
+            ..
+        } => {
+            single_answer(
+                &mut out,
+                quiz.kind(),
+                question,
+                options,
+                answer,
+                &origin.analysis,
+            );
+        }
+        Quiz::X {
+            question,
+            options,
+            answer,
+            origin,
+            ..
+        } => {
             out.push_str(question.trim());
             out.push_str("\n\n");
             option_lines(&mut out, options);
@@ -279,7 +318,12 @@ pub fn markdown(quiz: &Quiz) -> String {
             out.push_str("**\n");
             analysis_section(&mut out, &origin.analysis);
         }
-        Quiz::A3 { main_question, sub_quizzes, origin, .. } => {
+        Quiz::A3 {
+            main_question,
+            sub_quizzes,
+            origin,
+            ..
+        } => {
             out.push_str(main_question.trim());
             out.push('\n');
             for sub in sub_quizzes {
@@ -299,7 +343,12 @@ pub fn markdown(quiz: &Quiz) -> String {
             out.push('\n');
             analysis_section(&mut out, &origin.analysis);
         }
-        Quiz::B { questions, options, origin, .. } => {
+        Quiz::B {
+            questions,
+            options,
+            origin,
+            ..
+        } => {
             out.push_str("将以下陈述与选项对应：\n\n");
             for question in questions {
                 out.push_str("- **");
@@ -339,13 +388,22 @@ mod tests {
     #[test]
     fn a_question_round_trips_and_keeps_the_fields_medquiz_uses() {
         let quiz = parse(SINGLE).unwrap();
-        let Quiz::A1 { answer, options, origin, .. } = &quiz else {
+        let Quiz::A1 {
+            answer,
+            options,
+            origin,
+            ..
+        } = &quiz
+        else {
             panic!("expected an A1 question");
         };
         assert_eq!(origin.id, "665f0c1a2b3c4d5e6f70819a");
         assert_eq!(answer, "A");
         assert_eq!(options[2].oid, "C");
-        assert_eq!(origin.analysis.link, vec!["https://example.org/ref".to_string()]);
+        assert_eq!(
+            origin.analysis.link,
+            vec!["https://example.org/ref".to_string()]
+        );
         // Stored again, it is the same JSON shape: `type` is the tag.
         let again = serde_json::to_value(&quiz).unwrap();
         assert_eq!(again["type"], "A1");
@@ -371,32 +429,52 @@ mod tests {
         let x = json!({"_id": "q3", "type": "X", "question": "哪些是感染性疾病？", "options": [{"oid": "A", "text": "A. 结核"}, {"oid": "B", "text": "B. 骨折"}, {"oid": "C", "text": "C. 肝炎"}], "answer": ["A", "C"]});
         assert_eq!(x["type"], "X");
         let a3 = parse(&a3.to_string()).unwrap();
-        let Quiz::A3 { sub_quizzes, .. } = &a3 else { panic!("A3") };
+        let Quiz::A3 { sub_quizzes, .. } = &a3 else {
+            panic!("A3")
+        };
         assert_eq!(sub_quizzes[1].sub_quiz_id, 2);
         let text = markdown(&a3);
         assert!(text.starts_with("关于休克："), "{text}");
-        assert!(text.contains("**1. 失血量?**") && text.contains("**答案：** 1 B、2 A"), "{text}");
+        assert!(
+            text.contains("**1. 失血量?**") && text.contains("**答案：** 1 B、2 A"),
+            "{text}"
+        );
         let text = markdown(&parse(&b.to_string()).unwrap());
-        assert!(text.contains("1.** 疝内容物") && text.contains("**答案：** 1 A、2 B"), "{text}");
+        assert!(
+            text.contains("1.** 疝内容物") && text.contains("**答案：** 1 A、2 B"),
+            "{text}"
+        );
         let text = markdown(&parse(&x.to_string()).unwrap());
         assert!(text.contains("**答案：A、C**"), "{text}");
         let a2 = json!({"_id": "q4", "type": "A2", "question": "题干", "options": [{"oid": "E", "text": "E. 选项"}], "answer": "E"});
         let text = markdown(&parse(&a2.to_string()).unwrap());
-        assert!(text.contains("- **E.** E. 选项") && text.contains("**答案：E**"), "{text}");
+        assert!(
+            text.contains("- **E.** E. 选项") && text.contains("**答案：E**"),
+            "{text}"
+        );
         let _ = base;
     }
 
     #[test]
     fn what_is_not_a_question_is_refused_and_a_list_yields_each() {
         assert!(parse("just text").is_err());
-        assert!(parse(r#"{"type": "A1", "question": "no id", "answer": "A"}"#).is_err(), "a question without its id is refused");
-        assert!(parse(r#"{"_id": "q", "type": "Z"}"#).is_err(), "an unknown type is refused");
+        assert!(
+            parse(r#"{"type": "A1", "question": "no id", "answer": "A"}"#).is_err(),
+            "a question without its id is refused"
+        );
+        assert!(
+            parse(r#"{"_id": "q", "type": "Z"}"#).is_err(),
+            "an unknown type is refused"
+        );
         let pasted = json!([
             {"_id": "q1", "type": "A1", "question": "一", "options": [], "answer": "A"},
             {"_id": "q2", "type": "X", "question": "二", "options": [], "answer": ["A"]}
         ]);
         let quizzes = parse_many(&pasted).unwrap();
-        assert_eq!(quizzes.iter().map(Quiz::id).collect::<Vec<_>>(), vec!["q1", "q2"]);
+        assert_eq!(
+            quizzes.iter().map(Quiz::id).collect::<Vec<_>>(),
+            vec!["q1", "q2"]
+        );
         assert_eq!(parse_many(&pasted[0]).unwrap().len(), 1);
     }
 

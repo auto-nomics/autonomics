@@ -150,7 +150,7 @@ impl ToolFunction for UpdatePlanTool {
             let storage = Arc::clone(storage);
             let agent_id = self.handle.agent_id;
             let session_id = sess.session_id;
-            let _ = crate::supervise::spawn_safe(
+            crate::supervise::spawn_safe(
                 &tokio::runtime::Handle::current(),
                 "plan::save_plan",
                 async move {

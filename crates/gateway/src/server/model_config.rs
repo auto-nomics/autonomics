@@ -1,8 +1,8 @@
 //! Model provider and active-model handlers.
 
+use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::Json;
 
 use super::error::{GatewayError, GatewayResult};
 use super::state::GatewayState;

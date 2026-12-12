@@ -2326,10 +2326,11 @@ async fn archive_page_attachment(
             mode: ImportMode::Attach {
                 title: Some(format!(
                     "Archived page: {}",
-                    page_title
-                        .is_empty()
-                        .then(|| url.as_str())
-                        .unwrap_or(&page_title)
+                    if page_title.is_empty() {
+                        url.as_str()
+                    } else {
+                        page_title.as_str()
+                    }
                 )),
                 content_type: "text/html".into(),
                 make_preferred: false,

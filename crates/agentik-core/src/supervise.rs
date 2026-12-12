@@ -6,8 +6,9 @@
 //! so a bug in one task can never silently kill a background worker without
 //! leaving a trace.
 //!
-//! Fire-and-forget callers write `let _ = spawn_safe(...)`: dropping the
-//! `JoinHandle` does not abort the task, and panics are already logged inside.
+//! Fire-and-forget callers call `spawn_safe(...)` and discard the
+//! `JoinHandle`: dropping it does not abort the task, and panics are already
+//! logged inside.
 
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
@@ -40,9 +41,9 @@ fn panic_payload_to_string(payload: &Box<dyn std::any::Any + Send>) -> String {
 /// `tracing::error!` and the `JoinHandle` resolves to `Ok(Err(TaskPanic))`.
 ///
 /// Callers that need the result await the `JoinHandle`; fire-and-forget
-/// callers write `let _ = spawn_safe(...)` — the task keeps running after
-/// the handle is dropped and panics are still logged.  To spawn on the
-/// current runtime, pass `&tokio::runtime::Handle::current()`.
+/// callers call `spawn_safe(...)` and discard the handle — the task keeps
+/// running after the handle is dropped and panics are still logged.  To spawn
+/// on the current runtime, pass `&tokio::runtime::Handle::current()`.
 pub fn spawn_safe<F, T>(
     handle: &tokio::runtime::Handle,
     task_name: &str,

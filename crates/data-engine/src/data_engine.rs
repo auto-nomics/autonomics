@@ -16,6 +16,11 @@ use crate::dag_shell::{
 use crate::error::{Error, Result};
 use crate::node_registry::registry::NodeRegistry;
 
+/// Typed outputs of the most recent flow run, tied to the authored graph
+/// hash they were produced from.
+pub(crate) type FlowOutputs =
+    Arc<std::sync::RwLock<Option<(String, Vec<crate::workflow::InstanceRecord>)>>>;
+
 /// `DataEngine` is the core object that implements the data analysis engine.
 /// It orchestrates ingestion, transformation, and querying of datasets via a
 /// stage-model flow executed by the reactive scheduler.
@@ -46,8 +51,7 @@ pub struct DataEngine {
     pub(crate) flow_report:
         std::sync::Arc<std::sync::RwLock<Option<crate::flow::FlowRunReportSummary>>>,
     /// Typed outputs of the most recent run, tied to the authored graph hash.
-    pub(crate) flow_outputs:
-        Arc<std::sync::RwLock<Option<(String, Vec<crate::workflow::InstanceRecord>)>>>,
+    pub(crate) flow_outputs: FlowOutputs,
     /// Optional run-audit store. Flow runs record a [`RunRecord`] per
     /// invocation, and the session's flow + instance cache are persisted here
     /// so a restarted agent restores its workspace.

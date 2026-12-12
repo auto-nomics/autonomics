@@ -204,22 +204,22 @@ fn compact_status_text(c: &CompactState) -> String {
     let mut text = t!("tui.statusBar.compacting", phase = phase).to_string();
     if let Some(plan) = &c.plan {
         text.push_str(
-            &t!(
+            t!(
                 "tui.statusBar.compactHead",
                 tokens = format_tokens(plan.head_tokens),
                 messages = plan.head_messages
             )
-            .to_string(),
+            .as_ref(),
         );
     }
     if !c.summary.is_empty() {
         // chars/4 matches the backend's estimate heuristic.
         text.push_str(
-            &t!(
+            t!(
                 "tui.statusBar.compactGenerated",
                 tokens = format_tokens((c.summary.len() / 4) as u64)
             )
-            .to_string(),
+            .as_ref(),
         );
     }
     if let Some(started) = c.started_at {

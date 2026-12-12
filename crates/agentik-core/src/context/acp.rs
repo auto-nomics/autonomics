@@ -1,11 +1,11 @@
 use std::process::Stdio;
 use std::time::Duration;
 
-use agentik_sdk::types::messages::{ContentBlock, Message, Role};
 use agentik_sdk::AgentMessageExt;
+use agentik_sdk::types::messages::{ContentBlock, Message, Role};
 use agentik_types::{AgentEvent, AgentLifecycleStatus};
 use futures::StreamExt;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio_util::codec::{FramedRead, LinesCodec};
@@ -99,7 +99,7 @@ async fn probe_with(model_spec: &str, build: impl FnOnce() -> Result<Command>) -
                 reply: None,
                 stop_reason: None,
                 error: Some(error.to_string()),
-            }
+            };
         }
     };
     let program = command.as_std().get_program().to_owned();
@@ -643,7 +643,12 @@ mod tests {
         let report = probe("acp-claude-code:default").await;
         assert!(report.ok, "{report:#?}");
         // The harness may append its own notices after the reply.
-        assert!(report.reply.as_deref().is_some_and(|reply| reply.starts_with("OK")));
+        assert!(
+            report
+                .reply
+                .as_deref()
+                .is_some_and(|reply| reply.starts_with("OK"))
+        );
     }
 
     #[tokio::test]

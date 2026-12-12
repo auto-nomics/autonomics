@@ -398,7 +398,7 @@ impl StatefulWidget for DagTuiWidget<'_> {
             buf.set_string(
                 canvas.left(),
                 canvas.top(),
-                t!("tui.dag.noNodes").to_string(),
+                t!("tui.dag.noNodes"),
                 Style::default().fg(theme.text_faint),
             );
             return;
@@ -412,7 +412,7 @@ impl StatefulWidget for DagTuiWidget<'_> {
             buf.set_string(
                 canvas.left(),
                 canvas.top(),
-                t!("tui.dag.layoutFailed").to_string(),
+                t!("tui.dag.layoutFailed"),
                 Style::default().fg(theme.error),
             );
             return;

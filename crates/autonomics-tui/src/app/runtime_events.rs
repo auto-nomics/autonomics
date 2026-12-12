@@ -1174,7 +1174,7 @@ impl App {
         Fut: std::future::Future<Output = ()> + Send + 'static,
     {
         let task = make();
-        let _ = agentik_core::supervise::spawn_safe(&self.runtime_handle, name, task);
+        agentik_core::supervise::spawn_safe(&self.runtime_handle, name, task);
     }
 }
 

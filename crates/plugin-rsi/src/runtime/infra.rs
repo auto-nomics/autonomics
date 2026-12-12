@@ -274,12 +274,9 @@ impl PluginInfra {
             InstalledPluginSource::Local(source) => {
                 let before = self.store.registry_snapshot()?;
                 let repin = || -> Result<()> {
-                    crate::remove_installed_plugin_source(
-                        &self.store.registry_path(),
-                        plugin_name,
-                    )?;
+                    crate::remove_installed_plugin_source(self.store.registry_path(), plugin_name)?;
                     crate::write_local_plugin_source(
-                        &self.store.registry_path(),
+                        self.store.registry_path(),
                         plugin_name,
                         &source.path,
                         &source.commit,

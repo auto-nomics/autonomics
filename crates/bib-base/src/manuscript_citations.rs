@@ -159,10 +159,9 @@ pub async fn search_citekeys(
     prefix: &str,
     limit: usize,
 ) -> manuscript_core::Result<Vec<Article>> {
-    Ok(bib
-        .search_citekeys(prefix, limit.min(50))
+    bib.search_citekeys(prefix, limit.min(50))
         .await
-        .map_err(invalid)?)
+        .map_err(invalid)
 }
 
 /// Which of `keys` the library defines. Used to flag unresolved citations
