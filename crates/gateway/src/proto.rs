@@ -631,6 +631,30 @@ pub struct FetchCatalogRequest {
     pub base_url: String,
 }
 
+/// `POST /api/v1/model-config/providers/{name}/probe` — result of starting
+/// an ACP provider's harness, opening a throwaway session and asking for a
+/// one-word reply. `ok: false` always comes with the `stage` that broke and
+/// an `error` saying why.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct AcpProbeView {
+    pub ok: bool,
+    /// `launch`, `initialize`, `session` or `prompt`.
+    pub stage: String,
+    /// The harness program that was launched.
+    pub command: String,
+    pub protocol_version: Option<u64>,
+    /// Capabilities the harness declared in `initialize`.
+    #[schema(value_type = Object)]
+    pub agent_capabilities: serde_json::Value,
+    /// Current model and alternatives the harness listed in `session/new`.
+    #[schema(value_type = Object)]
+    pub models: serde_json::Value,
+    /// The harness's reply, trimmed.
+    pub reply: Option<String>,
+    pub stop_reason: Option<String>,
+    pub error: Option<String>,
+}
+
 /// Ollama embedding configuration exposed by `/embedding-config`.
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct EmbeddingConfigView {

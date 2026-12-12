@@ -485,7 +485,7 @@ async fn registrations_cover_all_tools() {
     let read = wiki_read_registrations(handle.clone());
     let write = wiki_write_registrations(handle);
     assert_eq!(read.len(), 10);
-    assert_eq!(write.len(), 12);
+    assert_eq!(write.len(), 13);
     assert!(
         write
             .iter()
@@ -792,4 +792,258 @@ async fn attach_image_tool_roundtrip() {
             .await,
     );
     assert!(msg.contains("base64"));
+}
+
+#[tokio::test]
+async fn cell_tools_preserve_structure_and_check_revisions_and_anchors() {
+    let storage = Arc::new(TursoWikiStorage::open_in_memory().await.unwrap());
+    let board = storage.task_board().await.unwrap();
+    let handle = Arc::new(start(storage));
+    let read = wiki_read_registrations(handle.clone());
+    let write = wiki_write_registrations(handle);
+    let find = |name| {
+        read.iter()
+            .chain(&write)
+            .find(|reg| reg.definition.name == name)
+            .unwrap()
+            .implementation
+            .as_ref()
+    };
+    let title = "Cell tools";
+    let make_plan = |title| json!({"steps": [{"title": title}], "notes": ""});
+    let created = json_of(
+        find("wiki_create")
+            .execute(json!({
+                "title": title,
+                "cells": [
+                    {"kind": "md", "body": "Repeated"},
+                    {"kind": "plan", "body": make_plan("Review")},
+                    {"kind": "md", "body": "Repeated"},
+                    {"kind": "md", "body": ""}
+                ]
+            }))
+            .await
+            .unwrap(),
+    );
+    let id = &created["id"];
+    let first = &created["cell_ids"][0];
+    let plan = &created["cell_ids"][1];
+    let last = &created["cell_ids"][2];
+    let empty = &created["cell_ids"][3];
+    let original = json_of(find("wiki_get").execute(json!({"id": id})).await.unwrap());
+    let revision = &original["revision"];
+    assert_eq!(original["cells"].as_array().unwrap().len(), 4);
+    let selected = json_of(
+        find("wiki_get")
+            .execute(json!({
+                "id": id, "cell_id": plan
+            }))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(selected["cells"], json!([original["cells"][1]]));
+    assert!(selected.get("content").is_none());
+
+    let task = serde_json::from_value(json!({
+        "entry_id": id, "entry_mtime": original["mtime"], "cell_id": plan, "step_id": "Review",
+        "quote": "Review", "instruction": "Check the note"
+    }))
+    .unwrap();
+    assert!(board.create(task).await.unwrap().is_some());
+
+    let missing_id = find("wiki_edit")
+        .execute(json!({
+            "id": id, "old_string": "Repeated", "new_string": "Edited"
+        }))
+        .await;
+    assert!(validation_message(missing_id).contains("cell_id"));
+
+    let edited = json_of(
+        find("wiki_edit")
+            .execute(json!({
+                "id": id, "cell_id": first, "expected_revision": revision,
+                "old_string": "Repeated", "new_string": "Edited"
+            }))
+            .await
+            .unwrap(),
+    );
+    let stale = find("wiki_write_cell")
+        .execute(json!({
+            "id": id, "expected_revision": revision, "operation": "delete", "cell_id": empty
+        }))
+        .await;
+    assert!(validation_message(stale).contains("重新读取"));
+
+    let patched = json_of(find("wiki_patch").execute(json!({
+        "id": id, "cell_id": last, "expected_revision": edited["revision"],
+        "patch": "*** Begin Patch\n*** Update File: note\n@@\n-Repeated\n+Patched\n*** End Patch"
+    })).await.unwrap());
+    let rejected = find("wiki_write_cell")
+        .execute(json!({
+            "id": id, "cell_id": plan, "expected_revision": patched["revision"],
+            "operation": "update", "body": make_plan("Renamed")
+        }))
+        .await;
+    assert!(validation_message(rejected).contains("Review"));
+
+    let inserted = json_of(
+        find("wiki_write_cell")
+            .execute(json!({
+                "id": id, "expected_revision": patched["revision"],
+                "operation": "insert", "kind": "plan", "body": make_plan("Unassigned")
+            }))
+            .await
+            .unwrap(),
+    );
+    let updated = json_of(
+        find("wiki_write_cell")
+            .execute(json!({
+                "id": id, "expected_revision": inserted["revision"], "cell_id": inserted["cell_id"],
+                "operation": "update", "body": make_plan("Renamed")
+            }))
+            .await
+            .unwrap(),
+    );
+    let moved = json_of(
+        find("wiki_write_cell")
+            .execute(json!({
+                "id": id, "expected_revision": updated["revision"],
+                "operation": "move", "cell_id": empty, "position": 0
+            }))
+            .await
+            .unwrap(),
+    );
+    find("wiki_write_cell")
+        .execute(json!({
+            "id": id, "expected_revision": moved["revision"],
+            "operation": "delete", "cell_id": inserted["cell_id"]
+        }))
+        .await
+        .unwrap();
+
+    let current = json_of(find("wiki_get").execute(json!({"id": id})).await.unwrap());
+    assert_eq!(current["cells"][0]["id"], *empty);
+    assert_eq!(
+        current["cells"][1]["body"].as_str().unwrap().trim_end(),
+        "Edited"
+    );
+    assert_eq!(current["cells"][2]["id"], *plan);
+    assert_eq!(current["cells"][2]["body"], original["cells"][1]["body"]);
+    assert_eq!(
+        current["cells"][3]["body"].as_str().unwrap().trim_end(),
+        "Patched"
+    );
+
+    find("wiki_restore_version")
+        .execute(json!({"id": id, "version": revision}))
+        .await
+        .unwrap();
+    let restored = json_of(find("wiki_get").execute(json!({"id": id})).await.unwrap());
+    assert_eq!(restored["cells"], original["cells"]);
+    assert_eq!(
+        restored["revision"],
+        current["revision"].as_i64().unwrap() + 1
+    );
+}
+
+#[tokio::test]
+async fn renaming_a_link_target_preserves_cell_ids_and_task_anchors() {
+    let storage = Arc::new(TursoWikiStorage::open_in_memory().await.unwrap());
+    let board = storage.task_board().await.unwrap();
+    let handle = Arc::new(start(storage));
+    let create = WikiCreateTool {
+        handle: handle.clone(),
+    };
+    let get = WikiGetTool {
+        handle: handle.clone(),
+    };
+    let update = WikiUpdateTool { handle };
+
+    create
+        .execute(json!({"title": "Old target", "content": ""}))
+        .await
+        .unwrap();
+    let source = json_of(create.execute(json!({
+        "title": "Source",
+        "cells": [
+            {"kind": "md", "body": "[[Old target]]"},
+            {"kind": "plan", "body": {"steps": [{"title": "Review [[Old target]]"}], "notes": ""}},
+            {"kind": "md", "body": ""}
+        ]
+    })).await.unwrap());
+    let entry = json_of(get.execute(json!({"id": source["id"]})).await.unwrap());
+    let task = serde_json::from_value(json!({
+        "entry_id": source["id"], "entry_mtime": entry["mtime"], "cell_id": source["cell_ids"][1],
+        "step_id": "Review [[Old target]]", "quote": "[[Old target]]", "instruction": "Check link"
+    }))
+    .unwrap();
+    assert!(board.create(task).await.unwrap().is_some());
+    let artifact = serde_json::from_value(json!({
+        "entry_id": source["id"], "cell_id": source["cell_ids"][1],
+        "step_id": "Review [[Old target]]", "kind": "note", "label": "Existing result"
+    }))
+    .unwrap();
+    board.add_artifact("test-agent", artifact).await.unwrap();
+
+    update
+        .execute(json!({"title": "Old target", "new_title": "New target"}))
+        .await
+        .unwrap();
+
+    let current = json_of(get.execute(json!({"id": source["id"]})).await.unwrap());
+    let ids: Vec<_> = current["cells"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|cell| cell["id"].clone())
+        .collect();
+    assert_eq!(json!(ids), source["cell_ids"]);
+    assert_eq!(current["cells"][0]["body"], "[[New target]]");
+    assert_eq!(
+        current["cells"][1]["body"]["steps"][0]["title"],
+        "Review [[New target]]"
+    );
+    assert_eq!(current["cells"][2], entry["cells"][2]);
+    let (task, _) = board.claim("test-agent").await.unwrap().unwrap();
+    assert_eq!(task.step_id.as_deref(), Some("Review [[New target]]"));
+    let cell_id = source["cell_ids"][1].as_str().unwrap().parse().unwrap();
+    let artifacts = board.list_artifacts(None, Some(cell_id)).await.unwrap();
+    assert_eq!(
+        artifacts[0].step_id.as_deref(),
+        Some("Review [[New target]]")
+    );
+}
+
+#[tokio::test]
+async fn editing_a_legacy_entry_materializes_its_first_cell() {
+    let (handle, _, get) = fixture().await;
+    let id = uuid::Uuid::new_v4().to_string();
+    handle
+        .create_entry(wiki::storage::types::KnowledgeEntryData {
+            id: id.clone(),
+            title: "Legacy".into(),
+            alias: Vec::new(),
+            tags: Vec::new(),
+            content: "Legacy body".into(),
+            ctime: 1,
+            mtime: 1,
+        })
+        .await
+        .unwrap();
+    let before = json_of(get.execute(json!({"id": id})).await.unwrap());
+    assert!(before["cells"][0]["id"].is_null());
+    let edit = WikiEditTool { handle };
+    let result = json_of(
+        edit.execute(json!({
+            "id": id,
+            "expected_revision": before["revision"],
+            "old_string": "Legacy body",
+            "new_string": "New body"
+        }))
+        .await
+        .unwrap(),
+    );
+    let after = json_of(get.execute(json!({"id": id})).await.unwrap());
+    assert_eq!(after["cells"][0]["id"], result["cell_id"]);
+    assert_eq!(after["content"], "New body");
 }

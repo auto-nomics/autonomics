@@ -59,6 +59,8 @@
     "tagsPlaceholder": "标签(逗号分隔)"
   },
   "reading": {
+    "editMeta": "编辑标题与标签",
+    "editMetaDescription": "标题、别名和标签属于词条本身；正文在各 cell 里编辑。",
     "modeAria": "视图切换",
     "readMode": "阅读模式",
     "editMode": "编辑模式",

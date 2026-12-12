@@ -6,10 +6,11 @@
 //     (resolved by citekey; a missing record says so);
 //   - clicking a mark (or the card's action) opens the bibliography
 //     library on that record;
-//   - 编辑模式 shows the same marks, keeps the source through the
+//   - the cell editor shows the same marks, keeps the source through the
 //     editor's markdown round trip, and navigates the same way.
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
+import { cellsRoute, openCellEditor } from './wiki-cell-helpers.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
@@ -79,7 +80,7 @@ const summary = (entry) => {
 
 const server = spawn(
   process.execPath,
-  ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1428', '--strictPort'],
+  ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1428', '--strictPort', '--bypass-lock'],
   { stdio: ['ignore', 'pipe', 'pipe'] },
 );
 let output = '';
@@ -195,9 +196,11 @@ try {
       await route.fulfill({ json: BACKLINK });
       return;
     }
-    if (path === '/api/v1/wiki/entries/entry-1/content' && request.method() === 'PUT') {
-      savedContent = ENTRY.content = request.postDataJSON().content;
-      await route.fulfill({ json: { mtime: ++ENTRY.mtime } });
+    // The entry is written through its cells; the body becomes their projection.
+    if (path === '/api/v1/wiki/entries/entry-1/cells') {
+      const writing = request.method() === 'PUT';
+      await cellsRoute(ENTRY, route);
+      if (writing) savedContent = ENTRY.content;
       return;
     }
     // REST 把链接 id 批量解析成 {id, title}(UI 只显示名称)。
@@ -372,8 +375,8 @@ try {
   await page.getByText('Jones 2021').first().waitFor({ timeout: 10_000 });
   await backToWiki();
 
-  // ── 编辑模式: same marks, source preserved, same navigation ──
-  await page.getByTitle('编辑模式').click();
+  // ── the cell editor: same marks, source preserved, same navigation ──
+  await openCellEditor(wiki);
   const editorBody = wiki.locator('[contenteditable="true"].vditor-reset:visible').first();
   const editorGroups = editorBody.locator('sup.md-citation-group[data-wiki-link-source]');
   await editorGroups.nth(2).waitFor({ timeout: 15_000 });
@@ -405,8 +408,8 @@ try {
   await editorBody.press('Control+End');
   await page.keyboard.type(' 引文校对。');
   const draft = await page.waitForFunction(async owner => {
-    const { content } = (await import('/src/features/wiki/wiki-document.ts')).findWikiDocument(owner).state;
-    return content.includes('引文校对。') && content;
+    const content = (await import('/src/features/wiki/cell-draft.ts')).getCellDraft(owner);
+    return content?.includes('引文校对。') && content;
   }, 'entry-1').then(handle => handle.jsonValue());
   for (const source of SOURCES) assert.ok(draft.includes(source), `citation source survives editing: ${JSON.stringify(draft)}`);
 
@@ -420,8 +423,8 @@ try {
   await page.getByText('Beta 2021').first().waitFor({ timeout: 10_000 });
 
   await backToWiki();
-  const saveResponse = page.waitForResponse(response => response.url().endsWith('/entries/entry-1/content') && response.request().method() === 'PUT');
-  await wiki.getByRole('button', { name: '保存', exact: true }).click();
+  const saveResponse = page.waitForResponse(response => response.url().endsWith('/entries/entry-1/cells') && response.request().method() === 'PUT');
+  await wiki.getByRole('button', { name: '保存 cell', exact: true }).click();
   await saveResponse;
   for (const source of SOURCES) assert.ok(savedContent.includes(source), `saved Markdown keeps ${source}`);
   assert.ok(savedContent.includes('引文校对。'));

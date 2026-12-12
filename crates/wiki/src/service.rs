@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use tokio::sync::{broadcast, mpsc, oneshot};
 
+use crate::cells::{Cell, CellInput};
 use crate::error::{Error, Result};
 use crate::storage::types::{
     AttachmentMeta, EntryVersionSummary, KnowledgeEntryData, ListEntrySummary, ListFilter,
@@ -18,11 +19,18 @@ use crate::storage::types::{
 };
 use crate::types::{RewrittenLinkSource, UpdateMetaOutcome};
 
-/// worker 从控制通道消费的命令。每条命令携带 oneshot 回执;调用方
-/// drop 回执即变为 fire-and-forget。
+/// 供 Agent 编辑的词条、cell 和修订号。
+pub struct CellDocument {
+    pub entry: KnowledgeEntryData,
+    pub cells: Vec<Cell>,
+    pub revision: i64,
+}
+
+/// worker 从控制通道消费的命令。每条命令携带 oneshot 回执。
 pub enum WikiCommand {
     CreateEntry {
         entry: KnowledgeEntryData,
+        cells: Vec<CellInput>,
         reply: oneshot::Sender<Result<()>>,
     },
     DeleteEntry {
@@ -64,6 +72,28 @@ pub enum WikiCommand {
         entries: Vec<KnowledgeEntryData>,
         reply: oneshot::Sender<Result<()>>,
     },
+    RewriteEntryLinks {
+        ids: Vec<uuid::Uuid>,
+        old: String,
+        new: String,
+        reply: oneshot::Sender<Result<Vec<RewrittenLinkSource>>>,
+    },
+    ListCells {
+        id: uuid::Uuid,
+        reply: oneshot::Sender<Result<Vec<crate::cells::Cell>>>,
+    },
+    GetCellDocument {
+        id: uuid::Uuid,
+        reply: oneshot::Sender<Result<CellDocument>>,
+    },
+    /// 整篇替换词条的 cell，拒绝过期的 mtime 或修订号。
+    SetCells {
+        id: uuid::Uuid,
+        cells: Vec<crate::cells::CellInput>,
+        expected_mtime: Option<i64>,
+        expected_revision: Option<i64>,
+        reply: oneshot::Sender<Result<KnowledgeEntryData>>,
+    },
     ListVersions {
         id: uuid::Uuid,
         reply: oneshot::Sender<Result<Vec<EntryVersionSummary>>>,
@@ -72,6 +102,11 @@ pub enum WikiCommand {
         id: uuid::Uuid,
         version: i64,
         reply: oneshot::Sender<Result<KnowledgeEntryData>>,
+    },
+    RestoreVersion {
+        id: uuid::Uuid,
+        version: i64,
+        reply: oneshot::Sender<Result<()>>,
     },
     GetInLinksBatch {
         ids: Vec<String>,
@@ -214,10 +249,14 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
     async fn run(mut self) {
         while let Some(command) = self.rx.recv().await {
             match command {
-                WikiCommand::CreateEntry { entry, reply } => {
+                WikiCommand::CreateEntry {
+                    entry,
+                    cells,
+                    reply,
+                } => {
                     let result = self
                         .store
-                        .create_entry(entry.clone())
+                        .create_entry_with_cells(entry.clone(), &cells)
                         .await
                         .map_err(Error::from);
                     if result.is_ok() {
@@ -295,6 +334,77 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
                     }
                     let _ = reply.send(result);
                 }
+                WikiCommand::RewriteEntryLinks {
+                    ids,
+                    old,
+                    new,
+                    reply,
+                } => {
+                    let result = self
+                        .store
+                        .rewrite_entry_links(ids, &old, &new)
+                        .await
+                        .map_err(Error::from);
+                    if let Ok(sources) = &result
+                        && !sources.is_empty()
+                    {
+                        self.notify(WikiChange::Updated {
+                            ids: sources.iter().map(|entry| entry.id.clone()).collect(),
+                        });
+                    }
+                    let _ = reply.send(result);
+                }
+                WikiCommand::ListCells { id, reply } => {
+                    let _ = reply.send(self.store.list_cells(id).await.map_err(Error::from));
+                }
+                WikiCommand::GetCellDocument { id, reply } => {
+                    let result = async {
+                        let entry = self.store.get_entry(id).await?;
+                        let cells = self.store.list_cells(id).await?;
+                        let revision = self.store.latest_revision(id).await?;
+                        Ok(CellDocument {
+                            entry,
+                            cells,
+                            revision,
+                        })
+                    }
+                    .await;
+                    let _ = reply.send(result);
+                }
+                WikiCommand::SetCells {
+                    id,
+                    cells,
+                    expected_mtime,
+                    expected_revision,
+                    reply,
+                } => {
+                    let result = async {
+                        let mut entry = self.store.get_entry(id).await?;
+                        if expected_mtime.is_some_and(|mtime| entry.mtime != mtime) {
+                            return Err(crate::storage::error::Error::Stale);
+                        }
+                        if cells.is_empty() {
+                            return Err(crate::storage::error::Error::Unknown(
+                                "an entry needs at least one cell".into(),
+                            ));
+                        }
+                        entry.mtime = chrono::Utc::now()
+                            .timestamp()
+                            .max(entry.mtime.saturating_add(1));
+                        self.store
+                            .set_cells_checked(entry.clone(), &cells, expected_revision)
+                            .await?;
+                        Ok(entry)
+                    }
+                    .await
+                    .map_err(Error::from);
+                    if result.is_ok() {
+                        self.notify(WikiChange::Updated {
+                            ids: vec![id.to_string()],
+                        });
+                    }
+                    let _ = reply.send(result);
+                }
                 WikiCommand::ListVersions { id, reply } => {
                     let _ = reply.send(self.store.list_versions(id).await.map_err(Error::from));
                 }
@@ -305,6 +415,19 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
                             .await
                             .map_err(Error::from),
                     );
+                }
+                WikiCommand::RestoreVersion { id, version, reply } => {
+                    let result = self
+                        .store
+                        .restore_version(id, version)
+                        .await
+                        .map_err(Error::from);
+                    if result.is_ok() {
+                        self.notify(WikiChange::Updated {
+                            ids: vec![id.to_string()],
+                        });
+                    }
+                    let _ = reply.send(result);
                 }
                 WikiCommand::GetInLinksBatch { ids, reply } => {
                     let _ = reply.send(
@@ -474,8 +597,20 @@ impl WikiHandle {
     }
 
     pub async fn create_entry(&self, entry: KnowledgeEntryData) -> Result<()> {
-        self.call(|reply| WikiCommand::CreateEntry { entry, reply })
-            .await
+        self.create_entry_with_cells(entry, Vec::new()).await
+    }
+
+    pub async fn create_entry_with_cells(
+        &self,
+        entry: KnowledgeEntryData,
+        cells: Vec<CellInput>,
+    ) -> Result<()> {
+        self.call(|reply| WikiCommand::CreateEntry {
+            entry,
+            cells,
+            reply,
+        })
+        .await
     }
 
     /// 软删除进回收站;`restore_entry` 恢复,`purge_entry` 净删。
@@ -598,30 +733,13 @@ impl WikiHandle {
             .iter()
             .filter_map(|s| uuid::Uuid::parse_str(s).ok())
             .collect();
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs() as i64)
-            .unwrap_or(0);
-        let parser = crate::markdown::Parser::new();
-        let mut rewritten = Vec::new();
-        let mut updates = Vec::new();
-        for mut src in self.get_entry_batch(ids).await? {
-            let content = parser.rewrite_wiki_link_target(&src.content, old_title, &entry.title);
-            if content == src.content {
-                continue;
-            }
-            src.content = content;
-            src.mtime = now;
-            rewritten.push(RewrittenLinkSource {
-                id: src.id.clone(),
-                title: src.title.clone(),
-            });
-            updates.push(src);
-        }
-        if !updates.is_empty() {
-            self.update_entry_batch(updates).await?;
-        }
-        Ok(rewritten)
+        self.call(|reply| WikiCommand::RewriteEntryLinks {
+            ids,
+            old: old_title.to_string(),
+            new: entry.title.clone(),
+            reply,
+        })
+        .await
     }
 
     pub async fn update_entry_batch(&self, entries: Vec<KnowledgeEntryData>) -> Result<()> {
@@ -629,7 +747,52 @@ impl WikiHandle {
             .await
     }
 
-    /// 版本历史(新→旧,仅元信息)。
+    /// 词条的 cell,按顺序。尚无 cell 的词条返回空。
+    pub async fn list_cells(&self, id: uuid::Uuid) -> Result<Vec<crate::cells::Cell>> {
+        self.call(|reply| WikiCommand::ListCells { id, reply })
+            .await
+    }
+
+    /// 整篇替换词条的 cell。`content` 变成 cell 的投影,`mtime` 由 worker
+    /// 更新,索引与版本快照一并重建。`expected_mtime` 过期返回
+    /// [`crate::storage::error::Error::Stale`]。返回写入后的词条。
+    pub async fn set_cells(
+        &self,
+        id: uuid::Uuid,
+        cells: Vec<crate::cells::CellInput>,
+        expected_mtime: i64,
+    ) -> Result<KnowledgeEntryData> {
+        self.call(|reply| WikiCommand::SetCells {
+            id,
+            cells,
+            expected_mtime: Some(expected_mtime),
+            expected_revision: None,
+            reply,
+        })
+        .await
+    }
+
+    pub async fn get_cell_document(&self, id: uuid::Uuid) -> Result<CellDocument> {
+        self.call(|reply| WikiCommand::GetCellDocument { id, reply })
+            .await
+    }
+
+    pub async fn set_cells_at_revision(
+        &self,
+        id: uuid::Uuid,
+        cells: Vec<CellInput>,
+        revision: i64,
+    ) -> Result<KnowledgeEntryData> {
+        self.call(|reply| WikiCommand::SetCells {
+            id,
+            cells,
+            expected_mtime: None,
+            expected_revision: Some(revision),
+            reply,
+        })
+        .await
+    }
+
     pub async fn list_versions(&self, id: uuid::Uuid) -> Result<Vec<EntryVersionSummary>> {
         self.call(|reply| WikiCommand::ListVersions { id, reply })
             .await
@@ -640,15 +803,10 @@ impl WikiHandle {
             .await
     }
 
-    /// 回滚到历史版本:取快照、mtime 提到现在、走普通更新 —— 追加新
-    /// 版本,历史不丢。
+    /// 回滚到历史版本，并追加新版本。
     pub async fn restore_version(&self, id: uuid::Uuid, version: i64) -> Result<()> {
-        let mut snapshot = self.get_version(id, version).await?;
-        snapshot.mtime = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs() as i64)
-            .unwrap_or(snapshot.mtime);
-        self.update_entry(snapshot).await
+        self.call(|reply| WikiCommand::RestoreVersion { id, version, reply })
+            .await
     }
 
     pub async fn get_in_links_batch(&self, ids: &[String]) -> Result<Vec<Vec<String>>> {

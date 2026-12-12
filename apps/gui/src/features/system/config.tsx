@@ -28,6 +28,23 @@ type Catalog = StateSnapshot["model_catalog"];
 type DisplaySettings = StateSnapshot["display_settings"];
 type Status = { kind: "ok" | "error"; text: string } | null;
 
+/** Harness notices can trail the reply; keep the summary to its first line. */
+function probeReply(reply: string | null) {
+  return (reply ?? "").split("\n")[0].trimEnd();
+}
+
+/** `POST /model-config/providers/{name}/probe` — an ACP harness check. */
+type AcpProbe = {
+  ok: boolean;
+  stage: string;
+  command: string;
+  protocol_version: number | null;
+  models: { currentModelId?: string } | null;
+  reply: string | null;
+  stop_reason: string | null;
+  error: string | null;
+};
+
 const inputClass = "h-8 w-full rounded-md border border-input bg-background px-2 text-sm";
 const selectClass = `${inputClass} appearance-none`;
 
@@ -105,6 +122,8 @@ export function ConfigView({ activeAgent, initialTab = "models" }: { activeAgent
   const [modelForm, setModelForm] = useState<CustomModelDraft | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [catalogBusy, setCatalogBusy] = useState<string | null>(null);
+  const [acpProbing, setAcpProbing] = useState<string | null>(null);
+  const [acpProbes, setAcpProbes] = useState<Record<string, AcpProbe>>({});
   const [status, setStatus] = useState<Status>(null);
   const [runtimeSaving, setRuntimeSaving] = useState(false);
   const [embeddingSaving, setEmbeddingSaving] = useState(false);
@@ -182,6 +201,34 @@ export function ConfigView({ activeAgent, initialTab = "models" }: { activeAgent
       setStatus({ kind: "ok", text: t("config.acpAdded", { provider: name }) });
     } catch (cause) {
       setStatus({ kind: "error", text: String(cause) });
+    }
+  };
+
+  // Starts the provider's harness in the daemon and asks it for a one-word
+  // reply, so a missing binary, a failed login and a dead harness each show
+  // up as a different failed stage.
+  const probeAcpProvider = async (providerName: string) => {
+    setAcpProbing(providerName);
+    setStatus({ kind: "ok", text: t("config.acpTesting", { provider: providerName }) });
+    try {
+      const probe = await gatewayRequest("POST", `/model-config/providers/${encodeURIComponent(providerName)}/probe`) as AcpProbe;
+      setAcpProbes((current) => ({ ...current, [providerName]: probe }));
+      const text = probe.ok
+        ? t("config.acpTestOk", { provider: providerName, command: probe.command, reply: probeReply(probe.reply) })
+        : t("config.acpTestFailed", {
+            provider: providerName,
+            stage: t(`config.acpStage.${probe.stage}`),
+            error: probe.error ?? probe.stop_reason ?? "",
+          });
+      setStatus({ kind: probe.ok ? "ok" : "error", text });
+    } catch (cause) {
+      setAcpProbes((current) => {
+        const { [providerName]: _dropped, ...rest } = current;
+        return rest;
+      });
+      setStatus({ kind: "error", text: String(cause) });
+    } finally {
+      setAcpProbing(null);
     }
   };
 
@@ -495,6 +542,11 @@ export function ConfigView({ activeAgent, initialTab = "models" }: { activeAgent
                       {!models.length && <p className="text-sm text-muted-foreground">{t("config.noModels")}</p>}
 
                       <div className="flex flex-wrap gap-2">
+                        {isAcp && (
+                          <Button size="sm" variant="secondary" disabled={acpProbing !== null} onClick={() => void probeAcpProvider(provider.name)}>
+                            {acpProbing === provider.name ? t("config.acpTesting", { provider: provider.name }) : t("config.acpTest")}
+                          </Button>
+                        )}
                         {!isAcp && provider.provider_type !== "openai" && (
                           <Button size="sm" variant="secondary" onClick={() => {
                             const opening = credentialProvider !== provider.name;
@@ -518,6 +570,31 @@ export function ConfigView({ activeAgent, initialTab = "models" }: { activeAgent
                           </Button>
                         )}
                       </div>
+
+                      {isAcp && (() => {
+                        const probe = acpProbes[provider.name];
+                        if (!probe) return null;
+                        return (
+                          <div role={probe.ok ? "status" : "alert"} data-acp-probe={probe.ok ? "ok" : "failed"} className={cn("rounded-md border p-3 text-sm", probe.ok ? "border-primary/40" : "border-destructive/40 text-destructive")}>
+                            <p className="font-medium">
+                              {probe.ok
+                                ? t("config.acpTestOk", { provider: provider.name, command: probe.command, reply: probeReply(probe.reply) })
+                                : t("config.acpTestFailed", {
+                                    provider: provider.name,
+                                    stage: t(`config.acpStage.${probe.stage}`),
+                                    error: probe.error ?? probe.stop_reason ?? "",
+                                  })}
+                            </p>
+                            <p className="mt-1 text-xs text-muted-foreground">
+                              {[
+                                t("config.acpProtocol", { version: probe.protocol_version }),
+                                probe.models?.currentModelId ? t("config.acpTestModel", { model: probe.models.currentModelId }) : null,
+                                probe.stop_reason ? t("config.acpStopReason", { reason: probe.stop_reason }) : null,
+                              ].filter(Boolean).join(" · ")}
+                            </p>
+                          </div>
+                        );
+                      })()}
 
                       {provider.provider_type === "openai" && (
                         <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">

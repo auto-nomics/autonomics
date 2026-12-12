@@ -9,6 +9,7 @@
 //! `title` 二选一([`resolve_entry`]),标题精确匹配未删除词条。
 
 mod attachments;
+mod cell_write;
 mod citations;
 mod create;
 mod delete;
@@ -53,6 +54,7 @@ use std::sync::Arc;
 use agentik_core::tools::{ToolError, ToolRegistration};
 use serde_json::json;
 
+use crate::cells::{CellBody, CellInput, encode_json};
 use crate::error::Error;
 use crate::service::WikiHandle;
 use crate::storage::error::Error as StorageError;
@@ -80,6 +82,10 @@ fn tool_err(e: Error) -> ToolError {
         Error::Storage(StorageError::EmptyTitle) => ToolError::ValidationFailed {
             message: "标题 trim 后为空".to_string(),
         },
+        Error::Storage(StorageError::Stale) => {
+            validation("词条已有更新，请使用 wiki_get 重新读取后再修改")
+        }
+        Error::Storage(err @ StorageError::CellAnchorInUse { .. }) => validation(err.to_string()),
         other => svc_err(other),
     }
 }
@@ -165,16 +171,103 @@ async fn id_title_pairs(handle: &WikiHandle, ids: Vec<String>) -> Vec<serde_json
         .collect()
 }
 
-/// 把新正文写回词条:mtime 推进;倒排、`[[链接]]`、版本快照由存储层
-/// 同事务重建。patch/edit 失败时不会走到这里,零副作用。
-async fn write_content(
-    handle: &WikiHandle,
-    mut entry: KnowledgeEntryData,
-    new_content: String,
-) -> Result<(), ToolError> {
-    entry.content = new_content;
-    entry.mtime = unix_now();
-    handle.update_entry(entry).await.map_err(tool_err)
+fn validation(message: impl Into<String>) -> ToolError {
+    ToolError::ValidationFailed {
+        message: message.into(),
+    }
+}
+
+fn encode_body(kind: &str, body: &serde_json::Value) -> Result<String, ToolError> {
+    encode_json(kind, body)
+        .ok_or_else(|| validation(format!("未知 cell 类型: {kind}")))?
+        .map_err(|err| validation(format!("无效的 {kind} 正文: {err}")))
+}
+
+fn cell_json(cell: &crate::cells::Cell) -> Result<serde_json::Value, ToolError> {
+    let body = CellBody::parse(&cell.kind, &cell.content).map_err(svc_err)?;
+    Ok(json!({
+        "id": (!cell.id.is_empty()).then_some(&cell.id),
+        "position": cell.position,
+        "kind": body.kind(),
+        "body": body.as_json(),
+    }))
+}
+
+struct EditableCells {
+    entry_id: uuid::Uuid,
+    revision: i64,
+    cells: Vec<CellInput>,
+}
+
+impl EditableCells {
+    async fn load(
+        handle: &WikiHandle,
+        entry: KnowledgeEntryData,
+        expected_revision: Option<i64>,
+    ) -> Result<Self, ToolError> {
+        let entry_id = parse_entry_id(&entry.id)?;
+        let document = handle.get_cell_document(entry_id).await.map_err(tool_err)?;
+        if expected_revision.is_some_and(|expected| expected != document.revision) {
+            return Err(tool_err(StorageError::Stale.into()));
+        }
+        let mut cells: Vec<_> = document
+            .cells
+            .into_iter()
+            .map(|cell| CellInput {
+                id: Some(cell.id),
+                kind: cell.kind,
+                content: cell.content,
+            })
+            .collect();
+        if cells.is_empty() && !document.entry.content.trim().is_empty() {
+            cells.push(CellInput {
+                id: Some(uuid::Uuid::new_v4().to_string()),
+                kind: "md".into(),
+                content: document.entry.content,
+            });
+        }
+        Ok(Self {
+            entry_id,
+            revision: document.revision,
+            cells,
+        })
+    }
+
+    fn find(&self, id: &str) -> Result<usize, ToolError> {
+        self.cells
+            .iter()
+            .position(|cell| cell.id.as_deref() == Some(id))
+            .ok_or_else(|| validation("找不到该词条中的 cell，请使用 wiki_get 核对 cell ID"))
+    }
+
+    fn markdown_index(&self, id: Option<&str>) -> Result<usize, ToolError> {
+        let index = match id {
+            Some(id) => self.find(id)?,
+            None if self.cells.len() == 1 => 0,
+            None => {
+                return Err(validation(
+                    "请通过 wiki_get 读取词条并指定 Markdown cell 的 cell_id；空词条请用 wiki_write_cell 添加 cell",
+                ));
+            }
+        };
+        if self.cells[index].kind != "md" {
+            return Err(validation(
+                "文本编辑只适用于 Markdown cell，请使用 wiki_write_cell 编辑计划",
+            ));
+        }
+        Ok(index)
+    }
+
+    async fn save(self, handle: &WikiHandle) -> Result<i64, ToolError> {
+        if self.cells.is_empty() || self.cells.len() > 2_000 {
+            return Err(validation("词条须包含 1 到 2,000 个 cell"));
+        }
+        handle
+            .set_cells_at_revision(self.entry_id, self.cells, self.revision)
+            .await
+            .map_err(tool_err)?;
+        Ok(self.revision + 1)
+    }
 }
 
 // ═══════════════════════════ 注册(读/写两组) ═══════════════════════════
@@ -239,6 +332,10 @@ pub fn wiki_write_registrations(handle: Arc<WikiHandle>) -> Vec<ToolRegistration
         }
         .into(),
         WikiPurgeTool {
+            handle: handle.clone(),
+        }
+        .into(),
+        cell_write::WikiWriteCellTool {
             handle: handle.clone(),
         }
         .into(),

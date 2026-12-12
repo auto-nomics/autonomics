@@ -88,6 +88,17 @@ try {
   const errors = [];
   const sends = [];
   const tasks = [];
+  const artifacts = [];
+  const metaPuts = [];
+  // The entry's cells. Empty until the first save: until then the entry is
+  // read as one Markdown cell holding its whole body.
+  const doc = { mtime: ENTRY.mtime, cells: [] };
+  const cellText = cell => cell.kind === 'plan'
+    ? cell.body.steps.map(step => `- [ ] ${step.title}`).join('\n') : String(cell.body);
+  const project = () => {
+    ENTRY.content = doc.cells.map(cell => cellText(cell).trim()).join('\n\n');
+    ENTRY.mtime = doc.mtime;
+  };
   const context = await browser.newContext({ locale: "zh-CN", viewport: { width: 1440, height: 900 } });
   // Pre-open the agent as a view tab so it has a basket to receive into.
   await context.addInitScript(() => localStorage.setItem('autonomics.openTabs', JSON.stringify(['/root/alpha'])));
@@ -175,7 +186,43 @@ try {
       }
       return;
     }
+    if (path === `/api/v1/wiki/entries/${ENTRY.id}` && request.method() === 'PUT') {
+      const body = request.postDataJSON();
+      metaPuts.push(body);
+      if (body.new_title) ENTRY.title = body.new_title;
+      ENTRY.mtime += 1;
+      await route.fulfill({ json: { entry: ENTRY, renamed_count: 0 } });
+      return;
+    }
+    if (path === `/api/v1/wiki/entries/${ENTRY.id}/cells`) {
+      if (request.method() === 'PUT') {
+        const body = request.postDataJSON();
+        if (body.mtime !== doc.mtime) {
+          await route.fulfill({ status: 409, json: { error: 'stale mtime' } });
+          return;
+        }
+        doc.cells = body.cells.map((cell, index) => ({
+          id: cell.id || `cell-${index}-${Math.random().toString(36).slice(2, 8)}`,
+          position: index, kind: cell.kind, body: cell.body,
+        }));
+        doc.mtime += 1;
+        project();
+      }
+      const cells = doc.cells.length ? doc.cells
+        : [{ id: '', position: 0, kind: 'md', body: ENTRY.content }];
+      await route.fulfill({ json: { id: ENTRY.id, mtime: doc.mtime, cells } });
+      return;
+    }
+    if (path === '/api/v1/wiki/artifacts' && request.method() === 'GET') {
+      const cell = url.searchParams.get('cell_id');
+      await route.fulfill({ json: { artifacts: cell ? artifacts.filter(artifact => artifact.cell_id === cell) : artifacts } });
+      return;
+    }
     if (path === '/api/v1/wiki/entries' && request.method() === 'GET') {
+      if (title === ENTRY.title) {
+        await route.fulfill({ json: { entries: [ENTRY] } });
+        return;
+      }
       if (title === '邻居词条') {
         await route.fulfill({ json: { entries: [NEIGHBOR] } });
         return;
@@ -415,26 +462,114 @@ try {
   const dialog = lone.getByRole('dialog', { name: '发放任务' });
   await dialog.getByLabel('请 Agent 做什么').fill('核查这段文字');
   await dialog.getByRole('button', { name: '发放任务', exact: true }).click();
-  const annotations = lone.getByRole('region', { name: '任务批注' });
-  await annotations.getByText('核查这段文字', { exact: true }).waitFor();
+  await lone.getByText('任务已发放', { exact: true }).waitFor();
+  assert.equal(await lone.getByRole('region', { name: '任务批注' }).count(), 0, 'standalone WikiTaskAnnotations section is removed');
   assert.equal(tasks[0].entry_id, ENTRY.id);
   assert.equal(tasks[0].entry_mtime, ENTRY.mtime);
   assert.ok(ENTRY.content.includes(tasks[0].quote));
+  await lone.getByRole('button', { name: '任务看板', exact: true }).click();
+  await lone.getByRole('heading', { name: '任务看板', exact: true }).waitFor();
+  await lone.getByText('核查这段文字', { exact: true }).waitFor();
   await lone.bringToFront();
   tasks[0].status = 'completed';
-  tasks[0].result = '已核查原段';
+  tasks[0].result = '已完成 **原段核查** 并关联 [[番茄栽培]]';
   await lone.getByText('词条任务已完成', { exact: true }).waitFor({ timeout: 10_000 });
-  await annotations.getByText('已核查原段', { exact: true }).waitFor();
-  await annotations.getByRole('button', { name: '任务看板', exact: true }).click();
-  await lone.getByRole('heading', { name: '任务看板', exact: true }).waitFor();
+  await lone.locator('.wiki-task-md strong', { hasText: '原段核查' }).waitFor({ timeout: 10_000 });
+  await lone.locator('.wiki-task-md a[data-wikilink="番茄栽培"]').waitFor({ timeout: 10_000 });
   await lone.getByRole('button', { name: '打开词条', exact: true }).click();
-  await annotations.getByText('已核查原段', { exact: true }).waitFor();
+  await lone.locator('.wiki-properties').waitFor();
   assert.equal(sends.length, 1, 'task creation did not send an Agent chat message');
+
+  // The body is a list of cells. An entry saved before cells existed reads as one Markdown cell.
+  // Optional: capture what the cell layout looks like at this point.
+  if (process.env.WIKI_SCREENSHOT) {
+    await lone.locator('[data-cell-kind="md"]').first().hover();
+    await lone.waitForTimeout(400);
+    await lone.screenshot({ path: process.env.WIKI_SCREENSHOT });
+  }
+  const cellsOf = () => lone.locator('[data-cell-kind]');
+  const firstSave = doc.cells.length;
+  assert.equal(await cellsOf().count(), 1, 'a cell-less entry is one Markdown cell');
+  assert.equal(await cellsOf().first().getAttribute('data-cell-kind'), 'md');
+
+  // Clicking a cell selects it; clicking elsewhere, where nothing is focusable, clears the selection.
+  await cellsOf().first().locator('h1').click();
+  await cellsOf().first().waitFor({ state: 'attached' });
+  assert.equal(await cellsOf().first().getAttribute('data-cell-state'), 'command', 'clicking a cell selects it');
+  await lone.locator('.wiki-properties').click({ position: { x: 10, y: 10 } });
+  await cellsOf().first().waitFor({ state: 'attached' });
+  assert.equal(await cellsOf().first().getAttribute('data-cell-state'), 'none', 'clicking outside the notebook clears the selection');
+
+  // A plan cell is added, and its step files a task on the entry the step links to.
+  await lone.getByRole('button', { name: '计划', exact: true }).click();
+  const planCell = lone.locator('[data-cell-kind="plan"]');
+  await planCell.waitFor();
+  assert.equal(doc.cells.length, 2);
+  assert.equal(doc.cells[0].kind, 'md', 'the existing body became the first Markdown cell');
+  assert.equal(doc.cells[1].kind, 'plan');
+  const planId = doc.cells[1].id;
+  await planCell.getByLabel('新步骤').fill('复核结论 [[番茄栽培]]');
+  await planCell.getByRole('button', { name: '添加步骤' }).click();
+  const stepRow = planCell.getByRole('listitem').filter({ hasText: '复核结论' });
+  await stepRow.getByText('未发起', { exact: true }).waitFor();
+  assert.equal(doc.cells[1].body.steps[0].title, '复核结论 [[番茄栽培]]');
+  assert.ok(ENTRY.content.includes('- [ ] 复核结论 [[番茄栽培]]'), 'the entry body is the cells joined');
+  await stepRow.getByRole('button', { name: '发任务' }).click();
+  const stepDialog = lone.getByRole('dialog', { name: '发放任务' });
+  await stepDialog.getByLabel('请 Agent 做什么').fill('复核这段结论');
+  await stepDialog.getByRole('button', { name: '发放任务', exact: true }).click();
+  await stepRow.getByText('待认领', { exact: true }).waitFor();
+  assert.equal(tasks.at(-1).entry_id, ENTRY.id, 'the task landed on the entry the step links to');
+  assert.equal(tasks.at(-1).step_id, '复核结论 [[番茄栽培]]');
+  assert.equal(tasks.at(-1).cell_id, planId);
+  tasks.at(-1).status = 'completed';
+  tasks.at(-1).result = '已完成 **步骤复核**，详见 [[番茄栽培]]';
+  artifacts.push({ id: 'a-1', entry_id: ENTRY.id, cell_id: planId, step_id: '复核结论 [[番茄栽培]]', kind: 'flow_run',
+    label: 'flow', uri: null, run_id: 'run-1', agent: '/root/wiki_task_worker_1', superseded_by: null, created_at: 1 });
+  await stepRow.getByText('已完成', { exact: true }).waitFor({ timeout: 10_000 });
+  await stepRow.getByText('流程运行', { exact: true }).waitFor({ timeout: 10_000 });
+  await planCell.locator('details summary').click();
+  await planCell.locator('.wiki-task-md strong', { hasText: '步骤复核' }).waitFor({ timeout: 10_000 });
+  await planCell.locator('.wiki-task-md a[data-wikilink="番茄栽培"]').waitFor({ timeout: 10_000 });
+
+  // A Markdown cell is edited on its own, in place.
+  const mdCell = lone.locator('[data-cell-kind="md"]');
+  await mdCell.getByRole('button', { name: '编辑', exact: true }).click();
+  await mdCell.locator('.wiki-vditor').waitFor({ timeout: 20_000 });
+  await mdCell.getByRole('button', { name: '保存 cell', exact: true }).click();
+  await mdCell.locator('.wiki-vditor').waitFor({ state: 'detached', timeout: 20_000 });
+  assert.equal(doc.cells[0].kind, 'md');
+  assert.equal(doc.cells[0].body.trim(), ENTRY.content.split('\n\n- [ ] 复核结论')[0], 'the Markdown cell saved its own text');
+
+  // Cells can be reordered.
+  await planCell.getByRole('button', { name: '上移', exact: true }).click();
+  await lone.locator('[data-cell-kind]').first().waitFor({ state: 'attached' });
+  await stepRow.getByText('已完成', { exact: true }).waitFor();
+  assert.deepEqual(doc.cells.map(cell => cell.kind), ['plan', 'md']);
+  assert.ok(doc.cells.length > firstSave);
+  assert.equal(sends.length, 1, 'cell edits did not send an Agent chat message');
+
+  // There is no whole-document editor any more: no read/edit switch, and the
+  // entry's own title and tags are edited from a small dialog.
+  assert.equal(await lone.getByRole('group', { name: '视图切换' }).count(), 0, 'the read/edit switch is gone');
+  await lone.getByRole('button', { name: '编辑标题与标签', exact: true }).click();
+  const metaDialog = lone.getByRole('dialog', { name: '编辑标题与标签', exact: true });
+  await metaDialog.getByLabel('标题(唯一,自动 trim)').fill('番茄栽培二');
+  await metaDialog.getByRole('button', { name: '保存', exact: true }).click();
+  await lone.getByRole('heading', { name: '番茄栽培二', exact: true }).waitFor();
+  assert.equal(metaPuts.at(-1).new_title, '番茄栽培二');
+  assert.equal(metaPuts.at(-1).expected_mtime, doc.mtime, 'the save quotes the mtime it read');
   assert.deepEqual(errors, [], 'no page errors');
 
   await browser.close();
 } catch (error) {
   console.error(error);
+  // Optional: what every page looked like when the run failed.
+  if (process.env.WIKI_SCREENSHOT) {
+    for (const [index, open] of browser.contexts().flatMap(context => context.pages()).entries()) {
+      await open.screenshot({ path: `${process.env.WIKI_SCREENSHOT}.fail-${index}.png` }).catch(() => {});
+    }
+  }
   try { await browser?.close(); } catch {}
   server.kill();
   process.exit(1);

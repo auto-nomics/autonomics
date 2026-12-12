@@ -88,6 +88,23 @@ export async function createEntry(body: {
   return gatewayRequest("POST", "/wiki/entries", body);
 }
 
+/** One cell of an entry. `body` is the cell's structured body for its kind. */
+export type WikiCell = { id: string; position: number; kind: string; body: unknown };
+export type WikiCells = { id: string; mtime: number; cells: WikiCell[] };
+
+/** The cells of an entry, in order. An entry without cells reports one Markdown cell. */
+export async function getCells(entryId: string): Promise<WikiCells> {
+  return gatewayRequest("GET", `/wiki/entries/${entryId}/cells`);
+}
+
+/**
+ * Replace every cell of an entry. A cell without an `id` is created; the
+ * others keep theirs. `mtime` is the value last read; a stale one answers 409.
+ */
+export async function putCells(entryId: string, mtime: number, cells: { id?: string; kind: string; body: unknown }[]): Promise<WikiCells> {
+  return gatewayRequest("PUT", `/wiki/entries/${entryId}/cells`, { mtime, cells });
+}
+
 export async function updateEntryMeta(
   id: string,
   body: UpdateWikiMetaBody,

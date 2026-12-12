@@ -2,6 +2,7 @@ import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
+import { cellDraft, cellsRoute, openCellEditor, saveCell } from './wiki-cell-helpers.mjs';
 
 const origin = 'http://127.0.0.1:1441';
 const owner = 'a2666ff7-a305-456e-8f4e-a7733b7bc2f0';
@@ -34,12 +35,12 @@ const initial = [
   `![原有图片](wiki-attach://${owner}/${image})`, '', '最后一段', '',
 ].join('\n');
 const entry = { id: owner, title: '编辑器迁移', content: initial, alias: [], tags: [], ctime: 1, mtime: 1 };
-const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1441', '--strictPort']);
+const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1441', '--strictPort', '--bypass-lock']);
 let output = '', browser, page;
 vite.stdout.on('data', data => output += data);
 vite.stderr.on('data', data => output += data);
 const errors = [], external = [], missing = [];
-const draft = () => page.evaluate(async owner => (await import('/src/features/wiki/wiki-document.ts')).findWikiDocument(owner).state.content, owner);
+const draft = () => cellDraft(page, owner);
 const first = () => page.locator('[data-wiki-pane="first"]');
 const editor = () => first().locator('.vditor-ir [contenteditable="true"]');
 const mode = async name => {
@@ -61,7 +62,7 @@ try {
   page.on('request', request => { if (/^https?:/.test(request.url()) && !request.url().startsWith(origin)) external.push(request.url()); });
   page.on('response', response => { if (response.status() >= 400) missing.push(`${response.status()} ${response.url()}`); });
   await page.route(origin + '/', route => route.fulfill({ contentType: 'text/html', body: '<html><body></body></html>' }));
-  await page.route('**/api/v1/**', route => {
+  await page.route('**/api/v1/**', async route => {
     const url = new URL(route.request().url());
     const path = url.pathname;
     if (path.endsWith('/demo')) return route.fulfill({ json: demos.get(path.split('/').at(-2)) });
@@ -74,10 +75,8 @@ try {
     }
     if (path.endsWith('/attachments')) return route.fulfill({ json: { attachments: [...demos.values()].map(value => value.attachment) } });
     if (path.endsWith('/raw')) return route.fulfill({ contentType: 'image/png', body: png });
-    if (path.endsWith('/content') && route.request().method() === 'PUT') {
-      entry.content = route.request().postDataJSON().content;
-      return route.fulfill({ json: {} });
-    }
+    // The entry is written through its cells.
+    if (await cellsRoute(entry, route)) return;
     if (path.endsWith('/search')) return route.fulfill({ json: { results: [{ entry_id: target.id, score: 1 }] } });
     if (path.endsWith(target.id)) return route.fulfill({ json: target });
     if (path.endsWith(owner)) return route.fulfill({ json: entry });
@@ -95,6 +94,8 @@ try {
     wiki.registerWikiOpener((id, options) => window.wikiNavigations.push({ id, options }));
     const { mount } = await import('/tests/wiki-images-mount.tsx'); mount(owner, true);
   }, owner);
+  // The entry is a cell document; its Markdown cell is edited in place.
+  await openCellEditor(first());
   await editor().waitFor();
   await first().locator('.vditor-ir strong').waitFor();
   await first().locator('.vditor-ir table').waitFor();
@@ -119,25 +120,19 @@ try {
     viewport: heading.closest('.wiki-vditor-document').getBoundingClientRect().left,
   }));
   assert.ok(gutter.left >= gutter.viewport + 8, 'heading labels have an unclipped gutter');
-  const scrolling = await first().locator('.wiki-vditor-document').evaluate(async element => {
-    const metadata = element.querySelector('.wiki-editor-metadata');
-    element.scrollTop = 0;
-    await new Promise(requestAnimationFrame);
-    const before = metadata.getBoundingClientRect().top;
-    element.scrollTop = 180;
-    await new Promise(requestAnimationFrame);
-    const result = { distance: before - metadata.getBoundingClientRect().top, scroll: element.scrollTop, position: getComputedStyle(metadata).position };
-    element.scrollTop = 0;
-    return result;
-  });
-  assert.ok(scrolling.scroll > 0 && Math.abs(scrolling.distance - scrolling.scroll) < 1, JSON.stringify(scrolling));
-  assert.equal(scrolling.position, 'static', 'metadata scrolls with the document');
+  // Inside a cell the editor is as tall as its content: the page scrolls, not
+  // the cell, so the whole-document editor's internal scrolling is gone.
+  const sizing = await first().locator('.wiki-vditor-document').evaluate(element => ({
+    scroll: element.scrollHeight - element.clientHeight, position: getComputedStyle(element).position,
+  }));
+  assert.equal(sizing.scroll, 0, `the cell editor does not scroll on its own: ${JSON.stringify(sizing)}`);
 
   await editor().press('Control+End');
   await page.keyboard.type('即时编辑内容');
   // Save immediately, before Vditor's normal undo/input debounce.
-  await editor().press('Control+s');
-  await first().getByRole('heading', { name: entry.title, exact: true }).waitFor();
+  await saveCell(first());
+  await first().locator('.wiki-md').getByText('即时编辑内容', { exact: false }).waitFor();
+  assert.equal(entry.cells.length, 1, 'the body was saved as one Markdown cell');
   assert.ok(entry.content.includes('即时编辑内容'), entry.content);
   assert.ok(entry.content.includes('[[相关词条]]') && entry.content.includes('[[相关词条|别名显示]]'), entry.content);
   assert.ok(entry.content.includes(`wiki-attach://${owner}/${image}`), entry.content);
@@ -170,7 +165,7 @@ try {
   await demo.getByRole('button', { name: '停止演示' }).click();
   assert.equal(await demo.locator('iframe').count(), 0);
 
-  await first().getByTitle('编辑模式', { exact: true }).click();
+  await openCellEditor(first());
   await editor().waitFor();
   await mode('wysiwyg');
   const richEditor = first().locator('.vditor-wysiwyg [contenteditable="true"]');
@@ -196,7 +191,7 @@ try {
   await editor().getByText('双列实时预览验证', { exact: true }).waitFor();
   await editor().press('Control+End');
   await page.keyboard.type('模式切换后继续编辑');
-  await first().getByRole('button', { name: '保存', exact: true }).click();
+  await saveCell(first());
   await first().getByRole('heading', { name: entry.title, exact: true }).waitFor();
   assert.ok(entry.content.includes('模式切换后继续编辑'), entry.content);
   assert.ok(entry.content.includes('所见即所得编辑验证') && entry.content.includes('双列实时预览验证'), entry.content);
@@ -207,19 +202,24 @@ try {
   assert.ok(entry.content.includes('`\\(literal\\)`'), 'math-like code stays literal');
   assert.ok(entry.content.includes(demoFence(demoId, '原始演示')));
 
-  await first().getByTitle('编辑模式', { exact: true }).click();
+  await openCellEditor(first());
   await editor().press('Control+End');
   await page.keyboard.press('Enter');
   const previousLinks = (await draft()).split('[[相关词条]]').length;
   await page.keyboard.type('[[');
   await first().locator('.vditor-hint button').filter({ hasText: target.title }).click();
-  await page.waitForFunction(async ({ owner, previousLinks }) => (await import('/src/features/wiki/wiki-document.ts')).findWikiDocument(owner).state.content.split('[[相关词条]]').length > previousLinks, { owner, previousLinks });
+  await page.waitForFunction(async ({ owner, previousLinks }) => (await import('/src/features/wiki/cell-draft.ts')).getCellDraft(owner).split('[[相关词条]]').length > previousLinks, { owner, previousLinks });
 
-  // The other pane remains live when one editor is destroyed and re-created.
+  // The other pane is not editing this cell. It follows the entry once the
+  // cell is saved, and reopening the cell continues from the saved text.
   const second = page.locator('[data-wiki-pane="second"]');
-  await second.locator('.vditor-ir [contenteditable="true"]').press('Control+End');
+  await editor().press('Control+End');
   await page.keyboard.type('另一分屏编辑');
-  await page.waitForFunction(async owner => (await import('/src/features/wiki/wiki-document.ts')).findWikiDocument(owner).state.content.includes('另一分屏编辑'), owner);
+  await saveCell(first());
+  await second.locator('.wiki-md').getByText('另一分屏编辑', { exact: false }).waitFor();
+  assert.equal(entry.cells.length, 1, 'the other pane saved nothing of its own');
+  await openCellEditor(first());
+  assert.ok((await draft()).includes('另一分屏编辑'), 'the saved text is the draft when the cell reopens');
   await editor().getByText('另一分屏编辑', { exact: false }).waitFor();
   await page.evaluate(async () => { const theme = await import('/src/lib/theme.ts'); theme.setThemeMode('light'); });
   await page.waitForFunction(() => !document.querySelector('[data-wiki-pane="first"] .vditor')?.classList.contains('vditor--dark'));
@@ -257,10 +257,11 @@ try {
     const fixture = await import('/tests/wiki-images-mount.tsx');
     fixture.unmount(); fixture.mount(owner, true);
   }, owner);
+  await openCellEditor(first());
   await first().locator('.vditor-wysiwyg [contenteditable="true"]').waitFor({ state: 'visible' });
   assert.equal(await first().getByRole('button', { name: '所见即所得', exact: true }).getAttribute('aria-pressed'), 'true', 'the selected mode survives reopening');
 
-  await first().getByRole('button', { name: '保存', exact: true }).click();
+  await saveCell(first());
   await first().getByRole('heading', { name: entry.title, exact: true }).waitFor();
   await first().locator('summary').getByText('附件', { exact: true }).click();
   await first().getByRole('button', { name: '创建演示' }).click();
@@ -280,11 +281,12 @@ try {
     await offline.close();
   }
   await createDemo.getByRole('button', { name: '保存演示' }).click();
+  // Inserting the demo adds a Markdown cell at the end, saved at once.
+  const insertCells = page.waitForResponse(response => response.url().endsWith(`/entries/${owner}/cells`) && response.request().method() === 'PUT');
   await createDemo.getByRole('button', { name: '插入正文' }).click();
-  await mode('ir');
-  await editor().waitFor();
-  assert.ok((await draft()).includes(demoFence(savedDemoId, '新演示')));
-  await first().getByRole('button', { name: '保存', exact: true }).click();
+  await insertCells;
+  assert.ok(String(entry.cells.at(-1).body).includes(demoFence(savedDemoId, '新演示')), JSON.stringify(entry.cells));
+  assert.equal(entry.cells.length, 2, 'the demo became a cell of its own');
   const newDemo = first().locator('.wiki-md').getByRole('region', { name: '新演示' });
   await newDemo.getByRole('button', { name: '查看源码' }).click();
   const reviseDemo = page.getByRole('dialog', { name: '演示源码' });
@@ -305,7 +307,7 @@ try {
   assert.deepEqual(errors, []);
   assert.deepEqual(external, [], 'editing must work without a CDN');
   assert.deepEqual(missing, [], 'all runtime assets must be bundled');
-  console.log('Vditor: Markdown, mode switching, images, interactive demo playback and authoring passed');
+  console.log('Vditor (cell editing): Markdown, mode switching, images, interactive demo playback and authoring passed');
 } catch (error) {
   if (page) {
     console.error('page errors:', errors, 'missing:', missing);

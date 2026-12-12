@@ -122,12 +122,98 @@ pub trait WikiEntryStorage: Send + Sync {
     /// 批量覆盖式更新:单事务包裹,任一条失败(含规范化失败)则全部
     /// 回滚/拒绝。
     async fn update_entry_batch(&self, entries: &[KnowledgeEntryData]) -> Result<()>;
+    /// Apply a title change to references in the supplied entries.
+    async fn rewrite_entry_links(
+        &self,
+        ids: Vec<uuid::Uuid>,
+        old: &str,
+        new: &str,
+    ) -> Result<Vec<crate::types::RewrittenLinkSource>> {
+        let parser = crate::markdown::Parser::new();
+        let mut changed = Vec::new();
+        for mut entry in self.get_entry_batch(ids).await? {
+            let content = parser.rewrite_wiki_link_target(&entry.content, old, new);
+            if content != entry.content {
+                entry.content = content;
+                entry.mtime = chrono::Utc::now()
+                    .timestamp()
+                    .max(entry.mtime.saturating_add(1));
+                changed.push(entry);
+            }
+        }
+        self.update_entry_batch(&changed).await?;
+        Ok(changed
+            .into_iter()
+            .map(|entry| crate::types::RewrittenLinkSource {
+                id: entry.id,
+                title: entry.title,
+            })
+            .collect())
+    }
+
+    async fn create_entry_with_cells(
+        &self,
+        entry: KnowledgeEntryData,
+        cells: &[crate::cells::CellInput],
+    ) -> Result<()> {
+        if cells.is_empty() {
+            return self.create_entry(entry).await;
+        }
+        Err(Error::Unknown("this storage has no cells".into()))
+    }
+
+    async fn latest_revision(&self, id: uuid::Uuid) -> Result<i64> {
+        Ok(self
+            .list_versions(id)
+            .await?
+            .first()
+            .map_or(0, |v| v.version))
+    }
+
+    async fn set_cells_checked(
+        &self,
+        entry: KnowledgeEntryData,
+        cells: &[crate::cells::CellInput],
+        expected_revision: Option<i64>,
+    ) -> Result<()> {
+        if expected_revision.is_some() {
+            return Err(Error::Unknown(
+                "this storage has no revision-checked cell writes".into(),
+            ));
+        }
+        self.set_cells(entry, cells).await
+    }
+
+    /// 词条的 cell,按顺序。尚无 cell 的词条返回空,其正文仍是整篇
+    /// `content`;不支持 cell 的存储返回 [`Error::Unknown`]。
+    async fn list_cells(&self, id: uuid::Uuid) -> Result<Vec<crate::cells::Cell>> {
+        let _ = id;
+        Err(Error::Unknown("this storage has no cells".into()))
+    }
+    /// 整篇替换词条的 cell,并在同一事务里把 `content` 写成 cell 的投影、
+    /// 重建索引、追加版本快照。没有 `id` 的 cell 分到新 id。
+    async fn set_cells(
+        &self,
+        entry: KnowledgeEntryData,
+        cells: &[crate::cells::CellInput],
+    ) -> Result<()> {
+        let _ = (entry, cells);
+        Err(Error::Unknown("this storage has no cells".into()))
+    }
     /// 版本历史(新→旧),只有元信息;正文用
     /// [`WikiEntryStorage::get_version`] 取。
     async fn list_versions(&self, id: uuid::Uuid) -> Result<Vec<EntryVersionSummary>>;
-    /// 取某版快照的完整词条数据。回滚 = `get_version` 后走
-    /// `update_entry`(会追加新版本,历史不丢)。
+    /// 取某版快照的词条数据。
     async fn get_version(&self, id: uuid::Uuid, version: i64) -> Result<KnowledgeEntryData>;
+
+    async fn restore_version(&self, id: uuid::Uuid, version: i64) -> Result<()> {
+        let mut entry = self.get_version(id, version).await?;
+        let current = self.get_entry(id).await?;
+        entry.mtime = chrono::Utc::now()
+            .timestamp()
+            .max(current.mtime.saturating_add(1));
+        self.update_entry(entry).await
+    }
 }
 
 /// 链接索引(有向邻接表)的读取。

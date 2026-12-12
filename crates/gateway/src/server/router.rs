@@ -115,6 +115,10 @@ pub fn api_router(state: GatewayState) -> Router {
             post(model_config::fetch_catalog),
         )
         .route(
+            "/model-config/providers/{name}/probe",
+            post(model_config::probe_acp_provider),
+        )
+        .route(
             "/embedding-config",
             get(model_config::get_embedding_config).put(model_config::put_embedding_config),
         )

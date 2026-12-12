@@ -53,6 +53,7 @@
     "test:agent-trace": "node tests/agent-trace.mjs",
     "test:agent-composer": "node tests/agent-composer-states.mjs",
     "test:model-groups": "node tests/model-groups.mjs",
+    "test:config-acp-probe": "node tests/config-acp-probe.mjs",
     "test:agent-retry-status": "node tests/agent-retry-status.mjs",
     "test:agent-tab-picker": "node tests/agent-tab-picker.mjs",
     "test:agent-resume-history": "node tests/agent-resume-history.mjs",

@@ -584,6 +584,7 @@ async fn swagger_docs_expose_the_gateway_api() {
         "/api/v1/model-config/gemini/oauth/exchange-code",
         "/api/v1/model-config/gemini/refresh",
         "/api/v1/model-config/providers/{name}/catalog",
+        "/api/v1/model-config/providers/{name}/probe",
         "/api/v1/settings",
         "/api/v1/plugins",
         "/api/v1/plugins/{name}/install",

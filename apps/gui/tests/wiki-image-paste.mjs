@@ -1,6 +1,7 @@
 import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
 import assert from 'node:assert/strict';
+import { cellDraft, cellsRoute, openCellEditor } from './wiki-cell-helpers.mjs';
 
 const origin = 'http://127.0.0.1:1448';
 const owner = 'a2666ff7-a305-456e-8f4e-a7733b7bc2f0';
@@ -11,7 +12,7 @@ let browser, count = 0, hold = false, failures = 0;
 const gates = [];
 const requests = [];
 const errors = [];
-const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1448', '--strictPort']);
+const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1448', '--strictPort', '--bypass-lock']);
 let output = '';
 vite.stdout.on('data', data => output += data);
 vite.stderr.on('data', data => output += data);
@@ -37,20 +38,29 @@ async function mount(page, native = false) {
       if (failures > 0) { failures--; return route.fulfill({ status: 503, json: { error: '测试上传失败' } }); }
       return route.fulfill({ json: { attachment_id, filename, mime: 'image/png' } });
     }
-    if (path.endsWith('/content') && method === 'PUT') {
-      entry.content = route.request().postDataJSON().content;
-      return route.fulfill({ json: {} });
-    }
+    // The entry is written through its cells.
+    if (await cellsRoute(entry, route)) return;
     return route.fulfill({ json: path.endsWith(owner) ? entry : { attachments: [], in_links: [], out_links: [], unlinked_mentions: [], versions: [] } });
   });
   if (native) await page.addInitScript(({ entry, pngBase64 }) => {
     window.nativeCalls = [];
+    window.cellPuts = [];
     window.revocations = [];
     const revoke = URL.revokeObjectURL;
     URL.revokeObjectURL = url => { window.revocations.push(url); revoke.call(URL, url); };
     window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
       window.nativeCalls.push({ command, args });
-      if (command === 'api') return { data: args.path.endsWith(entry.id) ? entry : {} };
+      if (command === 'api') {
+        // Cells are read as the whole body until the first save, and written whole.
+        if (args.path.endsWith('/cells')) {
+          if (args.method === 'PUT') {
+            window.cellPuts.push(args.body);
+            return { data: { id: entry.id, mtime: entry.mtime + 1, cells: args.body.cells.map((cell, index) => ({ id: cell.id || `cell-${index}`, position: index, kind: cell.kind, body: cell.body })) } };
+          }
+          return { data: { id: entry.id, mtime: entry.mtime, cells: [{ id: '', position: 0, kind: 'md', body: entry.content }] } };
+        }
+        return { data: args.path.endsWith(entry.id) ? entry : {} };
+      }
       if (command === 'upload_wiki_image') return { attachment_id: 'c2666ff7-a305-456e-8f4e-a7733b7bc2f0', filename: args.filename, mime: 'image/png' };
       if (command === 'wiki_image_raw') return { data_base64: pngBase64, content_type: 'image/png' };
       throw Error(command);
@@ -66,14 +76,15 @@ async function mount(page, native = false) {
     window.$RefreshSig$ = () => value => value;
     window.__vite_plugin_react_preamble_installed__ = true;
     const { mount } = await import('/tests/wiki-images-mount.tsx');
-    mount(owner, true);
+    mount(owner);
   }, owner);
-  await page.locator('[data-wiki-pane="first"] .vditor-ir [contenteditable="true"]').waitFor();
+  // The entry is a cell document; its Markdown cell is edited in place.
+  await openCellEditor(first(page));
 }
 const first = page => page.locator('[data-wiki-pane="first"]');
-const saveButton = page => first(page).getByRole('button', { name: '保存', exact: true });
+const saveButton = page => first(page).getByRole('button', { name: '保存 cell', exact: true });
 const content = page => first(page).locator('.vditor-ir [contenteditable="true"]');
-const draft = page => page.evaluate(async owner => (await import('/src/features/wiki/wiki-document.ts')).findWikiDocument(owner).state.content, owner);
+const draft = page => cellDraft(page, owner);
 async function paste(page, names, variant = 'items', target = content(page)) {
   return target.evaluate((el, { names, variant, pngBase64 }) => {
     const data = new DataTransfer();
@@ -85,9 +96,11 @@ async function paste(page, names, variant = 'items', target = content(page)) {
     return event.defaultPrevented;
   }, { names, variant, pngBase64 });
 }
+/** Every upload has finished, so the cell can be saved. */
 async function settled(page) {
   await saveButton(page).waitFor();
-  await page.waitForFunction(() => !document.querySelector('[data-wiki-pane="first"] button[title="保存 Ctrl+S"]').disabled);
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-wiki-pane="first"] button')]
+    .some(button => button.textContent.trim() === '保存 cell' && !button.disabled));
 }
 
 try {
@@ -110,13 +123,12 @@ try {
   await settled(page);
   assert.match(await draft(page), /wiki-attach:\/\//);
 
-  // Items-only clipboard, ordered multi-image insertion, edits while uploading,
-  // and shared save state in the second editor pane.
+  // Items-only clipboard, ordered multi-image insertion, and edits while
+  // uploading: the cell cannot be saved until every upload has finished.
   hold = true;
   assert.equal(await paste(page, ['first.png', 'second.png']), true);
   await until(() => gates.length === 2);
   assert.equal(await saveButton(page).isDisabled(), true);
-  assert.equal(await page.locator('[data-wiki-pane="second"]').getByRole('button', { name: '保存', exact: true }).isDisabled(), true);
   await first(page).getByRole('button', { name: '双列编辑', exact: true }).click();
   const source = first(page).locator('.vditor-sv');
   assert.ok((await source.inputValue()).includes('wiki-image-upload:'));
@@ -148,7 +160,7 @@ try {
   await content(page).focus();
   await page.evaluate(() => navigator.clipboard.writeText('普通文本粘贴'));
   await page.keyboard.press('Control+V');
-  await page.waitForFunction(async owner => (await import('/src/features/wiki/wiki-document.ts')).findWikiDocument(owner).state.content.includes('普通文本粘贴'), owner);
+  await page.waitForFunction(async owner => (await import('/src/features/wiki/cell-draft.ts')).getCellDraft(owner).includes('普通文本粘贴'), owner);
 
   // Failed uploads retain their insertion point and can be retried or removed.
   failures = 1;
@@ -171,17 +183,24 @@ try {
   assert.ok(!(await draft(page)).includes('cancel.png'));
 
   await saveButton(page).click();
-  await first(page).getByRole('heading', { name: entry.title, exact: true }).waitFor();
+  await first(page).locator('.wiki-vditor').waitFor({ state: 'detached' });
+  assert.equal(entry.cells.length, 1, 'the body was saved as one Markdown cell');
   assert.ok(entry.content.includes('first.png') && entry.content.includes('普通文本粘贴'));
+  assert.ok(!entry.content.includes('wiki-image-upload:'), entry.content);
   await page.waitForFunction(() => [...document.querySelectorAll('[data-wiki-pane="first"] img')].some(img => img.alt === 'first.png' && img.naturalWidth > 0));
 
-  // Closing the editor during an upload removes its markers from the shared draft.
-  await first(page).getByTitle('编辑模式', { exact: true }).click();
+  // Closing the cell during an upload drops its draft, markers included, and
+  // the saved body is untouched.
+  const beforeClosed = entry.content;
+  await openCellEditor(first(page));
   hold = true;
   await paste(page, ['closed.png']); await until(() => gates.length === 1);
-  await page.evaluate(async () => (await import('/tests/wiki-images-mount.tsx')).unmount());
-  assert.ok(!(await draft(page)).includes('wiki-image-upload:'));
+  await first(page).getByRole('button', { name: '取消', exact: true }).click();
+  await first(page).locator('.wiki-vditor').waitFor({ state: 'detached' });
+  assert.equal(await draft(page), undefined, 'closing the cell releases its draft');
   gates.pop()(); hold = false;
+  assert.equal(entry.content, beforeClosed, 'cancelling writes nothing');
+  await page.evaluate(async () => (await import('/tests/wiki-images-mount.tsx')).unmount());
 
   // Desktop uploads use the native bridge; the live preview must resolve blobs.
   const native = await browser.newPage({ locale: 'zh-CN' });
@@ -197,8 +216,8 @@ try {
     await first(native).locator(mode === 'sv' ? '.vditor-sv' : `.vditor-${mode} [contenteditable="true"]`).waitFor({ state: 'visible' });
   }
   await saveButton(native).click();
-  await native.waitForFunction(() => window.nativeCalls.some(call => call.command === 'api' && call.args.method === 'PUT' && call.args.path.endsWith('/content')));
-  const saved = await native.evaluate(() => window.nativeCalls.find(call => call.command === 'api' && call.args.method === 'PUT' && call.args.path.endsWith('/content')).args.body.content);
+  await native.waitForFunction(() => window.cellPuts.length > 0);
+  const saved = await native.evaluate(() => window.cellPuts.at(-1).cells[0].body);
   assert.ok(saved.includes('wiki-attach://') && !saved.includes('blob:') && !saved.includes('/attachments/'), saved);
   await native.evaluate(async () => (await import('/tests/wiki-images-mount.tsx')).unmount());
   await native.waitForFunction(() => window.revocations.length > 0);

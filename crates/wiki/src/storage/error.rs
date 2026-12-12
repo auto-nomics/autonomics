@@ -24,6 +24,14 @@ pub enum Error {
     InvalidAttachment(String),
     #[error("附件仍被引用，无法删除：{0}")]
     AttachmentInUse(String),
+    /// 读到词条之后、写入之前,词条被别处改过。
+    #[error("the entry changed since it was read")]
+    Stale,
+    #[error("cell {cell_id} or its step {step:?} is linked to a Wiki task or artifact")]
+    CellAnchorInUse {
+        cell_id: String,
+        step: Option<String>,
+    },
     /// 兜底:业务规则或未归类错误,消息原样透出。
     #[error("{0}")]
     Unknown(String),

@@ -654,3 +654,345 @@ body {
    code background so both modes render the same surface. */
 .wiki-vditor .vditor-reset pre { background: var(--code-block-bg); border-radius: 0.5em; }
 .wiki-vditor .vditor-hint { background: var(--popover); color: var(--popover-foreground); }
+
+
+/* ── wiki cells: VS Code's notebook cell ────────────────────────────────
+   An entry's body is a list of cells laid out like the notebook editor's
+   (VS Code `src/vs/workbench/contrib/notebook/browser/media/notebookEditor.css`):
+   a margin on the left for the fold chevron, a rounded card for the cell
+   body, the cell toolbar straddling the top edge, a kind label in the
+   bottom-right corner, and an accent-colored bar on the left edge of the
+   selected cell. Plans take a code cell's place, Markdown a markdown
+   cell's; a plan's tasks are its output, under a rule. */
+.j-Notebook {
+  --vs-focus-bar: 4px;
+  /* --vscode-cornerRadius-medium */
+  --vs-radius: 6px;
+  --vs-accent: var(--primary);
+  --vs-cell-border: var(--border);
+  --vs-hover: color-mix(in oklab, var(--foreground) 5%, transparent);
+  --vs-shadow: inset 0 0 4px rgb(0 0 0 / 8%);
+  /* Room above the first cell for its toolbar, which sits above the cell. */
+  padding: 34px 0 4px;
+  outline: none;
+}
+.dark .j-Notebook {
+  --vs-shadow: none;
+}
+
+.j-Notebook .j-Cell {
+  position: relative;
+  /* The gap between cells keeps the toolbar clear of the cell above. The
+     card starts at the column's left edge, in line with the properties block
+     above it: there is no margin column on the left. */
+  margin: 16px 0;
+}
+
+/* The fold chevron sits at the top-left corner, in the same row as the
+   toolbar, and is shown for the hovered or selected cell. */
+.j-cell-margin {
+  display: contents;
+}
+.j-folding-indicator {
+  position: absolute;
+  left: 8px;
+  /* Centred on the toolbar row, like the action buttons. */
+  top: -19px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  color: var(--muted-foreground);
+  opacity: 0;
+  transition: opacity 80ms ease-out;
+}
+.j-folding-indicator svg {
+  width: 16px;
+  height: 16px;
+}
+.j-folding-indicator:hover {
+  color: var(--foreground);
+  background: var(--accent);
+  opacity: 1;
+}
+.j-Cell:hover .j-folding-indicator,
+.j-Cell:focus-within .j-folding-indicator,
+.j-Cell[data-cell-state="command"] .j-folding-indicator,
+.j-Cell[data-cell-state="edit"] .j-folding-indicator,
+.j-Cell[data-cell-folded] .j-folding-indicator {
+  opacity: 1;
+}
+
+/* The selected cell's left focus indicator: a short bar with rounded ends,
+   just outside the card's left edge. */
+.j-cell-focus-indicator-left {
+  position: absolute;
+  /* Outside the card: in the page margin to its left, with a small gap. */
+  left: calc(-1 * var(--vs-focus-bar) - 3px);
+  top: 8px;
+  bottom: 8px;
+  width: var(--vs-focus-bar);
+  border-radius: 4px;
+  background: transparent;
+}
+.j-Cell[data-cell-state="command"] .j-cell-focus-indicator-left,
+.j-Cell[data-cell-state="edit"] .j-cell-focus-indicator-left {
+  background: var(--vs-accent);
+}
+
+/* The cell body: a one-pixel outline drawn when hovered or selected. */
+.j-cell-body {
+  position: relative;
+  padding: 10px 16px 22px;
+  border-radius: var(--vs-radius);
+  outline: 1px solid transparent;
+  outline-offset: -1px;
+  box-shadow: var(--vs-shadow);
+  transition: background-color 80ms ease-out, outline-color 80ms ease-out;
+}
+/* Hovering only draws the outline; the background stays as it is. */
+.j-Cell:hover .j-cell-body {
+  outline-color: var(--vs-cell-border);
+}
+/* A selected cell is marked by its outline and the left bar only. */
+.j-Cell[data-cell-state="command"] .j-cell-body {
+  outline-color: var(--vs-cell-border);
+}
+/* The cell's editor has focus: the outline takes the accent color. */
+.j-Cell[data-cell-state="edit"] .j-cell-body {
+  outline-color: var(--vs-accent);
+}
+.j-Cell[data-cell-folded] .j-cell-body {
+  padding-bottom: 12px;
+}
+
+/* The toolbar straddles the top edge, a little above the cell. */
+.j-cell-toolbar {
+  position: absolute;
+  top: -22px;
+  right: 8px;
+  z-index: 5;
+  display: flex;
+  /* One row: the buttons never wrap or shrink. */
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 2px;
+  height: 26px;
+  opacity: 0;
+  transition: opacity 80ms ease-out;
+}
+.j-Cell:hover .j-cell-toolbar,
+.j-Cell:focus-within .j-cell-toolbar,
+.j-Cell[data-cell-state="command"] .j-cell-toolbar,
+.j-Cell[data-cell-state="edit"] .j-cell-toolbar {
+  opacity: 1;
+}
+.j-Notebook .j-cell-button {
+  /* Every action is the same box with the same icon, centred. */
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 5px;
+  color: var(--muted-foreground);
+  background: transparent;
+}
+.j-Notebook .j-cell-button svg {
+  width: 14px;
+  height: 14px;
+}
+.j-Notebook .j-cell-button:hover {
+  color: var(--foreground);
+  background: var(--accent);
+}
+
+/* The kind label: in the toolbar row, right of the fold chevron, always shown. */
+.j-cell-kind-indicator {
+  position: absolute;
+  left: 30px;
+  top: -22px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  font-size: 10px;
+  color: var(--muted-foreground);
+  pointer-events: none;
+  user-select: none;
+}
+
+/* A folded cell shows one line. */
+.j-cell-collapse-preview {
+  font-size: 13px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.j-PlaceholderContent {
+  margin: 0;
+  color: var(--muted-foreground);
+}
+
+/* A plan cell's steps are its source. */
+.j-PlanSteps {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.j-PlanStep {
+  padding: 3px 6px 3px 5px;
+  border-left: 2px solid transparent;
+  border-radius: 3px;
+}
+.j-PlanStep:hover {
+  border-left-color: var(--vs-accent);
+  background: var(--vs-hover);
+}
+.j-PlanStep-mark {
+  width: 1.4em;
+  flex: none;
+  text-align: center;
+  color: var(--muted-foreground);
+}
+.j-PlanStep-mark[data-status="已完成"],
+.j-PlanStep-status[data-status="已完成"] {
+  color: var(--vs-accent);
+}
+.j-PlanStep-mark[data-status="进行中"],
+.j-PlanStep-status[data-status="待认领"] {
+  color: var(--vs-outprompt, #b5643f);
+}
+.j-PlanSteps + form {
+  margin-top: 8px;
+}
+
+/* A plan's tasks are its output: under a rule, aligned with the source. */
+.j-OutputArea {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--vs-cell-border);
+}
+.j-OutputDetails > summary {
+  padding: 3px 6px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  cursor: pointer;
+  color: var(--muted-foreground);
+}
+.j-OutputDetails > summary:hover {
+  background: var(--vs-hover);
+}
+.j-OutputDetails[open] > summary {
+  margin-bottom: 4px;
+}
+
+/* The add-cell toolbar at the end of the notebook. */
+.j-Notebook-footer {
+  display: flex;
+  justify-content: center;
+  padding: 10px 0 4px;
+}
+.j-toolbar {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--vs-cell-border);
+  border-radius: var(--vs-radius);
+  background: var(--card);
+}
+
+@media only screen and (width <= 760px) {
+  .j-cell-body {
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+}
+
+/* ── wiki task cards (used inside plan cells and the task board) ── */
+.wiki-task-card {
+  --task-accent: var(--muted-foreground);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+}
+.wiki-task-card[data-status="pending"],
+.wiki-task-status[data-status="pending"],
+.wiki-task-status-dot[data-status="pending"] {
+  --task-accent: var(--chart-4);
+}
+.wiki-task-card[data-status="claimed"],
+.wiki-task-status[data-status="claimed"],
+.wiki-task-status-dot[data-status="claimed"] {
+  --task-accent: var(--primary);
+}
+.wiki-task-card[data-status="completed"],
+.wiki-task-status[data-status="completed"],
+.wiki-task-status-dot[data-status="completed"] {
+  --task-accent: var(--chart-2);
+}
+.wiki-task-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.45rem 0.75rem;
+  border-bottom: 1px solid color-mix(in oklch, var(--border) 65%, transparent);
+  background: color-mix(in oklab, var(--muted) 55%, transparent);
+}
+.wiki-task-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.1rem 0.5rem;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--task-accent);
+  background: color-mix(in oklab, var(--task-accent) 12%, transparent);
+  border: 1px solid color-mix(in oklab, var(--task-accent) 28%, transparent);
+}
+.wiki-task-status-dot {
+  display: inline-flex;
+  align-items: center;
+  color: var(--task-accent);
+}
+.wiki-task-quote {
+  padding: 0.45rem 0.65rem;
+  border-left: 2px solid color-mix(in oklab, var(--muted-foreground) 45%, transparent);
+  border-radius: 0 6px 6px 0;
+  background: color-mix(in oklab, var(--muted) 65%, transparent);
+}
+.wiki-task-md {
+  font-size: 0.8125rem;
+  line-height: 1.6;
+}
+.wiki-task-md p {
+  margin: 0.4em 0;
+}
+.wiki-task-md :is(ul, ol) {
+  margin: 0.4em 0;
+  padding-left: 1.35em;
+}
+.wiki-task-md li {
+  margin: 0.2em 0;
+}
+.wiki-task-md :is(h1, h2, h3, h4) {
+  margin: 0.75em 0 0.35em;
+}
+.wiki-task-result-fade {
+  pointer-events: none;
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: 3.5rem;
+  background: linear-gradient(to bottom, transparent, var(--card));
+}

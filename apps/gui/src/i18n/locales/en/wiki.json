@@ -59,6 +59,8 @@
     "tagsPlaceholder": "Tags (comma-separated)"
   },
   "reading": {
+    "editMeta": "Edit title and tags",
+    "editMetaDescription": "The title, aliases and tags belong to the entry; its body is edited in the cells.",
     "modeAria": "View switch",
     "readMode": "Reading mode",
     "editMode": "Editing mode",

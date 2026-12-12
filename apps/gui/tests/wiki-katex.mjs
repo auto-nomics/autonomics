@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
+import { cellDraft, cellsRoute, openCellEditor } from './wiki-cell-helpers.mjs';
 
 const TOKEN = 'test-token-123';
 const SESSION = 'session-abc-123';
@@ -73,7 +74,7 @@ const summary = ({ content: _content, ...rest }) => rest;
 
 const server = spawn(
   process.execPath,
-  ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1428', '--strictPort'],
+  ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1428', '--strictPort', '--bypass-lock'],
   { stdio: ['ignore', 'pipe', 'pipe'] },
 );
 let output = '';
@@ -169,8 +170,8 @@ try {
       await route.fulfill({ json: ENTRY });
       return;
     }
-    if (path === '/api/v1/wiki/entries/entry-1/content' && request.method() === 'PUT') {
-      await route.fulfill({ json: {} });
+    if (path === '/api/v1/wiki/entries/entry-1/cells') {
+      await cellsRoute(ENTRY, route);
       return;
     }
     if (path === '/api/v1/wiki/entries/entry-1/links') {
@@ -209,9 +210,15 @@ try {
   });
 
   await page.goto(origin, { timeout: 90_000 });
-  await page.locator('input[type="password"]').fill(TOKEN);
-  await page.locator('button[type="submit"]').click();
-  await page.getByText('Gateway 已连接').waitFor();
+  // The session may already be remembered; otherwise sign in.
+  const prompt = page.locator('input[type="password"]');
+  const connected = page.getByText('Gateway 已连接');
+  await prompt.or(connected).first().waitFor({ timeout: 60_000 });
+  if (await prompt.isVisible()) {
+    await prompt.fill(TOKEN);
+    await page.locator('button[type="submit"]').click();
+  }
+  await connected.waitFor({ timeout: 90_000 });
 
   // ── 主题切换: 默认深色,循环 浅色 → 深色 → 跟随系统 ──
   const html = page.locator('html');
@@ -286,18 +293,12 @@ try {
   assert.equal(await prose.locator('.md-math').count(), 0, '"$5 and $10" is not math');
   assert.ok((await prose.textContent()).includes('$5 and $10'), 'dollar text survives verbatim');
 
-  // ── 编辑模式: block editor keeps raw $$…$$ source ──
-  await page.getByTitle('编辑模式').click();
-  await wiki.locator('.wiki-block').first().waitFor();
-  const mathBlock = wiki.locator('.wiki-block', { hasText: 'E = mc^2' }).last();
-  await mathBlock.click();
-  const textarea = wiki.locator('.wiki-block--editing textarea');
-  await textarea.waitFor();
-  const raw = await textarea.inputValue();
-  assert.ok(raw.startsWith('$$'), 'math block edits as raw $$ source');
-  await page.keyboard.press('Escape');
-  await wiki.getByRole('button', { name: '保存' }).click();
-  await wiki.getByRole('heading', { name: '相对论笔记' }).first().waitFor();
+  // ── the cell editor keeps the raw $$…$$ source ──
+  await openCellEditor(wiki);
+  await wiki.locator('.vditor-ir .katex').first().waitFor();
+  const draft = await cellDraft(page, 'entry-1');
+  assert.ok(draft.includes('$$') && draft.includes('E = mc^2'), `math is edited as raw $$ source: ${draft}`);
+  await wiki.getByRole('button', { name: '取消', exact: true }).click();
 
   assert.deepEqual(errors, []);
   console.log('wiki katex: ok');

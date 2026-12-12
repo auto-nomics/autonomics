@@ -1,11 +1,11 @@
 use std::process::Stdio;
 use std::time::Duration;
 
-use agentik_sdk::AgentMessageExt;
 use agentik_sdk::types::messages::{ContentBlock, Message, Role};
+use agentik_sdk::AgentMessageExt;
 use agentik_types::{AgentEvent, AgentLifecycleStatus};
 use futures::StreamExt;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt;
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio_util::codec::{FramedRead, LinesCodec};
@@ -17,6 +17,228 @@ use crate::error::{AgentError, Result};
 const MAX_FRAME_BYTES: usize = 4 * 1024 * 1024;
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 const CANCEL_TIMEOUT: Duration = Duration::from_secs(5);
+const PROBE_TIMEOUT: Duration = Duration::from_secs(90);
+const PROBE_PROMPT: &str = "Reply with exactly OK. Do not use any tools.";
+
+/// A step of [`probe`]: the last one reached, or the one that failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProbeStage {
+    Launch,
+    Initialize,
+    Session,
+    Prompt,
+}
+
+/// Report of a one-shot ACP connectivity check: start the harness, open a
+/// throwaway session and ask for a one-word reply. Every failure names the
+/// stage it happened in, so the UI can tell "not installed" from "not
+/// logged in" from "no answer".
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct AcpProbe {
+    pub ok: bool,
+    pub stage: ProbeStage,
+    /// The harness program that was launched.
+    pub command: String,
+    pub protocol_version: Option<u64>,
+    pub agent_capabilities: Value,
+    /// The `models` block of `session/new` (current model and its
+    /// alternatives) when the harness advertises one.
+    pub models: Value,
+    pub reply: Option<String>,
+    pub stop_reason: Option<String>,
+    pub error: Option<String>,
+}
+
+/// The harness command an ACP model spec launches.
+pub fn harness_command(model_spec: &str) -> Result<Command> {
+    let mut command = if model_spec == "acp-claude-code:default" {
+        let mut command = Command::new("claude-agent-acp");
+        command
+            .env("CLAUDE_AGENT_ACP_PROTOCOL", "v1")
+            .env_remove("CLAUDECODE");
+        command
+    } else {
+        let mut command = Command::new("dsh");
+        command
+            .args(["--profile", "acp"])
+            .env_remove("DSH_PERMISSION_MODE");
+        command
+    };
+    command.stdin(Stdio::piped());
+    command.stdout(Stdio::piped());
+    command.stderr(Stdio::inherit());
+    Ok(command)
+}
+
+fn find_on_path(program: &std::path::Path) -> Option<std::path::PathBuf> {
+    std::env::var_os("PATH").and_then(|paths| {
+        std::env::split_paths(&paths)
+            .map(|dir| dir.join(program))
+            .find(|candidate| candidate.is_file())
+    })
+}
+
+/// Check that an ACP harness can be reached end to end. Never fails: the
+/// report carries the first stage that broke.
+pub async fn probe(model_spec: &str) -> AcpProbe {
+    probe_with(model_spec, || harness_command(model_spec)).await
+}
+
+async fn probe_with(model_spec: &str, build: impl FnOnce() -> Result<Command>) -> AcpProbe {
+    let mut command = match build() {
+        Ok(command) => command,
+        Err(error) => {
+            return AcpProbe {
+                ok: false,
+                stage: ProbeStage::Launch,
+                command: String::new(),
+                protocol_version: None,
+                agent_capabilities: Value::Null,
+                models: Value::Null,
+                reply: None,
+                stop_reason: None,
+                error: Some(error.to_string()),
+            }
+        }
+    };
+    let program = command.as_std().get_program().to_owned();
+    let mut report = AcpProbe {
+        ok: false,
+        stage: ProbeStage::Launch,
+        command: program.to_string_lossy().into_owned(),
+        protocol_version: None,
+        agent_capabilities: Value::Null,
+        models: Value::Null,
+        reply: None,
+        stop_reason: None,
+        error: None,
+    };
+    if find_on_path(std::path::Path::new(&program)).is_none() {
+        report.error = Some(format!(
+            "`{}` is not on the gateway's PATH; install it on the gateway host",
+            program.to_string_lossy()
+        ));
+        return report;
+    }
+    let cwd = match std::env::current_dir() {
+        Ok(cwd) => cwd,
+        Err(error) => {
+            report.error = Some(acp_error(error).to_string());
+            return report;
+        }
+    };
+    let mut peer = match Peer::spawn(&mut command, &cwd) {
+        Ok(peer) => peer,
+        Err(error) => {
+            report.error = Some(error.to_string());
+            return report;
+        }
+    };
+    report.stage = ProbeStage::Initialize;
+    let initialized = tokio::time::timeout(
+        START_TIMEOUT,
+        peer.call(
+            "initialize",
+            json!({"protocolVersion": 1, "clientCapabilities": {}}),
+            |_| {},
+        ),
+    )
+    .await;
+    let negotiated = match initialized {
+        Ok(Ok(result)) => result,
+        Ok(Err(error)) => {
+            report.error = Some(probe_error(&error));
+            return report;
+        }
+        Err(_) => {
+            report.error = Some("harness did not answer `initialize` within 30s".into());
+            return report;
+        }
+    };
+    if negotiated["protocolVersion"].as_u64() != Some(1) {
+        report.error = Some("the harness did not negotiate ACP v1".into());
+        return report;
+    }
+    report.protocol_version = Some(1);
+    report.agent_capabilities = negotiated["agentCapabilities"].clone();
+    report.stage = ProbeStage::Session;
+    let session = match tokio::time::timeout(
+        START_TIMEOUT,
+        peer.call("session/new", json!({"cwd": cwd, "mcpServers": []}), |_| {}),
+    )
+    .await
+    {
+        Ok(Ok(result)) => result,
+        Ok(Err(error)) => {
+            report.error = Some(probe_error(&error));
+            return report;
+        }
+        Err(_) => {
+            report.error = Some("harness did not answer `session/new` within 30s".into());
+            return report;
+        }
+    };
+    let Some(session_id) = session["sessionId"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+    else {
+        report.error = Some("session/new returned no session ID; check harness login".into());
+        return report;
+    };
+    report.models = session["models"].clone();
+    let mut session = AcpSession {
+        model_spec: model_spec.to_owned(),
+        session_id,
+        peer,
+    };
+    report.stage = ProbeStage::Prompt;
+    let mut answer = String::new();
+    let never_cancelled = CancellationToken::new();
+    let prompt = session.prompt(
+        vec![json!({"type": "text", "text": PROBE_PROMPT})],
+        &never_cancelled,
+        |update| {
+            if update["sessionUpdate"].as_str() == Some("agent_message_chunk") {
+                if let Some(text) = update["content"]["text"].as_str() {
+                    answer.push_str(text);
+                }
+            }
+        },
+    );
+    match tokio::time::timeout(PROBE_TIMEOUT, prompt).await {
+        Ok(Ok(result)) => {
+            let answer = answer.trim().to_owned();
+            report.stop_reason = result["stopReason"].as_str().map(str::to_owned);
+            report.reply = (!answer.is_empty()).then_some(answer);
+            report.ok = report.stop_reason.as_deref() == Some("end_turn");
+            if !report.ok {
+                report.error = Some(format!(
+                    "harness stopped: {}",
+                    report.stop_reason.as_deref().unwrap_or("without a reason")
+                ));
+            }
+        }
+        Ok(Err(error)) => report.error = Some(probe_error(&error)),
+        Err(_) => report.error = Some("harness did not finish the probe prompt within 90s".into()),
+    }
+    report
+}
+
+/// A probe error without the `ACP:` prefix. A closed pipe and an EOF on the
+/// reply stream both mean the harness went away, so they read the same.
+fn probe_error(error: &AgentError) -> String {
+    match error {
+        AgentError::Acp(message)
+            if message.contains("Broken pipe")
+                || message == "harness disconnected; its active session was lost" =>
+        {
+            "the harness exited before answering".to_owned()
+        }
+        other => other.to_string(),
+    }
+}
 
 pub(super) struct AcpSession {
     model_spec: String,
@@ -200,19 +422,7 @@ impl Context {
         model_spec: String,
         prompt_start: usize,
     ) -> Result<()> {
-        let command = if model_spec == "acp-claude-code:default" {
-            let mut command = Command::new("claude-agent-acp");
-            command
-                .env("CLAUDE_AGENT_ACP_PROTOCOL", "v1")
-                .env_remove("CLAUDECODE");
-            command
-        } else {
-            let mut command = Command::new("dsh");
-            command
-                .args(["--profile", "acp"])
-                .env_remove("DSH_PERMISSION_MODE");
-            command
-        };
+        let command = harness_command(&model_spec).expect("ACP model spec names a harness");
         self.run_acp_turn_with(model_spec, prompt_start, || command)
             .await
     }
@@ -375,6 +585,67 @@ mod tests {
             ]
         );
     }
+    /// The probe reports the first broken stage instead of failing, so a
+    /// missing binary, a failed handshake and a dead session each stay
+    /// distinguishable to the UI.
+    #[tokio::test]
+    async fn probe_reports_the_first_broken_stage() {
+        let missing = probe("acp-deepseek:default").await;
+        if find_on_path(std::path::Path::new("dsh")).is_some() {
+            return;
+        }
+        assert!(!missing.ok);
+        assert_eq!(missing.stage, ProbeStage::Launch);
+        assert_eq!(missing.command, "dsh");
+        assert!(missing.error.as_deref().unwrap().contains("PATH"));
+
+        let handshake = probe_with("acp-deepseek:default", || {
+            let mut command = Command::new("sh");
+            command.args(["-c", r#"
+                IFS= read -r line
+                printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":false}}}'
+            "#]);
+            Ok(command)
+        })
+        .await;
+        assert!(!handshake.ok);
+        assert_eq!(handshake.stage, ProbeStage::Session);
+        assert_eq!(handshake.protocol_version, Some(1));
+        assert_eq!(handshake.agent_capabilities["loadSession"], false);
+        let probe_error = handshake.error.clone().unwrap();
+        assert_eq!(probe_error, "the harness exited before answering");
+
+        let working = probe_with("acp-deepseek:default", || {
+            let mut command = Command::new("sh");
+            command.args(["-c", r#"
+                IFS= read -r line
+                printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}'
+                IFS= read -r line
+                printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"probe-session","models":{"currentModelId":"deepseek-v4"}}}'
+                IFS= read -r line
+                case "$line" in *'Reply with exactly OK'*) ;; *) exit 1;; esac
+                printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"probe-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":" OK "}}}}'
+                printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+            "#]);
+            Ok(command)
+        })
+        .await;
+        assert!(working.ok);
+        assert_eq!(working.stage, ProbeStage::Prompt);
+        assert_eq!(working.reply.as_deref(), Some("OK"));
+        assert_eq!(working.models["currentModelId"], "deepseek-v4");
+        assert!(working.error.is_none());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires claude-agent-acp on PATH and an authenticated Claude Code account"]
+    async fn probe_reaches_a_signed_in_claude_code_harness() {
+        let report = probe("acp-claude-code:default").await;
+        assert!(report.ok, "{report:#?}");
+        // The harness may append its own notices after the reply.
+        assert!(report.reply.as_deref().is_some_and(|reply| reply.starts_with("OK")));
+    }
+
     #[tokio::test]
     #[ignore = "requires claude-agent-acp on PATH and an authenticated Claude Code account"]
     async fn claude_code_remembers_context_through_the_agent_workflow() {

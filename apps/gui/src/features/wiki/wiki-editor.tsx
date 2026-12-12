@@ -6,7 +6,6 @@
  * `onNavigate` — the host owns the per-tab history stack.
  */
 
-import { insertWikiMarkdown } from "./wiki-document";
 import { wikiImageMarkdown } from "@/lib/wiki-attachment-ref";
 import { WikiAttachmentImage } from "./wiki-images";
 import { DemoAttachment, DemoEditorDialog } from "./demo-attachment";
@@ -18,16 +17,17 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { EditorView } from "./editor-view";
-import { ReadingView, type WikiMode } from "./reading-view";
+import { ReadingView } from "./reading-view";
 import {
   createEntry,
   deleteEntry,
   detachAttachment,
   formatTime,
   getLinks,
+  getCells,
   getEntry,
   getMentions,
+  putCells,
   listAttachments,
   listVersions,
   restoreVersion,
@@ -47,8 +47,6 @@ import {
 export function WikiEntrySurface({
   entryId,
   navigation,
-  mode,
-  onModeChange,
   onNavigate,
   onSaved,
   onDeleted,
@@ -56,8 +54,6 @@ export function WikiEntrySurface({
 }: {
   entryId: string;
   navigation?: ReactNode;
-  mode: WikiMode;
-  onModeChange: (mode: WikiMode) => void;
   /** Navigation from inside the surface: reading-view links pass
    *  `newTab` (ctrl/middle click); dock rows pass a title. The host owns
    *  the per-tab history stack and decides push vs. new editor tab. */
@@ -86,7 +82,7 @@ export function WikiEntrySurface({
     let cancelled = false;
     void fetchEntryCached(entryId).then(found => {
       if (cancelled) return;
-      if (!found && mode === "edit") {
+      if (!found) {
         // Deleted elsewhere while being edited: swapping in the "missing"
         // pane would destroy the draft. Keep the editor (saving it fails
         // with a clear error) and say why.
@@ -98,7 +94,7 @@ export function WikiEntrySurface({
       setEntry(found);
     });
     return () => { cancelled = true; };
-  }, [entryId, revision, mode]);
+  }, [entryId, revision]);
 
   useEffect(() => {
     let cancelled = false;
@@ -111,6 +107,21 @@ export function WikiEntrySurface({
       cancelled = true;
     };
   }, [entryId]);
+
+  /** An attachment picked from the side panel becomes a new Markdown cell at the end. */
+  async function appendAttachmentCell(meta: { id?: string; attachment_id?: string; filename: string; mime?: string }) {
+    const attachmentId = meta.attachment_id ?? meta.id ?? "";
+    const markdown = meta.mime === WIKI_DEMO_MIME
+      ? wikiDemoMarkdown({ entryId, attachmentId }, meta.filename)
+      : wikiImageMarkdown(entryId, attachmentId, meta.filename);
+    try {
+      const current = await getCells(entryId);
+      await putCells(entryId, current.mtime, [...current.cells.map(cell => ({ id: cell.id || undefined, kind: cell.kind, body: cell.body })), { kind: "md", body: markdown }]);
+      bumpWikiRevision();
+    } catch (error) {
+      toast.error((error as Error).message);
+    }
+  }
 
   if (entry === null) {
     return (
@@ -130,55 +141,36 @@ export function WikiEntrySurface({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {mode === "edit" ? (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <EditorView
-            key={entry.id}
-            entry={entry}
-            navigation={navigation}
-            onModeChange={onModeChange}
-            onSaved={(saved, stayEditing) => {
-              cacheEntry(saved);
-              if (!stayEditing) onModeChange("read");
-              bumpWikiRevision();
-              onSaved?.(saved);
-            }}
-          />
-        </div>
-      ) : (
-        <>
-          <div className="flex min-h-0 flex-1 flex-col">
-            <ReadingView
-              entry={entry}
-              navigation={navigation}
-              footer={<SidePanel entry={entry} onNavigate={onNavigate} onInsert={meta => {
-                const attachmentId = meta.attachment_id ?? meta.id ?? "";
-                const markdown = meta.mime === WIKI_DEMO_MIME
-                  ? wikiDemoMarkdown({ entryId: entry.id, attachmentId }, meta.filename)
-                  : wikiImageMarkdown(entry.id, attachmentId, meta.filename);
-                insertWikiMarkdown(entry, markdown);
-                onModeChange("edit");
-              }} />}
-              onModeChange={onModeChange}
-              onDelete={() =>
-                void (async () => {
-                  try {
-                    await deleteEntry(entry.id);
-                    toast.success(t("surface.recycleToast"));
-                    bumpWikiRevision();
-                    onDeleted?.();
-                  } catch (error) {
-                    toast.error((error as Error).message);
-                  }
-                })()
+      {/* The entry is a list of cells and each is edited on its own; there is
+          no whole-document editor. */}
+      <div className="flex min-h-0 flex-1 flex-col">
+        <ReadingView
+          entry={entry}
+          navigation={navigation}
+          footer={<SidePanel entry={entry} onNavigate={onNavigate} onInsert={meta => void appendAttachmentCell(meta)} />}
+          onChanged={saved => {
+            if (saved) cacheEntry(saved);
+            // Refetch so links, history and the sidebar see the new entry.
+            bumpWikiRevision();
+            if (saved) onSaved?.(saved);
+          }}
+          onDelete={() =>
+            void (async () => {
+              try {
+                await deleteEntry(entry.id);
+                toast.success(t("surface.recycleToast"));
+                bumpWikiRevision();
+                onDeleted?.();
+              } catch (error) {
+                toast.error((error as Error).message);
               }
-              onOpenEntry={(id, newTab) => onNavigate(id, undefined, newTab)}
-              onMissingLink={setMissingLink}
-              onOpenTaskBoard={onOpenTaskBoard}
-            />
-          </div>
-        </>
-      )}
+            })()
+          }
+          onOpenEntry={(id, newTab) => onNavigate(id, undefined, newTab)}
+          onMissingLink={setMissingLink}
+          onOpenTaskBoard={onOpenTaskBoard}
+        />
+      </div>
 
       <Dialog open={missingLink !== null} onOpenChange={(open) => {
         if (!open) setMissingLink(null);

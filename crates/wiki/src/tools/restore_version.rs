@@ -14,7 +14,7 @@ use crate::service::WikiHandle;
 #[tool(
     name = "wiki_restore_version",
     description = "Roll an entry back to a historical version (see wiki_versions). \
-                   The rollback itself appends a new version — history is never lost."
+                   Restores cell IDs, types and order when the version includes a cell snapshot, and appends a new version."
 )]
 pub struct WikiRestoreVersionInput {
     #[desc = "Fallback entry id (UUID string) when the title is unavailable or does not resolve"]

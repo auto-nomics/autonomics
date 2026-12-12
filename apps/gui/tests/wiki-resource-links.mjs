@@ -5,10 +5,11 @@
 //   - 阅读模式 keeps the href through sanitizing and styles the link;
 //   - a bare bib:// link opens the bibliography record, `?page=` opens the
 //     reader, wiki:// opens the entry, http(s) opens a new tab;
-//   - 编辑模式 shows the same links, navigates the same way, and keeps the
+//   - the cell editor shows the same links, navigates the same way, and keeps the
 //     source through the editor's markdown round trip.
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
+import { cellsRoute, openCellEditor } from './wiki-cell-helpers.mjs';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 
@@ -74,7 +75,7 @@ const summary = (entry) => {
 
 const server = spawn(
   process.execPath,
-  ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1428', '--strictPort'],
+  ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1428', '--strictPort', '--bypass-lock'],
   { stdio: ['ignore', 'pipe', 'pipe'] },
 );
 let output = '';
@@ -98,7 +99,7 @@ try {
   browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
   const page = await browser.newPage({ locale: "zh-CN", viewport: { width: 1440, height: 900 } });
   const errors = [];
-  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('pageerror', (error) => { errors.push(error.message); if (process.env.WIKI_DEBUG) console.error('PAGEERROR', error.message); });
 
   const sessions = new Set();
   const hasSession = (request) =>
@@ -188,6 +189,11 @@ try {
     }
     if (path === '/api/v1/wiki/entries/entry-3' && request.method() === 'GET') {
       await route.fulfill({ json: BACKLINK });
+      return;
+    }
+    // Every entry reads as cells.
+    if (path.endsWith('/cells')) {
+      await cellsRoute(path.includes(NEIGHBOR_ID) ? NEIGHBOR : ENTRY, route);
       return;
     }
     if (path === '/api/v1/wiki/entries/entry-1/content' && request.method() === 'PUT') {
@@ -363,9 +369,10 @@ try {
   await tab.close();
   await inApp();
 
-  // ── 编辑模式: same links, same navigation ──
-  // Instant-render mode shows a link as its source; Ctrl/Cmd+click opens it.
-  await wiki.locator('[title="编辑模式"]:visible').first().click();
+  // ── the cell editor: same links, same navigation ──
+  // A Markdown cell opens in instant-render mode, which shows a link as its
+  // source; Ctrl/Cmd+click opens it.
+  await openCellEditor(wiki);
   const editorBody = wiki.locator('[contenteditable="true"].vditor-reset:visible').first();
   const editorSourceLinks = editorBody.locator('[data-type="a"]');
   await editorSourceLinks.first().waitFor({ timeout: 15_000 });

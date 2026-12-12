@@ -220,11 +220,6 @@ function WikiEntryEditorBody({ editor, tab }: EditorContext) {
     patchEditorState(editor.id, { ...snapshot, cursor: next, mode: "read" });
   }, [editor]);
 
-  const setMode = useCallback((mode: "read" | "edit") => {
-    const snapshot = stateOf(editor);
-    patchEditorState(editor.id, { ...snapshot, mode });
-  }, [editor]);
-
   const canBack = state.cursor > 0;
   const canForward = state.cursor < state.stack.length - 1;
 
@@ -255,8 +250,6 @@ function WikiEntryEditorBody({ editor, tab }: EditorContext) {
         </span>}
         key={current.entryId}
         entryId={current.entryId}
-        mode={state.mode}
-        onModeChange={setMode}
         onNavigate={(nextId, title, newTab) => {
           // Plain clicks push the current tab's history; ctrl/middle clicks
           // and dock rows with explicit new-tab open a separate editor.

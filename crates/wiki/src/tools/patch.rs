@@ -8,14 +8,14 @@ use agentik_types::tools::ToolResult;
 use async_trait::async_trait;
 use serde_json::json;
 
-use super::{resolve_entry, tool_err, write_content};
+use super::{EditableCells, resolve_entry};
 use crate::service::WikiHandle;
 
 #[tool(
     name = "wiki_patch",
     description = "Apply a Codex-format multi-hunk patch (*** Begin Patch / *** Update \
-                   File / @@ context / -old +new / *** End Patch) to one wiki entry's \
-                   content in a single atomic write. All hunks target the entry — file \
+                   File / @@ context / -old +new / *** End Patch) to one Markdown cell \
+                   in a single atomic write. All hunks target that cell — file \
                    names inside the patch are ignored, Add/Delete File hunks are \
                    rejected. Fuzzy line matching, same engine as the VFS patch tool."
 )]
@@ -24,7 +24,11 @@ pub struct WikiPatchInput {
     pub id: Option<String>,
     #[desc = "Exact entry title (preferred)"]
     pub title: Option<String>,
-    #[desc = "Patch text in Codex *** Begin Patch format; every hunk applies to the entry"]
+    #[desc = "Target Markdown cell ID from wiki_get; optional for an entry with a single Markdown cell"]
+    pub cell_id: Option<String>,
+    #[desc = "Revision returned by wiki_get; required when specifying a cell ID"]
+    pub expected_revision: Option<i64>,
+    #[desc = "Patch text in Codex *** Begin Patch format; every hunk applies to the target cell"]
     pub patch: String,
 }
 
@@ -65,19 +69,30 @@ impl ToolFunction for WikiPatchTool {
                 }
             }
         }
+        if input.cell_id.is_some() && input.expected_revision.is_none() {
+            return Err(super::validation(
+                "指定 cell_id 时请提供 wiki_get 返回的 expected_revision",
+            ));
+        }
         let entry = resolve_entry(&self.handle, input.id, input.title).await?;
+        let mut document =
+            EditableCells::load(&self.handle, entry, input.expected_revision).await?;
+        let index = document.markdown_index(input.cell_id.as_deref())?;
         // 计数在 move 之前取:chunks 才是修改点的真实粒度(一个
         // UpdateFile hunk 可含多个 @@ chunk)。
         let chunks_applied = chunks.len();
         let new_content =
-            apply_patch::compute_updated_content(&entry.content, &chunks).map_err(|e| {
-                ToolError::ValidationFailed {
+            apply_patch::compute_updated_content(&document.cells[index].content, &chunks).map_err(
+                |e| ToolError::ValidationFailed {
                     message: format!("patch 应用失败(未写入):{e}"),
-                }
-            })?;
-        write_content(&self.handle, entry, new_content).await?;
+                },
+            )?;
+        let cell = &mut document.cells[index];
+        cell.content = new_content;
+        let cell_id = cell.id.clone();
+        let revision = document.save(&self.handle).await?;
         Ok(ToolResult::success_json(
-            json!({ "patched": true, "chunks_applied": chunks_applied }),
+            json!({ "patched": true, "chunks_applied": chunks_applied, "cell_id": cell_id, "revision": revision }),
         ))
     }
 }

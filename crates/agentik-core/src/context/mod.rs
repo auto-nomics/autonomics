@@ -43,7 +43,7 @@
 
 pub mod error;
 
-mod acp;
+pub mod acp;
 mod compaction;
 mod core;
 mod messages;

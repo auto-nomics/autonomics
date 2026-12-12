@@ -103,7 +103,7 @@ export function WikiSidebarView({ onOpenGraph, onCloseGraph, graphActive, graph 
         tags: [],
       });
       bumpWikiRevision();
-      openWikiEntry(created.id, { title: base, mode: "edit" });
+      openWikiEntry(created.id, { title: base });
     } catch (error) {
       toast.error((error as Error).message);
     } finally {

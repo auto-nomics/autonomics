@@ -76,6 +76,16 @@ CREATE TABLE IF NOT EXISTS entry_citations (
 
 CREATE INDEX IF NOT EXISTS idx_entry_citations_citekey ON entry_citations(citekey);
 
+-- 词条正文由 cell 组成;cell 是正文的事实来源,entries.content 只是投影。
+CREATE TABLE IF NOT EXISTS wiki_cells (
+    id       TEXT PRIMARY KEY NOT NULL,
+    entry_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    kind     TEXT NOT NULL,
+    content  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_wiki_cells_entry ON wiki_cells(entry_id, position);
+
 CREATE TABLE IF NOT EXISTS search_docs (
     entry_id TEXT PRIMARY KEY NOT NULL,
     length   INTEGER NOT NULL
@@ -198,11 +208,13 @@ impl TursoWikiStorage {
     }
 
     pub async fn task_board(&self) -> Result<crate::task_board::TaskBoard> {
-        self.conn
-            .lock()
-            .await
-            .execute_batch(crate::task_board::SCHEMA)
-            .await?;
+        let conn = self.conn.lock().await;
+        conn.execute_batch(crate::task_board::SCHEMA).await?;
+        for migration in crate::task_board::MIGRATIONS {
+            // Fails only when the column already exists.
+            let _ = conn.execute(migration, ()).await;
+        }
+        drop(conn);
         Ok(crate::task_board::TaskBoard(self.conn.clone()))
     }
 
@@ -234,11 +246,24 @@ impl TursoWikiStorage {
 #[async_trait]
 impl WikiEntryStorage for TursoWikiStorage {
     async fn create_entry(&self, entry: KnowledgeEntryData) -> Result<()> {
+        self.create_entry_with_cells(entry, &[]).await
+    }
+
+    async fn create_entry_with_cells(
+        &self,
+        mut entry: KnowledgeEntryData,
+        cells: &[crate::cells::CellInput],
+    ) -> Result<()> {
+        let cells = crate::cells::materialize(cells)?;
+        if !cells.is_empty() {
+            entry.content = crate::cells::project(&cells);
+        }
         let entry = normalize_entry(entry)?;
         let conn = self.conn.lock().await;
         run_in_txn(&conn, |conn| {
             Box::pin(async move {
                 insert_entry(conn, &entry).await?;
+                replace_cells(conn, &entry.id, &cells).await?;
                 write_derived(conn, &entry).await?;
                 Ok(())
             })
@@ -335,6 +360,11 @@ impl WikiEntryStorage for TursoWikiStorage {
                 )
                 .await?;
                 conn.execute(
+                    "DELETE FROM wiki_cells WHERE entry_id = ?1",
+                    turso::params![id.clone()],
+                )
+                .await?;
+                conn.execute(
                     "DELETE FROM aliases WHERE entry_id = ?1",
                     turso::params![id.clone()],
                 )
@@ -393,21 +423,7 @@ impl WikiEntryStorage for TursoWikiStorage {
 
     async fn get_entry(&self, id: uuid::Uuid) -> Result<KnowledgeEntryData> {
         let conn = self.conn.lock().await;
-        let mut rows = conn
-            .query(
-                "SELECT id, title, alias, content, ctime, mtime FROM entries \
-                 WHERE id = ?1 AND deleted_at IS NULL",
-                turso::params![id.to_string()],
-            )
-            .await?;
-        match rows.next().await? {
-            Some(row) => {
-                let mut entry = entry_from_row(&row)?;
-                entry.tags = fetch_tags(&conn, &entry.id).await?;
-                Ok(entry)
-            }
-            None => Err(Error::NotFound(id.to_string())),
-        }
+        load_entry(&conn, id).await
     }
 
     async fn list_entries(&self, filter: &ListFilter) -> Result<Vec<ListEntrySummary>> {
@@ -544,6 +560,7 @@ impl WikiEntryStorage for TursoWikiStorage {
         let conn = self.conn.lock().await;
         run_in_txn(&conn, |conn| {
             Box::pin(async move {
+                reconcile_cells(conn, &entry, false).await?;
                 update_entry_row(conn, &entry).await?;
                 write_derived(conn, &entry).await?;
                 Ok(())
@@ -566,9 +583,107 @@ impl WikiEntryStorage for TursoWikiStorage {
         run_in_txn(&conn, |conn| {
             Box::pin(async move {
                 for entry in &entries {
+                    reconcile_cells(conn, entry, false).await?;
                     update_entry_row(conn, entry).await?;
                     write_derived(conn, entry).await?;
                 }
+                Ok(())
+            })
+        })
+        .await
+    }
+
+    async fn rewrite_entry_links(
+        &self,
+        ids: Vec<uuid::Uuid>,
+        old: &str,
+        new: &str,
+    ) -> Result<Vec<crate::types::RewrittenLinkSource>> {
+        let conn = self.conn.lock().await;
+        let old = old.to_owned();
+        let new = new.to_owned();
+        run_in_txn(&conn, |conn| {
+            Box::pin(async move {
+                let parser = crate::markdown::Parser::new();
+                let mut changed = Vec::new();
+                for id in ids {
+                    let mut entry = match load_entry(conn, id).await {
+                        Ok(entry) => entry,
+                        Err(Error::NotFound(_)) => continue,
+                        Err(error) => return Err(error),
+                    };
+                    let mut cells = load_cells(conn, &entry.id).await?;
+                    if cells.is_empty() {
+                        let content = parser.rewrite_wiki_link_target(&entry.content, &old, &new);
+                        if content == entry.content {
+                            continue;
+                        }
+                        entry.content = content;
+                    } else {
+                        if !rewrite_cell_links(conn, &entry.id, &mut cells, &parser, &old, &new)
+                            .await?
+                        {
+                            continue;
+                        }
+                        entry.content = crate::cells::project(&cells);
+                        replace_cells(conn, &entry.id, &cells).await?;
+                    }
+                    entry.mtime = unix_now().max(entry.mtime.saturating_add(1));
+                    update_entry_row(conn, &entry).await?;
+                    write_derived(conn, &entry).await?;
+                    changed.push(crate::types::RewrittenLinkSource {
+                        id: entry.id,
+                        title: entry.title,
+                    });
+                }
+                Ok(changed)
+            })
+        })
+        .await
+    }
+
+    async fn list_cells(&self, id: uuid::Uuid) -> Result<Vec<crate::cells::Cell>> {
+        let conn = self.conn.lock().await;
+        load_cells(&conn, &id.to_string()).await
+    }
+
+    async fn set_cells(
+        &self,
+        entry: KnowledgeEntryData,
+        cells: &[crate::cells::CellInput],
+    ) -> Result<()> {
+        self.set_cells_checked(entry, cells, None).await
+    }
+
+    async fn latest_revision(&self, id: uuid::Uuid) -> Result<i64> {
+        let conn = self.conn.lock().await;
+        latest_revision(&conn, &id.to_string()).await
+    }
+
+    async fn set_cells_checked(
+        &self,
+        entry: KnowledgeEntryData,
+        cells: &[crate::cells::CellInput],
+        expected_revision: Option<i64>,
+    ) -> Result<()> {
+        let entry = normalize_entry(entry)?;
+        let cells = crate::cells::materialize(cells)?;
+        let entry = KnowledgeEntryData {
+            content: crate::cells::project(&cells),
+            ..entry
+        };
+        let conn = self.conn.lock().await;
+        run_in_txn(&conn, |conn| {
+            Box::pin(async move {
+                if let Some(expected) = expected_revision {
+                    if latest_revision(conn, &entry.id).await? != expected {
+                        return Err(Error::Stale);
+                    }
+                    protect_cell_anchors(conn, &entry.id, &cells).await?;
+                }
+                replace_cells(conn, &entry.id, &cells).await?;
+                update_entry_row(conn, &entry).await?;
+                write_derived(conn, &entry).await?;
                 Ok(())
             })
         })
@@ -596,16 +711,39 @@ impl WikiEntryStorage for TursoWikiStorage {
 
     async fn get_version(&self, id: uuid::Uuid, version: i64) -> Result<KnowledgeEntryData> {
         let conn = self.conn.lock().await;
-        let mut rows = conn
-            .query(
-                "SELECT snapshot FROM entry_versions WHERE entry_id = ?1 AND version = ?2",
-                turso::params![id.to_string(), version],
-            )
-            .await?;
-        match rows.next().await? {
-            Some(row) => Ok(serde_json::from_str(&text_col(&row, 0)?)?),
-            None => Err(Error::NotFound(format!("{} v{version}", id))),
-        }
+        Ok(load_version(&conn, id, version).await?.entry)
+    }
+
+    async fn restore_version(&self, id: uuid::Uuid, version: i64) -> Result<()> {
+        let conn = self.conn.lock().await;
+        run_in_txn(&conn, |conn| {
+            Box::pin(async move {
+                let snapshot = load_version(conn, id, version).await?;
+                let mut entry = normalize_entry(snapshot.entry)?;
+                let mut rows = conn
+                    .query(
+                        "SELECT mtime FROM entries WHERE id = ?1 AND deleted_at IS NULL",
+                        turso::params![id.to_string()],
+                    )
+                    .await?;
+                let row = rows
+                    .next()
+                    .await?
+                    .ok_or_else(|| Error::NotFound(id.to_string()))?;
+                entry.mtime = unix_now().max(int_col(&row, 0)?.saturating_add(1));
+                drop(rows);
+                match snapshot.cells {
+                    Some(cells) => {
+                        protect_cell_anchors(conn, &entry.id, &cells).await?;
+                        replace_cells(conn, &entry.id, &cells).await?;
+                    }
+                    None => reconcile_cells(conn, &entry, true).await?,
+                }
+                update_entry_row(conn, &entry).await?;
+                write_derived(conn, &entry).await
+            })
+        })
+        .await
     }
 }
 
@@ -1427,16 +1565,243 @@ async fn set_out_links(conn: &Connection, from: &str, targets: &[String]) -> Res
 
 /// 追加一条全量版本快照(编号 = 现有最大版本 + 1;created_at 取词条
 /// mtime,写入时刻由调用方语义决定)。writing-base 同款模式。
-async fn snapshot_version(conn: &Connection, entry: &KnowledgeEntryData) -> Result<()> {
+/// 词条的 cell,按顺序。
+async fn load_entry(conn: &Connection, id: uuid::Uuid) -> Result<KnowledgeEntryData> {
+    let mut rows = conn
+        .query(
+            "SELECT id, title, alias, content, ctime, mtime FROM entries \
+                 WHERE id = ?1 AND deleted_at IS NULL",
+            turso::params![id.to_string()],
+        )
+        .await?;
+    match rows.next().await? {
+        Some(row) => {
+            let mut entry = entry_from_row(&row)?;
+            entry.tags = fetch_tags(conn, &entry.id).await?;
+            Ok(entry)
+        }
+        None => Err(Error::NotFound(id.to_string())),
+    }
+}
+
+async fn rewrite_cell_links(
+    conn: &Connection,
+    entry_id: &str,
+    cells: &mut [crate::cells::Cell],
+    parser: &crate::markdown::Parser,
+    old: &str,
+    new: &str,
+) -> Result<bool> {
+    use crate::cells::{CellKind, PlanCell};
+
+    let mut changed = false;
+    for cell in cells {
+        let content = parser.rewrite_wiki_link_target(&cell.content, old, new);
+        if content == cell.content {
+            continue;
+        }
+        if cell.kind == PlanCell::NAME {
+            let before = PlanCell::decode(&cell.content)?;
+            let after = PlanCell::decode(&content)?;
+            PlanCell::encode(&after)?;
+            for (before, after) in before.steps.iter().zip(after.steps.iter()) {
+                if before.title == after.title {
+                    continue;
+                }
+                for table in anchor_tables(conn).await? {
+                    conn.execute(
+                        &format!("UPDATE {table} SET step_id = ?1 WHERE entry_id = ?2 AND cell_id = ?3 AND step_id = ?4"),
+                        turso::params![after.title.as_str(), entry_id, cell.id.as_str(), before.title.as_str()],
+                    ).await?;
+                }
+            }
+        }
+        cell.content = content;
+        changed = true;
+    }
+    Ok(changed)
+}
+
+async fn load_cells(conn: &Connection, id: &str) -> Result<Vec<crate::cells::Cell>> {
+    let mut rows = conn
+        .query(
+            "SELECT id, position, kind, content FROM wiki_cells WHERE entry_id = ?1
+             ORDER BY position, rowid",
+            turso::params![id],
+        )
+        .await?;
+    let mut cells = Vec::new();
+    while let Some(row) = rows.next().await? {
+        cells.push(crate::cells::Cell {
+            id: text_col(&row, 0)?,
+            position: int_col(&row, 1)?,
+            kind: text_col(&row, 2)?,
+            content: text_col(&row, 3)?,
+        });
+    }
+    Ok(cells)
+}
+
+async fn anchor_tables(conn: &Connection) -> Result<Vec<&'static str>> {
+    let mut rows = conn.query(
+        "SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('wiki_tasks', 'wiki_artifacts')",
+        (),
+    ).await?;
+    let mut tables = Vec::new();
+    while let Some(row) = rows.next().await? {
+        tables.push(match text_col(&row, 0)?.as_str() {
+            "wiki_tasks" => "wiki_tasks",
+            _ => "wiki_artifacts",
+        });
+    }
+    Ok(tables)
+}
+
+/// Check task and artifact anchors in the same transaction as a revision-checked write.
+async fn protect_cell_anchors(
+    conn: &Connection,
+    entry_id: &str,
+    cells: &[crate::cells::Cell],
+) -> Result<()> {
+    use crate::cells::{CellKind, PlanCell};
+
+    let before = load_cells(conn, entry_id).await?;
+    let mut removed = std::collections::HashMap::new();
+    for old in &before {
+        let new = cells.iter().find(|cell| cell.id == old.id);
+        if new.is_none_or(|cell| cell.kind != old.kind) {
+            removed.insert(old.id.as_str(), None);
+        } else if let Some(new) =
+            new.filter(|cell| cell.kind == PlanCell::NAME && cell.content != old.content)
+        {
+            let old_steps = PlanCell::decode(&old.content)?.steps;
+            let new_steps = PlanCell::decode(&new.content)?.steps;
+            let removed_steps: HashSet<_> = old_steps
+                .into_iter()
+                .map(|step| step.title)
+                .filter(|title| !new_steps.iter().any(|step| &step.title == title))
+                .collect();
+            if !removed_steps.is_empty() {
+                removed.insert(old.id.as_str(), Some(removed_steps));
+            }
+        }
+    }
+    if removed.is_empty() {
+        return Ok(());
+    }
+    for table in anchor_tables(conn).await? {
+        let sql = format!(
+            "SELECT DISTINCT cell_id, step_id FROM {table} WHERE entry_id = ?1 AND cell_id IS NOT NULL"
+        );
+        let mut rows = conn.query(&sql, turso::params![entry_id]).await?;
+        while let Some(row) = rows.next().await? {
+            let cell_id = text_col(&row, 0)?;
+            let step: Option<String> = row.get(1)?;
+            let invalid = match removed.get(cell_id.as_str()) {
+                Some(None) => true,
+                Some(Some(titles)) => step.as_ref().is_some_and(|title| titles.contains(title)),
+                None => false,
+            };
+            if invalid {
+                return Err(Error::CellAnchorInUse { cell_id, step });
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn replace_cells(conn: &Connection, id: &str, cells: &[crate::cells::Cell]) -> Result<()> {
+    conn.execute(
+        "DELETE FROM wiki_cells WHERE entry_id = ?1",
+        turso::params![id],
+    )
+    .await?;
+    for cell in cells {
+        conn.execute(
+            "INSERT INTO wiki_cells (id, entry_id, position, kind, content) VALUES (?1, ?2, ?3, ?4, ?5)",
+            turso::params![
+                cell.id.as_str(),
+                id,
+                cell.position,
+                cell.kind.as_str(),
+                cell.content.as_str(),
+            ],
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// 正文从 cell 之外被改写后,把 cell 对齐到新正文。没有 cell 的词条(尚未
+/// 进入 cell 模式)不动;正文未变(只改标题、别名、标签)也不动。
+async fn reconcile_cells(
+    conn: &Connection,
+    entry: &KnowledgeEntryData,
+    protect_anchors: bool,
+) -> Result<()> {
+    let mut rows = conn
+        .query(
+            "SELECT content FROM entries WHERE id = ?1",
+            turso::params![entry.id.as_str()],
+        )
+        .await?;
+    let stored = match rows.next().await? {
+        Some(row) => text_col(&row, 0)?,
+        None => return Ok(()),
+    };
+    if stored == entry.content {
+        return Ok(());
+    }
+    let cells = load_cells(conn, &entry.id).await?;
+    if cells.is_empty() {
+        return Ok(());
+    }
+    let cells = crate::cells::materialize(&crate::cells::reconcile(&cells, &entry.content))?;
+    if protect_anchors {
+        protect_cell_anchors(conn, &entry.id, &cells).await?;
+    }
+    replace_cells(conn, &entry.id, &cells).await
+}
+
+async fn latest_revision(conn: &Connection, id: &str) -> Result<i64> {
     let mut rows = conn
         .query(
             "SELECT COALESCE(MAX(version), 0) FROM entry_versions WHERE entry_id = ?1",
-            turso::params![entry.id.clone()],
+            turso::params![id],
         )
         .await?;
-    let next = match rows.next().await? {
-        Some(row) => int_col(&row, 0)? + 1,
-        None => 1,
+    Ok(match rows.next().await? {
+        Some(row) => int_col(&row, 0)?,
+        None => 0,
+    })
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct EntrySnapshot {
+    #[serde(flatten)]
+    entry: KnowledgeEntryData,
+    #[serde(default)]
+    cells: Option<Vec<crate::cells::Cell>>,
+}
+
+async fn load_version(conn: &Connection, id: uuid::Uuid, version: i64) -> Result<EntrySnapshot> {
+    let mut rows = conn
+        .query(
+            "SELECT snapshot FROM entry_versions WHERE entry_id = ?1 AND version = ?2",
+            turso::params![id.to_string(), version],
+        )
+        .await?;
+    match rows.next().await? {
+        Some(row) => Ok(serde_json::from_str(&text_col(&row, 0)?)?),
+        None => Err(Error::NotFound(format!("{id} v{version}"))),
+    }
+}
+
+async fn snapshot_version(conn: &Connection, entry: &KnowledgeEntryData) -> Result<()> {
+    let next = latest_revision(conn, &entry.id).await? + 1;
+    let snapshot = EntrySnapshot {
+        entry: entry.clone(),
+        cells: Some(load_cells(conn, &entry.id).await?),
     };
     conn.execute(
         "INSERT INTO entry_versions (entry_id, version, snapshot, created_at) \
@@ -1444,7 +1809,7 @@ async fn snapshot_version(conn: &Connection, entry: &KnowledgeEntryData) -> Resu
         turso::params![
             entry.id.clone(),
             next,
-            serde_json::to_string(entry)?,
+            serde_json::to_string(&snapshot)?,
             entry.mtime,
         ],
     )
@@ -1601,18 +1966,18 @@ fn entry_from_row(row: &turso::Row) -> Result<KnowledgeEntryData> {
 /// 事务体:借用连接的 boxed future。`async_trait` 展开会让闭包上下文
 /// 高阶化,普通 `FnOnce(&Connection) -> Fut` 过不了生命周期检查,
 /// 钉死具体 `'a` 后闭包推断恢复正常。
-type TxnBody<'a> = Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
+type TxnBody<'a, T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>>;
 
 /// 单事务执行 `body`:成功 COMMIT;失败尽力 ROLLBACK 后回传原错误。
-async fn run_in_txn<'a>(
+async fn run_in_txn<'a, T>(
     conn: &'a Connection,
-    body: impl FnOnce(&'a Connection) -> TxnBody<'a>,
-) -> Result<()> {
+    body: impl FnOnce(&'a Connection) -> TxnBody<'a, T>,
+) -> Result<T> {
     conn.execute("BEGIN", ()).await?;
     match body(conn).await {
-        Ok(()) => {
+        Ok(value) => {
             conn.execute("COMMIT", ()).await?;
-            Ok(())
+            Ok(value)
         }
         Err(error) => {
             let _ = conn.execute("ROLLBACK", ()).await;

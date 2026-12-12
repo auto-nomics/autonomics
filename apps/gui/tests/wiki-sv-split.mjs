@@ -1,11 +1,12 @@
 import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
 import assert from 'node:assert/strict';
+import { cellsRoute, openCellEditor } from './wiki-cell-helpers.mjs';
 
 const origin = 'http://127.0.0.1:1442';
 const owner = 'a2666ff7-a305-456e-8f4e-a7733b7bc2f0';
 const entry = { id: owner, title: '双列拖拽', content: '# 标题\n\n第一段。\n\n第二段。', alias: [], tags: [], ctime: 1, mtime: 1 };
-const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1442', '--strictPort']);
+const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1442', '--strictPort', '--bypass-lock']);
 let output = '', browser, page;
 vite.stdout.on('data', data => output += data);
 vite.stderr.on('data', data => output += data);
@@ -43,17 +44,24 @@ try {
   page.setDefaultTimeout(20000);
   page.on('pageerror', error => errors.push(error.message));
   await page.route(origin + '/', route => route.fulfill({ contentType: 'text/html', body: '<html><body></body></html>' }));
-  await page.route('**/api/v1/**', route => route.request().method() === 'GET' && new URL(route.request().url()).pathname.endsWith(owner)
-    ? route.fulfill({ json: entry })
-    : route.fulfill({ json: { entries: [], attachments: [], in_links: [], out_links: [], unlinked_mentions: [], versions: [] } }));
+  await page.route('**/api/v1/**', async route => {
+    if (await cellsRoute(entry, route)) return;
+    if (route.request().method() === 'GET' && new URL(route.request().url()).pathname.endsWith(owner)) {
+      await route.fulfill({ json: entry });
+      return;
+    }
+    await route.fulfill({ json: { entries: [], attachments: [], in_links: [], out_links: [], unlinked_mentions: [], versions: [] } });
+  });
   await page.goto(origin);
   await page.evaluate(async owner => {
     await import('/src/app.css');
     const { default: refresh } = await import('/@react-refresh');
     refresh.injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => value => value;
     window.__vite_plugin_react_preamble_installed__ = true;
-    const { mount } = await import('/tests/wiki-images-mount.tsx'); mount(owner, true);
+    const { mount } = await import('/tests/wiki-images-mount.tsx'); mount(owner);
   }, owner);
+  // The entry opens as cells; its Markdown cell is edited on its own.
+  await openCellEditor(first());
   await first().locator('.vditor-ir [contenteditable="true"]').waitFor();
   await first().getByRole('group', { name: 'Wiki 编辑方式' }).getByRole('button', { name: '双列编辑', exact: true }).click();
   await first().locator('.vditor-preview h1').waitFor();
@@ -87,8 +95,14 @@ try {
   await page.keyboard.type('拖拽后编辑');
   assert.equal(await first().locator('.vditor-sv').inputValue(), `${before}拖拽后编辑`);
   await first().locator('.vditor-preview').getByText('拖拽后编辑', { exact: false }).waitFor();
+  // The cell's own save is what writes the entry.
+  await first().getByRole('button', { name: '保存 cell', exact: true }).click();
+  await first().locator('.wiki-vditor').waitFor({ state: 'detached' });
+  assert.ok(entry.content.includes('拖拽后编辑'), entry.content);
+  assert.equal(entry.cells.length, 1, 'the body was saved as one Markdown cell');
 
-  // The divider only exists in split mode.
+  // The divider only exists in split mode. (Checked before saving above.)
+  await openCellEditor(first());
   await first().getByRole('group', { name: 'Wiki 编辑方式' }).getByRole('button', { name: '实时渲染', exact: true }).click();
   await first().locator('.wiki-sv-split-handle').waitFor({ state: 'hidden' });
 

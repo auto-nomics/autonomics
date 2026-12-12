@@ -130,6 +130,10 @@ fn api_err(e: wiki::error::Error) -> ApiErr {
         wiki::error::Error::Storage(wiki::storage::error::Error::EmptyTitle) => {
             error(StatusCode::BAD_REQUEST, "title is empty after trim")
         }
+        wiki::error::Error::Storage(wiki::storage::error::Error::Stale) => error(
+            StatusCode::CONFLICT,
+            "The entry changed elsewhere. Reload it and apply your edits again.",
+        ),
         wiki::error::Error::WorkerGone(msg) => error(
             StatusCode::SERVICE_UNAVAILABLE,
             format!("wiki worker unavailable: {msg}"),
@@ -183,6 +187,8 @@ pub fn router(handle: Arc<WikiHandle>) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/tasks", get(list_tasks).post(create_task))
+        .route("/artifacts", get(list_artifacts).post(create_artifact))
+        .route("/entries/{id}/cells", get(get_cells).put(put_cells))
         .route("/entries", get(list_entries).post(create_entry))
         .route(
             "/entries/{id}",
@@ -894,6 +900,7 @@ async fn detach_attachment(
 #[derive(Deserialize)]
 struct TaskQuery {
     completed_only: Option<bool>,
+    cell_id: Option<uuid::Uuid>,
     entry_id: Option<uuid::Uuid>,
     offset: Option<i64>,
 }
@@ -908,7 +915,7 @@ async fn list_tasks(
             "Wiki task board unavailable",
         )
     })?;
-    let tasks = board
+    let mut tasks = board
         .list(
             query.entry_id,
             query.offset.unwrap_or_default().max(0),
@@ -916,6 +923,10 @@ async fn list_tasks(
         )
         .await
         .map_err(internal)?;
+    if let Some(cell_id) = query.cell_id {
+        let cell_id = cell_id.to_string();
+        tasks.retain(|task| task.cell_id.as_deref() == Some(cell_id.as_str()));
+    }
     Ok(Json(json!({ "tasks": tasks })))
 }
 
@@ -947,4 +958,151 @@ async fn create_task(
         )
     })?;
     Ok(Json(json!({ "id": id })))
+}
+
+/// One cell of an entry, with its structured body.
+fn cell_json(cell: &wiki::cells::Cell) -> Result<Value, ApiErr> {
+    let body = wiki::cells::CellBody::parse(&cell.kind, &cell.content)
+        .map_err(|cause| internal(format!("cell {}: {cause}", cell.id)))?;
+    Ok(json!({
+        "id": cell.id,
+        "position": cell.position,
+        "kind": body.kind(),
+        "body": body.as_json(),
+    }))
+}
+
+fn cells_json(
+    entry: &wiki::storage::types::KnowledgeEntryData,
+    cells: &[wiki::cells::Cell],
+) -> ApiResult {
+    let mut out = Vec::with_capacity(cells.len());
+    for cell in cells {
+        out.push(cell_json(cell)?);
+    }
+    Ok(Json(
+        json!({ "id": entry.id, "mtime": entry.mtime, "cells": out }),
+    ))
+}
+
+/// A cell as the client sends it: an existing cell keeps its `id`, a new one
+/// has none and is assigned one.
+#[derive(Deserialize)]
+struct CellBodyIn {
+    id: Option<String>,
+    kind: String,
+    body: serde_json::Value,
+}
+
+/// The cells of an entry, in order. An entry that has none yet reports its
+/// whole body as a single Markdown cell, so every entry reads the same way.
+async fn get_cells(State(handle): State<Arc<WikiHandle>>, Path(id): Path<String>) -> ApiResult {
+    let id = parse_uuid(&id, "entry")?;
+    let entry = handle.get_entry(id).await.map_err(api_err)?;
+    let mut cells = handle.list_cells(id).await.map_err(api_err)?;
+    if cells.is_empty() && !entry.content.trim().is_empty() {
+        cells.push(wiki::cells::Cell {
+            id: String::new(),
+            position: 0,
+            kind: "md".into(),
+            content: entry.content.clone(),
+        });
+    }
+    cells_json(&entry, &cells)
+}
+
+/// Replace every cell of an entry. The entry body becomes the cells joined
+/// in order, so search, links and version history keep working on it.
+async fn put_cells(
+    State(handle): State<Arc<WikiHandle>>,
+    Path(id): Path<String>,
+    Json(body): Json<PutCellsBody>,
+) -> ApiResult {
+    let id = parse_uuid(&id, "entry")?;
+    if body.cells.len() > 2_000 {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "An entry can hold at most 2,000 cells",
+        ));
+    }
+    let mut cells = Vec::with_capacity(body.cells.len());
+    for cell in body.cells {
+        let Some(content) = wiki::cells::encode_json(&cell.kind, &cell.body) else {
+            return Err(error(
+                StatusCode::NOT_FOUND,
+                format!("Unknown cell kind {:?}", cell.kind),
+            ));
+        };
+        cells.push(wiki::cells::CellInput {
+            id: cell.id.filter(|id| !id.is_empty()),
+            kind: cell.kind,
+            content: content.map_err(|cause| {
+                error(
+                    StatusCode::BAD_REQUEST,
+                    format!("Invalid body for this cell kind: {cause}"),
+                )
+            })?,
+        });
+    }
+    let entry = handle
+        .set_cells(id, cells, body.mtime)
+        .await
+        .map_err(api_err)?;
+    let cells = handle.list_cells(id).await.map_err(api_err)?;
+    cells_json(&entry, &cells)
+}
+
+#[derive(Deserialize)]
+struct PutCellsBody {
+    /// The `mtime` the caller read; a mismatch means someone else saved first.
+    mtime: i64,
+    cells: Vec<CellBodyIn>,
+}
+
+#[derive(Deserialize)]
+struct ArtifactQuery {
+    entry_id: Option<uuid::Uuid>,
+    cell_id: Option<uuid::Uuid>,
+}
+
+async fn list_artifacts(
+    State(handle): State<Arc<WikiHandle>>,
+    Query(query): Query<ArtifactQuery>,
+) -> ApiResult {
+    let board = task_board(&handle)?;
+    let artifacts = board
+        .list_artifacts(query.entry_id, query.cell_id)
+        .await
+        .map_err(internal)?;
+    Ok(Json(json!({ "artifacts": artifacts })))
+}
+
+async fn create_artifact(
+    State(handle): State<Arc<WikiHandle>>,
+    Json(mut artifact): Json<wiki::task_board::NewArtifact>,
+) -> ApiResult {
+    artifact.label = artifact.label.trim().to_string();
+    artifact.kind = artifact.kind.trim().to_string();
+    if artifact.label.is_empty() || artifact.kind.is_empty() {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "label and kind must not be empty",
+        ));
+    }
+    let board = task_board(&handle)?;
+    let artifact_id = board
+        .add_artifact("user", artifact)
+        .await
+        .map_err(internal)?;
+    Ok(Json(json!({ "id": artifact_id })))
+}
+
+fn task_board(handle: &Arc<WikiHandle>) -> Result<wiki::task_board::TaskBoard, ApiErr> {
+    handle.task_board().cloned().ok_or_else(|| {
+        let unavailable: ApiErr = error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Wiki task board unavailable",
+        );
+        unavailable
+    })
 }
