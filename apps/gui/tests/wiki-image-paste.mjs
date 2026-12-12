@@ -55,9 +55,9 @@ async function mount(page, native = false) {
         if (args.path.endsWith('/cells')) {
           if (args.method === 'PUT') {
             window.cellPuts.push(args.body);
-            return { data: { id: entry.id, mtime: entry.mtime + 1, cells: args.body.cells.map((cell, index) => ({ id: cell.id || `cell-${index}`, position: index, kind: cell.kind, body: cell.body })) } };
+            window.cellDoc = { id: entry.id, mtime: (window.cellDoc?.mtime ?? entry.mtime) + 1, cells: args.body.cells.map((cell, index) => ({ id: cell.id || `cell-${index}`, position: index, kind: cell.kind, body: cell.body })) };
           }
-          return { data: { id: entry.id, mtime: entry.mtime, cells: [{ id: '', position: 0, kind: 'md', body: entry.content }] } };
+          return { data: window.cellDoc ?? { id: entry.id, mtime: entry.mtime, cells: [{ id: '', position: 0, kind: 'md', body: entry.content }] } };
         }
         return { data: args.path.endsWith(entry.id) ? entry : {} };
       }
@@ -120,8 +120,16 @@ try {
   }, pngBase64);
   await page.keyboard.press('Control+V');
   await until(() => requests.length === 1);
-  await settled(page);
-  assert.match(await draft(page), /wiki-attach:\/\//);
+  // The image becomes an image cell of its own, right below the cell being
+  // edited. The text is not touched and the editor stays open on it.
+  const imageCells = () => first(page).locator('[data-cell-kind="image"]');
+  await imageCells().first().waitFor();
+  const text = await draft(page);
+  assert.ok(!text.includes('wiki-attach'), 'the image does not go into the text');
+  assert.ok(text.includes('保留原有文字') && text.includes('最后一段'), text);
+  assert.deepEqual(entry.cells.map(cell => cell.kind), ['md', 'image']);
+  assert.ok(entry.cells[1].body.attachment_id, 'the cell names the attachment it owns');
+  await first(page).locator('.wiki-vditor').waitFor({ state: 'visible' });
 
   // Items-only clipboard, ordered multi-image insertion, and edits while
   // uploading: the cell cannot be saved until every upload has finished.
@@ -129,31 +137,27 @@ try {
   assert.equal(await paste(page, ['first.png', 'second.png']), true);
   await until(() => gates.length === 2);
   assert.equal(await saveButton(page).isDisabled(), true);
-  await first(page).getByRole('button', { name: '双列编辑', exact: true }).click();
-  const source = first(page).locator('.vditor-sv');
-  assert.ok((await source.inputValue()).includes('wiki-image-upload:'));
-  await source.press('Control+End');
+  await first(page).getByText('first.png：上传中…', { exact: true }).waitFor();
+  await content(page).press('Control+End');
   await page.keyboard.type('上传期间继续编辑');
-  gates.pop()();
-  await first(page).getByText('second.png：上传中…', { exact: true }).waitFor({ state: 'detached' });
-  gates.pop()(); hold = false;
+  gates.pop()(); gates.pop()(); hold = false;
+  await until(() => entry.cells.length === 4);
   await settled(page);
-  await page.waitForFunction(() => [...document.querySelectorAll('[data-wiki-pane="first"] .vditor-preview img')].some(img => img.alt === 'first.png' && img.naturalWidth > 0));
-  await first(page).getByRole('button', { name: '实时渲染', exact: true }).click();
+  assert.deepEqual(entry.cells.slice(2).map(cell => cell.body.filename), ['first.png', 'second.png'], 'uploads keep their order');
   const edited = await draft(page);
   assert.ok(edited.includes('保留原有文字') && edited.includes('上传期间继续编辑'), edited);
-  assert.ok(edited.indexOf('first.png') < edited.indexOf('second.png'));
-  assert.ok(!edited.includes('wiki-image-upload:'));
+  assert.ok(!edited.includes('wiki-attach') && !edited.includes('wiki-image-upload:'), edited);
 
   // Images can be pasted while a rendered paragraph is the event target.
   const preview = content(page).locator('p').filter({ hasText: '保留原有文字' });
   assert.equal(await paste(page, ['preview.png'], 'files', preview), true);
-  await settled(page);
-  assert.ok((await draft(page)).includes('preview.png'));
+  await until(() => entry.cells.length === 5);
+  assert.equal(entry.cells[4].body.filename, 'preview.png');
 
   // A dual representation must upload only once.
   const before = requests.length;
-  await paste(page, ['both.png'], 'both'); await settled(page);
+  await paste(page, ['both.png'], 'both');
+  await until(() => entry.cells.length === 6);
   assert.equal(requests.length, before + 1);
 
   // Text continues to use Vditor's normal paste behavior.
@@ -162,35 +166,37 @@ try {
   await page.keyboard.press('Control+V');
   await page.waitForFunction(async owner => (await import('/src/features/wiki/cell-draft.ts')).getCellDraft(owner).includes('普通文本粘贴'), owner);
 
-  // Failed uploads retain their insertion point and can be retried or removed.
+  // Failed uploads keep their insertion point and can be retried or removed.
   failures = 1;
   await paste(page, ['retry.png']);
   await first(page).getByRole('button', { name: '重试', exact: true }).click();
+  await until(() => entry.cells.length === 7);
+  assert.equal(entry.cells[6].body.filename, 'retry.png');
   await settled(page);
-  assert.ok((await draft(page)).includes('retry.png'));
   failures = 1;
   await paste(page, ['remove.png']);
   await first(page).getByRole('button', { name: '重试', exact: true }).waitFor();
   await first(page).getByRole('button', { name: '移除占位', exact: true }).click();
   await settled(page);
-  assert.ok(!(await draft(page)).includes('wiki-image-upload:'));
+  assert.equal(entry.cells.length, 7, 'a removed upload never becomes a cell');
 
   // Cancelling an insertion while its upload is in flight must not resurrect it.
   hold = true;
   await paste(page, ['cancel.png']); await until(() => gates.length === 1);
   await first(page).getByRole('button', { name: '移除占位', exact: true }).click();
   gates.pop()(); hold = false; await settled(page);
-  assert.ok(!(await draft(page)).includes('cancel.png'));
+  assert.equal(entry.cells.length, 7, 'a cancelled upload leaves no cell');
 
   await saveButton(page).click();
   await first(page).locator('.wiki-vditor').waitFor({ state: 'detached' });
-  assert.equal(entry.cells.length, 1, 'the body was saved as one Markdown cell');
-  assert.ok(entry.content.includes('first.png') && entry.content.includes('普通文本粘贴'));
+  assert.ok(entry.content.includes('普通文本粘贴') && entry.content.includes('上传期间继续编辑'), entry.content);
   assert.ok(!entry.content.includes('wiki-image-upload:'), entry.content);
+  // Shown image cells are part of the entry body.
+  assert.ok(entry.content.includes('![first.png](wiki-attach://'), entry.content);
   await page.waitForFunction(() => [...document.querySelectorAll('[data-wiki-pane="first"] img')].some(img => img.alt === 'first.png' && img.naturalWidth > 0));
 
-  // Closing the cell during an upload drops its draft, markers included, and
-  // the saved body is untouched.
+  // Closing the cell during an upload drops its draft; the upload that
+  // finishes afterwards is not placed, and the saved body is untouched.
   const beforeClosed = entry.content;
   await openCellEditor(first(page));
   hold = true;
@@ -199,15 +205,17 @@ try {
   await first(page).locator('.wiki-vditor').waitFor({ state: 'detached' });
   assert.equal(await draft(page), undefined, 'closing the cell releases its draft');
   gates.pop()(); hold = false;
+  await page.waitForTimeout(400);
   assert.equal(entry.content, beforeClosed, 'cancelling writes nothing');
   await page.evaluate(async () => (await import('/tests/wiki-images-mount.tsx')).unmount());
 
-  // Desktop uploads use the native bridge; the live preview must resolve blobs.
+  // Desktop uploads use the native bridge and become a cell the same way.
   const native = await browser.newPage({ locale: 'zh-CN' });
   await mount(native, true);
-  await paste(native, ['desktop.png']); await settled(native);
+  await paste(native, ['desktop.png']);
+  await native.waitForFunction(() => document.querySelectorAll('[data-wiki-pane="first"] [data-cell-kind="image"]').length === 1);
   await content(native).press('Control+Home');
-  await native.waitForFunction(() => [...document.querySelectorAll('.vditor-ir img')].some(img => img.alt === 'desktop.png' && img.src.startsWith('blob:') && img.naturalWidth > 0));
+  await native.waitForFunction(() => [...document.querySelectorAll('[data-wiki-pane="first"] img')].some(img => img.alt === 'desktop.png' && img.naturalWidth > 0));
   const upload = await native.evaluate(() => window.nativeCalls.find(call => call.command === 'upload_wiki_image'));
   assert.equal(upload.args.dataBase64, pngBase64);
   for (const mode of ['wysiwyg', 'sv', 'ir']) {
@@ -217,8 +225,10 @@ try {
   }
   await saveButton(native).click();
   await native.waitForFunction(() => window.cellPuts.length > 0);
-  const saved = await native.evaluate(() => window.cellPuts.at(-1).cells[0].body);
-  assert.ok(saved.includes('wiki-attach://') && !saved.includes('blob:') && !saved.includes('/attachments/'), saved);
+  const saved = await native.evaluate(() => window.cellPuts.at(-1).cells);
+  assert.deepEqual(saved.map(cell => cell.kind), ['md', 'image']);
+  assert.equal(saved[1].body.attachment_id, 'c2666ff7-a305-456e-8f4e-a7733b7bc2f0');
+  assert.ok(!saved[0].body.includes('blob:') && !saved[0].body.includes('/attachments/'), saved[0].body);
   await native.evaluate(async () => (await import('/tests/wiki-images-mount.tsx')).unmount());
   await native.waitForFunction(() => window.revocations.length > 0);
   assert.deepEqual(errors, []);

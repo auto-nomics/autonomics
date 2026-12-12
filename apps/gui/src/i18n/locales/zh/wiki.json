@@ -178,6 +178,7 @@
     "noContext": "未能定位链接上下文。"
   },
   "attachments": {
+    "inFlow": "已在正文中",
     "upload": "上传图像",
     "attached": "已附加 {{name}}",
     "none": "暂无附件。",

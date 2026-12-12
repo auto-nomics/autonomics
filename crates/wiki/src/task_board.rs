@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 use crate::cells::{CellKind, PlanCell, PlanStep};
 use crate::storage::error::Result;
+use crate::storage::turso_wiki_storage::lock_tracked;
 
 pub const WORKER_NAMES: [&str; 2] = ["wiki_task_worker_1", "wiki_task_worker_2"];
 
@@ -173,7 +174,7 @@ impl TaskBoard {
     /// both must still exist, and the cell must belong to this entry.
     pub async fn create(&self, task: NewTask) -> Result<Option<String>> {
         let id = Uuid::new_v4().to_string();
-        let conn = self.0.lock().await;
+        let conn = lock_tracked(&self.0).await;
         if let (Some(cell_id), Some(step)) = (&task.cell_id, &task.step_id) {
             let mut rows = conn
                 .query(
@@ -220,7 +221,7 @@ impl TaskBoard {
         offset: i64,
         completed_only: bool,
     ) -> Result<Vec<Task>> {
-        let conn = self.0.lock().await;
+        let conn = lock_tracked(&self.0).await;
         let mut rows = conn
             .query(
                 &format!(
@@ -238,7 +239,7 @@ impl TaskBoard {
     }
 
     pub async fn has_pending(&self, agent: &str) -> Result<bool> {
-        let conn = self.0.lock().await;
+        let conn = lock_tracked(&self.0).await;
         let mut rows = conn
             .query(
                 "SELECT 1 FROM wiki_tasks t JOIN entries e ON e.id=t.entry_id
@@ -254,7 +255,7 @@ impl TaskBoard {
 
     pub async fn claim(&self, agent: &str) -> Result<Option<(Task, String)>> {
         let token = Uuid::new_v4().to_string();
-        let conn = self.0.lock().await;
+        let conn = lock_tracked(&self.0).await;
         let mut rows = conn
             .query(
                 &format!(
@@ -289,7 +290,7 @@ impl TaskBoard {
         run_id: Option<&str>,
     ) -> Result<Option<CompletedTask>> {
         let token = token.to_string();
-        let conn = self.0.lock().await;
+        let conn = lock_tracked(&self.0).await;
         let mut rows = conn
             .query(
                 "UPDATE wiki_tasks SET status='completed', result=?4, completed_at=unixepoch(), run_id=?5
@@ -320,7 +321,7 @@ impl TaskBoard {
 
     /// Steps of a plan cell. An unknown cell yields no steps.
     pub async fn plan_steps(&self, cell_id: Uuid) -> Result<Vec<PlanStep>> {
-        let conn = self.0.lock().await;
+        let conn = lock_tracked(&self.0).await;
         let mut rows = conn
             .query(
                 "SELECT content FROM wiki_cells WHERE id=?1 AND kind='plan'",
@@ -347,7 +348,7 @@ impl TaskBoard {
             None => None,
         };
         let cell_id = artifact.cell_id.map(|id| id.to_string());
-        let conn = self.0.lock().await;
+        let conn = lock_tracked(&self.0).await;
         conn.execute(
             "UPDATE wiki_artifacts SET superseded_by=?1
              WHERE entry_id=?2 AND cell_id IS ?3 AND step_id IS ?4 AND label=?5 AND superseded_by IS NULL",
@@ -388,7 +389,7 @@ impl TaskBoard {
         entry_id: Option<Uuid>,
         cell_id: Option<Uuid>,
     ) -> Result<Vec<Artifact>> {
-        let conn = self.0.lock().await;
+        let conn = lock_tracked(&self.0).await;
         let mut rows = conn
             .query(
                 &format!(
@@ -510,6 +511,7 @@ mod tests {
                         notes: String::new(),
                     })
                     .unwrap(),
+                    stored: false,
                 }],
             )
             .await

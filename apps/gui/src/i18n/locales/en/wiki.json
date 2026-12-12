@@ -178,6 +178,7 @@
     "noContext": "Could not locate link context."
   },
   "attachments": {
+    "inFlow": "Shown in the entry",
     "upload": "Upload image",
     "attached": "Attached {{name}}",
     "none": "No attachments yet.",

@@ -132,14 +132,471 @@ impl CellKind for PlanCell {
     }
 }
 
+/// A cell can own one attachment of its entry: an image, or a runnable demo.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct AttachmentBody {
+    pub entry_id: String,
+    pub attachment_id: String,
+    pub filename: String,
+}
+
+/// Image cell: its Markdown is the image reference the renderer already knows.
+pub struct ImageCell;
+
+impl CellKind for ImageCell {
+    const NAME: &'static str = "image";
+    type Body = AttachmentBody;
+
+    fn decode(content: &str) -> Result<AttachmentBody> {
+        let text = content.trim();
+        let (alt, target) = text
+            .strip_prefix("![")
+            .and_then(|rest| rest.split_once("]("))
+            .filter(|(_, target)| target.ends_with(')'))
+            .ok_or_else(|| bad("an image cell is an image reference"))?;
+        let (entry_id, attachment_id) = attachment_of(
+            target
+                .trim_end_matches(')')
+                .strip_prefix("wiki-attach://")
+                .unwrap_or_default(),
+        )
+        .ok_or_else(|| bad("an image cell points at a wiki attachment"))?;
+        Ok(AttachmentBody {
+            entry_id,
+            attachment_id,
+            filename: alt.replace('\\', ""),
+        })
+    }
+
+    fn encode(body: &AttachmentBody) -> Result<String> {
+        Ok(crate::attachments::markdown_ref(
+            &body.entry_id,
+            &body.attachment_id,
+            &body.filename,
+        ))
+    }
+}
+
+/// Demo cell: its Markdown is the `wiki-demo` fence the renderer runs.
+pub struct DemoCell;
+
+impl CellKind for DemoCell {
+    const NAME: &'static str = "demo";
+    type Body = AttachmentBody;
+
+    fn decode(content: &str) -> Result<AttachmentBody> {
+        let mut lines = content.lines().map(str::trim);
+        if lines.next().map(|line| !line.starts_with("```wiki-demo")) != Some(false) {
+            return Err(bad("a demo cell is a wiki-demo block"));
+        }
+        let uri = lines.next().unwrap_or_default();
+        let title = lines
+            .find(|line| line.to_ascii_lowercase().starts_with("title "))
+            .map(|line| line[6..].trim())
+            .unwrap_or("demo")
+            .to_string();
+        let (entry_id, attachment_id) = uri
+            .strip_prefix("wiki-demo://")
+            .and_then(attachment_of)
+            .ok_or_else(|| bad("a demo cell points at a wiki attachment"))?;
+        Ok(AttachmentBody {
+            entry_id,
+            attachment_id,
+            filename: format!("{title}.tsx"),
+        })
+    }
+
+    fn encode(body: &AttachmentBody) -> Result<String> {
+        Ok(crate::attachments::demo_markdown_ref(
+            &body.entry_id,
+            &body.attachment_id,
+            &body.filename,
+        ))
+    }
+}
+
+/// `entry/attachment` of an attachment URI, accepting the legacy form where
+/// the attachment id comes first and the filename after it.
+fn attachment_of(path: &str) -> Option<(String, String)> {
+    let (first, second) = path.split_once('/')?;
+    let (uuid, other) = if is_uuid(second) {
+        (second, first)
+    } else if is_uuid(first) {
+        (first, "")
+    } else {
+        return None;
+    };
+    Some((other.to_ascii_lowercase(), uuid.to_ascii_lowercase()))
+}
+
+fn is_uuid(text: &str) -> bool {
+    text.len() == 36 && text.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+}
+
+fn bad(what: &str) -> crate::storage::error::Error {
+    crate::storage::error::Error::Unknown(what.into())
+}
+
+/// The attachments an entry owns, as far as cell building needs to know them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AttachmentInfo {
+    pub id: String,
+    pub mime: String,
+    pub filename: String,
+}
+
+impl AttachmentInfo {
+    pub fn is_demo(&self) -> bool {
+        self.mime == crate::attachments::DEMO_MIME
+    }
+}
+
+/// An attachment reference found in Markdown: where it is and what it names.
+#[derive(Clone)]
+struct Reference {
+    from: usize,
+    to: usize,
+    kind: &'static str,
+    body: AttachmentBody,
+}
+
+/// Every attachment reference in a piece of Markdown, in order.
+fn references_in(entry_id: &str, text: &str, attachments: &[AttachmentInfo]) -> Vec<Reference> {
+    let mut found = Vec::new();
+    let info_of = |id: &str| attachments.iter().find(|info| info.id == id);
+    for (kind, prefix) in [
+        (ImageCell::NAME, "wiki-attach://"),
+        (DemoCell::NAME, "wiki-demo://"),
+    ] {
+        let mut at = 0;
+        while let Some(start) = text[at..].find(prefix) {
+            let from = at + start;
+            // The address runs up to the character that closes it; the
+            // reference itself includes that character.
+            let closes =
+                text[from..].find(|c: char| c.is_whitespace() || c == ')' || c == '"' || c == '>');
+            let address_end = closes.map(|at| from + at).unwrap_or(text.len());
+            let end = closes.map(|at| from + at + 1).unwrap_or(text.len());
+            let from = if kind == ImageCell::NAME {
+                // The markup before the address belongs to the reference.
+                text[..from]
+                    .ends_with("](")
+                    .then(|| text[..from].rfind("!["))
+                    .flatten()
+                    .unwrap_or(from)
+            } else {
+                from
+            };
+            let Some((owner, attachment_id)) =
+                attachment_of(&text[at + start + prefix.len()..address_end])
+            else {
+                at = end.max(from + 1);
+                continue;
+            };
+            at = end;
+            if owner != entry_id.to_ascii_lowercase() {
+                continue;
+            }
+            let Some(info) = info_of(&attachment_id) else {
+                continue;
+            };
+            let filename = info.filename.clone();
+            found.push(Reference {
+                from,
+                to: end,
+                kind,
+                body: AttachmentBody {
+                    entry_id: entry_id.to_string(),
+                    attachment_id,
+                    filename,
+                },
+            });
+        }
+    }
+    found.sort_by_key(|reference| reference.from);
+    found
+}
+
+/// The Markdown of a reference as the cell that owns it stores it.
+fn reference_markdown(kind: &str, body: &AttachmentBody) -> String {
+    match kind {
+        DemoCell::NAME => DemoCell::encode(body),
+        _ => ImageCell::encode(body),
+    }
+    .unwrap_or_default()
+}
+
+/// Whether the reference is a whole block of its own: nothing but whitespace
+/// around its markup up to the neighbouring line breaks.
+fn is_standalone(text: &str, from: usize, to: usize) -> bool {
+    let before = text[..from].rsplit('\n').next().unwrap_or("");
+    let after = text[to..].split('\n').next().unwrap_or("");
+    before.trim().is_empty() && after.trim().is_empty()
+}
+
+/// The span of the block a reference belongs to: the line it is on, or for a
+/// demo the whole fence from its opening line to its closing one.
+fn block_span(content: &str, kind: &str, from: usize, to: usize) -> (usize, usize) {
+    if kind == DemoCell::NAME {
+        let open = content[..from]
+            .rmatch_indices("\n```wiki-demo")
+            .next()
+            .map(|(at, _)| at + 1)
+            .unwrap_or(0);
+        let close = content[to..]
+            .find("\n```")
+            .map(|at| to + at + "\n```".len())
+            .unwrap_or(content.len());
+        (open, close)
+    } else {
+        (
+            content[..from].rfind('\n').map(|at| at + 1).unwrap_or(0),
+            content[to..]
+                .find('\n')
+                .map(|at| to + at)
+                .unwrap_or(content.len()),
+        )
+    }
+}
+
+/// Turn a body of Markdown into cells. A demo block, or an image that stands
+/// on its own line, becomes a cell of its kind in the flow of the entry. An
+/// image written inside a sentence stays in the Markdown, and the attachment
+/// is owned by a stored image cell instead. Attachments the text never names
+/// get a stored cell too, so that nothing an entry owns is left without one.
+pub fn from_body(entry_id: &str, content: &str, attachments: &[AttachmentInfo]) -> Vec<CellInput> {
+    let mut out = Vec::new();
+    let mut md_start = 0;
+    let mut inline = Vec::new();
+    let references = references_in(entry_id, content, attachments);
+    for reference in &references {
+        if reference.kind != DemoCell::NAME && !is_standalone(content, reference.from, reference.to)
+        {
+            inline.push(reference.clone());
+            continue;
+        }
+        let (block_from, block_to) =
+            block_span(content, reference.kind, reference.from, reference.to);
+        push_md(&mut out, &content[md_start..block_from]);
+        out.push(CellInput {
+            id: None,
+            kind: reference.kind.to_string(),
+            content: content[block_from..block_to].to_string(),
+            stored: false,
+        });
+        md_start = block_to;
+    }
+    push_md(&mut out, &content[md_start..]);
+
+    // Stored cells: inline references, then attachments the body never names.
+    let named: Vec<&AttachmentBody> = references
+        .iter()
+        .chain(inline.iter())
+        .map(|reference| &reference.body)
+        .collect();
+    for reference in &inline {
+        out.push(stored_cell(reference.kind, &reference.body));
+    }
+    for info in attachments {
+        if named.iter().any(|body| body.attachment_id == info.id) {
+            continue;
+        }
+        let kind = if info.is_demo() {
+            DemoCell::NAME
+        } else {
+            ImageCell::NAME
+        };
+        out.push(stored_cell(
+            kind,
+            &AttachmentBody {
+                entry_id: entry_id.to_string(),
+                attachment_id: info.id.clone(),
+                filename: info.filename.clone(),
+            },
+        ));
+    }
+    out
+}
+
+fn stored_cell(kind: &str, body: &AttachmentBody) -> CellInput {
+    CellInput {
+        id: None,
+        kind: kind.to_string(),
+        content: reference_markdown(kind, body),
+        stored: true,
+    }
+}
+
+fn push_md(out: &mut Vec<CellInput>, text: &str) {
+    if text.trim().is_empty() {
+        return;
+    }
+    out.push(CellInput {
+        id: None,
+        kind: MdCell::NAME.into(),
+        content: text.trim().to_string(),
+        stored: false,
+    });
+}
+
+/// Gives freshly cut cells their identity: the old cell a new one replaces,
+/// by kind and text, when there is exactly such a one.
+struct Adopter<'a> {
+    old: &'a [Cell],
+    reused: Vec<String>,
+    un_stored: Vec<String>,
+}
+
+impl Adopter<'_> {
+    /// A new cell takes the old cell's place; a stored one that the body now
+    /// shows in the flow joins it.
+    fn adopt(&mut self, mut next: CellInput) -> CellInput {
+        let cell = self.old.iter().find(|cell| {
+            !self.reused.contains(&cell.id)
+                && cell.kind == next.kind
+                && cell.content.trim() == next.content.trim()
+        });
+        if let Some(cell) = cell {
+            self.reused.push(cell.id.clone());
+            if cell.stored && !next.stored {
+                self.un_stored.push(cell.id.clone());
+            }
+            next.id = Some(cell.id.clone());
+        }
+        next
+    }
+
+    /// Cut a stretch of the body into cells and add them.
+    fn cut(
+        &mut self,
+        out: &mut Vec<CellInput>,
+        entry_id: &str,
+        text: &str,
+        attachments: &[AttachmentInfo],
+    ) {
+        for cell in from_body(entry_id, text, attachments) {
+            out.push(self.adopt(cell));
+        }
+    }
+}
+
+/// Align the cells of an entry to a body written from outside the cells (the
+/// whole-document tools, an agent, a version restore).
+///
+/// Stored cells are not part of the body and are kept as they are. A cell of
+/// another kind than Markdown whose text still stands in the body keeps its
+/// place and its id, so the cell a task or a fold refers to survives an
+/// ordinary edit. The text around those cells is cut again by [`from_body`].
+pub fn rebuild(
+    cells: &[Cell],
+    entry_id: &str,
+    content: &str,
+    attachments: &[AttachmentInfo],
+) -> Vec<CellInput> {
+    // What the body still shows, in order: non-Markdown cells, by their text.
+    let mut anchors: Vec<(usize, usize, &Cell)> = Vec::new();
+    let mut cursor = 0;
+    for cell in cells
+        .iter()
+        .filter(|cell| cell.kind != MdCell::NAME && !cell.stored)
+    {
+        let text = cell.content.trim();
+        if text.is_empty() {
+            continue;
+        }
+        if let Some(at) = content[cursor..].find(text).map(|at| at + cursor) {
+            anchors.push((at, at + text.len(), cell));
+            cursor = at + text.len();
+        }
+    }
+    let mut adopter = Adopter {
+        old: cells,
+        reused: anchors.iter().map(|(_, _, cell)| cell.id.clone()).collect(),
+        un_stored: Vec::new(),
+    };
+
+    let mut out: Vec<CellInput> = Vec::new();
+    let mut start = 0;
+    for (from, to, cell) in &anchors {
+        adopter.cut(&mut out, entry_id, &content[start..*from], attachments);
+        out.push(CellInput {
+            id: Some(cell.id.clone()),
+            kind: cell.kind.clone(),
+            content: cell.content.clone(),
+            stored: false,
+        });
+        start = *to;
+    }
+    adopter.cut(&mut out, entry_id, &content[start..], attachments);
+
+    // An entry with one Markdown cell that is still one keeps that cell's id.
+    let old_md: Vec<&Cell> = cells
+        .iter()
+        .filter(|cell| cell.kind == MdCell::NAME && !cell.stored)
+        .collect();
+    let md: Vec<usize> = out
+        .iter()
+        .enumerate()
+        .filter(|(_, cell)| cell.kind == MdCell::NAME && !cell.stored)
+        .map(|(at, _)| at)
+        .collect();
+    if let ([old], [at]) = (old_md.as_slice(), md.as_slice())
+        && out[*at].id.is_none()
+    {
+        out[*at].id = Some(old.id.clone());
+    }
+
+    // Stored cells the old entry had and the body did not take back.
+    out.extend(
+        cells
+            .iter()
+            .filter(|cell| {
+                cell.stored
+                    && !adopter.reused.contains(&cell.id)
+                    && !adopter.un_stored.contains(&cell.id)
+            })
+            .map(|cell| CellInput {
+                id: Some(cell.id.clone()),
+                kind: cell.kind.clone(),
+                content: cell.content.clone(),
+                stored: true,
+            }),
+    );
+    // One cell owns one attachment: nothing is stored twice, and nothing is
+    // both stored and shown.
+    let shown: Vec<(String, String)> = out
+        .iter()
+        .filter(|cell| !cell.stored && cell.kind != MdCell::NAME)
+        .map(|cell| (cell.kind.clone(), cell.content.trim().to_string()))
+        .collect();
+    let mut kept = std::collections::HashSet::new();
+    out.retain(|cell| {
+        if !cell.stored {
+            return true;
+        }
+        let key = (cell.kind.clone(), cell.content.trim().to_string());
+        kept.insert(key.clone()) && !shown.contains(&key)
+    });
+    // Shown cells in the flow, stored ones after them.
+    out.sort_by_key(|cell| cell.stored);
+    out
+}
+
 /// 已注册的类型名。
-pub const CELL_KINDS: &[&str] = &[MdCell::NAME, PlanCell::NAME];
+pub const CELL_KINDS: &[&str] = &[
+    MdCell::NAME,
+    PlanCell::NAME,
+    ImageCell::NAME,
+    DemoCell::NAME,
+];
 
 /// 已解码的 cell 正文,按类型取用。
 #[derive(Clone, Debug, PartialEq)]
 pub enum CellBody {
     Md(String),
     Plan(PlanBody),
+    Image(AttachmentBody),
+    Demo(AttachmentBody),
 }
 
 impl CellBody {
@@ -147,6 +604,8 @@ impl CellBody {
     pub fn parse(kind: &str, content: &str) -> Result<Self> {
         match kind {
             PlanCell::NAME => Ok(Self::Plan(PlanCell::decode(content)?)),
+            ImageCell::NAME => Ok(Self::Image(ImageCell::decode(content)?)),
+            DemoCell::NAME => Ok(Self::Demo(DemoCell::decode(content)?)),
             // 没有已知类型认领的正文都按 Markdown 读。
             _ => Ok(Self::Md(MdCell::decode(content)?)),
         }
@@ -156,6 +615,8 @@ impl CellBody {
         match self {
             Self::Md(_) => MdCell::NAME,
             Self::Plan(_) => PlanCell::NAME,
+            Self::Image(_) => ImageCell::NAME,
+            Self::Demo(_) => DemoCell::NAME,
         }
     }
 
@@ -163,25 +624,29 @@ impl CellBody {
         match self {
             Self::Md(text) => serde_json::json!(text),
             Self::Plan(plan) => serde_json::json!(plan),
+            Self::Image(body) | Self::Demo(body) => serde_json::json!(body),
         }
     }
 }
 
 /// 按 `kind` 编码一份结构化正文;未知类型名返回 `None`。
 pub fn encode_json(kind: &str, body: &serde_json::Value) -> Option<Result<String>> {
-    match kind {
-        MdCell::NAME => Some(
-            serde_json::from_value::<String>(body.clone())
-                .map_err(Into::into)
-                .and_then(|text| MdCell::encode(&text)),
-        ),
-        PlanCell::NAME => Some(
-            serde_json::from_value::<PlanBody>(body.clone())
-                .map_err(Into::into)
-                .and_then(|plan| PlanCell::encode(&plan)),
-        ),
-        _ => None,
-    }
+    let encoded = match kind {
+        MdCell::NAME => serde_json::from_value::<String>(body.clone())
+            .map_err(Into::into)
+            .and_then(|text| MdCell::encode(&text)),
+        PlanCell::NAME => serde_json::from_value::<PlanBody>(body.clone())
+            .map_err(Into::into)
+            .and_then(|plan| PlanCell::encode(&plan)),
+        ImageCell::NAME => serde_json::from_value::<AttachmentBody>(body.clone())
+            .map_err(Into::into)
+            .and_then(|owned| ImageCell::encode(&owned)),
+        DemoCell::NAME => serde_json::from_value::<AttachmentBody>(body.clone())
+            .map_err(Into::into)
+            .and_then(|owned| DemoCell::encode(&owned)),
+        _ => return None,
+    };
+    Some(encoded)
 }
 
 /// 存储里的一行 cell。
@@ -192,6 +657,9 @@ pub struct Cell {
     pub kind: String,
     /// 存储正文(Markdown)。
     pub content: String,
+    /// 收纳:属于这篇词条,但不在正文的 cell 序列里显示,也不进投影。
+    #[serde(default)]
+    pub stored: bool,
 }
 
 /// 待写入的 cell:没有 `id` 的会分到新 id。
@@ -201,10 +669,12 @@ pub struct CellInput {
     pub id: Option<String>,
     pub kind: String,
     pub content: String,
+    #[serde(default)]
+    pub stored: bool,
 }
 
-/// 给待写入的 cell 定稿:类型必须已注册,id 缺省则新分、重复则拒绝。
-/// 空 cell 也会保存,但不计入词条正文。位置按给出顺序编号。
+/// 给待写入的 cell 定稿:类型必须已注册(正文可以为空),id 缺省则新分、
+/// 重复则拒绝;位置按给出顺序编号。
 pub fn materialize(cells: &[CellInput]) -> Result<Vec<Cell>> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::with_capacity(cells.len());
@@ -234,78 +704,21 @@ pub fn materialize(cells: &[CellInput]) -> Result<Vec<Cell>> {
             position: position as i64,
             kind: cell.kind.clone(),
             content: cell.content.clone(),
+            stored: cell.stored,
         });
     }
     Ok(out)
 }
 
-/// 词条正文 = cell 按顺序以空行拼接。
+/// 词条正文 = 显示中的 cell 按顺序以空行拼接;收纳的 cell 不进投影。
 pub fn project<'a>(cells: impl IntoIterator<Item = &'a Cell>) -> String {
     cells
         .into_iter()
+        .filter(|cell| !cell.stored)
         .map(|cell| cell.content.trim())
         .filter(|content| !content.is_empty())
         .collect::<Vec<_>>()
         .join("\n\n")
-}
-
-/// 整篇正文被从 cell 之外改写后(旧编辑器、agent 工具、版本回滚),把现有
-/// cell 对齐到新正文:文字仍原样存在的非 Markdown cell 原位保留,其余文字
-/// 重新切成 Markdown cell。这样整篇写入不会抹掉计划 cell。
-pub fn reconcile(cells: &[Cell], content: &str) -> Vec<CellInput> {
-    let mut kept: Vec<(usize, usize, &Cell)> = Vec::new();
-    let mut cursor = 0;
-    for cell in cells.iter().filter(|cell| cell.kind != MdCell::NAME) {
-        let text = cell.content.trim();
-        if text.is_empty() {
-            continue;
-        }
-        if let Some(at) = content[cursor..].find(text).map(|at| at + cursor) {
-            kept.push((at, at + text.len(), cell));
-            cursor = at + text.len();
-        }
-    }
-    // An edit that rewrites the whole body typically yields one Markdown cell;
-    // it keeps the id of the single Markdown cell it replaced.
-    let single_md = match cells
-        .iter()
-        .filter(|cell| cell.kind == MdCell::NAME)
-        .collect::<Vec<_>>()[..]
-    {
-        [only] => Some(only.id.clone()),
-        _ => None,
-    };
-    let mut out = Vec::new();
-    let mut start = 0;
-    let mut md_used = false;
-    let push_md = |out: &mut Vec<CellInput>, text: &str, md_used: &mut bool| {
-        let trimmed = text.trim();
-        if trimmed.is_empty() {
-            return;
-        }
-        let id = if !*md_used && single_md.is_some() {
-            *md_used = true;
-            single_md.clone()
-        } else {
-            None
-        };
-        out.push(CellInput {
-            id,
-            kind: MdCell::NAME.into(),
-            content: trimmed.to_string(),
-        });
-    };
-    for (from, to, cell) in &kept {
-        push_md(&mut out, &content[start..*from], &mut md_used);
-        out.push(CellInput {
-            id: Some(cell.id.clone()),
-            kind: cell.kind.clone(),
-            content: cell.content.clone(),
-        });
-        start = *to;
-    }
-    push_md(&mut out, &content[start..], &mut md_used);
-    out
 }
 
 #[cfg(test)]
@@ -318,7 +731,39 @@ mod tests {
             position: 0,
             kind: kind.into(),
             content: content.into(),
+            stored: false,
         }
+    }
+
+    const ENTRY: &str = "11111111-1111-4111-8111-111111111111";
+    const PIC: &str = "22222222-2222-4222-8222-222222222222";
+    const APP: &str = "33333333-3333-4333-8333-333333333333";
+
+    fn attachments() -> Vec<AttachmentInfo> {
+        vec![
+            AttachmentInfo {
+                id: PIC.into(),
+                mime: "image/png".into(),
+                filename: "plot.png".into(),
+            },
+            AttachmentInfo {
+                id: APP.into(),
+                mime: crate::attachments::DEMO_MIME.into(),
+                filename: "Slider.tsx".into(),
+            },
+        ]
+    }
+
+    fn owned(attachment: &str, filename: &str) -> AttachmentBody {
+        AttachmentBody {
+            entry_id: ENTRY.into(),
+            attachment_id: attachment.into(),
+            filename: filename.into(),
+        }
+    }
+
+    fn image(attachment: &str, filename: &str) -> String {
+        ImageCell::encode(&owned(attachment, filename)).unwrap()
     }
 
     #[test]
@@ -370,6 +815,70 @@ mod tests {
     }
 
     #[test]
+    fn attachment_cells_round_trip_through_the_markdown_the_renderer_knows() {
+        let picture = image(PIC, "plot.png");
+        let demo = DemoCell::encode(&owned(APP, "Slider.tsx")).unwrap();
+        assert_eq!(picture, format!("![plot.png](wiki-attach://{ENTRY}/{PIC})"));
+        assert!(demo.starts_with("```wiki-demo\nwiki-demo://"));
+        assert_eq!(
+            CellBody::parse(ImageCell::NAME, &picture).unwrap(),
+            CellBody::Image(owned(PIC, "plot.png"))
+        );
+        assert_eq!(
+            CellBody::parse(DemoCell::NAME, &demo).unwrap().kind(),
+            DemoCell::NAME
+        );
+        assert!(CellBody::parse(ImageCell::NAME, "just text").is_err());
+    }
+
+    #[test]
+    fn a_body_becomes_cells_by_what_stands_on_its_own() {
+        let demo = DemoCell::encode(&owned(APP, "Slider.tsx")).unwrap();
+        let body = format!(
+            "# 标题\n\n开头一句，图在这里 {pic} 继续写。\n\n{pic}\n\n{demo}\n\n结尾",
+            pic = image(PIC, "plot.png")
+        );
+        let cells = from_body(ENTRY, &body, &attachments());
+        let shape: Vec<(&str, bool)> = cells
+            .iter()
+            .map(|cell| (cell.kind.as_str(), cell.stored))
+            .collect();
+        assert_eq!(
+            shape,
+            vec![
+                ("md", false),
+                ("image", false),
+                ("demo", false),
+                ("md", false),
+                // The inline image; both attachments are named, so nothing else.
+                ("image", true),
+            ]
+        );
+        assert_eq!(
+            cells[0].content,
+            format!(
+                "# 标题\n\n开头一句，图在这里 {} 继续写。",
+                image(PIC, "plot.png")
+            )
+        );
+        assert_eq!(cells[1].content, image(PIC, "plot.png"));
+        assert_eq!(cells[2].content, demo);
+        assert_eq!(cells[3].content, "结尾");
+        assert_eq!(cells[4].content, image(PIC, "plot.png"));
+
+        // An attachment the body never names still gets a stored cell.
+        let cells = from_body(ENTRY, "只有文字", &attachments());
+        assert_eq!(
+            cells
+                .iter()
+                .map(|cell| (cell.kind.as_str(), cell.stored))
+                .collect::<Vec<_>>(),
+            vec![("md", false), ("image", true), ("demo", true)]
+        );
+        assert_eq!(cells[0].content, "只有文字");
+    }
+
+    #[test]
     fn a_whole_body_edit_keeps_plan_cells_and_resplits_the_rest() {
         let cells = vec![
             cell("m1", "md", "开头"),
@@ -379,7 +888,7 @@ mod tests {
         assert_eq!(project(&cells), "开头\n\n- [ ] 复核 [[结论]]\n\n结尾");
 
         let edited = "开头改过了\n\n- [ ] 复核 [[结论]]\n\n结尾\n\n新增一段";
-        let out = reconcile(&cells, edited);
+        let out = rebuild(&cells, ENTRY, edited, &[]);
         let shape: Vec<(&str, Option<&str>, &str)> = out
             .iter()
             .map(|cell| {
@@ -401,12 +910,64 @@ mod tests {
 
         // The common case, a single Markdown cell rewritten whole, keeps its id.
         let single = vec![cell("m1", "md", "旧正文")];
-        let out = reconcile(&single, "新正文");
+        let out = rebuild(&single, ENTRY, "新正文", &[]);
         assert_eq!(out[0].id.as_deref(), Some("m1"));
-        assert_eq!(out[0].content, "新正文");
 
         // A plan cell whose text was removed is gone, not resurrected.
-        assert_eq!(reconcile(&cells, "完全不同的正文")[0].kind, "md");
-        assert_eq!(reconcile(&cells, "完全不同的正文").len(), 1);
+        assert_eq!(rebuild(&cells, ENTRY, "完全不同的正文", &[])[0].kind, "md");
+        assert_eq!(rebuild(&cells, ENTRY, "完全不同的正文", &[]).len(), 1);
+    }
+
+    #[test]
+    fn stored_cells_survive_whole_body_edits_and_join_the_flow_when_shown() {
+        let mut kept = cell("s1", "image", &image(PIC, "plot.png"));
+        kept.stored = true;
+        let cells = vec![cell("m1", "md", "正文"), kept];
+        // Stored cells are not part of the body.
+        assert_eq!(project(&cells), "正文");
+
+        // An edit that does not show the image keeps it stored, and the
+        // attachment the body never names gets a stored cell of its own.
+        let out = rebuild(&cells, ENTRY, "正文改了", &attachments());
+        let stored: Vec<&CellInput> = out.iter().filter(|cell| cell.stored).collect();
+        assert_eq!(
+            stored
+                .iter()
+                .map(|cell| (cell.kind.as_str(), cell.id.as_deref()))
+                .collect::<Vec<_>>(),
+            vec![("image", Some("s1")), ("demo", None)]
+        );
+        assert_eq!(
+            out.iter()
+                .filter(|cell| !cell.stored)
+                .next()
+                .unwrap()
+                .id
+                .as_deref(),
+            Some("m1")
+        );
+
+        // Writing the image on its own line in the whole-document editor
+        // moves that same cell into the flow instead of making a second one.
+        let out = rebuild(
+            &cells,
+            ENTRY,
+            &format!("正文\n\n{}\n\n后文", image(PIC, "plot.png")),
+            &attachments(),
+        );
+        let shown: Vec<&CellInput> = out.iter().filter(|cell| !cell.stored).collect();
+        assert_eq!(
+            shown[1].id.as_deref(),
+            Some("s1"),
+            "the stored cell is reused"
+        );
+        assert_eq!(
+            out.iter()
+                .filter(|cell| cell.stored)
+                .map(|cell| cell.kind.as_str())
+                .collect::<Vec<_>>(),
+            vec!["demo"],
+            "a cell is either stored or shown"
+        );
     }
 }

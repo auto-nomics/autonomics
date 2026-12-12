@@ -190,6 +190,7 @@ fn cell_json(cell: &crate::cells::Cell) -> Result<serde_json::Value, ToolError> 
         "position": cell.position,
         "kind": body.kind(),
         "body": body.as_json(),
+        "stored": cell.stored,
     }))
 }
 
@@ -217,6 +218,7 @@ impl EditableCells {
                 id: Some(cell.id),
                 kind: cell.kind,
                 content: cell.content,
+                stored: cell.stored,
             })
             .collect();
         if cells.is_empty() && !document.entry.content.trim().is_empty() {
@@ -224,6 +226,7 @@ impl EditableCells {
                 id: Some(uuid::Uuid::new_v4().to_string()),
                 kind: "md".into(),
                 content: document.entry.content,
+                stored: false,
             });
         }
         Ok(Self {

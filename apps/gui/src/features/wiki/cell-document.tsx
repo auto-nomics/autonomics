@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FocusEvent as ReactFocusEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
-import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, ListChecks, Pencil, Plus, Trash2 } from "lucide-react";
+import { Archive, ArrowDown, ArrowUp, ChevronDown, ChevronRight, Image as ImageIcon, ListChecks, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -15,12 +15,16 @@ import { openContentLink } from "./external-links";
 import { VditorEditor } from "./vditor-editor";
 import { ArtifactList, TaskDialog, TaskList, usePolled, useTasks, type Artifact, type Task } from "./task-board";
 import { setCellDraft } from "./cell-draft";
-import { CELL_KINDS, cellKind, planOf, type PlanBody, type PlanStep } from "./cell-kinds";
-import { findEntryByReference, getCells, putCells, type WikiCell, type WikiCells } from "./wiki-api";
+import { INSERTABLE, attachmentOf, cellKind, markdownOf, planOf, type PlanBody, type PlanStep } from "./cell-kinds";
+import { findEntryByReference, getCells, putCells, uploadAttachment, type WikiCell, type WikiCells } from "./wiki-api";
+import { DemoEditorDialog } from "./demo-attachment";
+import { WIKI_DEMO_MIME } from "./demo-reference";
 import type { WikiEntry } from "./wiki-types";
 
 /** The body to send back for a cell; the placeholder cell of an entry without cells has no id yet. */
-const outgoing = (cell: WikiCell) => ({ id: cell.id || undefined, kind: cell.kind, body: cell.body });
+const outgoing = (cell: WikiCell) => ({ id: cell.id || undefined, kind: cell.kind, body: cell.body, stored: Boolean(cell.stored) });
+/** The cells in the flow of the entry; stored ones are kept apart. */
+const shownOf = (doc: WikiCells) => doc.cells.filter(cell => !cell.stored);
 
 /** One Markdown cell as rendered HTML, with the same live links, citations, visual blocks and selection actions as before. */
 function MarkdownBlock({ entry, content, cacheKey, onOpenEntry, onMissingLink, onTaskAnchor }: {
@@ -288,11 +292,14 @@ function PlanCell({ entry, cell, save, onOpenEntry, onMissingLink, toolbar, stat
  * The per-cell toolbar, where VS Code puts it: straddling the cell's top
  * edge at the right, shown when the cell is hovered, selected or focused.
  */
-function CellToolbar({ kind, canEdit, onEdit, onMove, onDelete, onInsert }: {
+function CellToolbar({ kind, canEdit, canStore, onEdit, onMove, onStore, onDelete, onInsert }: {
   kind: string;
   canEdit: boolean;
+  /** false when the cell is the only one in the flow. */
+  canStore: boolean;
   onEdit: () => void;
   onMove: (direction: -1 | 1) => void;
+  onStore: () => void;
   onDelete: () => void;
   onInsert: (kind: string) => void;
 }) {
@@ -301,7 +308,9 @@ function CellToolbar({ kind, canEdit, onEdit, onMove, onDelete, onInsert }: {
     {canEdit && <Button variant="ghost" size="icon-xs" className={action} title="编辑" aria-label="编辑" onClick={onEdit}><Pencil /></Button>}
     <Button variant="ghost" size="icon-xs" className={action} title="上移" aria-label="上移" onClick={() => onMove(-1)}><ArrowUp /></Button>
     <Button variant="ghost" size="icon-xs" className={action} title="下移" aria-label="下移" onClick={() => onMove(1)}><ArrowDown /></Button>
-    {CELL_KINDS.map(candidate => <Button key={candidate.name} variant="ghost" size="icon-xs" className={action}
+    <Button variant="ghost" size="icon-xs" className={action} title="收纳：从正文移到收纳区" aria-label="收纳 cell" disabled={!canStore}
+      onClick={onStore}><Archive /></Button>
+    {INSERTABLE.map(candidate => <Button key={candidate.name} variant="ghost" size="icon-xs" className={action}
         title={`在下方插入${candidate.label}`} aria-label={`在下方插入${candidate.label}`}
         onClick={() => onInsert(candidate.name)}>
         {candidate.name === "plan" ? <ListChecks /> : <Plus />}
@@ -309,6 +318,9 @@ function CellToolbar({ kind, canEdit, onEdit, onMove, onDelete, onInsert }: {
     <Button variant="ghost" size="icon-xs" className={action} title="删除 cell" aria-label="删除 cell" onClick={onDelete}><Trash2 /></Button>
   </div>;
 }
+
+/** Elements inside a cell that handle clicks themselves. */
+const LIVE_ELEMENTS = "a, button, input, textarea, select, iframe, summary, [contenteditable], [data-wiki-visual-mount]";
 
 /** Which mode a cell is in, as in VS Code: none, selected, or its editor focused. */
 type CellState = "none" | "command" | "edit";
@@ -387,6 +399,17 @@ export function CellDocument({ entry, onOpenEntry, onMissingLink, onTaskAnchor, 
   // The draft is also published for the rest of the workbench. The editor
   // reports once more while it is being torn down; that is not a draft.
   const editOpen = useRef(false);
+  // What the server last returned, and whether a write is in flight. State
+  // lags behind an awaited write, and uploads arrive from the editor's own
+  // callbacks, so a placement reads these instead of the render it started in.
+  const latest = useRef<{ mtime: number; cells: WikiCell[] } | null>(null);
+  const writing = useRef(false);
+  const editingIndex = useRef<number | null>(null);
+  // Image cells placed by uploads while the current cell is being edited.
+  const placedHere = useRef(new Set<string>());
+  // The "add a demo" dialog, and the file picker behind "add an image".
+  const [demoOpen, setDemoOpen] = useState(false);
+  const imageInput = useRef<HTMLInputElement>(null);
   const editDraft = (text: string) => {
     if (!editOpen.current) return;
     setCellDraft(entry.id, text);
@@ -400,9 +423,36 @@ export function CellDocument({ entry, onOpenEntry, onMissingLink, onTaskAnchor, 
   };
   // Keep the identity of the cell being edited across reloads.
   const editingRef = useRef<string | null>(null);
+  const loadedFor = useRef<string | null>(null);
   // The selected cell; the one being edited has its editor focused.
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const placeUploadRef = useRef<((meta: Upload) => Promise<boolean>) | null>(null);
+  const uploads = useRef<{ queue: Upload[]; busy: boolean }>({ queue: [], busy: false });
+  /** Uploads are placed one after another; a write in flight makes the next wait its turn. */
+  async function addUploaded(meta: Upload) {
+    const state = uploads.current;
+    state.queue.push(meta);
+    if (state.busy) return;
+    state.busy = true;
+    try {
+      while (state.queue.length) {
+        let placed = false;
+        for (let attempt = 0; attempt < 50 && !placed; attempt++) {
+          placed = (await placeUploadRef.current?.(state.queue[0])) ?? false;
+          if (!placed) await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        if (!placed) {
+          toast.error(`图片「${state.queue[0].filename}」未能放入词条`);
+          state.queue.length = 0;
+        } else {
+          state.queue.shift();
+        }
+      }
+    } finally {
+      state.busy = false;
+    }
+  }
   // VS Code clears the selection when the focus leaves the notebook. Focus
   // alone is not enough here: most of the page is not focusable, so clicking
   // the sidebar, the properties block or empty page space would keep the
@@ -426,16 +476,24 @@ export function CellDocument({ entry, onOpenEntry, onMissingLink, onTaskAnchor, 
 
   async function fetchCells() {
     const next = await getCells(entry.id);
+    latest.current = { mtime: next.mtime, cells: next.cells };
     setDoc(next);
     setError("");
     // The cell being edited is tracked by id, so it survives a reload and closes if it was removed elsewhere.
-    const at = editingRef.current === null ? -1 : next.cells.findIndex(cell => cell.id === editingRef.current);
+    const at = editingRef.current === null ? -1 : shownOf(next).findIndex(cell => cell.id === editingRef.current);
     if (at < 0) editingRef.current = null;
+    editingIndex.current = at < 0 ? null : at;
     setEditing(at < 0 ? null : at);
   }
   useEffect(() => {
     let cancelled = false;
-    setDoc(null);
+    // Another entry: start empty. The same entry written again: keep what is
+    // on screen, and the open editor with it, until the new cells arrive.
+    if (loadedFor.current !== entry.id) {
+      loadedFor.current = entry.id;
+      latest.current = null;
+      setDoc(null);
+    }
     void fetchCells().catch((cause: unknown) => {
       if (!cancelled) setError(String(cause));
     });
@@ -443,44 +501,97 @@ export function CellDocument({ entry, onOpenEntry, onMissingLink, onTaskAnchor, 
     // `mtime` changes whenever the entry is written from anywhere.
   }, [entry.id, entry.mtime]);
 
-  async function save(next: { id?: string; kind: string; body: unknown }[]) {
-    if (!doc || saving) return false;
+  type Outgoing = { id?: string; kind: string; body: unknown; stored?: boolean };
+  /** Write the whole document; `null` when it was refused or nothing changed. */
+  async function write(next: Outgoing[]): Promise<WikiCells | null> {
+    if (!latest.current || writing.current) return null;
+    writing.current = true;
     setSaving(true);
     try {
-      const saved = await putCells(entry.id, doc.mtime, next);
+      const saved = await putCells(entry.id, latest.current.mtime, next);
+      latest.current = { mtime: saved.mtime, cells: saved.cells };
       setDoc(saved);
+      syncEditing(saved);
       onSaved();
-      return true;
+      return saved;
     } catch (cause) {
       toast.error((cause as Error).message);
       void fetchCells();
-      return false;
+      return null;
     } finally {
+      writing.current = false;
       setSaving(false);
     }
   }
-  const update = (index: number, body: unknown) => save(doc!.cells.map((cell, at) => at === index ? { ...outgoing(cell), body } : outgoing(cell)));
+  /** The editor stays on the cell it is editing, wherever that cell now sits. */
+  function syncEditing(next: WikiCells) {
+    if (!editOpen.current) return;
+    // A cell that has no id yet keeps its place: what was written went after it.
+    const flow = shownOf(next);
+    const at = editingRef.current === null
+      ? editingIndex.current ?? -1
+      : flow.findIndex(cell => cell.id === editingRef.current);
+    editingIndex.current = at < 0 ? null : at;
+    setEditing(at < 0 ? null : at);
+  }
+  if (error) return <p role="alert" className="text-sm text-destructive">{error}</p>;
+  if (!doc) return null;
+
+  // Stored cells belong to the entry but are not part of its flow: they are
+  // kept apart, listed at the end, and never sent in the middle of it.
+  const shown = shownOf(doc);
+  const storedCells = doc.cells.filter(cell => cell.stored);
+  const compose = (flow: WikiCell[], stored: WikiCell[] = storedCells) =>
+    write([...flow.map(outgoing), ...stored.map(outgoing)]);
+  const update = (index: number, body: unknown) => compose(shown.map((cell, at) => at === index ? { ...cell, body } : cell));
   const move = (index: number, direction: -1 | 1) => {
     const to = index + direction;
-    if (to < 0 || to >= doc!.cells.length) return;
-    const next = [...doc!.cells];
+    if (to < 0 || to >= shown.length) return;
+    const next = [...shown];
     [next[index], next[to]] = [next[to], next[index]];
-    void save(next.map(outgoing));
+    void compose(next);
   };
   const remove = (index: number) => {
-    if (doc!.cells.length === 1) { toast.error("词条至少保留一个 cell"); return; }
-    void save(doc!.cells.filter((_, at) => at !== index).map(outgoing));
+    if (shown.length === 1) { toast.error("正文至少保留一个 cell"); return; }
+    void compose(shown.filter((_, at) => at !== index));
   };
-  const insert = (index: number, kind: string) => void save([
-    ...doc!.cells.slice(0, index + 1).map(outgoing),
-    { kind, body: cellKind(kind).emptyBody() },
-    ...doc!.cells.slice(index + 1).map(outgoing),
+  const insert = (index: number, kind: string) => void compose([
+    ...shown.slice(0, index + 1),
+    { id: "", position: 0, kind, body: cellKind(kind).emptyBody() },
+    ...shown.slice(index + 1),
   ]);
+  /** Take the cell out of the flow and keep it with the entry. */
+  const store = (index: number) => {
+    if (shown.length === 1) { toast.error("正文至少保留一个 cell"); return; }
+    if (editing === index) closeEdit();
+    void compose(shown.filter((_, at) => at !== index), [...storedCells, { ...shown[index], stored: true }]);
+  };
+  /** Put a stored cell back, at the end of the flow. */
+  const restore = (cell: WikiCell) => void compose([...shown, { ...cell, stored: false }], storedCells.filter(other => other.id !== cell.id));
+  const discardStored = (cell: WikiCell) => void compose(shown, storedCells.filter(other => other.id !== cell.id));
+  /** Add an image or a demo the entry now owns: into the flow, or stored with it. */
+  const addOwned = (meta: { attachment_id?: string; id?: string; filename: string; mime?: string }, stored: boolean) => {
+    const cell = {
+      id: "", position: 0, stored,
+      kind: meta.mime === WIKI_DEMO_MIME ? "demo" : "image",
+      body: { entry_id: entry.id, attachment_id: meta.attachment_id ?? meta.id ?? "", filename: meta.filename },
+    } as WikiCell;
+    return stored ? compose(shown, [...storedCells, cell]) : compose([...shown, cell]);
+  };
+  const addImage = (file: File) => void (async () => {
+    try {
+      await addOwned(await uploadAttachment(entry.id, file), false);
+    } catch (cause) {
+      toast.error((cause as Error).message);
+    }
+  })();
 
   function startEdit(index: number) {
-    editingRef.current = doc!.cells[index].id || null;
+    editingRef.current = shown[index].id || null;
+    editingIndex.current = index;
+    placedHere.current = new Set();
     editOpen.current = true;
-    editDraft(String(doc!.cells[index].body ?? ""));
+    editDraft(String(shown[index].body ?? ""));
     setEditing(index);
   }
   async function commitEdit() {
@@ -491,9 +602,45 @@ export function CellDocument({ entry, onOpenEntry, onMissingLink, onTaskAnchor, 
       closeEdit();
     }
   }
+  type Upload = { attachment_id?: string; id?: string; filename: string };
+  /**
+   * An image uploaded from the open cell becomes an image cell of its own,
+   * right below it. The open cell is written as it stands, draft included,
+   * and stays open.
+   */
+  async function placeUpload(meta: Upload): Promise<boolean> {
+    const current = latest.current;
+    if (!current) return false;
+    const flow = shownOf({ id: entry.id, mtime: current.mtime, cells: current.cells });
+    const attachment = meta.attachment_id ?? meta.id ?? "";
+    const image = {
+      id: "", position: 0, kind: "image",
+      body: { entry_id: entry.id, attachment_id: attachment, filename: meta.filename },
+    } as WikiCell;
+    const stored = current.cells.filter(cell => cell.stored);
+    const open = editingIndex.current;
+    if (open === null || !editOpen.current) {
+      return (await write([...flow, image, ...stored].map(outgoing))) !== null;
+    }
+    // The open cell is written as it stands, draft included. The image goes
+    // right below it, after the ones uploaded before it in this editing.
+    const withDraft = flow.map((cell, at) => at === open ? { ...cell, body: draftRef.current } : cell);
+    let at = open + 1;
+    while (at < withDraft.length && withDraft[at].kind === "image" && placedHere.current.has(withDraft[at].id)) at += 1;
+    const saved = await write([...withDraft.slice(0, at), image, ...withDraft.slice(at), ...stored].map(outgoing));
+    if (!saved) return false;
+    const placedFlow = shownOf(saved);
+    placedFlow.filter(cell => cell.kind === "image" && attachmentOf(cell)?.attachment_id === attachment)
+      .forEach(cell => placedHere.current.add(cell.id));
+    // A cell written for the first time gets its id with this save.
+    if (!withDraft[open].id) editingRef.current = placedFlow[open].id;
+    return true;
+  }
+  // `placeUpload` is bound to one render; uploads arrive from the editor's
+  // own callbacks, so they are routed to the latest one and placed one at a
+  // time: each placement writes the whole document.
+  placeUploadRef.current = placeUpload;
 
-  if (error) return <p role="alert" className="text-sm text-destructive">{error}</p>;
-  if (!doc) return null;
   const deactivate = (event: ReactFocusEvent<HTMLDivElement>) => {
     if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setActiveIndex(null);
   };
@@ -503,7 +650,7 @@ export function CellDocument({ entry, onOpenEntry, onMissingLink, onTaskAnchor, 
   };
   return <div ref={rootRef} className="j-Notebook j-Notebook-viewport" aria-busy={saving}
     onBlur={deactivate} onMouseDown={deactivateBetween}>
-    {doc.cells.map((cell, index) => {
+    {shown.map((cell, index) => {
       const editingHere = editing === index;
       // The cell id keys the toolbar's cell-scoped actions, so a reload
       // while a cell is active keeps it active.
@@ -512,18 +659,36 @@ export function CellDocument({ entry, onOpenEntry, onMissingLink, onTaskAnchor, 
       const state: CellState = editingHere ? "edit" : activeIndex === index ? "command" : "none";
       const activate = () => setActiveIndex(current => current === index ? current : index);
       const toolbar = <CellToolbar key={`toolbar-${cell.id || index}`} kind={cell.kind} canEdit={cell.kind === "md" && !editingHere}
+        canStore={shown.length > 1}
         onEdit={() => { startEdit(index); }} onMove={direction => move(index, direction)}
-        onDelete={() => remove(index)} onInsert={kind => insert(index, kind)} />;
+        onStore={() => store(index)} onDelete={() => remove(index)} onInsert={kind => insert(index, kind)} />;
       const frame = { collapsed: folded.has(key) && !editingHere, onToggleCollapse: () => toggleFold(key) };
-      return <div key={cell.id || `new-${index}`} data-cell-id={dataCellId} onFocus={activate} onMouseDown={activate}>
+      // Double-clicking a Markdown cell opens it in the editor, as in a notebook.
+      const editOnDoubleClick = (event: ReactMouseEvent<HTMLDivElement>) => {
+        if (cell.kind !== "md" || editingHere || frame.collapsed) return;
+        // Links, demos and other live widgets keep their own double-clicks.
+        if (event.target instanceof Element && event.target.closest(LIVE_ELEMENTS)) return;
+        startEdit(index);
+      };
+      // An image or demo cell is shown by the Markdown that refers to it, so
+      // it renders, previews and plays exactly as it does inside a text cell.
+      const attachmentText = cell.kind === "image" || cell.kind === "demo" ? markdownOf(cell) : "";
+      return <div key={cell.id || `new-${index}`} data-cell-id={dataCellId} onFocus={activate} onMouseDown={activate}
+        onDoubleClick={editOnDoubleClick}>
         {cell.kind === "plan"
-          ? <PlanCell entry={entry} cell={cell} save={body => update(index, body)} onOpenEntry={onOpenEntry} onMissingLink={onMissingLink}
+          ? <PlanCell entry={entry} cell={cell} save={async body => (await update(index, body)) !== null} onOpenEntry={onOpenEntry} onMissingLink={onMissingLink}
               toolbar={toolbar} state={state} {...frame} />
+          : cell.kind === "image" || cell.kind === "demo"
+            ? <CellFrame kind={cell.kind} state={state} toolbar={toolbar} {...frame} preview={previewOf(attachmentText)}>
+                <MarkdownBlock entry={entry} content={attachmentText} cacheKey={`${entry.id}:${cell.id || index}`}
+                  onOpenEntry={onOpenEntry} onMissingLink={onMissingLink} onTaskAnchor={onTaskAnchor} />
+              </CellFrame>
           : editingHere
             ? <CellFrame kind="md" state={state} toolbar={toolbar} {...frame} preview={previewOf(draft)}>
                 <div className="flex min-h-64 flex-col">
                   <VditorEditor key={cell.id || `new-${index}`} entryId={entry.id} initialContent={draft}
-                    getContent={() => draftRef.current} onChange={editDraft} onUploadsChange={setUploading} />
+                    getContent={() => draftRef.current} onChange={editDraft} onUploadsChange={setUploading}
+                    onUploaded={meta => void addUploaded(meta)} />
                   <div className="flex justify-end gap-2 border-t px-3 py-2">
                     {/* Cancelling is allowed during an upload: the draft is dropped, markers included. */}
                     <Button size="sm" variant="ghost" disabled={saving}
@@ -540,12 +705,44 @@ export function CellDocument({ entry, onOpenEntry, onMissingLink, onTaskAnchor, 
               </CellFrame>}
       </div>;
     })}
+    {storedCells.length > 0 && <details className="j-StoredCells" aria-label="收纳的 cell">
+      <summary>收纳的 cell({storedCells.length})</summary>
+      <ul className="j-StoredCells-list">
+        {storedCells.map(cell => {
+          const owned = attachmentOf(cell);
+          // What to call a stored cell: the file it owns, the first line of
+          // its text, or its first step.
+          const name = owned?.filename
+            ?? (cell.kind === "plan" ? planOf(cell).steps[0]?.title ?? "空计划" : previewOf(cell.kind === "md" ? String(cell.body ?? "") : markdownOf(cell)));
+          return <li key={cell.id} data-stored-cell={cell.id}>
+            <span className="j-cell-kind-label">{cellKind(cell.kind).label}</span>
+            <span className="j-StoredCells-name" title={name}>{name}</span>
+            <Button size="xs" variant="outline" disabled={saving} onClick={() => restore(cell)}>放入正文</Button>
+            <Button size="icon-xs" variant="ghost" className="j-cell-button" aria-label="删除收纳的 cell" disabled={saving}
+              onClick={() => discardStored(cell)}><Trash2 /></Button>
+          </li>;
+        })}
+      </ul>
+    </details>}
     <div className="j-Notebook-footer">
       <div role="toolbar" aria-label="添加 cell" className="j-toolbar">
-        {CELL_KINDS.map(kind => <Button key={kind.name} variant="ghost" size="sm" disabled={saving}
-          onClick={() => void save([...doc.cells.map(outgoing), { kind: kind.name, body: kind.emptyBody() }])}>
+        {INSERTABLE.map(kind => <Button key={kind.name} variant="ghost" size="sm" disabled={saving}
+          onClick={() => void compose([...shown, { id: "", position: 0, kind: kind.name, body: kind.emptyBody() }])}>
           {kind.name === "plan" ? <ListChecks /> : <Plus />}{kind.label}</Button>)}
+        {/* An image is uploaded first, then added as a cell; a demo is written in a dialog. */}
+        <input ref={imageInput} type="file" accept="image/*" className="hidden" aria-label="上传图片"
+          onChange={event => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (file) addImage(file);
+          }} />
+        <Button variant="ghost" size="sm" disabled={saving} aria-label="添加图片 cell" onClick={() => imageInput.current?.click()}>
+          <ImageIcon />图片</Button>
+        <Button variant="ghost" size="sm" disabled={saving} aria-label="添加演示 cell" onClick={() => setDemoOpen(true)}>
+          <Play />演示</Button>
       </div>
     </div>
+    {demoOpen && <DemoEditorDialog entryId={entry.id} onClose={() => setDemoOpen(false)}
+      onSaved={(result, insert) => void addOwned(result.attachment, !insert)} />}
   </div>;
 }

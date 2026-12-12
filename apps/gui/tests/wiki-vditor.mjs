@@ -139,11 +139,14 @@ try {
   assert.ok(!entry.content.includes('blob:') && !entry.content.includes('/attachments/'), entry.content);
   assert.ok(entry.content.includes(demoFence(demoId, '原始演示')), 'the demo block survives a save from rich editing');
   await first().locator('.wiki-md').getByText('组件之后的正文。', { exact: true }).waitFor();
+  // Optional: what a demo looks like in the flow of an entry.
+  if (process.env.WIKI_SCREENSHOT) await page.screenshot({ path: process.env.WIKI_SCREENSHOT });
   const demo = first().locator('.wiki-md').getByRole('region', { name: '原始演示' });
   // Demos start automatically when the entry is opened.
-  await demo.frameLocator('iframe').frameLocator('iframe').getByRole('heading', { name: '演示里的图' }).waitFor();
+  await demo.frameLocator('iframe').frameLocator('iframe').locator('.ad-demo').waitFor();
   const frame = demo.frameLocator('iframe').frameLocator('iframe');
-  await frame.getByRole('heading', { name: '演示里的图' }).waitFor();
+  // The attachment's title is the only title: the demo's own heading is not shown.
+  assert.equal(await frame.locator('.ad-heading h1').evaluate(heading => getComputedStyle(heading).display), 'none');
   assert.equal(await frame.locator('.ad-readout strong').innerText(), '2');
   await demo.getByRole('combobox', { name: '跳到步骤' }).selectOption('1');
   await frame.locator('.ad-readout strong').getByText('4', { exact: true }).waitFor();
@@ -263,8 +266,8 @@ try {
 
   await saveCell(first());
   await first().getByRole('heading', { name: entry.title, exact: true }).waitFor();
-  await first().locator('summary').getByText('附件', { exact: true }).click();
-  await first().getByRole('button', { name: '创建演示' }).click();
+  // A demo is added like any other cell, from the toolbar at the end of the entry.
+  await first().getByRole('button', { name: '添加演示 cell', exact: true }).click();
   const createDemo = page.getByRole('dialog', { name: '创建演示' });
   await createDemo.getByLabel('文件名').fill('新演示.tsx');
   await createDemo.getByLabel('TSX 源码').fill(demoSource);
@@ -276,7 +279,8 @@ try {
   try {
     const demoPage = await offline.newPage();
     await demoPage.setContent(await readFile(await download.path(), 'utf8'));
-    await demoPage.frameLocator('iframe').getByRole('heading', { name: '演示里的图' }).waitFor();
+    await demoPage.frameLocator('iframe').locator('.ad-demo').waitFor();
+    assert.equal(await demoPage.title(), '新演示', 'the exported file is titled by the attachment');
   } finally {
     await offline.close();
   }
@@ -285,8 +289,12 @@ try {
   const insertCells = page.waitForResponse(response => response.url().endsWith(`/entries/${owner}/cells`) && response.request().method() === 'PUT');
   await createDemo.getByRole('button', { name: '插入正文' }).click();
   await insertCells;
-  assert.ok(String(entry.cells.at(-1).body).includes(demoFence(savedDemoId, '新演示')), JSON.stringify(entry.cells));
+  // The cell owns the new attachment; its Markdown is the demo block.
+  const demoCell = entry.cells.at(-1);
+  assert.equal(demoCell.kind, 'demo', JSON.stringify(entry.cells));
+  assert.equal(demoCell.body.attachment_id, savedDemoId);
   assert.equal(entry.cells.length, 2, 'the demo became a cell of its own');
+  assert.ok(entry.content.includes(demoFence(savedDemoId, '新演示')), entry.content);
   const newDemo = first().locator('.wiki-md').getByRole('region', { name: '新演示' });
   await newDemo.getByRole('button', { name: '查看源码' }).click();
   const reviseDemo = page.getByRole('dialog', { name: '演示源码' });
@@ -301,7 +309,7 @@ try {
   await page.waitForFunction(id => document.querySelector('[role="dialog"] textarea[readonly]')?.value.includes(id), revisedDemoId);
   assert.equal(demos.get(revisedDemoId).source, revisedSource);
   await page.keyboard.press('Escape');
-  await newDemo.frameLocator('iframe').frameLocator('iframe').getByRole('heading', { name: '演示里的图' }).waitFor();
+  await newDemo.frameLocator('iframe').frameLocator('iframe').locator('.ad-demo').waitFor();
   await newDemo.getByRole('button', { name: '停止演示' }).click();
 
   assert.deepEqual(errors, []);

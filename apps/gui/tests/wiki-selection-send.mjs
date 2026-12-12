@@ -96,7 +96,7 @@ try {
   const cellText = cell => cell.kind === 'plan'
     ? cell.body.steps.map(step => `- [ ] ${step.title}`).join('\n') : String(cell.body);
   const project = () => {
-    ENTRY.content = doc.cells.map(cell => cellText(cell).trim()).join('\n\n');
+    ENTRY.content = doc.cells.filter(cell => !cell.stored).map(cell => cellText(cell).trim()).join('\n\n');
     ENTRY.mtime = doc.mtime;
   };
   const context = await browser.newContext({ locale: "zh-CN", viewport: { width: 1440, height: 900 } });
@@ -104,6 +104,17 @@ try {
   await context.addInitScript(() => localStorage.setItem('autonomics.openTabs', JSON.stringify(['/root/alpha'])));
   const page = await context.newPage();
   const watch = (target) => target.on('pageerror', (error) => errors.push(error.message));
+  // React reports invalid HTML nesting through console.error, not as a page error.
+  await context.addInitScript(() => {
+    const report = console.error.bind(console);
+    window.__nestedMarkup = [];
+    console.error = (...args) => {
+      if (args.some(arg => typeof arg === 'string' && /cannot be a descendant of|cannot contain a nested/.test(arg))) {
+        window.__nestedMarkup.push(String(args[0]).slice(0, 200));
+      }
+      report(...args);
+    };
+  });
   watch(page);
 
   const sessions = new Set();
@@ -203,7 +214,7 @@ try {
         }
         doc.cells = body.cells.map((cell, index) => ({
           id: cell.id || `cell-${index}-${Math.random().toString(36).slice(2, 8)}`,
-          position: index, kind: cell.kind, body: cell.body,
+          position: index, kind: cell.kind, body: cell.body, stored: Boolean(cell.stored),
         }));
         doc.mtime += 1;
         project();
@@ -511,14 +522,14 @@ try {
   await planCell.getByLabel('新步骤').fill('复核结论 [[番茄栽培]]');
   await planCell.getByRole('button', { name: '添加步骤' }).click();
   const stepRow = planCell.getByRole('listitem').filter({ hasText: '复核结论' });
-  await stepRow.getByText('未发起', { exact: true }).waitFor();
+  await stepRow.getByText('未发起', { exact: true }).first().waitFor();
   assert.equal(doc.cells[1].body.steps[0].title, '复核结论 [[番茄栽培]]');
   assert.ok(ENTRY.content.includes('- [ ] 复核结论 [[番茄栽培]]'), 'the entry body is the cells joined');
   await stepRow.getByRole('button', { name: '发任务' }).click();
   const stepDialog = lone.getByRole('dialog', { name: '发放任务' });
   await stepDialog.getByLabel('请 Agent 做什么').fill('复核这段结论');
   await stepDialog.getByRole('button', { name: '发放任务', exact: true }).click();
-  await stepRow.getByText('待认领', { exact: true }).waitFor();
+  await stepRow.getByText('待认领', { exact: true }).first().waitFor();
   assert.equal(tasks.at(-1).entry_id, ENTRY.id, 'the task landed on the entry the step links to');
   assert.equal(tasks.at(-1).step_id, '复核结论 [[番茄栽培]]');
   assert.equal(tasks.at(-1).cell_id, planId);
@@ -526,14 +537,21 @@ try {
   tasks.at(-1).result = '已完成 **步骤复核**，详见 [[番茄栽培]]';
   artifacts.push({ id: 'a-1', entry_id: ENTRY.id, cell_id: planId, step_id: '复核结论 [[番茄栽培]]', kind: 'flow_run',
     label: 'flow', uri: null, run_id: 'run-1', agent: '/root/wiki_task_worker_1', superseded_by: null, created_at: 1 });
-  await stepRow.getByText('已完成', { exact: true }).waitFor({ timeout: 10_000 });
-  await stepRow.getByText('流程运行', { exact: true }).waitFor({ timeout: 10_000 });
+  await stepRow.getByText('已完成', { exact: true }).first().waitFor({ timeout: 10_000 });
+  await stepRow.getByText('流程运行', { exact: true }).first().waitFor({ timeout: 10_000 });
   await planCell.locator('details summary').click();
   await planCell.locator('.wiki-task-md strong', { hasText: '步骤复核' }).waitFor({ timeout: 10_000 });
   await planCell.locator('.wiki-task-md a[data-wikilink="番茄栽培"]').waitFor({ timeout: 10_000 });
 
   // A Markdown cell is edited on its own, in place.
   const mdCell = lone.locator('[data-cell-kind="md"]');
+  // Double-clicking the cell's text opens the editor too; double-clicking a link does not.
+  await mdCell.locator('.wiki-md p').first().dblclick();
+  await mdCell.locator('.wiki-vditor').waitFor({ timeout: 20_000 });
+  await mdCell.getByRole('button', { name: '取消', exact: true }).click();
+  await mdCell.locator('.wiki-vditor').waitFor({ state: 'detached' });
+  // Cancelling closes the editor; the cell stays selected, as in a notebook.
+  assert.equal(await mdCell.getAttribute('data-cell-state'), 'command');
   await mdCell.getByRole('button', { name: '编辑', exact: true }).click();
   await mdCell.locator('.wiki-vditor').waitFor({ timeout: 20_000 });
   await mdCell.getByRole('button', { name: '保存 cell', exact: true }).click();
@@ -544,10 +562,37 @@ try {
   // Cells can be reordered.
   await planCell.getByRole('button', { name: '上移', exact: true }).click();
   await lone.locator('[data-cell-kind]').first().waitFor({ state: 'attached' });
-  await stepRow.getByText('已完成', { exact: true }).waitFor();
+  await stepRow.getByText('已完成', { exact: true }).first().waitFor();
   assert.deepEqual(doc.cells.map(cell => cell.kind), ['plan', 'md']);
   assert.ok(doc.cells.length > firstSave);
   assert.equal(sends.length, 1, 'cell edits did not send an Agent chat message');
+
+  // A cell can be put away: it leaves the flow, is kept with the entry under
+  // 收纳, and comes back into the flow when asked.
+  assert.equal(await lone.locator('details.j-StoredCells').count(), 0, 'nothing is stored at first');
+  await planCell.getByRole('button', { name: '收纳 cell', exact: true }).click();
+  await planCell.waitFor({ state: 'detached' });
+  const storedCells = lone.locator('details.j-StoredCells');
+  await storedCells.getByText('收纳的 cell(1)', { exact: true }).waitFor();
+  assert.deepEqual(doc.cells.map(cell => [cell.kind, Boolean(cell.stored)]), [['md', false], ['plan', true]]);
+  await storedCells.locator('summary').click();
+  await storedCells.getByRole('button', { name: '放入正文', exact: true }).click();
+  await planCell.waitFor();
+  await lone.locator('details.j-StoredCells').waitFor({ state: 'detached' });
+  assert.deepEqual(doc.cells.map(cell => [cell.kind, Boolean(cell.stored)]), [['md', false], ['plan', false]]);
+
+  // A Markdown cell can be put away the same way; the entry then shows its
+  // remaining cell, and the stored one is listed under its first line.
+  const putAway = lone.locator('[data-cell-kind="md"]').first();
+  await putAway.getByRole('button', { name: '收纳 cell', exact: true }).click();
+  await lone.locator('[data-cell-kind="md"]').waitFor({ state: 'detached' });
+  await storedCells.getByText('收纳的 cell(1)', { exact: true }).waitFor();
+  assert.deepEqual(doc.cells.map(cell => [cell.kind, Boolean(cell.stored)]), [['plan', false], ['md', true]]);
+  await storedCells.locator('summary').click();
+  await storedCells.getByRole('listitem').filter({ hasText: 'Markdown' }).getByText('番茄栽培', { exact: true }).waitFor();
+  await storedCells.getByRole('button', { name: '放入正文', exact: true }).click();
+  await lone.locator('[data-cell-kind="md"]').waitFor();
+  assert.deepEqual(doc.cells.map(cell => [cell.kind, Boolean(cell.stored)]), [['plan', false], ['md', false]]);
 
   // There is no whole-document editor any more: no read/edit switch, and the
   // entry's own title and tags are edited from a small dialog.
@@ -559,6 +604,14 @@ try {
   await lone.getByRole('heading', { name: '番茄栽培二', exact: true }).waitFor();
   assert.equal(metaPuts.at(-1).new_title, '番茄栽培二');
   assert.equal(metaPuts.at(-1).expected_mtime, doc.mtime, 'the save quotes the mtime it read');
+  // The language switcher in the status bar is one button, not a button inside a button.
+  await lone.bringToFront();
+  await lone.getByRole('button', { name: '切换语言', exact: true }).click();
+  await lone.getByRole('menuitem', { name: 'English', exact: true }).waitFor();
+  await lone.keyboard.press('Escape');
+  for (const open of context.pages()) {
+    assert.deepEqual(await open.evaluate(() => window.__nestedMarkup), [], 'no element nested inside itself');
+  }
   assert.deepEqual(errors, [], 'no page errors');
 
   await browser.close();

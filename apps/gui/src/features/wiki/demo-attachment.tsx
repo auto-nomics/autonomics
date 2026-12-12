@@ -78,7 +78,7 @@ export function DemoEditorDialog({ entryId, attachmentId, onClose, onSaved }: {
     setError("");
     try {
       const name = filename.trim().replace(/\.tsx$/i, "") || "demo";
-      download(await buildDemoDocument(source), name + ".html", "text/html;charset=utf-8");
+      download(await buildDemoDocument(source, name), name + ".html", "text/html;charset=utf-8");
     } catch (cause) {
       setError(String(cause));
     } finally {

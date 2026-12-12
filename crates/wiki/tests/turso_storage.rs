@@ -264,6 +264,117 @@ async fn file_storage_supports_concurrent_handles() {
     assert_eq!(got.alias, vec!["alias-of-Shared".to_string()]);
 }
 
+fn wal_size(db: &std::path::Path) -> u64 {
+    std::fs::metadata(db.with_extension("db-wal"))
+        .map(|meta| meta.len())
+        .unwrap_or(0)
+}
+
+/// The engine's WAL index only holds so many frames, so a WAL left behind by
+/// an earlier run is folded back into the database when the file is opened.
+#[tokio::test]
+async fn opening_folds_the_wal_back_into_the_database() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("wiki.db");
+    let path = db.to_string_lossy().to_string();
+
+    let storage = TursoWikiStorage::open(&path).await.unwrap();
+    storage
+        .create_entry(entry(uuid::Uuid::new_v4(), "Only in the WAL"))
+        .await
+        .unwrap();
+    drop(storage);
+    let size = wal_size(&db);
+    assert!(
+        size > 32,
+        "the entry's frames are still in the WAL ({size} bytes)"
+    );
+
+    TursoWikiStorage::open(&path).await.unwrap();
+    // A fresh WAL is empty, or holds nothing but its header.
+    assert!(
+        wal_size(&db) <= 32,
+        "the WAL was folded back and started over"
+    );
+}
+
+/// A database from before `wiki://` URIs produced links: each entry is
+/// backfilled on its own, and the migration is recorded once.
+#[tokio::test]
+async fn wiki_uri_links_are_backfilled_for_an_older_database() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("wiki.db").to_string_lossy().to_string();
+
+    let storage = TursoWikiStorage::open(&path).await.unwrap();
+    let target = uuid::Uuid::new_v4();
+    let source = uuid::Uuid::new_v4();
+    let untouched = uuid::Uuid::new_v4();
+    storage.create_entry(entry(target, "Target")).await.unwrap();
+    let mut data = entry(source, "Source");
+    data.content = "A [link](wiki://Target) and [another](wiki://Target)".to_string();
+    storage.create_entry(data).await.unwrap();
+    storage
+        .create_entry(entry(untouched, "Untouched"))
+        .await
+        .unwrap();
+    let links = || async {
+        storage
+            .get_out_links_batch(&[source.to_string(), untouched.to_string()])
+            .await
+            .unwrap()
+    };
+    assert_eq!(links().await, vec![vec![target.to_string()], vec![]]);
+    drop(storage);
+
+    // What such a database looks like: the link was never written, and the
+    // migration is not on record.
+    let raw = turso::Builder::new_local(&path)
+        .experimental_multiprocess_wal(true)
+        .build()
+        .await
+        .unwrap()
+        .connect()
+        .unwrap();
+    raw.execute("DELETE FROM entry_links", ()).await.unwrap();
+    raw.execute(
+        "DELETE FROM wiki_schema_migrations WHERE name = 'wiki-uri-links'",
+        (),
+    )
+    .await
+    .unwrap();
+    drop(raw);
+
+    let storage = TursoWikiStorage::open(&path).await.unwrap();
+    assert_eq!(
+        storage
+            .get_out_links_batch(&[source.to_string(), untouched.to_string()])
+            .await
+            .unwrap(),
+        vec![vec![target.to_string()], vec![]],
+        "the URI link is back, once, and only where the entry has one"
+    );
+    let recorded = turso::Builder::new_local(&path)
+        .experimental_multiprocess_wal(true)
+        .build()
+        .await
+        .unwrap()
+        .connect()
+        .unwrap()
+        .query(
+            "SELECT count(*) FROM wiki_schema_migrations WHERE name = 'wiki-uri-links'",
+            (),
+        )
+        .await
+        .unwrap()
+        .next()
+        .await
+        .unwrap()
+        .unwrap()
+        .get::<i64>(0)
+        .unwrap();
+    assert_eq!(recorded, 1);
+}
+
 #[tokio::test]
 async fn list_entries_browses_without_query() {
     let storage = TursoWikiStorage::open_in_memory().await.unwrap();

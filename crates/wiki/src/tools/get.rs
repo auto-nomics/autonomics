@@ -48,6 +48,7 @@ impl ToolFunction for WikiGetTool {
                 position: 0,
                 kind: "md".into(),
                 content: e.content.clone(),
+                stored: false,
             });
         }
         let cells = match input.cell_id.as_deref() {

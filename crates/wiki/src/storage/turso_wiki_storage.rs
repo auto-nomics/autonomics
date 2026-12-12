@@ -82,7 +82,8 @@ CREATE TABLE IF NOT EXISTS wiki_cells (
     entry_id TEXT NOT NULL,
     position INTEGER NOT NULL,
     kind     TEXT NOT NULL,
-    content  TEXT NOT NULL
+    content  TEXT NOT NULL,
+    stored   INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_wiki_cells_entry ON wiki_cells(entry_id, position);
 
@@ -136,6 +137,170 @@ CREATE TABLE IF NOT EXISTS entry_versions (
     PRIMARY KEY (entry_id, version)
 );
 ";
+
+/// One acquisition of the wiki connection, on record until it is released.
+pub(crate) struct Held<'a>(tokio::sync::MutexGuard<'a, Connection>, u64);
+
+impl std::ops::Deref for Held<'_> {
+    type Target = Connection;
+    fn deref(&self) -> &Connection {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Held<'_> {
+    fn deref_mut(&mut self) -> &mut Connection {
+        &mut self.0
+    }
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        let mut holder = HOLDER.lock().expect("wiki holder lock");
+        // A later acquisition may already be on record; only clear our own.
+        if holder.as_ref().is_some_and(|at| at.id == self.1) {
+            *holder = None;
+        }
+    }
+}
+
+struct HeldAt {
+    id: u64,
+    caller: std::panic::Location<'static>,
+    since: std::time::Instant,
+}
+
+static HOLDER: std::sync::Mutex<Option<HeldAt>> = std::sync::Mutex::new(None);
+static HOLDERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// The connection, with the holder on record. Every other part of the wiki
+/// waits on this one connection, so a holder that never lets go stops the
+/// whole wiki; the watchdog below then says where it is.
+///
+/// For everyone who takes the connection, the storage and the task board
+/// alike: a holder that is not on record is one the watchdog cannot name.
+#[track_caller]
+pub(crate) fn lock_tracked(conn: &Arc<Mutex<Connection>>) -> impl Future<Output = Held<'_>> + '_ {
+    // Read here and not in the body below: the async block is not
+    // `#[track_caller]`, so there the caller would be this function itself.
+    let caller = std::panic::Location::caller();
+    async move {
+        let waited = std::time::Instant::now();
+        let guard = conn.lock().await;
+        let waited = waited.elapsed();
+        if waited > std::time::Duration::from_secs(2) {
+            tracing::warn!(
+                waited_ms = waited.as_millis() as u64,
+                file = caller.file(),
+                line = caller.line(),
+                "wiki storage: waited for the connection"
+            );
+        }
+        let id = HOLDERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        *HOLDER.lock().expect("wiki holder lock") = Some(HeldAt {
+            id,
+            caller: *caller,
+            since: std::time::Instant::now(),
+        });
+        Held(guard, id)
+    }
+}
+
+/// Say in the log when the connection has been held for long. A normal write
+/// takes milliseconds; a holder still there after half a minute is stuck,
+/// and the wiki with it.
+async fn watch_holder() {
+    let mut reported_secs = 0u64;
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        let held = HOLDER
+            .lock()
+            .expect("wiki holder lock")
+            .as_ref()
+            .map(|at| (at.caller, at.since.elapsed()));
+        let Some((caller, elapsed)) = held else {
+            // The next holder starts with a clean slate.
+            reported_secs = 0;
+            continue;
+        };
+        let secs = elapsed.as_secs();
+        // 10s, then every 30s: enough to see it, not enough to flood.
+        if secs >= 10 && (reported_secs == 0 || secs >= reported_secs + 30) {
+            reported_secs = secs;
+            tracing::warn!(
+                held_for_secs = secs,
+                file = caller.file(),
+                line = caller.line(),
+                "wiki storage: connection held for long; the wiki is not answering while this lasts"
+            );
+        }
+    }
+}
+
+/// The engine's shared WAL index has room for 262,144 frames in one WAL
+/// generation (64 blocks of 4096 in the `.tshm` file). Past that the index is
+/// marked overflowed, and the engine stops answering reads that need a frame
+/// beyond its cache: each is refused and retried forever, so the connection
+/// never comes back and the whole wiki waits on it.
+///
+/// A WAL is only checkpointed between transactions, so no single transaction
+/// may write that many frames (about 1 GB). For a WAL that grew large for any
+/// other reason, fold it back well before it gets there: the engine
+/// checkpoints on its own after about a thousand frames, so this only comes
+/// into play when that is being refused.
+const WAL_COMPACT_BYTES: u64 = 64 << 20;
+
+/// Fold the WAL back into the database file and start it over. Returns
+/// whether it did: a reader on another connection makes the engine refuse,
+/// which is not an error.
+///
+/// This is the only way out of an oversized WAL, and for one the engine lets
+/// it through only as the first thing a connection does, before the
+/// connection has read anything of its own.
+async fn checkpoint_wal(conn: &Connection) -> Result<bool> {
+    let mut rows = conn.query("PRAGMA wal_checkpoint(TRUNCATE)", ()).await?;
+    let restarted = match rows.next().await? {
+        Some(row) => int_col(&row, 0)? == 0,
+        None => false,
+    };
+    // Step the statement to completion before the connection is reused.
+    while rows.next().await?.is_some() {}
+    Ok(restarted)
+}
+
+/// Look at the WAL's size now and then for as long as the storage lives, and
+/// fold it back when it is large.
+async fn guard_wal(conn: std::sync::Weak<Mutex<Connection>>, wal: PathBuf) {
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+        let Some(conn) = conn.upgrade() else {
+            return;
+        };
+        let size = std::fs::metadata(&wal).map(|meta| meta.len()).unwrap_or(0);
+        if size < WAL_COMPACT_BYTES {
+            continue;
+        }
+        let held = lock_tracked(&conn).await;
+        let done = match checkpoint_wal(&held).await {
+            Ok(done) => done,
+            Err(error) => {
+                tracing::warn!(
+                    wal = %wal.display(),
+                    %error,
+                    "wiki storage: WAL checkpoint failed"
+                );
+                false
+            }
+        };
+        if !done {
+            tracing::warn!(
+                wal = %wal.display(),
+                size,
+                "wiki storage: the WAL is large and its checkpoint was refused; it will be tried again"
+            );
+        }
+    }
+}
 
 /// Turso 存储后端。
 pub struct TursoWikiStorage {
@@ -194,6 +359,14 @@ impl TursoWikiStorage {
             let init_conn = db.connect()?;
             if path != ":memory:" {
                 init_conn.pragma_update("busy_timeout", 5000).await?;
+                // First, before this connection reads anything of its own:
+                // an oversized WAL is checkpointed only for such a connection.
+                if !checkpoint_wal(&init_conn).await? {
+                    tracing::warn!(
+                        db = path,
+                        "wiki storage: WAL checkpoint refused on open; the WAL stays as it is"
+                    );
+                }
             }
             init_schema_on(&init_conn).await?;
         }
@@ -201,14 +374,25 @@ impl TursoWikiStorage {
         if path != ":memory:" {
             conn.pragma_update("busy_timeout", 5000).await?;
         }
-        Ok(Self {
-            conn: Arc::new(Mutex::new(conn)),
-            blob: None,
-        })
+        let conn = Arc::new(Mutex::new(conn));
+        tokio::spawn(watch_holder());
+        if path != ":memory:" {
+            tokio::spawn(guard_wal(
+                Arc::downgrade(&conn),
+                PathBuf::from(format!("{path}-wal")),
+            ));
+        }
+        Ok(Self { conn, blob: None })
+    }
+
+    /// The connection, with the holder on record.
+    #[track_caller]
+    fn locked(&self) -> impl std::future::Future<Output = Held<'_>> + '_ {
+        lock_tracked(&self.conn)
     }
 
     pub async fn task_board(&self) -> Result<crate::task_board::TaskBoard> {
-        let conn = self.conn.lock().await;
+        let conn = self.locked().await;
         conn.execute_batch(crate::task_board::SCHEMA).await?;
         for migration in crate::task_board::MIGRATIONS {
             // Fails only when the column already exists.
@@ -232,7 +416,7 @@ impl TursoWikiStorage {
     /// [`TursoWikiStorage`]),本方法供测试与工具显式覆写。单事务:旧边
     /// 删净、新边 `INSERT OR IGNORE` 入库,重复目标自动去重。
     pub async fn replace_out_links(&self, from: &str, targets: &[String]) -> Result<()> {
-        let conn = self.conn.lock().await;
+        let conn = self.locked().await;
         run_in_txn(&conn, |conn| {
             Box::pin(async move {
                 set_out_links(conn, from, targets).await?;
@@ -259,7 +443,7 @@ impl WikiEntryStorage for TursoWikiStorage {
             entry.content = crate::cells::project(&cells);
         }
         let entry = normalize_entry(entry)?;
-        let conn = self.conn.lock().await;
+        let conn = self.locked().await;
         run_in_txn(&conn, |conn| {
             Box::pin(async move {
                 insert_entry(conn, &entry).await?;
@@ -274,7 +458,7 @@ impl WikiEntryStorage for TursoWikiStorage {
     async fn delete_entry(&self, id: uuid::Uuid) -> Result<()> {
         let id = id.to_string();
         let now = unix_now();
-        let conn = self.conn.lock().await;
+        let conn = self.locked().await;
         run_in_txn(&conn, |conn| {
             Box::pin(async move {
                 // 软删除:只盖 deleted_at;衍生行(倒排/链接/别名/版本)
@@ -293,7 +477,7 @@ impl WikiEntryStorage for TursoWikiStorage {
 
     async fn restore_entry(&self, id: uuid::Uuid) -> Result<()> {
         let id = id.to_string();
-        let conn = self.conn.lock().await;
+        let conn = self.locked().await;
         let mut rows = conn
             .query(
                 "SELECT deleted_at FROM entries WHERE id = ?1",
@@ -319,7 +503,7 @@ impl WikiEntryStorage for TursoWikiStorage {
 
     async fn purge_entry(&self, id: uuid::Uuid) -> Result<()> {
         let id = id.to_string();
-        let conn = self.conn.lock().await;
+        let conn = self.locked().await;
         // 事务内清行并收集 blob key;COMMIT 成功后再尽力删 blob ——
         // ROLLBACK 时 blob 仍在,不会出现行回滚而数据丢失。
         let mut blob_keys: Vec<String> = Vec::new();
@@ -403,7 +587,7 @@ impl WikiEntryStorage for TursoWikiStorage {
     }
 
     async fn list_deleted(&self) -> Result<Vec<RecycleItem>> {
-        let conn = self.conn.lock().await;
+        let conn = self.locked().await;
         let mut rows = conn
             .query(
                 "SELECT id, title, alias, content, ctime, mtime, deleted_at FROM entries \
@@ -422,7 +606,7 @@ impl WikiEntryStorage for TursoWikiStorage {
     }
 
     async fn get_entry(&self, id: uuid::Uuid) -> Result<KnowledgeEntryData> {
-        let conn = self.conn.lock().await;
+        let conn = self.locked().await;
         load_entry(&conn, id).await
     }
 
@@ -440,7 +624,7 @@ impl WikiEntryStorage for TursoWikiStorage {
             .into_iter()
             .collect();
 
-        let conn = self.conn.lock().await;
+        let conn = self.locked().await;
         let mut sql = String::from(
             "SELECT e.id, e.title, e.alias, e.ctime, e.mtime FROM entries e \
              WHERE e.deleted_at IS NULL",
@@ -497,7 +681,7 @@ impl WikiEntryStorage for TursoWikiStorage {
     }
 
     async fn find_by_title(&self, title: &str) -> Result<Option<KnowledgeEntryData>> {
-        let conn = self.conn.lock().await;
+        let conn = self.locked().await;
         let mut rows = conn
             .query(
                 "SELECT id, title, alias, content, ctime, mtime FROM entries \
@@ -519,7 +703,7 @@ impl WikiEntryStorage for TursoWikiStorage {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
-        let conn = self.conn.lock().await;
+        let conn = self.locked().await;
         let mut by_id: HashMap<String, KnowledgeEntryData> = HashMap::new();
         for chunk in ids.chunks(IN_CHUNK) {
             let placeholders = (1..=chunk.len())
@@ -557,7 +741,7 @@ impl WikiEntryStorage for TursoWikiStorage {
 
     async fn update_entry(&self, entry: KnowledgeEntryData) -> Result<()> {
         let entry = normalize_entry(entry)?;
-        let conn = self.conn.lock().await;
+        let conn = self.locked().await;
         run_in_txn(&conn, |conn| {
             Box::pin(async move {
                 reconcile_cells(conn, &entry, false).await?;
@@ -579,7 +763,7 @@ impl WikiEntryStorage for TursoWikiStorage {
             .cloned()
             .map(normalize_entry)
             .collect::<Result<_>>()?;
-        let conn = self.conn.lock().await;
+        let conn = self.locked().await;
         run_in_txn(&conn, |conn| {
             Box::pin(async move {
                 for entry in &entries {
@@ -599,7 +783,7 @@ impl WikiEntryStorage for TursoWikiStorage {
         old: &str,
         new: &str,
     ) -> Result<Vec<crate::types::RewrittenLinkSource>> {
-        let conn = self.conn.lock().await;
+        let conn = self.locked().await;
         let old = old.to_owned();
         let new = new.to_owned();
         run_in_txn(&conn, |conn| {
@@ -643,7 +827,7 @@ impl WikiEntryStorage for TursoWikiStorage {
     }
 
     async fn list_cells(&self, id: uuid::Uuid) -> Result<Vec<crate::cells::Cell>> {
-        let conn = self.conn.lock().await;
+        let conn = self.locked().await;
         load_cells(&conn, &id.to_string()).await
     }
 
@@ -656,7 +840,7 @@ impl WikiEntryStorage for TursoWikiStorage {
     }
 
     async fn latest_revision(&self, id: uuid::Uuid) -> Result<i64> {
-        let conn = self.conn.lock().await;
+        let conn = self.locked().await;
         latest_revision(&conn, &id.to_string()).await
     }
 
@@ -672,7 +856,7 @@ impl WikiEntryStorage for TursoWikiStorage {
             content: crate::cells::project(&cells),
             ..entry
         };
-        let conn = self.conn.lock().await;
+        let conn = self.locked().await;
         run_in_txn(&conn, |conn| {
             Box::pin(async move {
                 if let Some(expected) = expected_revision {
@@ -691,7 +875,7 @@ impl WikiEntryStorage for TursoWikiStorage {
     }
 
     async fn list_versions(&self, id: uuid::Uuid) -> Result<Vec<EntryVersionSummary>> {
-        let conn = self.conn.lock().await;
+        let conn = self.locked().await;
         let mut rows = conn
             .query(
                 "SELECT version, created_at FROM entry_versions WHERE entry_id = ?1 \
@@ -710,12 +894,12 @@ impl WikiEntryStorage for TursoWikiStorage {
     }
 
     async fn get_version(&self, id: uuid::Uuid, version: i64) -> Result<KnowledgeEntryData> {
-        let conn = self.conn.lock().await;
+        let conn = self.locked().await;
         Ok(load_version(&conn, id, version).await?.entry)
     }
 
     async fn restore_version(&self, id: uuid::Uuid, version: i64) -> Result<()> {
-        let conn = self.conn.lock().await;
+        let conn = self.locked().await;
         run_in_txn(&conn, |conn| {
             Box::pin(async move {
                 let snapshot = load_version(conn, id, version).await?;
@@ -758,7 +942,7 @@ impl WikiIndexStorage for TursoWikiStorage {
     }
 
     async fn get_citations(&self, id: &str) -> Result<Vec<String>> {
-        let conn = self.conn.lock().await;
+        let conn = self.locked().await;
         // 回收站词条的引用同样不可见,与 links 的口径一致。
         let mut rows = conn
             .query(
@@ -774,7 +958,7 @@ impl WikiIndexStorage for TursoWikiStorage {
     }
 
     async fn get_citing_entries(&self, citekey: &str) -> Result<Vec<String>> {
-        let conn = self.conn.lock().await;
+        let conn = self.locked().await;
         let mut rows = conn
             .query(
                 "SELECT c.entry_id FROM entry_citations c                  JOIN entries e ON e.id = c.entry_id                  WHERE c.citekey = ?1 AND e.deleted_at IS NULL                  ORDER BY c.entry_id",
@@ -789,7 +973,7 @@ impl WikiIndexStorage for TursoWikiStorage {
     }
 
     async fn get_mentions(&self, id: &str) -> Result<Vec<String>> {
-        let conn = self.conn.lock().await;
+        let conn = self.locked().await;
         // 目标必须存在且未删除;标题 + 全部别名都是提及探测词。
         let mut rows = conn
             .query(
@@ -858,7 +1042,7 @@ impl WikiSearchStorage for TursoWikiStorage {
         if terms.is_empty() {
             return Ok(Vec::new());
         }
-        let conn = self.conn.lock().await;
+        let conn = self.locked().await;
 
         // 全库统计只算未删除词条(N 与平均文档长度)。
         let mut stats_rows = conn
@@ -1019,41 +1203,20 @@ async fn init_schema_on(conn: &Connection) -> Result<()> {
         conn.execute_batch("ALTER TABLE entries ADD COLUMN deleted_at INTEGER;")
             .await?;
     }
-    run_in_txn(conn, |conn| {
-        Box::pin(async move {
-            let inserted = conn
-                .execute(
-                    "INSERT OR IGNORE INTO wiki_schema_migrations (name) VALUES ('wiki-uri-links')",
-                    (),
-                )
-                .await?;
-            if inserted == 0 {
-                return Ok(());
-            }
-            let mut rows = conn
-                .query(
-                    "SELECT id, content FROM entries WHERE lower(content) LIKE '%wiki://%'",
-                    (),
-                )
-                .await?;
-            let mut entries = Vec::new();
-            while let Some(row) = rows.next().await? {
-                entries.push((text_col(&row, 0)?, text_col(&row, 1)?));
-            }
-            drop(rows);
-            for (id, content) in entries {
-                for target in resolve_out_links(conn, &id, &content).await? {
-                    conn.execute(
-                        "INSERT OR IGNORE INTO entry_links (from_id, to_id) VALUES (?1, ?2)",
-                        turso::params![id.as_str(), target],
-                    )
-                    .await?;
-                }
-            }
-            Ok(())
-        })
-    })
-    .await
+    let mut columns = conn
+        .query(
+            "SELECT name FROM pragma_table_info('wiki_cells') WHERE name = 'stored'",
+            (),
+        )
+        .await?;
+    let has_stored = columns.next().await?.is_some();
+    drop(columns);
+    if !has_stored {
+        conn.execute_batch("ALTER TABLE wiki_cells ADD COLUMN stored INTEGER NOT NULL DEFAULT 0;")
+            .await?;
+    }
+    migrate_attachment_cells(conn).await?;
+    migrate_wiki_uri_links(conn).await
 }
 
 impl TursoWikiStorage {
@@ -1078,7 +1241,7 @@ impl TursoWikiStorage {
 
         // 词条须存在且未删除。
         {
-            let conn = self.conn.lock().await;
+            let conn = self.locked().await;
             let mut rows = conn
                 .query(
                     "SELECT id FROM entries WHERE id = ?1 AND deleted_at IS NULL",
@@ -1106,7 +1269,7 @@ impl TursoWikiStorage {
             created_at: now,
         };
         let insert = async {
-            let conn = self.conn.lock().await;
+            let conn = self.locked().await;
             conn.execute(
                 "INSERT INTO attachments (id, entry_id, filename, mime, size, sha256, storage_key, created_at) \
                  SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 FROM entries WHERE id = ?2 AND deleted_at IS NULL",
@@ -1173,7 +1336,7 @@ impl WikiAttachmentStorage for TursoWikiStorage {
     }
 
     async fn list_attachments(&self, entry_id: uuid::Uuid) -> Result<Vec<AttachmentMeta>> {
-        let conn = self.conn.lock().await;
+        let conn = self.locked().await;
         let mut rows = conn
             .query(
                 "SELECT id, entry_id, filename, mime, size, sha256, created_at \
@@ -1194,7 +1357,7 @@ impl WikiAttachmentStorage for TursoWikiStorage {
         attachment_id: uuid::Uuid,
     ) -> Result<(AttachmentMeta, Vec<u8>)> {
         let (meta, key) = {
-            let conn = self.conn.lock().await;
+            let conn = self.locked().await;
             let mut rows = conn
                 .query(
                     "SELECT id, entry_id, filename, mime, size, sha256, created_at, storage_key \
@@ -1223,7 +1386,7 @@ impl WikiAttachmentStorage for TursoWikiStorage {
         entry_id: uuid::Uuid,
         attachment_id: uuid::Uuid,
     ) -> Result<()> {
-        let conn = self.conn.lock().await;
+        let conn = self.locked().await;
         let mut key: Option<String> = None;
         run_in_txn(&conn, |conn| {
             let key = &mut key;
@@ -1235,6 +1398,8 @@ impl WikiAttachmentStorage for TursoWikiStorage {
                     )
                     .await?;
                 if let Some(row) = rows.next().await? {
+                    let storage_key = text_col(&row, 0)?;
+                    drop(rows);
                     ensure_attachment_unused(
                         conn,
                         &entry_id.to_string(),
@@ -1242,7 +1407,7 @@ impl WikiAttachmentStorage for TursoWikiStorage {
                         None,
                     )
                     .await?;
-                    *key = Some(text_col(&row, 0)?);
+                    *key = Some(storage_key);
                     conn.execute(
                         "DELETE FROM attachments WHERE id = ?1 AND entry_id = ?2",
                         turso::params![attachment_id.to_string(), entry_id.to_string()],
@@ -1540,9 +1705,12 @@ async fn resolve_target(conn: &Connection, target: &str) -> Result<Option<String
         .await?;
     if let Some(row) = rows.next().await? {
         if row.get_value(0)? != Value::Null {
-            return Ok(Some(text_col(&row, 0)?));
+            let result = text_col(&row, 0)?;
+            drop(rows);
+            return Ok(Some(result));
         }
     }
+    drop(rows);
     Ok(None)
 }
 
@@ -1625,7 +1793,7 @@ async fn rewrite_cell_links(
 async fn load_cells(conn: &Connection, id: &str) -> Result<Vec<crate::cells::Cell>> {
     let mut rows = conn
         .query(
-            "SELECT id, position, kind, content FROM wiki_cells WHERE entry_id = ?1
+            "SELECT id, position, kind, content, stored FROM wiki_cells WHERE entry_id = ?1
              ORDER BY position, rowid",
             turso::params![id],
         )
@@ -1637,6 +1805,7 @@ async fn load_cells(conn: &Connection, id: &str) -> Result<Vec<crate::cells::Cel
             position: int_col(&row, 1)?,
             kind: text_col(&row, 2)?,
             content: text_col(&row, 3)?,
+            stored: int_col(&row, 4)? != 0,
         });
     }
     Ok(cells)
@@ -1703,9 +1872,11 @@ async fn protect_cell_anchors(
                 None => false,
             };
             if invalid {
+                drop(rows);
                 return Err(Error::CellAnchorInUse { cell_id, step });
             }
         }
+        drop(rows);
     }
     Ok(())
 }
@@ -1718,13 +1889,15 @@ async fn replace_cells(conn: &Connection, id: &str, cells: &[crate::cells::Cell]
     .await?;
     for cell in cells {
         conn.execute(
-            "INSERT INTO wiki_cells (id, entry_id, position, kind, content) VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO wiki_cells (id, entry_id, position, kind, content, stored)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             turso::params![
                 cell.id.as_str(),
                 id,
                 cell.position,
                 cell.kind.as_str(),
                 cell.content.as_str(),
+                i64::from(cell.stored),
             ],
         )
         .await?;
@@ -1732,8 +1905,44 @@ async fn replace_cells(conn: &Connection, id: &str, cells: &[crate::cells::Cell]
     Ok(())
 }
 
+/// The attachments an entry owns.
+async fn load_attachments(
+    conn: &Connection,
+    id: &str,
+) -> Result<Vec<crate::cells::AttachmentInfo>> {
+    let mut rows = conn
+        .query(
+            "SELECT id, mime, filename FROM attachments WHERE entry_id = ?1 ORDER BY created_at, id",
+            turso::params![id],
+        )
+        .await?;
+    let mut attachments = Vec::new();
+    while let Some(row) = rows.next().await? {
+        attachments.push(crate::cells::AttachmentInfo {
+            id: text_col(&row, 0)?,
+            mime: text_col(&row, 1)?,
+            filename: text_col(&row, 2)?,
+        });
+    }
+    Ok(attachments)
+}
+
+async fn entry_title(conn: &Connection, id: &str) -> Result<String> {
+    let mut rows = conn
+        .query(
+            "SELECT title FROM entries WHERE id = ?1",
+            turso::params![id],
+        )
+        .await?;
+    match rows.next().await? {
+        Some(row) => text_col(&row, 0),
+        None => Err(Error::NotFound(id.to_string())),
+    }
+}
+
 /// 正文从 cell 之外被改写后,把 cell 对齐到新正文。没有 cell 的词条(尚未
-/// 进入 cell 模式)不动;正文未变(只改标题、别名、标签)也不动。
+/// 进入 cell 模式)不动;正文未变(只改标题、别名、标签)也不动。收纳的
+/// cell 不属于正文,原样保留。
 async fn reconcile_cells(
     conn: &Connection,
     entry: &KnowledgeEntryData,
@@ -1756,11 +1965,164 @@ async fn reconcile_cells(
     if cells.is_empty() {
         return Ok(());
     }
-    let cells = crate::cells::materialize(&crate::cells::reconcile(&cells, &entry.content))?;
+    let attachments = load_attachments(conn, &entry.id).await?;
+    let next = crate::cells::rebuild(&cells, &entry.id, &entry.content, &attachments);
+    let cells = crate::cells::materialize(&next)?;
     if protect_anchors {
         protect_cell_anchors(conn, &entry.id, &cells).await?;
     }
     replace_cells(conn, &entry.id, &cells).await
+}
+
+/// Entries per WAL checkpoint while a migration runs.
+const MIGRATION_BATCH: usize = 256;
+
+/// An entry's attachments become cells. A demo block, or an image on a line
+/// of its own, takes its place in the flow of the entry; anything else the
+/// entry owns becomes a stored cell, so no attachment is left without a cell.
+///
+/// Runs at open for every entry that owns an attachment and has no cells yet,
+/// which makes it both a one-time move of what exists today and a catch-up
+/// for anything written without cells afterwards. Entries that own no
+/// attachment are left for their first save, as before.
+///
+/// One transaction per entry: a few hundred frames each, where the whole
+/// library in one transaction is more than the WAL's frame index holds.
+async fn migrate_attachment_cells(conn: &Connection) -> Result<()> {
+    let mut rows = conn
+        .query(
+            "SELECT DISTINCT a.entry_id FROM attachments a
+             JOIN entries e ON e.id = a.entry_id
+             WHERE e.deleted_at IS NULL
+               AND NOT EXISTS (SELECT 1 FROM wiki_cells c WHERE c.entry_id = a.entry_id)
+             ORDER BY a.entry_id",
+            (),
+        )
+        .await?;
+    let mut owners = Vec::new();
+    while let Some(row) = rows.next().await? {
+        owners.push(text_col(&row, 0)?);
+    }
+    drop(rows);
+    for (at, id) in owners.iter().enumerate() {
+        migrate_attachment_cells_of(conn, id).await?;
+        if at % MIGRATION_BATCH == MIGRATION_BATCH - 1 {
+            checkpoint_wal(conn).await?;
+        }
+    }
+    Ok(())
+}
+
+/// [`migrate_attachment_cells`] for one entry. An entry that has cells by the
+/// time its turn comes is left alone, so a run that is interrupted resumes
+/// where it stopped.
+async fn migrate_attachment_cells_of<'a>(conn: &'a Connection, id: &'a str) -> Result<()> {
+    run_in_txn(conn, |conn| {
+        Box::pin(async move {
+            let mut rows = conn
+                .query(
+                    "SELECT 1 FROM wiki_cells WHERE entry_id = ?1 LIMIT 1",
+                    turso::params![id],
+                )
+                .await?;
+            let has_cells = rows.next().await?.is_some();
+            drop(rows);
+            if has_cells {
+                return Ok(());
+            }
+            let mut rows = conn
+                .query(
+                    "SELECT id, title, alias, content, ctime, mtime FROM entries WHERE id = ?1",
+                    turso::params![id],
+                )
+                .await?;
+            let mut entry = match rows.next().await? {
+                Some(row) => entry_from_row(&row)?,
+                None => return Ok(()),
+            };
+            drop(rows);
+            let attachments = load_attachments(conn, id).await?;
+            let next = crate::cells::from_body(id, &entry.content, &attachments);
+            let cells = crate::cells::materialize(&next)?;
+            entry.content = crate::cells::project(&cells);
+            replace_cells(conn, id, &cells).await?;
+            update_entry_row(conn, &entry).await?;
+            write_derived(conn, &entry).await?;
+            Ok(())
+        })
+    })
+    .await
+}
+
+/// Backfill the `entry_links` rows that `wiki://` URIs did not use to
+/// produce. Each entry is a transaction of its own and its links are inserted
+/// with `OR IGNORE`, so a run that is interrupted resumes where it stopped;
+/// the migration is recorded once every entry is done.
+async fn migrate_wiki_uri_links(conn: &Connection) -> Result<()> {
+    let recorded = {
+        let mut rows = conn
+            .query(
+                "SELECT 1 FROM wiki_schema_migrations WHERE name = 'wiki-uri-links'",
+                (),
+            )
+            .await?;
+        let recorded = rows.next().await?.is_some();
+        drop(rows);
+        recorded
+    };
+    if recorded {
+        return Ok(());
+    }
+    let mut rows = conn
+        .query(
+            "SELECT id FROM entries WHERE lower(content) LIKE '%wiki://%'",
+            (),
+        )
+        .await?;
+    let mut ids = Vec::new();
+    while let Some(row) = rows.next().await? {
+        ids.push(text_col(&row, 0)?);
+    }
+    drop(rows);
+    for (at, id) in ids.iter().enumerate() {
+        migrate_wiki_uri_links_of(conn, id).await?;
+        if at % MIGRATION_BATCH == MIGRATION_BATCH - 1 {
+            checkpoint_wal(conn).await?;
+        }
+    }
+    conn.execute(
+        "INSERT OR IGNORE INTO wiki_schema_migrations (name) VALUES ('wiki-uri-links')",
+        (),
+    )
+    .await?;
+    Ok(())
+}
+
+async fn migrate_wiki_uri_links_of<'a>(conn: &'a Connection, id: &'a str) -> Result<()> {
+    run_in_txn(conn, |conn| {
+        Box::pin(async move {
+            let mut rows = conn
+                .query(
+                    "SELECT content FROM entries WHERE id = ?1",
+                    turso::params![id],
+                )
+                .await?;
+            let content = match rows.next().await? {
+                Some(row) => text_col(&row, 0)?,
+                None => return Ok(()),
+            };
+            drop(rows);
+            for target in resolve_out_links(conn, id, &content).await? {
+                conn.execute(
+                    "INSERT OR IGNORE INTO entry_links (from_id, to_id) VALUES (?1, ?2)",
+                    turso::params![id, target],
+                )
+                .await?;
+            }
+            Ok(())
+        })
+    })
+    .await
 }
 
 async fn latest_revision(conn: &Connection, id: &str) -> Result<i64> {
@@ -2065,6 +2427,21 @@ async fn ensure_attachment_unused(
             return Err(Error::AttachmentInUse(format!(
                 "词条「{}」({source})",
                 text_col(&row, 1)?
+            )));
+        }
+    }
+    // A cell that owns the attachment keeps it in use, stored or shown.
+    let mut rows = conn
+        .query(
+            "SELECT content FROM wiki_cells WHERE entry_id = ?1",
+            turso::params![owner],
+        )
+        .await?;
+    while let Some(row) = rows.next().await? {
+        if crate::attachments::references(&text_col(&row, 0)?, owner, owner, attachment) {
+            return Err(Error::AttachmentInUse(format!(
+                "词条「{}」({owner}) 的 cell",
+                entry_title(conn, owner).await?
             )));
         }
     }

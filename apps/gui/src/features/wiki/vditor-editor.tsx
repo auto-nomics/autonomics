@@ -16,7 +16,7 @@ import { openContentLink } from "./external-links";
 import { wikiMarkdownForVditor } from "./vditor-markdown";
 import { WikiVisualBlocks } from "./demo-blocks";
 
-type ImageUpload = { token: string; file: File; error?: string };
+type ImageUpload = { token: string; file: File; error?: string; done?: { attachment_id?: string; id?: string; filename: string } };
 type EditingMode = ReturnType<Vditor["getCurrentMode"]>;
 const modePreferenceKey = "autonomics.wiki.editingMode";
 const editingModes = [
@@ -35,17 +35,22 @@ function preferredEditingMode(): EditingMode {
 
 const marker = (token: string) => `<!--wiki-image-upload:${token}-->`;
 
-export function VditorEditor({ entryId, initialContent, onChange, onUploadsChange, getContent, header }: {
+export function VditorEditor({ entryId, initialContent, onChange, onUploadsChange, onUploaded, getContent, header }: {
   entryId: string;
   initialContent: string;
   onChange: (content: string) => void;
   onUploadsChange?: (pending: boolean) => void;
+  /**
+   * With this set, a pasted or uploaded image is not written into the text:
+   * the finished upload is reported here and the caller places it.
+   */
+  onUploaded?: (meta: { attachment_id?: string; id?: string; filename: string }) => void;
   getContent: () => string;
   header?: ReactNode;
 }) {
   const host = useRef<HTMLDivElement>(null);
-  const callbacks = useRef({ onChange, onUploadsChange, getContent });
-  callbacks.current = { onChange, onUploadsChange, getContent };
+  const callbacks = useRef({ onChange, onUploadsChange, onUploaded, getContent });
+  callbacks.current = { onChange, onUploadsChange, onUploaded, getContent };
   const control = useRef<{ sync: (content: string) => void; switchMode: (mode: EditingMode) => void } | null>(null);
   const [ready, setReady] = useState(false);
   const [editingMode, setEditingMode] = useState(preferredEditingMode);
@@ -64,6 +69,7 @@ export function VditorEditor({ entryId, initialContent, onChange, onUploadsChang
     let releaseLinks: (() => void) | undefined;
     let documentLayout: ReturnType<typeof attachWikiDocumentLayout> | undefined;
     const jobs = new Map<string, ImageUpload>();
+    const detached: string[] = [];
     let lastPublished = callbacks.current.getContent();
     let lastNormalized = "";
     let currentMode = preferredEditingMode();
@@ -121,14 +127,38 @@ export function VditorEditor({ entryId, initialContent, onChange, onUploadsChang
       try {
         const meta = await uploadAttachment(entryId, job.file);
         if (disposed || !jobs.has(job.token)) return;
-        replaceMarker(job.token, wikiImageMarkdown(entryId, meta.attachment_id ?? meta.id ?? "", meta.filename));
-        jobs.delete(job.token);
+        if (callbacks.current.onUploaded) {
+          // The caller places the image; the text is left alone.
+          job.done = meta;
+          deliver();
+        } else {
+          jobs.delete(job.token);
+          replaceMarker(job.token, wikiImageMarkdown(entryId, meta.attachment_id ?? meta.id ?? "", meta.filename));
+        }
       } catch (error) {
         if (disposed || !jobs.has(job.token)) return;
         job.error = error instanceof Error ? error.message : String(error);
         toast.error(t("vditor.uploadToast", { error: job.error }));
       }
       if (!disposed) notify();
+    };
+    // When the caller places the images, they are handed over in the order
+    // they were pasted, not the order the uploads finish in: an upload waits
+    // for the ones before it, which keep their place until they are
+    // retried or removed.
+    const deliver = () => {
+      while (detached.length) {
+        const token = detached[0];
+        const job = jobs.get(token);
+        if (!job) {
+          detached.shift();
+          continue;
+        }
+        if (!job.done) break;
+        detached.shift();
+        jobs.delete(token);
+        callbacks.current.onUploaded?.(job.done);
+      }
     };
     const uploadImages = (files: File[]) => {
       if (disposed || !initialized) return;
@@ -138,6 +168,14 @@ export function VditorEditor({ entryId, initialContent, onChange, onUploadsChang
       for (const job of added) jobs.set(job.token, job);
       notify();
       instance.focus();
+      if (callbacks.current.onUploaded) {
+        // Nothing goes into the text: only the upload list and the uploads.
+        for (const job of added) {
+          detached.push(job.token);
+          void upload(job);
+        }
+        return;
+      }
       instance.insertMD(`\n\n${added.map(job => marker(job.token)).join("\n\n")}\n\n`);
       if (!(activeElement() instanceof HTMLTextAreaElement)) {
         const blocks = Array.from(activeElement().querySelectorAll<HTMLElement>('[data-type="html-block"]'));
@@ -159,7 +197,12 @@ export function VditorEditor({ entryId, initialContent, onChange, onUploadsChang
     };
     actions.current = {
       retry(token) { const job = jobs.get(token); if (job?.error) void upload(job); },
-      remove(token) { jobs.delete(token); replaceMarker(token, ""); notify(); },
+      remove(token) {
+        jobs.delete(token);
+        replaceMarker(token, "");
+        deliver();
+        notify();
+      },
     };
     const instance = new Vditor(root, {
       cdn: "/vditor",

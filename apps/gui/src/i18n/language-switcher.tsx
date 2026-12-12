@@ -14,16 +14,20 @@ export function LanguageSwitcher({ className }: { className?: string }) {
   const current = i18n.language === "en" ? "en" : "zh";
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger>
-        <Button
-          variant="ghost"
-          size="icon"
-          className={className}
-          aria-label={t("app.language.switch")}
-          title={t("app.language.switch")}
-        >
-          <Languages className="size-4" />
-        </Button>
+      {/* `render` makes the trigger itself the button; nesting one button in
+          another is invalid HTML and React rejects it. */}
+      <DropdownMenuTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="icon"
+            className={className}
+            aria-label={t("app.language.switch")}
+            title={t("app.language.switch")}
+          />
+        }
+      >
+        <Languages className="size-4" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         {languages.map(lang => (

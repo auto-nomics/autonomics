@@ -66,6 +66,7 @@ impl ToolFunction for WikiCreateTool {
                         id: Some(uuid::Uuid::new_v4().to_string()),
                         kind: cell.kind,
                         content,
+                        stored: false,
                     })
                 })
                 .collect::<Result<Vec<_>, ToolError>>()?,
@@ -77,6 +78,7 @@ impl ToolFunction for WikiCreateTool {
                     id: Some(uuid::Uuid::new_v4().to_string()),
                     kind: "md".into(),
                     content,
+                    stored: false,
                 })
                 .collect(),
         };

@@ -6,8 +6,12 @@ import assert from 'node:assert/strict';
  */
 
 /** The text a cell adds to the entry body. */
-const cellText = cell => cell.kind === 'plan'
-  ? cell.body.steps.map(step => `- [ ] ${step.title}`).join('\n') : String(cell.body);
+const cellText = cell => {
+  if (cell.kind === 'plan') return cell.body.steps.map(step => `- [ ] ${step.title}`).join('\n');
+  if (cell.kind === 'image') return `![${cell.body.filename}](wiki-attach://${cell.body.entry_id}/${cell.body.attachment_id})`;
+  if (cell.kind === 'demo') return ['```wiki-demo', `wiki-demo://${cell.body.entry_id}/${cell.body.attachment_id}`, `title ${cell.body.filename.replace(/\.tsx$/, '')}`, '```'].join('\n');
+  return String(cell.body);
+};
 
 /**
  * Answer a `/entries/<id>/cells` request for `entry`. Returns `true` when it
@@ -25,9 +29,10 @@ export async function cellsRoute(entry, route) {
     }
     entry.cells = body.cells.map((cell, index) => ({
       id: cell.id || `cell-${index}-${Math.random().toString(36).slice(2, 8)}`, position: index, kind: cell.kind, body: cell.body,
+      stored: Boolean(cell.stored),
     }));
     entry.mtime += 1;
-    entry.content = entry.cells.map(cell => cellText(cell).trim()).join('\n\n');
+    entry.content = entry.cells.filter(cell => !cell.stored).map(cell => cellText(cell).trim()).join('\n\n');
   }
   const cells = entry.cells ?? [{ id: '', position: 0, kind: 'md', body: entry.content }];
   await route.fulfill({ json: { id: entry.id, mtime: entry.mtime, cells } });

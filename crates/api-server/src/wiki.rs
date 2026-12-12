@@ -969,6 +969,7 @@ fn cell_json(cell: &wiki::cells::Cell) -> Result<Value, ApiErr> {
         "position": cell.position,
         "kind": body.kind(),
         "body": body.as_json(),
+        "stored": cell.stored,
     }))
 }
 
@@ -992,6 +993,9 @@ struct CellBodyIn {
     id: Option<String>,
     kind: String,
     body: serde_json::Value,
+    /// A stored cell belongs to the entry without being shown in its flow.
+    #[serde(default)]
+    stored: bool,
 }
 
 /// The cells of an entry, in order. An entry that has none yet reports its
@@ -1006,6 +1010,7 @@ async fn get_cells(State(handle): State<Arc<WikiHandle>>, Path(id): Path<String>
             position: 0,
             kind: "md".into(),
             content: entry.content.clone(),
+            stored: false,
         });
     }
     cells_json(&entry, &cells)
@@ -1042,6 +1047,7 @@ async fn put_cells(
                     format!("Invalid body for this cell kind: {cause}"),
                 )
             })?,
+            stored: cell.stored,
         });
     }
     let entry = handle

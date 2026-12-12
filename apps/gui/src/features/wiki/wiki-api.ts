@@ -89,7 +89,14 @@ export async function createEntry(body: {
 }
 
 /** One cell of an entry. `body` is the cell's structured body for its kind. */
-export type WikiCell = { id: string; position: number; kind: string; body: unknown };
+export type WikiCell = {
+  id: string;
+  position: number;
+  kind: string;
+  body: unknown;
+  /** A stored cell belongs to the entry without being shown in its flow. */
+  stored?: boolean;
+};
 export type WikiCells = { id: string; mtime: number; cells: WikiCell[] };
 
 /** The cells of an entry, in order. An entry without cells reports one Markdown cell. */

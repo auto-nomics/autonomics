@@ -88,6 +88,7 @@ impl ToolFunction for WikiWriteCellTool {
                         id: Some(id.clone()),
                         kind,
                         content,
+                        stored: false,
                     },
                 );
                 Some(id)

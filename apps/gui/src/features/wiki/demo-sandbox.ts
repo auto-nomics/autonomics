@@ -8,7 +8,11 @@ export { sandboxChannel, controlChannel };
 
 const literal = (value: string) => JSON.stringify(value).replace(/</g, "\\u003c");
 
-export async function buildDemoDocument(source: string): Promise<string> {
+/**
+ * Build the document a demo runs in. `title` is the attachment's title: it
+ * names the exported file and is the only title a demo shows.
+ */
+export async function buildDemoDocument(source: string, title = "demo"): Promise<string> {
   if (!source.trim()) throw new Error("The demo source is empty.");
   if (new TextEncoder().encode(source).length > 256 * 1024) throw new Error("The demo source exceeds 256 KiB.");
   const [{ transform }, runtime] = await Promise.all([
@@ -35,10 +39,17 @@ export async function buildDemoDocument(source: string): Promise<string> {
     `const root=document.getElementById("demo-root");if(root)ro.observe(root);else ro.observe(document.body);` +
     `addEventListener("load",report);requestAnimationFrame(report);})();`;
   const inner = head + "<style>html,body{margin:0;padding:0;overflow:hidden;scrollbar-width:none;background:transparent}html::-webkit-scrollbar,body::-webkit-scrollbar{display:none}body{color:#eef5fa;font-family:system-ui,sans-serif;color-scheme:dark}*{box-sizing:border-box}#demo-root>*{border-radius:0!important;border:0!important;box-shadow:none!important}" +
+    // A demo's own heading repeats the attachment's title, which the wiki already
+    // shows on the frame; the attachment's title is the only one.
+    "#demo-root .ad-heading h1{display:none}" +
     runtime.style.replace(/<\/style/gi, "<\\/style") +
     '</style><body><div id="demo-root"></div><script>for(const code of [' + literal(diagnosticProbe) + "," + literal(runtime.script) + "," + literal(invocation) + "," + literal(resizeProbe) +
     "]){const script=document.createElement('script');script.textContent=code;document.body.append(script)}</script>";
-  return head + '<style>html,body{margin:0;height:100%;overflow:hidden}iframe{display:block;width:100%;height:100%;border:0}</style>' +
+  // The outer document is titled by the attachment, so the tab of an exported
+  // file carries the same title as the attachment in the wiki.
+  const document = head.replace("<meta charset=\"utf-8\">",
+    "<meta charset=\"utf-8\"><title>" + title.replace(/[&<>"]/g, character => `&#${character.charCodeAt(0)};`).slice(0, 200) + "</title>");
+  return document + '<style>html,body{margin:0;height:100%;overflow:hidden}iframe{display:block;width:100%;height:100%;border:0}</style>' +
     '<iframe title="Demo document" sandbox="allow-scripts"></iframe><script>' +
     'const frame=document.querySelector("iframe");' +
     'addEventListener("message",event=>{' +

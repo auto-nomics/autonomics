@@ -201,6 +201,45 @@ pub fn start<T: WikiStorage + ?Sized + 'static>(store: Arc<T>) -> WikiHandle {
     }
 }
 
+/// The name of a command, for the log: when the worker stops answering, the
+/// last "begin" without a "done" says which command it is inside.
+impl WikiCommand {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            WikiCommand::CreateEntry { .. } => "CreateEntry",
+            WikiCommand::DeleteEntry { .. } => "DeleteEntry",
+            WikiCommand::RestoreEntry { .. } => "RestoreEntry",
+            WikiCommand::PurgeEntry { .. } => "PurgeEntry",
+            WikiCommand::ListDeleted { .. } => "ListDeleted",
+            WikiCommand::GetEntry { .. } => "GetEntry",
+            WikiCommand::FindByTitle { .. } => "FindByTitle",
+            WikiCommand::GetEntryBatch { .. } => "GetEntryBatch",
+            WikiCommand::ListEntries { .. } => "ListEntries",
+            WikiCommand::UpdateEntry { .. } => "UpdateEntry",
+            WikiCommand::UpdateEntryBatch { .. } => "UpdateEntryBatch",
+            WikiCommand::RewriteEntryLinks { .. } => "RewriteEntryLinks",
+            WikiCommand::ListCells { .. } => "ListCells",
+            WikiCommand::GetCellDocument { .. } => "GetCellDocument",
+            WikiCommand::SetCells { .. } => "SetCells",
+            WikiCommand::ListVersions { .. } => "ListVersions",
+            WikiCommand::GetVersion { .. } => "GetVersion",
+            WikiCommand::RestoreVersion { .. } => "RestoreVersion",
+            WikiCommand::GetInLinksBatch { .. } => "GetInLinksBatch",
+            WikiCommand::GetOutLinksBatch { .. } => "GetOutLinksBatch",
+            WikiCommand::GetCitations { .. } => "GetCitations",
+            WikiCommand::GetCitingEntries { .. } => "GetCitingEntries",
+            WikiCommand::GetMentions { .. } => "GetMentions",
+            WikiCommand::Search { .. } => "Search",
+            WikiCommand::SearchFiltered { .. } => "SearchFiltered",
+            WikiCommand::AttachImage { .. } => "AttachImage",
+            WikiCommand::AttachDemo { .. } => "AttachDemo",
+            WikiCommand::ListAttachments { .. } => "ListAttachments",
+            WikiCommand::GetAttachment { .. } => "GetAttachment",
+            WikiCommand::DetachAttachment { .. } => "DetachAttachment",
+        }
+    }
+}
+
 /// wiki worker:持有存储与命令接收端,逐条串行处理。
 pub struct WikiWorker<T: WikiStorage + ?Sized> {
     store: Arc<T>,
@@ -248,6 +287,11 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
     /// (fire-and-forget),无需上报。
     async fn run(mut self) {
         while let Some(command) = self.rx.recv().await {
+            let started = std::time::Instant::now();
+            let kind = command.kind();
+            tracing::debug!(command = kind, "wiki worker: begin");
+            let before = std::mem::discriminant(&command);
+            let _ = before;
             match command {
                 WikiCommand::CreateEntry {
                     entry,
@@ -552,6 +596,19 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
                     let _ = reply.send(result);
                 }
             }
+            let took = started.elapsed();
+            if took > std::time::Duration::from_secs(2) {
+                tracing::warn!(
+                    command = kind,
+                    took_ms = took.as_millis() as u64,
+                    "wiki worker: slow command"
+                );
+            }
+            tracing::debug!(
+                command = kind,
+                took_ms = took.as_millis() as u64,
+                "wiki worker: done"
+            );
         }
         tracing::debug!("wiki worker exiting: control channel closed");
     }

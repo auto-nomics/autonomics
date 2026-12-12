@@ -67,7 +67,7 @@ fn init_frontend_logging(nocapture: bool) -> color_eyre::Result<()> {
     let env_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| {
         EnvFilter::new(
             "autonomics=debug,autonomics_tui=debug,agentik_core=debug,agentik_sdk=debug,\
-             runtime=debug,data_engine=info",
+             runtime=debug,data_engine=info,wiki=info",
         )
     });
 

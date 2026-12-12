@@ -540,7 +540,7 @@ fn init_gateway_logging(state_dir: &std::path::Path) -> color_eyre::Result<()> {
     let env_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| {
         EnvFilter::new(
             "gateway=debug,runtime=debug,agentik_core=debug,agentik_sdk=debug,\
-             data_engine=info,autonomics=info",
+             data_engine=info,autonomics=info,wiki=info",
         )
     });
 

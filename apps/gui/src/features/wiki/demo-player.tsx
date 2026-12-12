@@ -145,7 +145,10 @@ export function DemoPlayer({ title, loadSource, actions, autoRun = true, entryId
   }
 
   return (
-    <section ref={container} aria-label={title} className="wiki-demo-player overflow-hidden rounded-lg border bg-card">
+    // Only the header is a card. The demo itself has no border and no
+    // background of its own, so it sits on the page like the text around it.
+    <section ref={container} aria-label={title} className="wiki-demo-player overflow-hidden rounded-lg">
+      <div className="rounded-lg border bg-card">
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
         <span className="min-w-0 break-words font-medium">{title}</span>
         <div className="flex flex-wrap items-center gap-1">
@@ -160,7 +163,7 @@ export function DemoPlayer({ title, loadSource, actions, autoRun = true, entryId
         </div>
       </div>
       {steps && (
-        <div className="flex flex-wrap items-center gap-1 border-t px-3 py-1.5">
+          <div className="flex flex-wrap items-center gap-1 border-t px-3 py-1.5">
           {steps.length > 1 && <Button size="xs" variant="outline" onClick={() => control("play")}>{t("demo.play")}</Button>}
           <Button size="xs" variant="outline" onClick={() => control("pause")}>{t("demo.pause")}</Button>
           <Button size="xs" variant="outline" onClick={() => control("reset")}>{t("demo.reset")}</Button>
@@ -174,9 +177,10 @@ export function DemoPlayer({ title, loadSource, actions, autoRun = true, entryId
           </select>}
         </div>
       )}
-      {busy && <p role="status" className="border-t px-3 py-2 text-xs text-muted-foreground">{t("demo.loading")}</p>}
+      </div>
+      {busy && <p role="status" className="px-3 py-2 text-xs text-muted-foreground">{t("demo.loading")}</p>}
       {(error || consoleErrors.length > 0) && (
-        <div role="alert" className="flex items-start justify-between gap-2 border-t bg-destructive/5 px-3 py-2 text-xs text-destructive">
+        <div role="alert" className="flex items-start justify-between gap-2 bg-destructive/5 px-3 py-2 text-xs text-destructive">
           <div className="min-w-0 flex-1 space-y-1">
             {error && <p className="whitespace-pre-wrap break-words">{error}</p>}
             {consoleErrors.length > 0 && (
@@ -194,7 +198,7 @@ export function DemoPlayer({ title, loadSource, actions, autoRun = true, entryId
       )}
       {document && <iframe key={document.id} ref={iframe} sandbox="allow-scripts" title={title} srcDoc={document.html}
         style={fullscreen ? undefined : { height: `${frameHeight}px` }}
-        className={fullscreen ? "block min-h-0 w-full flex-1 border-t bg-transparent" : "block w-full border-t bg-transparent transition-[height] duration-150"} />}
+        className={fullscreen ? "block min-h-0 w-full flex-1 bg-transparent" : "block w-full bg-transparent transition-[height] duration-150"} />}
     </section>
   );
 }

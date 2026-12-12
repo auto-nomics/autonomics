@@ -1,15 +1,11 @@
 /**
  * Wiki entry editor surface: the body of one workbench editor tab. Fetches
- * the entry through the shared cache, renders Reading/Editing views and
- * the collapsible links/attachments/history dock. Navigation (wikilinks,
+ * the entry through the shared cache, renders its cells and the
+ * collapsible links/history dock. Navigation (wikilinks,
  * dock rows, missing-link creation) is delegated to the host via
  * `onNavigate` — the host owns the per-tab history stack.
  */
 
-import { wikiImageMarkdown } from "@/lib/wiki-attachment-ref";
-import { WikiAttachmentImage } from "./wiki-images";
-import { DemoAttachment, DemoEditorDialog } from "./demo-attachment";
-import { WIKI_DEMO_MIME, wikiDemoMarkdown } from "./demo-reference";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, Loader2, Plus, Search } from "lucide-react";
 import { toast } from "sonner";
@@ -18,23 +14,18 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { ReadingView } from "./reading-view";
+import type { VersionSummary, WikiEntry, WikiLinkRef } from "./wiki-types";
 import {
   createEntry,
   deleteEntry,
-  detachAttachment,
   formatTime,
   getLinks,
-  getCells,
   getEntry,
   getMentions,
-  putCells,
-  listAttachments,
   listVersions,
   restoreVersion,
-  uploadAttachment,
 } from "./wiki-api";
 import { useOptionalEditorTab } from "@/app/workbench/editor-tab-api";
-import type { AttachmentMeta, VersionSummary, WikiEntry, WikiLinkRef } from "./wiki-types";
 import {
   bumpWikiRevision,
   cacheEntry,
@@ -108,21 +99,6 @@ export function WikiEntrySurface({
     };
   }, [entryId]);
 
-  /** An attachment picked from the side panel becomes a new Markdown cell at the end. */
-  async function appendAttachmentCell(meta: { id?: string; attachment_id?: string; filename: string; mime?: string }) {
-    const attachmentId = meta.attachment_id ?? meta.id ?? "";
-    const markdown = meta.mime === WIKI_DEMO_MIME
-      ? wikiDemoMarkdown({ entryId, attachmentId }, meta.filename)
-      : wikiImageMarkdown(entryId, attachmentId, meta.filename);
-    try {
-      const current = await getCells(entryId);
-      await putCells(entryId, current.mtime, [...current.cells.map(cell => ({ id: cell.id || undefined, kind: cell.kind, body: cell.body })), { kind: "md", body: markdown }]);
-      bumpWikiRevision();
-    } catch (error) {
-      toast.error((error as Error).message);
-    }
-  }
-
   if (entry === null) {
     return (
       <div className="flex h-full flex-col text-sm text-muted-foreground">
@@ -147,7 +123,7 @@ export function WikiEntrySurface({
         <ReadingView
           entry={entry}
           navigation={navigation}
-          footer={<SidePanel entry={entry} onNavigate={onNavigate} onInsert={meta => void appendAttachmentCell(meta)} />}
+          footer={<SidePanel entry={entry} onNavigate={onNavigate} />}
           onChanged={saved => {
             if (saved) cacheEntry(saved);
             // Refetch so links, history and the sidebar see the new entry.
@@ -223,17 +199,14 @@ export function WikiEntrySurface({
 function SidePanel({
   entry,
   onNavigate,
-  onInsert,
 }: {
   entry: WikiEntry;
   onNavigate: (entryId: string, title?: string) => void;
-  onInsert: (meta: AttachmentMeta) => void;
 }) {
   const { t } = useTranslation("wiki");
   return (
     <div className="mx-auto mt-12 max-w-3xl border-t pb-8 pt-4 text-sm" aria-label={t("surface.panelAria")}>
       <LinksTab entry={entry} onNavigate={onNavigate} />
-      <DetailSection title={t("surface.attachments")}><FilesTab entry={entry} onInsert={onInsert} /></DetailSection>
       <DetailSection title={t("surface.history")}><HistoryTab entry={entry} /></DetailSection>
     </div>
   );
@@ -494,104 +467,6 @@ function normalizeRefs(refs: unknown): WikiLinkRef[] {
     }
     return [];
   });
-}
-
-function FilesTab({ entry, onInsert }: { entry: WikiEntry; onInsert: (meta: AttachmentMeta) => void }) {
-  const [items, setItems] = useState<AttachmentMeta[] | null>(null);
-  const [creatingDemo, setCreatingDemo] = useState(false);
-  const [preview, setPreview] = useState<AttachmentMeta | null>(null);
-  const [refresh, setRefresh] = useState(0);
-  const revision = useWikiRevision();
-  const { t } = useTranslation("wiki");
-  const fileInput = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    let active = true;
-    void listAttachments(entry.id).catch(() => []).then(items => { if (active) setItems(items); });
-    return () => { active = false; };
-  }, [entry.id, refresh, revision]);
-  const reload = () => setRefresh(value => value + 1);
-
-  return (
-    <div className="space-y-2 text-xs">
-      <input
-        ref={fileInput}
-        type="file"
-        accept="image/*"
-        className="hidden"
-        onChange={(event) => {
-          const file = event.target.files?.[0];
-          event.target.value = "";
-          if (!file) return;
-          void (async () => {
-            try {
-              await uploadAttachment(entry.id, file);
-              toast.success(t("attachments.attached", { name: file.name }));
-              reload();
-            } catch (error) {
-              toast.error((error as Error).message);
-            }
-          })();
-        }}
-      />
-      <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="outline" onClick={() => fileInput.current?.click()}>{t("attachments.upload")}</Button>
-        <Button size="sm" variant="outline" onClick={() => setCreatingDemo(true)}>{t("demo.create")}</Button>
-      </div>
-      {items === null ? (
-        <Loader2 className="h-4 w-4 animate-spin" />
-      ) : items.length === 0 ? (
-        <p className="text-muted-foreground">{t("attachments.none")}</p>
-      ) : (
-        <ul className="grid grid-cols-2 gap-2">
-          {items.map((item) => {
-            const id = item.attachment_id ?? item.id ?? "";
-            return (
-              <li key={id} className="rounded-md border p-1.5">
-                {item.mime === WIKI_DEMO_MIME
-                  ? <Button size="xs" variant="outline" onClick={() => setPreview(item)}>{t("demo.preview")}</Button>
-                  : <WikiAttachmentImage entryId={entry.id} attachmentId={id} filename={item.filename} />}
-                <button type="button" className="mt-1 underline" onClick={() => onInsert(item)}>{t("attachments.insert")}</button>
-                <div className="mt-1 flex items-center justify-between gap-1">
-                  <span className="truncate text-[11px]">{item.filename}</span>
-                  <button
-                    type="button"
-                    className="rounded p-0.5 hover:bg-accent"
-                    title={t("attachments.detach")}
-                    onClick={() =>
-                      void (async () => {
-                        try {
-                          await detachAttachment(entry.id, id);
-                          reload();
-                        } catch (error) {
-                          toast.error((error as Error).message);
-                        }
-                      })()
-                    }
-                  >
-                    ✕
-                  </button>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {creatingDemo && <DemoEditorDialog entryId={entry.id} onClose={() => setCreatingDemo(false)}
-        onSaved={(result, insert) => { reload(); if (insert) onInsert(result.attachment); }} />}
-      {preview && <Dialog open onOpenChange={open => { if (!open) setPreview(null); }}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-5xl">
-          <DialogHeader>
-            <DialogTitle>{t("demo.preview")}</DialogTitle>
-            <DialogDescription className="sr-only">{preview.filename}</DialogDescription>
-          </DialogHeader>
-          <DemoAttachment title={preview.filename} reference={{
-            entryId: entry.id, attachmentId: preview.attachment_id ?? preview.id ?? "",
-          }} />
-        </DialogContent>
-      </Dialog>}
-    </div>
-  );
 }
 
 function HistoryTab({ entry }: { entry: WikiEntry }) {
