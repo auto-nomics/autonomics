@@ -40,16 +40,39 @@ impl PermissionMode {
     }
 }
 
+/// Grouping for built-in harness presets in the UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub enum PresetCategory {
+    Flagship,
+    Coding,
+    Ecosystem,
+}
+
+/// How a built-in preset can be launched on the current host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub enum PresetAvailability {
+    /// Native CLI/adapter executable is installed locally.
+    Native,
+    /// Native binary is absent, but a runner fallback (`npx`/`uvx`) is ready.
+    Fallback,
+    /// Neither native binary nor fallback runner is available locally.
+    Unavailable,
+}
+
 /// Persisted external ACP harness definition.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct HarnessConfig {
     pub id: String,
     pub name: String,
-    /// Optional preset slug (`claude-code`, `codex`, `dsh`, `opencode`, `gemini`, `custom`).
+    /// Optional preset slug (`claude-code`, `codex`, `antigravity`, `dsh`, ...).
     #[serde(default)]
     pub preset: Option<String>,
-    /// Executable name or absolute path (e.g. `claude-agent-acp`, `ssh`).
+    /// Executable name or absolute path (e.g. `claude-agent-acp`, `agy`, `npx`).
     pub command: String,
     #[serde(default)]
     pub args: Vec<String>,
@@ -62,6 +85,10 @@ pub struct HarnessConfig {
     /// Optional default working directory used when creating new sessions.
     #[serde(default)]
     pub default_cwd: Option<String>,
+    /// Optional ACP `authenticate` methodId selected before session creation
+    /// (e.g. `oauth-personal`, `gemini-api-key`, `xai.api_key`, `cached_token`).
+    #[serde(default)]
+    pub auth_method: Option<String>,
     #[serde(default)]
     pub permission_mode: PermissionMode,
     /// Whether new sessions attach Autonomics's local Streamable HTTP `/mcp`
@@ -95,6 +122,8 @@ pub struct HarnessInput {
     #[serde(default)]
     pub default_cwd: Option<String>,
     #[serde(default)]
+    pub auth_method: Option<String>,
+    #[serde(default)]
     pub permission_mode: PermissionMode,
     #[serde(default = "default_true")]
     pub attach_mcp: bool,
@@ -102,19 +131,68 @@ pub struct HarnessInput {
     pub enabled: bool,
 }
 
-/// Built-in harness template enriched with local executable availability.
+/// Built-in harness template enriched with live local executable detection.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct HarnessPreset {
     pub id: String,
     pub name: String,
     pub description: String,
+    pub category: PresetCategory,
+    /// Primary native command (or fallback command if `availability == Fallback`).
     pub command: String,
     pub args: Vec<String>,
+    /// Fallback runner command (e.g. `npx` / `uvx`) when the native binary is absent.
+    #[serde(default)]
+    pub fallback_command: Option<String>,
+    #[serde(default)]
+    pub fallback_args: Vec<String>,
     pub env: BTreeMap<String, String>,
     pub env_remove: Vec<String>,
     pub detected: bool,
+    pub availability: PresetAvailability,
+    /// Whether an associated host CLI (e.g. `codex` for `codex-acp`) was detected.
+    #[serde(default)]
+    pub host_cli_detected: bool,
     pub resolved_path: Option<String>,
+    #[serde(default)]
+    pub install_hint: Option<String>,
+    /// Whether the harness supports syncing permission modes via ACP config/mode.
+    #[serde(default)]
+    pub supports_wire_permission_modes: bool,
+}
+
+/// Live agent entry parsed from the official ACP Registry JSON.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct RegistryAgentEntry {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    #[serde(default)]
+    pub repository: Option<String>,
+    /// Distribution type ready for local invocation (`npx`, `uvx`, `binary`).
+    pub distribution: String,
+    #[serde(default)]
+    pub command: Option<String>,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    /// Whether the runner (`npx`/`uvx`) or binary is currently invokable on this host.
+    pub runnable: bool,
+    #[serde(default)]
+    pub archive_url: Option<String>,
+}
+
+/// Result of scanning the local machine and importing newly detected harnesses.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct DiscoverHarnessesResult {
+    pub added: Vec<HarnessConfig>,
+    pub skipped_existing: Vec<String>,
+    pub scanned: usize,
 }
 
 /// External harness identity reported during `initialize`.
@@ -140,6 +218,8 @@ pub struct AgentCapabilitiesView {
     pub close_session: bool,
     #[serde(default)]
     pub fork_session: bool,
+    #[serde(default)]
+    pub additional_directories: bool,
     #[serde(default)]
     pub prompt_image: bool,
     #[serde(default)]
@@ -223,6 +303,25 @@ pub struct SessionModesState {
     pub current_mode_id: String,
     #[serde(default)]
     pub available_modes: Vec<SessionModeInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct SessionModelInfo {
+    pub model_id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+/// Legacy ACP `models` state returned by harnesses that expose `session/set_model`
+/// instead of (or alongside) `configOptions`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct SessionModelsState {
+    pub current_model_id: String,
+    #[serde(default)]
+    pub available_models: Vec<SessionModelInfo>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -350,6 +449,8 @@ pub struct SessionSummary {
     pub title: String,
     pub cwd: String,
     #[serde(default)]
+    pub additional_dirs: Vec<String>,
+    #[serde(default)]
     pub external_session_id: Option<String>,
     pub permission_mode: PermissionMode,
     pub attach_mcp: bool,
@@ -391,6 +492,8 @@ pub struct SessionDetail {
     #[serde(default)]
     pub modes: Option<SessionModesState>,
     #[serde(default)]
+    pub models: Option<SessionModelsState>,
+    #[serde(default)]
     pub available_commands: Vec<AvailableCommand>,
     #[serde(default)]
     pub plan: Vec<PlanEntry>,
@@ -412,6 +515,8 @@ pub struct CreateSessionRequest {
     pub title: Option<String>,
     #[serde(default)]
     pub cwd: Option<String>,
+    #[serde(default)]
+    pub additional_dirs: Vec<String>,
     #[serde(default)]
     pub permission_mode: Option<PermissionMode>,
     #[serde(default)]
@@ -446,6 +551,12 @@ pub struct SetConfigOptionRequest {
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct SetModeRequest {
     pub mode_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct SetModelRequest {
+    pub model_id: String,
 }
 
 /// Real-time ACP events bridged onto the gateway SSE stream (`event: acp`).
@@ -494,6 +605,10 @@ pub enum AcpGatewayEvent {
         session_id: String,
         current_mode_id: String,
         modes: Option<SessionModesState>,
+    },
+    ModelsUpdated {
+        session_id: String,
+        models: SessionModelsState,
     },
     CommandsUpdated {
         session_id: String,

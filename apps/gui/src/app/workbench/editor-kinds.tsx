@@ -12,7 +12,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef } from "react";
 import i18n from "@/i18n";
 import { ArrowLeft, ArrowRight, Bot, Compass, FileText, FolderCode, Library, ListChecks, Network, NotebookText, Rss, Server, Settings, SlidersHorizontal, Terminal } from "lucide-react";
-import { AcpHarnessesView, AcpSessionView, registerAcpOpeners } from "@/features/acp";
+import { AcpSessionView, registerAcpOpeners } from "@/features/acp";
 import type { BibliographyWorkspace } from "@/features/bibliography";
 import { BibliographyView } from "@/features/bibliography";
 import { useBibliographySidebarSlot } from "@/features/bibliography/sidebar-slot";
@@ -46,6 +46,7 @@ import {
   closeEditor,
   editorKey,
   allGroups,
+  openConfigEditor,
   openEditor,
   openWikiEntryEditor,
   patchEditorState,
@@ -114,11 +115,17 @@ function BibliographyEditorBody({ editor }: EditorContext) {
   );
 }
 
-function ConfigEditorBody({ initialTab }: { initialTab?: string }) {
+function ConfigEditorBody({ editor, initialTab }: { editor?: EditorContext["editor"]; initialTab?: string }) {
   const runtime = useWorkbenchRuntime();
+  const state = editor?.state as { tab?: string; tabNonce?: number } | null | undefined;
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-3">
-      <ConfigView activeAgent={runtime.activeAgent} initialTab={initialTab} />
+      <ConfigView
+        activeAgent={runtime.activeAgent}
+        initialTab={initialTab}
+        requestedTab={state?.tab}
+        requestedTabNonce={state?.tabNonce}
+      />
     </div>
   );
 }
@@ -439,7 +446,7 @@ export function registerWorkbenchEditorKinds(): void {
     title: () => i18n.t("workbench:activityBar.configTitle"),
     name: () => "Settings",
     icon: () => Settings,
-    body: () => <ConfigEditorBody />,
+    body: ({ editor }) => <ConfigEditorBody editor={editor} />,
     mount: "keep-alive",
   });
   registerEditorKind({
@@ -484,7 +491,7 @@ export function registerWorkbenchEditorKinds(): void {
       });
     },
     openHarnesses: () => {
-      openEditor({ kind: "acp-harnesses" });
+      openConfigEditor("acp");
     },
     closeSession: (sessionId) => {
       closeEditor(`acp-session:${editorKey({ sessionId })}`);
@@ -496,7 +503,7 @@ export function registerWorkbenchEditorKinds(): void {
     title: () => i18n.t("workbench:editorKinds.acpHarnesses"),
     name: () => "ACP Harnesses",
     icon: () => SlidersHorizontal,
-    body: () => <AcpHarnessesView />,
+    body: () => <ConfigEditorBody initialTab="acp" />,
     mount: "keep-alive",
   });
 

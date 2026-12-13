@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import {
   Folder,
   Plus,
+  Radar,
   RefreshCw,
   ShieldAlert,
   SlidersHorizontal,
@@ -14,6 +15,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Dialog,
@@ -27,6 +29,7 @@ import { cn } from "@/lib/utils";
 import {
   createAcpSession,
   deleteAcpSession,
+  discoverAcpHarnesses,
   stopAcpSession,
 } from "./acp-api";
 import {
@@ -93,6 +96,7 @@ export function NewAcpSessionDialog(props: {
   const [harnessId, setHarnessId] = useState("");
   const [title, setTitle] = useState("");
   const [cwd, setCwd] = useState("");
+  const [additionalDirsText, setAdditionalDirsText] = useState("");
   const [permissionMode, setPermissionMode] = useState<PermissionMode>("ask");
   const [attachMcp, setAttachMcp] = useState(true);
   const [creating, setCreating] = useState(false);
@@ -112,6 +116,7 @@ export function NewAcpSessionDialog(props: {
       setHarnessId("");
     }
     setTitle("");
+    setAdditionalDirsText("");
   }, [props.open, props.initialHarnessId, enabledHarnesses]);
 
   const onSelectHarness = (nextId: string) => {
@@ -128,10 +133,15 @@ export function NewAcpSessionDialog(props: {
     if (!harnessId || creating) return;
     setCreating(true);
     try {
+      const additional_dirs = additionalDirsText
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
       const detail = await createAcpSession({
         harness_id: harnessId,
         title: title.trim() || undefined,
         cwd: cwd.trim() || undefined,
+        additional_dirs,
         permission_mode: permissionMode,
         attach_mcp: attachMcp,
       });
@@ -230,6 +240,19 @@ export function NewAcpSessionDialog(props: {
 
             <label className="grid gap-1">
               <span className="text-xs font-medium text-muted-foreground">
+                {t("newSessionDialog.additionalDirs")}
+              </span>
+              <Textarea
+                rows={2}
+                value={additionalDirsText}
+                onChange={(e) => setAdditionalDirsText(e.target.value)}
+                placeholder={t("newSessionDialog.additionalDirsPlaceholder")}
+                className="font-mono text-xs"
+              />
+            </label>
+
+            <label className="grid gap-1">
+              <span className="text-xs font-medium text-muted-foreground">
                 {t("newSessionDialog.permissionMode")}
               </span>
               <select
@@ -284,10 +307,35 @@ export function AcpSidebar(props: { headerEnd?: ReactNode }) {
   const acp = useAcpState();
   const [newOpen, setNewOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [scanning, setScanning] = useState(false);
 
   useEffect(() => {
     ensureAcpLoaded();
   }, []);
+
+  const handleScanLocal = async () => {
+    if (scanning) return;
+    setScanning(true);
+    try {
+      const result = await discoverAcpHarnesses();
+      await refreshAcpOverview();
+      if (result.added.length > 0) {
+        toast.success(
+          t("harnesses.discoveredToast", {
+            scanned: result.scanned,
+            added: result.added.length,
+            skipped: result.skipped_existing.length,
+          }),
+        );
+      } else {
+        toast.message(t("harnesses.discoveredNone", { scanned: result.scanned }));
+      }
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setScanning(false);
+    }
+  };
 
   const pendingSessions = useMemo(
     () => acp.sessions.filter((s) => s.pending_permissions_count > 0),
@@ -401,14 +449,26 @@ export function AcpSidebar(props: { headerEnd?: ReactNode }) {
               <p className="mt-1 text-muted-foreground">
                 {t("sidebar.noHarnessesDesc")}
               </p>
-              <Button
-                size="sm"
-                className="mt-2.5 w-full"
-                onClick={openAcpHarnessesTab}
-              >
-                <SlidersHorizontal className="size-3.5" />
-                {t("sidebar.configureHarness")}
-              </Button>
+              <div className="mt-2.5 flex flex-col gap-1.5">
+                <Button
+                  size="sm"
+                  className="w-full"
+                  disabled={scanning}
+                  onClick={() => void handleScanLocal()}
+                >
+                  <Radar className={cn("size-3.5", scanning && "animate-spin")} />
+                  {scanning ? t("sidebar.scanning") : t("sidebar.scanLocal")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="w-full"
+                  onClick={openAcpHarnessesTab}
+                >
+                  <SlidersHorizontal className="size-3.5" />
+                  {t("sidebar.configureHarness")}
+                </Button>
+              </div>
             </div>
           ) : (
             <>

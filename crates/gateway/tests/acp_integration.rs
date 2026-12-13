@@ -31,7 +31,7 @@ async fn acp_independent_rest_and_sse_lifecycle() {
         .unwrap();
     assert_eq!(reject.status(), reqwest::StatusCode::BAD_REQUEST);
 
-    // 2. Built-in presets are exposed independently under /api/v1/acp/presets.
+    // 2. All 36 Orca ACP presets are exposed under /api/v1/acp/presets.
     let presets: Vec<Value> = http
         .get(format!("{base}/acp/presets"))
         .header("Authorization", &auth)
@@ -43,8 +43,51 @@ async fn acp_independent_rest_and_sse_lifecycle() {
         .json()
         .await
         .unwrap();
-    assert!(presets.iter().any(|p| p["id"] == "claude-code"));
-    assert!(presets.iter().any(|p| p["id"] == "codex"));
+    assert!(
+        presets.len() >= 35,
+        "expected full Orca catalog, got {}",
+        presets.len()
+    );
+    for id in [
+        "claude-code",
+        "codex",
+        "gemini",
+        "opencode",
+        "grok",
+        "cursor",
+        "copilot",
+        "antigravity",
+        "dsh",
+        "kimi",
+        "qwen-code",
+        "kiro",
+        "droid",
+        "devin",
+        "cline",
+        "goose",
+        "hermes",
+        "omp",
+        "pi",
+        "kilo",
+        "codebuddy",
+        "qoder-cn",
+    ] {
+        assert!(presets.iter().any(|p| p["id"] == id), "missing preset {id}");
+    }
+
+    // 2b. Host discovery scans all built-in presets cleanly.
+    let discovered: Value = http
+        .post(format!("{base}/acp/harnesses/discover"))
+        .header("Authorization", &auth)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(discovered["scanned"].as_u64().unwrap() >= 35);
 
     let script = r#"
         echo "acp boot ok" >&2

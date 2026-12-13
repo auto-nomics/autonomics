@@ -1,12 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Activity,
   CheckCircle2,
+  Globe,
   Pencil,
   Play,
   Plus,
+  Radar,
   RefreshCw,
+  Search,
+  Sparkles,
   Terminal,
   Trash2,
   X,
@@ -23,6 +27,8 @@ import { cn } from "@/lib/utils";
 import {
   createAcpHarness,
   deleteAcpHarness,
+  discoverAcpHarnesses,
+  fetchAcpRegistry,
   probeAcpDraft,
   probeAcpHarness,
   updateAcpHarness,
@@ -39,7 +45,10 @@ import type {
   HarnessPreset,
   PermissionMode,
   ProbeResult,
+  RegistryAgentEntry,
 } from "./acp-types";
+
+type CatalogTab = "detected" | "all" | "flagship" | "coding" | "ecosystem" | "registry";
 
 type EnvRow = { key: string; value: string };
 
@@ -52,6 +61,7 @@ type HarnessDraft = {
   envRows: EnvRow[];
   envRemoveText: string;
   defaultCwd: string;
+  authMethod: string;
   permissionMode: PermissionMode;
   attachMcp: boolean;
   enabled: boolean;
@@ -70,22 +80,45 @@ function emptyDraft(): HarnessDraft {
     envRows: [],
     envRemoveText: "",
     defaultCwd: "",
+    authMethod: "",
     permissionMode: "ask",
     attachMcp: true,
     enabled: true,
   };
 }
 
-function draftFromPreset(preset: HarnessPreset): HarnessDraft {
+function draftFromPreset(preset: HarnessPreset, useFallback: boolean): HarnessDraft {
+  const command =
+    useFallback && preset.fallback_command ? preset.fallback_command : preset.command;
+  const args =
+    useFallback && preset.fallback_command ? preset.fallback_args : preset.args;
   return {
     id: null,
     name: preset.name,
     preset: preset.id,
-    command: preset.command,
-    argsText: preset.args.join("\n"),
+    command,
+    argsText: args.join("\n"),
     envRows: Object.entries(preset.env).map(([key, value]) => ({ key, value })),
     envRemoveText: preset.env_remove.join(", "),
     defaultCwd: "",
+    authMethod: "",
+    permissionMode: "ask",
+    attachMcp: true,
+    enabled: true,
+  };
+}
+
+function draftFromRegistry(entry: RegistryAgentEntry): HarnessDraft {
+  return {
+    id: null,
+    name: entry.name,
+    preset: entry.id,
+    command: entry.command ?? "",
+    argsText: entry.args.join("\n"),
+    envRows: Object.entries(entry.env).map(([key, value]) => ({ key, value })),
+    envRemoveText: "",
+    defaultCwd: "",
+    authMethod: "",
     permissionMode: "ask",
     attachMcp: true,
     enabled: true,
@@ -102,6 +135,7 @@ function draftFromHarness(h: HarnessConfig): HarnessDraft {
     envRows: Object.entries(h.env).map(([key, value]) => ({ key, value })),
     envRemoveText: h.env_remove.join(", "),
     defaultCwd: h.default_cwd ?? "",
+    authMethod: h.auth_method ?? "",
     permissionMode: h.permission_mode,
     attachMcp: h.attach_mcp,
     enabled: h.enabled,
@@ -130,13 +164,20 @@ function draftToInput(draft: HarnessDraft): HarnessInput {
     env,
     env_remove,
     default_cwd: draft.defaultCwd.trim() || null,
+    auth_method: draft.authMethod.trim() || null,
     permission_mode: draft.permissionMode,
     attach_mcp: draft.attachMcp,
     enabled: draft.enabled,
   };
 }
 
-function ProbeResultPanel({ result }: { result: ProbeResult }) {
+function ProbeResultPanel({
+  result,
+  onPickAuthMethod,
+}: {
+  result: ProbeResult;
+  onPickAuthMethod?: (id: string) => void;
+}) {
   const { t } = useTranslation("acp");
   const caps = result.capabilities;
   const capBadges: string[] = [];
@@ -147,6 +188,7 @@ function ProbeResultPanel({ result }: { result: ProbeResult }) {
     if (caps.resume_session) capBadges.push("resume");
     if (caps.close_session) capBadges.push("close");
     if (caps.fork_session) capBadges.push("fork");
+    if (caps.additional_directories) capBadges.push("additionalDirs");
     if (caps.prompt_image) capBadges.push("image");
     if (caps.prompt_embedded_context) capBadges.push("embeddedContext");
   }
@@ -204,11 +246,28 @@ function ProbeResultPanel({ result }: { result: ProbeResult }) {
           <span className="text-muted-foreground">
             {t("harnesses.probeAuthMethods")}:
           </span>
-          {result.auth_methods.map((method) => (
-            <Badge key={method.id} variant="outline" className="text-[10px]">
-              {method.name}
-            </Badge>
-          ))}
+          {result.auth_methods.map((method) =>
+            onPickAuthMethod ? (
+              <button
+                key={method.id}
+                type="button"
+                title={method.description ?? method.id}
+                onClick={() => onPickAuthMethod(method.id)}
+                className="rounded border bg-background px-1.5 py-0.5 font-mono text-[10px] hover:border-primary hover:text-primary"
+              >
+                {method.name} ({method.id})
+              </button>
+            ) : (
+              <Badge
+                key={method.id}
+                variant="outline"
+                title={method.description ?? method.id}
+                className="text-[10px]"
+              >
+                {method.name}
+              </Badge>
+            ),
+          )}
         </div>
       )}
 
@@ -226,12 +285,22 @@ function ProbeResultPanel({ result }: { result: ProbeResult }) {
   );
 }
 
-export function AcpHarnessesView() {
+/** `embedded`: rendered as a Settings panel tab, which owns the outer scroll. */
+export function AcpHarnessesView({ embedded = false }: { embedded?: boolean }) {
   const { t } = useTranslation("acp");
   const acp = useAcpState();
 
+  const [catalogTab, setCatalogTab] = useState<CatalogTab>("flagship");
+  const [query, setQuery] = useState("");
+  const [registryEntries, setRegistryEntries] = useState<RegistryAgentEntry[]>([]);
+  const [registryLoaded, setRegistryLoaded] = useState(false);
+  const [registryLoading, setRegistryLoading] = useState(false);
+  const [registryError, setRegistryError] = useState<string | null>(null);
+
   const [draft, setDraft] = useState<HarnessDraft | null>(null);
   const [saving, setSaving] = useState(false);
+  const [discovering, setDiscovering] = useState(false);
+  const [quickAddingId, setQuickAddingId] = useState<string | null>(null);
   const [probingId, setProbingId] = useState<string | null>(null);
   const [probeResults, setProbeResults] = useState<Record<string, ProbeResult>>({});
   const [draftProbe, setDraftProbe] = useState<ProbeResult | null>(null);
@@ -243,6 +312,113 @@ export function AcpHarnessesView() {
   useEffect(() => {
     ensureAcpLoaded();
   }, []);
+
+  const configuredPresetIds = useMemo(
+    () => new Set(acp.harnesses.map((h) => h.preset).filter(Boolean)),
+    [acp.harnesses],
+  );
+
+  const detectedCount = useMemo(
+    () =>
+      acp.presets.filter(
+        (p) => p.detected || (p.availability === "fallback" && p.host_cli_detected),
+      ).length,
+    [acp.presets],
+  );
+
+  const loadRegistry = async (refresh = false) => {
+    setRegistryLoading(true);
+    setRegistryError(null);
+    try {
+      const list = await fetchAcpRegistry(refresh);
+      setRegistryEntries(list);
+      setRegistryLoaded(true);
+    } catch (cause) {
+      setRegistryError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setRegistryLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (catalogTab === "registry" && !registryLoaded && !registryLoading) {
+      void loadRegistry(false);
+    }
+  }, [catalogTab, registryLoaded, registryLoading]);
+
+  const filteredPresets = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return acp.presets.filter((preset) => {
+      if (catalogTab === "detected") {
+        const ready =
+          preset.detected ||
+          (preset.availability === "fallback" && preset.host_cli_detected);
+        if (!ready) return false;
+      } else if (
+        catalogTab === "flagship" ||
+        catalogTab === "coding" ||
+        catalogTab === "ecosystem"
+      ) {
+        if (preset.category !== catalogTab) return false;
+      }
+      if (!q) return true;
+      return (
+        preset.name.toLowerCase().includes(q) ||
+        preset.id.toLowerCase().includes(q) ||
+        preset.command.toLowerCase().includes(q) ||
+        preset.description.toLowerCase().includes(q)
+      );
+    });
+  }, [acp.presets, catalogTab, query]);
+
+  const filteredRegistry = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return registryEntries;
+    return registryEntries.filter(
+      (entry) =>
+        entry.name.toLowerCase().includes(q) ||
+        entry.id.toLowerCase().includes(q) ||
+        entry.description.toLowerCase().includes(q) ||
+        (entry.command ?? "").toLowerCase().includes(q),
+    );
+  }, [registryEntries, query]);
+
+  const handleDiscover = async () => {
+    if (discovering) return;
+    setDiscovering(true);
+    try {
+      const result = await discoverAcpHarnesses();
+      await refreshAcpOverview();
+      if (result.added.length > 0) {
+        toast.success(
+          t("harnesses.discoveredToast", {
+            scanned: result.scanned,
+            added: result.added.length,
+            skipped: result.skipped_existing.length,
+          }),
+        );
+      } else {
+        toast.message(t("harnesses.discoveredNone", { scanned: result.scanned }));
+      }
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setDiscovering(false);
+    }
+  };
+
+  const handleQuickAddPreset = async (preset: HarnessPreset, useFallback: boolean) => {
+    setQuickAddingId(preset.id);
+    try {
+      const saved = await createAcpHarness(draftToInput(draftFromPreset(preset, useFallback)));
+      await refreshAcpOverview();
+      toast.success(t("harnesses.saved", { name: saved.name }));
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setQuickAddingId(null);
+    }
+  };
 
   const handleSave = async () => {
     if (!draft || saving) return;
@@ -308,18 +484,38 @@ export function AcpHarnessesView() {
     }
   };
 
-  return (
-    <ScrollArea className="min-h-0 flex-1">
-      <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 p-4 sm:p-6">
+  const HeadingTag = embedded ? "h2" : "h1";
+  const body = (
+    <div
+      className={
+        embedded
+          ? "flex flex-col gap-6"
+          : "mx-auto flex w-full max-w-5xl flex-col gap-6 p-4 sm:p-6"
+      }
+    >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
-            <h1 className="flex items-center gap-2 text-lg font-semibold">
-              <Terminal className="size-5 text-primary" />
+            <HeadingTag
+              className={cn(
+                "flex items-center gap-2 font-semibold",
+                embedded ? "text-base" : "text-lg",
+              )}
+            >
+              <Terminal className={cn("text-primary", embedded ? "size-4" : "size-5")} />
               {t("harnesses.title")}
-            </h1>
+            </HeadingTag>
             <p className="text-xs text-muted-foreground">{t("harnesses.subtitle")}</p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={discovering}
+              onClick={() => void handleDiscover()}
+            >
+              <Radar className={cn("size-3.5", discovering && "animate-spin")} />
+              {discovering ? t("harnesses.scanning") : t("harnesses.scanLocal")}
+            </Button>
             <Button
               size="sm"
               variant="outline"
@@ -340,61 +536,6 @@ export function AcpHarnessesView() {
             </Button>
           </div>
         </div>
-
-        {/* Built-in Presets */}
-        <section className="space-y-2.5">
-          <div>
-            <h2 className="text-sm font-semibold">{t("harnesses.presetsTitle")}</h2>
-            <p className="text-xs text-muted-foreground">
-              {t("harnesses.presetsHint")}
-            </p>
-          </div>
-          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-            {acp.presets.map((preset) => (
-              <Card
-                key={preset.id}
-                className="flex flex-col justify-between gap-2.5 p-3"
-              >
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <strong className="truncate text-sm">{preset.name}</strong>
-                    <Badge
-                      variant={preset.detected ? "secondary" : "outline"}
-                      title={preset.resolved_path ?? undefined}
-                      className={cn(
-                        "shrink-0 text-[10px]",
-                        preset.detected &&
-                          "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
-                      )}
-                    >
-                      {preset.detected
-                        ? t("harnesses.detected")
-                        : t("harnesses.notDetected")}
-                    </Badge>
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    {preset.description}
-                  </p>
-                  <code className="block truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">
-                    {[preset.command, ...preset.args].join(" ")}
-                  </code>
-                </div>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  className="w-full"
-                  onClick={() => {
-                    setDraft(draftFromPreset(preset));
-                    setDraftProbe(null);
-                  }}
-                >
-                  <Plus className="size-3" />
-                  {t("harnesses.usePreset")}
-                </Button>
-              </Card>
-            ))}
-          </div>
-        </section>
 
         {/* Create / Edit Form */}
         {draft && (
@@ -473,29 +614,43 @@ export function AcpHarnessesView() {
 
                 <label className="grid gap-1">
                   <span className="text-xs text-muted-foreground">
-                    {t("harnesses.permissionMode")}
+                    {t("harnesses.authMethod")}
                   </span>
-                  <select
-                    className={selectClass}
-                    value={draft.permissionMode}
+                  <Input
+                    value={draft.authMethod}
                     onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        permissionMode: e.target.value as PermissionMode,
-                      })
+                      setDraft({ ...draft, authMethod: e.target.value })
                     }
-                  >
-                    <option value="ask">{t("permissions.ask")}</option>
-                    <option value="auto_allow_workspace">
-                      {t("permissions.auto_allow_workspace")}
-                    </option>
-                    <option value="auto_allow_all">
-                      {t("permissions.auto_allow_all")}
-                    </option>
-                  </select>
+                    placeholder={t("harnesses.authMethodPlaceholder")}
+                    className="font-mono text-xs"
+                  />
                 </label>
               </div>
             </div>
+
+            <label className="grid gap-1">
+              <span className="text-xs text-muted-foreground">
+                {t("harnesses.permissionMode")}
+              </span>
+              <select
+                className={selectClass}
+                value={draft.permissionMode}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    permissionMode: e.target.value as PermissionMode,
+                  })
+                }
+              >
+                <option value="ask">{t("permissions.ask")}</option>
+                <option value="auto_allow_workspace">
+                  {t("permissions.auto_allow_workspace")}
+                </option>
+                <option value="auto_allow_all">
+                  {t("permissions.auto_allow_all")}
+                </option>
+              </select>
+            </label>
 
             {/* Environment Variables */}
             <div className="space-y-2">
@@ -594,7 +749,14 @@ export function AcpHarnessesView() {
               </label>
             </div>
 
-            {draftProbe && <ProbeResultPanel result={draftProbe} />}
+            {draftProbe && (
+              <ProbeResultPanel
+                result={draftProbe}
+                onPickAuthMethod={(id) =>
+                  setDraft((cur) => (cur ? { ...cur, authMethod: id } : cur))
+                }
+              />
+            )}
 
             <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-3">
               <Button
@@ -658,6 +820,11 @@ export function AcpHarnessesView() {
                           {h.attach_mcp && (
                             <Badge variant="outline" className="text-[10px]">
                               {t("harnesses.mcpTag")}
+                            </Badge>
+                          )}
+                          {h.auth_method && (
+                            <Badge variant="outline" className="font-mono text-[10px]">
+                              auth:{h.auth_method}
                             </Badge>
                           )}
                           {!h.enabled && (
@@ -747,13 +914,264 @@ export function AcpHarnessesView() {
             </div>
           )}
         </section>
-      </div>
 
-      <NewAcpSessionDialog
-        open={newSessionOpen}
-        onOpenChange={setNewSessionOpen}
-        initialHarnessId={launchHarnessId}
-      />
+        {/* Orca-Aligned Full Harness Catalog + Live ACP Registry */}
+        <section className="space-y-3">
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold">{t("harnesses.presetsTitle")}</h2>
+              <p className="text-xs text-muted-foreground">
+                {t("harnesses.presetsHint")}
+              </p>
+            </div>
+            <div className="relative w-full sm:w-64">
+              <Search className="pointer-events-none absolute left-2.5 top-2 size-3.5 text-muted-foreground" />
+              <Input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={t("harnesses.searchPlaceholder")}
+                className="h-8 pl-8 text-xs"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 border-b pb-2">
+            {(
+              [
+                { id: "flagship", label: t("harnesses.tabs.flagship") },
+                { id: "detected", label: `${t("harnesses.tabs.detected")} (${detectedCount})` },
+                { id: "coding", label: t("harnesses.tabs.coding") },
+                { id: "ecosystem", label: t("harnesses.tabs.ecosystem") },
+                { id: "all", label: `${t("harnesses.tabs.all")} (${acp.presets.length})` },
+                { id: "registry", label: t("harnesses.tabs.registry"), icon: Globe },
+              ] as const
+            ).map((tab) => (
+              <Button
+                key={tab.id}
+                size="xs"
+                variant={catalogTab === tab.id ? "secondary" : "ghost"}
+                onClick={() => setCatalogTab(tab.id)}
+              >
+                {"icon" in tab && <tab.icon className="size-3" />}
+                {tab.label}
+              </Button>
+            ))}
+
+            {catalogTab === "registry" && (
+              <Button
+                size="xs"
+                variant="outline"
+                className="ml-auto"
+                disabled={registryLoading}
+                onClick={() => void loadRegistry(true)}
+              >
+                <RefreshCw
+                  className={cn("size-3", registryLoading && "animate-spin")}
+                />
+                {t("harnesses.registryRefresh")}
+              </Button>
+            )}
+          </div>
+
+          {catalogTab === "registry" ? (
+            <div className="space-y-3">
+              {registryLoading && (
+                <p className="text-xs text-muted-foreground">
+                  {t("harnesses.registryLoading")}
+                </p>
+              )}
+              {registryError && (
+                <Card className="border-destructive/40 bg-destructive/5 p-3 text-xs text-destructive">
+                  {registryError}
+                </Card>
+              )}
+              {!registryLoading && filteredRegistry.length === 0 && !registryError && (
+                <Card className="p-4 text-xs text-muted-foreground">
+                  {t("harnesses.registryEmpty")}
+                </Card>
+              )}
+              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                {filteredRegistry.map((entry) => (
+                  <Card
+                    key={entry.id}
+                    className="flex flex-col justify-between gap-2.5 p-3"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <strong className="truncate text-sm">{entry.name}</strong>
+                        <Badge
+                          variant={entry.runnable ? "secondary" : "outline"}
+                          className={cn(
+                            "shrink-0 text-[10px]",
+                            entry.runnable &&
+                              "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+                          )}
+                        >
+                          {entry.runnable
+                            ? t("harnesses.registryRunnable", {
+                                dist: entry.distribution,
+                              })
+                            : t("harnesses.registryBinary")}
+                        </Badge>
+                      </div>
+                      <p className="line-clamp-2 text-xs text-muted-foreground">
+                        {entry.description}
+                      </p>
+                      {entry.command && (
+                        <code className="block truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">
+                          {[entry.command, ...entry.args].join(" ")}
+                        </code>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        className="flex-1"
+                        onClick={() => {
+                          setDraft(draftFromRegistry(entry));
+                          setDraftProbe(null);
+                        }}
+                      >
+                        <Plus className="size-3" />
+                        {t("harnesses.usePreset")}
+                      </Button>
+                    </div>
+                  </Card>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+              {filteredPresets.map((preset) => {
+                const alreadyAdded = configuredPresetIds.has(preset.id);
+                const preferFallback =
+                  !preset.detected &&
+                  preset.availability === "fallback" &&
+                  Boolean(preset.fallback_command);
+                const statusBadge = preset.detected ? (
+                  <Badge
+                    variant="secondary"
+                    title={preset.resolved_path ?? undefined}
+                    className="shrink-0 border-emerald-500/40 bg-emerald-500/10 text-[10px] text-emerald-700 dark:text-emerald-300"
+                  >
+                    {t("harnesses.detected")}
+                  </Badge>
+                ) : preset.availability === "fallback" && preset.host_cli_detected ? (
+                  <Badge
+                    variant="secondary"
+                    title={preset.resolved_path ?? undefined}
+                    className="shrink-0 border-sky-500/40 bg-sky-500/10 text-[10px] text-sky-700 dark:text-sky-300"
+                  >
+                    {t("harnesses.cliWithFallback")}
+                  </Badge>
+                ) : preset.availability === "fallback" ? (
+                  <Badge
+                    variant="outline"
+                    title={preset.resolved_path ?? undefined}
+                    className="shrink-0 text-[10px]"
+                  >
+                    {t("harnesses.viaFallback")}
+                  </Badge>
+                ) : (
+                  <Badge variant="outline" className="shrink-0 text-[10px] opacity-70">
+                    {t("harnesses.notDetected")}
+                  </Badge>
+                );
+
+                return (
+                  <Card
+                    key={preset.id}
+                    className="flex flex-col justify-between gap-2.5 p-3"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <strong className="truncate text-sm">{preset.name}</strong>
+                        {statusBadge}
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        {preset.description}
+                      </p>
+                      <code className="block truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">
+                        {preferFallback && preset.fallback_command
+                          ? [preset.fallback_command, ...preset.fallback_args].join(" ")
+                          : [preset.command, ...preset.args].join(" ")}
+                      </code>
+                      <div className="flex flex-wrap gap-1 pt-0.5">
+                        {alreadyAdded && (
+                          <Badge variant="secondary" className="text-[10px]">
+                            {t("harnesses.configuredBadge")}
+                          </Badge>
+                        )}
+                        {preset.supports_wire_permission_modes && (
+                          <Badge variant="outline" className="text-[10px]">
+                            <Sparkles className="mr-0.5 size-2.5" />
+                            {t("harnesses.wirePermBadge")}
+                          </Badge>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {(preset.detected || preset.availability === "fallback") &&
+                        !alreadyAdded && (
+                          <Button
+                            size="xs"
+                            variant="default"
+                            disabled={quickAddingId === preset.id}
+                            onClick={() =>
+                              void handleQuickAddPreset(preset, preferFallback)
+                            }
+                          >
+                            <Plus className="size-3" />
+                            {t("harnesses.quickAdd")}
+                          </Button>
+                        )}
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        className="flex-1"
+                        onClick={() => {
+                          setDraft(draftFromPreset(preset, preferFallback));
+                          setDraftProbe(null);
+                        }}
+                      >
+                        {preferFallback && preset.fallback_command
+                          ? t("harnesses.useFallback", {
+                              runner: preset.fallback_command,
+                            })
+                          : t("harnesses.usePreset")}
+                      </Button>
+                    </div>
+                  </Card>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </div>
+  );
+
+  const dialog = (
+    <NewAcpSessionDialog
+      open={newSessionOpen}
+      onOpenChange={setNewSessionOpen}
+      initialHarnessId={launchHarnessId}
+    />
+  );
+
+  if (embedded) {
+    return (
+      <>
+        {body}
+        {dialog}
+      </>
+    );
+  }
+
+  return (
+    <ScrollArea className="min-h-0 flex-1">
+      {body}
+      {dialog}
     </ScrollArea>
   );
 }

@@ -17,6 +17,7 @@ import {
   getWorkbenchState,
   getGroup,
   openAgentEditor,
+  openConfigEditor,
   openEditor,
   patchEditorParams,
   setContainer,
@@ -63,8 +64,8 @@ registerCommands("shell", [
     setContainer("acp");
     setSidebarCollapsed(false);
   } },
-  { id: "workbench.open-acp-harnesses", title: i18n.t("workbench:commands.openAcpHarnesses"), category: "go", keywords: "acp harness config probe claude-agent-acp codex dsh", run: () => openEditor({ kind: "acp-harnesses" }) },
-  { id: "workbench.open-config", title: i18n.t("workbench:commands.openConfig"), category: "go", keywords: "config model provider preferences", run: () => openEditor({ kind: "config" }) },
+  { id: "workbench.open-acp-harnesses", title: i18n.t("workbench:commands.openAcpHarnesses"), category: "go", keywords: "acp harness config probe claude-agent-acp codex dsh", run: () => openConfigEditor("acp") },
+  { id: "workbench.open-config", title: i18n.t("workbench:commands.openConfig"), category: "go", keywords: "config model provider acp harness preferences", run: () => openEditor({ kind: "config" }) },
   { id: "workbench.open-hpc-jobs", title: i18n.t("workbench:commands.openHpcJobs"), category: "go", keywords: "hpc slurm jobs monitors queue 任务", run: () => openEditor({ kind: "hpc-jobs" }) },
   { id: "workbench.open-vfs", title: i18n.t("workbench:commands.openVfs"), category: "go", keywords: "vfs files browse mounts upload downloads 文件 浏览", run: () => {
     setContainer("vfs");

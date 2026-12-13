@@ -38,6 +38,7 @@ import {
   sendAcpPrompt,
   setAcpConfigOption,
   setAcpMode,
+  setAcpModel,
   stopAcpSession,
   updateAcpSession,
 } from "./acp-api";
@@ -190,6 +191,11 @@ function InlineDiffBlock({
     <div className="overflow-hidden rounded border bg-background text-[11px] font-mono">
       <div className="flex items-center justify-between border-b bg-muted/50 px-2 py-1 text-muted-foreground">
         <span className="truncate">{path || t("session.toolDiff")}</span>
+        {oldText == null && (
+          <Badge variant="outline" className="h-4 px-1 text-[10px]">
+            {t("session.newFileDiff")}
+          </Badge>
+        )}
       </div>
       <div className="max-h-60 overflow-auto p-2 leading-relaxed">
         {oldText &&
@@ -636,6 +642,9 @@ export function AcpSessionView(props: {
   const hasModeConfigOption = detail.config_options.some(
     (opt) => opt.category === "mode" || opt.id === "mode",
   );
+  const hasModelConfigOption = detail.config_options.some(
+    (opt) => opt.category === "model" || opt.id === "model",
+  );
 
   const handleSend = async () => {
     const text = draft.trim();
@@ -709,6 +718,17 @@ export function AcpSessionView(props: {
     }
   };
 
+  const handleModelChange = async (modelId: string) => {
+    setOptionBusy(true);
+    try {
+      await setAcpModel(detail.id, modelId);
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setOptionBusy(false);
+    }
+  };
+
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
       {/* Independent ACP Session Header */}
@@ -769,6 +789,16 @@ export function AcpSessionView(props: {
           <span className="truncate">{detail.cwd}</span>
         </span>
 
+        {detail.additional_dirs.length > 0 && (
+          <Badge
+            variant="outline"
+            title={detail.additional_dirs.join("\n")}
+            className="h-5 font-mono text-[10px]"
+          >
+            {t("session.extraDirsCount", { count: detail.additional_dirs.length })}
+          </Badge>
+        )}
+
         {detail.mcp_attached && (
           <Badge
             variant="outline"
@@ -790,6 +820,30 @@ export function AcpSessionView(props: {
             onChange={(val) => void handleConfigChange(opt.id, val)}
           />
         ))}
+
+        {/* Legacy ACP session models switcher */}
+        {!hasModelConfigOption &&
+          detail.models &&
+          detail.models.available_models.length > 0 && (
+            <label className="flex items-center gap-1 text-xs">
+              <span className="hidden text-muted-foreground sm:inline">
+                {t("session.modelLabel")}:
+              </span>
+              <select
+                aria-label={t("session.modelLabel")}
+                disabled={!detail.live || optionBusy}
+                className={compactSelectClass}
+                value={detail.models.current_model_id}
+                onChange={(e) => void handleModelChange(e.target.value)}
+              >
+                {detail.models.available_models.map((m) => (
+                  <option key={m.model_id} value={m.model_id}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
 
         {/* Legacy ACP session modes switcher */}
         {!hasModeConfigOption &&

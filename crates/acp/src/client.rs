@@ -201,7 +201,10 @@ impl AcpProcess {
                 cwd.display()
             )));
         }
-        let mut command = Command::new(&spec.command);
+        let extra_dirs = crate::presets::extra_install_dirs_for_preset(spec.preset.as_deref());
+        let resolved_cmd = crate::presets::resolve_executable_in_dirs(&spec.command, &extra_dirs)
+            .unwrap_or_else(|| crate::presets::expand_tilde(&spec.command));
+        let mut command = Command::new(&resolved_cmd);
         command.args(&spec.args);
         for key in &spec.env_remove {
             command.env_remove(key);
@@ -560,6 +563,7 @@ mod tests {
             env: BTreeMap::new(),
             env_remove: vec![],
             default_cwd: None,
+            auth_method: None,
             permission_mode: crate::types::PermissionMode::Ask,
             attach_mcp: true,
             enabled: true,
@@ -588,6 +592,7 @@ mod tests {
             env: BTreeMap::new(),
             env_remove: vec![],
             default_cwd: None,
+            auth_method: None,
             permission_mode: crate::types::PermissionMode::Ask,
             attach_mcp: false,
             enabled: true,
@@ -604,18 +609,7 @@ mod tests {
             .into_iter()
             .find(|p| p.id == "claude-code")
             .unwrap();
-        let spec = HarnessInput {
-            name: preset.name,
-            preset: Some(preset.id),
-            command: preset.command,
-            args: preset.args,
-            env: preset.env,
-            env_remove: preset.env_remove,
-            default_cwd: None,
-            permission_mode: crate::types::PermissionMode::Ask,
-            attach_mcp: true,
-            enabled: true,
-        };
+        let spec = crate::presets::preset_to_harness_input(&preset, false);
         let res = probe_harness(&spec).await;
         assert!(
             res.ok,
@@ -624,5 +618,24 @@ mod tests {
         );
         assert_eq!(res.protocol_version, Some(1));
         assert!(res.agent_info.is_some());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires Google Antigravity CLI (agy) installed locally"]
+    async fn probe_live_antigravity_acp() {
+        let preset = crate::presets::builtin_presets()
+            .into_iter()
+            .find(|p| p.id == "antigravity")
+            .unwrap();
+        let spec = crate::presets::preset_to_harness_input(&preset, false);
+        let res = probe_harness(&spec).await;
+        assert!(
+            res.ok,
+            "live agy probe failed: {:?} stderr={:?}",
+            res.error, res.stderr
+        );
+        assert_eq!(res.protocol_version, Some(1));
+        assert!(res.capabilities.unwrap().mcp_http);
+        assert!(!res.auth_methods.is_empty());
     }
 }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { gatewayRequest } from "@/gateway";
-import { Bot, ChevronDown, Cpu, RefreshCw, Settings2, X } from "lucide-react";
+import { Bot, ChevronDown, Cpu, RefreshCw, Settings2, Terminal, X } from "lucide-react";
 import type {
   AgentRuntimeConfigView,
   AgentRuntimeOverrides,
@@ -20,6 +20,7 @@ import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { ComputeEditorView } from "@/features/hpc";
+import { AcpHarnessesView } from "@/features/acp";
 import { GeminiOAuthPanel } from "./gemini-oauth-panel";
 import { GroupDraft, ModelGroupsEditor } from "./model-groups";
 import { selectedGroup } from "./selection";
@@ -79,8 +80,19 @@ function supportsRemoteCatalog(providerType: string) {
   return ["openai", "openrouter", "ollama"].includes(providerType);
 }
 
-export function ConfigView({ activeAgent, initialTab = "models" }: { activeAgent: string; initialTab?: string }) {
+export function ConfigView({
+  activeAgent,
+  initialTab = "models",
+  requestedTab,
+  requestedTabNonce,
+}: {
+  activeAgent: string;
+  initialTab?: string;
+  requestedTab?: string;
+  requestedTabNonce?: number;
+}) {
   const { t } = useTranslation("system");
+  const [activeTab, setActiveTab] = useState(requestedTab ?? initialTab);
   const [catalog, setCatalog] = useState<Catalog>({ providers: [], models: [], groups: [], active_model: null });
   const [groupDraft, setGroupDraft] = useState<GroupDraft | null>(null);
   const [display, setDisplay] = useState<DisplaySettings>({
@@ -143,6 +155,10 @@ export function ConfigView({ activeAgent, initialTab = "models" }: { activeAgent
       setLoading(false);
     }
   }, []);
+
+  useEffect(() => {
+    if (requestedTab) setActiveTab(requestedTab);
+  }, [requestedTab, requestedTabNonce]);
 
   useEffect(() => {
     void loadAll(activeAgent);
@@ -353,11 +369,12 @@ export function ConfigView({ activeAgent, initialTab = "models" }: { activeAgent
           </div>
         )}
 
-        {!loading && !error && <Tabs defaultValue={initialTab} className="gap-5">
+        {!loading && !error && <Tabs value={activeTab} onValueChange={(value) => { if (typeof value === "string") setActiveTab(value); }} className="gap-5">
           <TabsList className="h-auto max-w-full flex-wrap justify-start gap-1 p-1">
             <TabsTrigger className="px-3 py-1.5" value="models"><Cpu /> {t("config.tabs.models")}</TabsTrigger>
             <TabsTrigger className="px-3 py-1.5" value="agent"><Bot /> {t("config.tabs.agentRuntime")}</TabsTrigger>
             <TabsTrigger className="px-3 py-1.5" value="compute"><Cpu /> {t("config.tabs.computeTargets")}</TabsTrigger>
+            <TabsTrigger className="px-3 py-1.5" value="acp"><Terminal /> {t("config.tabs.acpHarnesses")}</TabsTrigger>
             <TabsTrigger className="px-3 py-1.5" value="settings"><Settings2 /> {t("config.tabs.settings")}</TabsTrigger>
           </TabsList>
 
@@ -583,6 +600,7 @@ export function ConfigView({ activeAgent, initialTab = "models" }: { activeAgent
           </TabsContent>
 
           <TabsContent value="compute"><ComputeEditorView embedded /></TabsContent>
+          <TabsContent value="acp"><AcpHarnessesView embedded /></TabsContent>
           <TabsContent value="agent" className="grid gap-4">
             <Card className="p-4">
               <div className="flex items-center justify-between">

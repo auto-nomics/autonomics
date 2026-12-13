@@ -1,5 +1,9 @@
 export type PermissionMode = "ask" | "auto_allow_workspace" | "auto_allow_all";
 
+export type PresetCategory = "flagship" | "coding" | "ecosystem";
+
+export type PresetAvailability = "native" | "fallback" | "unavailable";
+
 export type SessionStatus =
   | "stopped"
   | "starting"
@@ -17,6 +21,7 @@ export type HarnessConfig = {
   env: Record<string, string>;
   env_remove: string[];
   default_cwd?: string | null;
+  auth_method?: string | null;
   permission_mode: PermissionMode;
   attach_mcp: boolean;
   enabled: boolean;
@@ -32,6 +37,7 @@ export type HarnessInput = {
   env: Record<string, string>;
   env_remove: string[];
   default_cwd?: string | null;
+  auth_method?: string | null;
   permission_mode: PermissionMode;
   attach_mcp: boolean;
   enabled: boolean;
@@ -41,12 +47,39 @@ export type HarnessPreset = {
   id: string;
   name: string;
   description: string;
+  category: PresetCategory;
   command: string;
   args: string[];
+  fallback_command?: string | null;
+  fallback_args: string[];
   env: Record<string, string>;
   env_remove: string[];
   detected: boolean;
+  availability: PresetAvailability;
+  host_cli_detected: boolean;
   resolved_path?: string | null;
+  install_hint?: string | null;
+  supports_wire_permission_modes: boolean;
+};
+
+export type RegistryAgentEntry = {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  repository?: string | null;
+  distribution: string;
+  command?: string | null;
+  args: string[];
+  env: Record<string, string>;
+  runnable: boolean;
+  archive_url?: string | null;
+};
+
+export type DiscoverHarnessesResult = {
+  added: HarnessConfig[];
+  skipped_existing: string[];
+  scanned: number;
 };
 
 export type AgentInfo = {
@@ -60,6 +93,7 @@ export type AgentCapabilitiesView = {
   resume_session: boolean;
   close_session: boolean;
   fork_session: boolean;
+  additional_directories: boolean;
   prompt_image: boolean;
   prompt_embedded_context: boolean;
   mcp_http: boolean;
@@ -109,6 +143,17 @@ export type SessionModeInfo = {
 export type SessionModesState = {
   current_mode_id: string;
   available_modes: SessionModeInfo[];
+};
+
+export type SessionModelInfo = {
+  model_id: string;
+  name: string;
+  description?: string | null;
+};
+
+export type SessionModelsState = {
+  current_model_id: string;
+  available_models: SessionModelInfo[];
 };
 
 export type AvailableCommand = {
@@ -164,6 +209,7 @@ export type SessionSummary = {
   harness_name: string;
   title: string;
   cwd: string;
+  additional_dirs: string[];
   external_session_id?: string | null;
   permission_mode: PermissionMode;
   attach_mcp: boolean;
@@ -190,6 +236,7 @@ export type SessionDetail = SessionSummary & {
   capabilities?: AgentCapabilitiesView | null;
   config_options: ConfigOption[];
   modes?: SessionModesState | null;
+  models?: SessionModelsState | null;
   available_commands: AvailableCommand[];
   plan: PlanEntry[];
   usage?: UsageInfo | null;
@@ -202,6 +249,7 @@ export type CreateSessionRequest = {
   harness_id: string;
   title?: string;
   cwd?: string;
+  additional_dirs?: string[];
   permission_mode?: PermissionMode;
   attach_mcp?: boolean;
 };
@@ -224,6 +272,7 @@ export type AcpGatewayEvent =
   | { kind: "plan_updated"; session_id: string; entries: PlanEntry[] }
   | { kind: "config_options_updated"; session_id: string; config_options: ConfigOption[] }
   | { kind: "mode_updated"; session_id: string; current_mode_id: string; modes?: SessionModesState | null }
+  | { kind: "models_updated"; session_id: string; models: SessionModelsState }
   | { kind: "commands_updated"; session_id: string; commands: AvailableCommand[] }
   | { kind: "usage_updated"; session_id: string; usage: UsageInfo }
   | { kind: "permission_requested"; session_id: string; permission: PendingPermission }

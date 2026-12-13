@@ -1,7 +1,7 @@
 {
   "config": {
     "title": "配置",
-    "subtitle": "管理模型、计算目标、agent 行为与应用偏好。",
+    "subtitle": "管理模型、计算目标、外部 ACP Harness、agent 行为与应用偏好。",
     "loading": "正在加载配置…",
     "loadFailed": "无法加载配置：{{error}}",
     "tryAgain": "重试",
@@ -10,6 +10,7 @@
       "models": "模型",
       "agentRuntime": "Agent 运行时",
       "computeTargets": "计算目标",
+      "acpHarnesses": "ACP Harness",
       "settings": "设置"
     },
     "activeModel": "当前模型",

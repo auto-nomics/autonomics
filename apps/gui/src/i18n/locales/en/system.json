@@ -1,7 +1,7 @@
 {
   "config": {
     "title": "Configuration",
-    "subtitle": "Manage models, compute targets, agent behavior, and application preferences.",
+    "subtitle": "Manage models, compute targets, external ACP harnesses, agent behavior, and application preferences.",
     "loading": "Loading configuration…",
     "loadFailed": "Could not load configuration: {{error}}",
     "tryAgain": "Try again",
@@ -10,6 +10,7 @@
       "models": "Models",
       "agentRuntime": "Agent Runtime",
       "computeTargets": "Compute Targets",
+      "acpHarnesses": "ACP Harnesses",
       "settings": "Settings"
     },
     "activeModel": "Active model",
