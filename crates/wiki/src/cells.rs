@@ -42,6 +42,54 @@ impl CellKind for MdCell {
     }
 }
 
+/// 自由批注卡片:正文为 Markdown,渲染为紧凑批注卡片,可一键转为 Markdown cell。
+pub struct NoteCell;
+
+impl CellKind for NoteCell {
+    const NAME: &'static str = "note";
+    type Body = String;
+
+    fn decode(content: &str) -> Result<String> {
+        Ok(content.to_string())
+    }
+
+    fn encode(body: &String) -> Result<String> {
+        Ok(body.clone())
+    }
+}
+
+/// 分组框的结构化正文:仅存分组标题,包含关系由画布几何包围盒决定。
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct GroupBody {
+    #[serde(default)]
+    pub label: String,
+}
+
+/// 分组框 cell:用于画布区域组织,不参与正文投影。
+pub struct GroupCell;
+
+impl CellKind for GroupCell {
+    const NAME: &'static str = "group";
+    type Body = GroupBody;
+
+    fn decode(content: &str) -> Result<GroupBody> {
+        if content.trim().is_empty() {
+            return Ok(GroupBody::default());
+        }
+        Ok(serde_json::from_str(content)?)
+    }
+
+    fn encode(body: &GroupBody) -> Result<String> {
+        let label = body.label.trim();
+        if label.is_empty() {
+            return Ok(String::new());
+        }
+        Ok(serde_json::to_string(&GroupBody {
+            label: label.to_string(),
+        })?)
+    }
+}
+
 /// 计划 cell 的一个步骤。步骤在 cell 内按 `title` 标识,所以同一 cell
 /// 里标题唯一。步骤不存状态:状态由挂在它下面的任务推导。
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -398,8 +446,12 @@ pub fn agent_markdown(body: &AgentBody) -> String {
 }
 
 /// What a cell shows in the entry's body: its stored text, except for JSON
-/// cell kinds (`quiz`, `agent`), which project to readable Markdown.
+/// cell kinds (`quiz`, `agent`, `group`), which project to readable Markdown
+/// (or empty for pure layout containers like `group`).
 pub fn cell_text(kind: &str, content: &str) -> String {
+    if kind == GroupCell::NAME {
+        return String::new();
+    }
     if kind == QuizCell::NAME {
         if content.trim().is_empty() {
             return String::new();
@@ -587,6 +639,7 @@ pub fn from_body(entry_id: &str, content: &str, attachments: &[AttachmentInfo]) 
             kind: reference.kind.to_string(),
             content: content[block_from..block_to].to_string(),
             stored: false,
+            layout: CellLayout::default(),
         });
         md_start = block_to;
     }
@@ -628,6 +681,7 @@ fn stored_cell(kind: &str, body: &AttachmentBody) -> CellInput {
         kind: kind.to_string(),
         content: reference_markdown(kind, body),
         stored: true,
+        layout: CellLayout::default(),
     }
 }
 
@@ -640,6 +694,7 @@ fn push_md(out: &mut Vec<CellInput>, text: &str) {
         kind: MdCell::NAME.into(),
         content: text.trim().to_string(),
         stored: false,
+        layout: CellLayout::default(),
     });
 }
 
@@ -666,6 +721,7 @@ impl Adopter<'_> {
                 self.un_stored.push(cell.id.clone());
             }
             next.id = Some(cell.id.clone());
+            next.layout = cell.layout.clone();
         }
         next
     }
@@ -729,12 +785,13 @@ pub fn rebuild(
             kind: cell.kind.clone(),
             content: cell.content.clone(),
             stored: false,
+            layout: cell.layout.clone(),
         });
         start = *to;
     }
     adopter.cut(&mut out, entry_id, &content[start..], attachments);
 
-    // An entry with one Markdown cell that is still one keeps that cell's id.
+    // An entry with one Markdown cell that is still one keeps that cell's id and layout.
     let old_md: Vec<&Cell> = cells
         .iter()
         .filter(|cell| cell.kind == MdCell::NAME && !cell.stored)
@@ -749,7 +806,22 @@ pub fn rebuild(
         && out[*at].id.is_none()
     {
         out[*at].id = Some(old.id.clone());
+        out[*at].layout = old.layout.clone();
     }
+
+    // Group containers do not project into `entries.content`; preserve them across whole-body edits.
+    out.extend(
+        cells
+            .iter()
+            .filter(|cell| !cell.stored && cell.kind == GroupCell::NAME)
+            .map(|cell| CellInput {
+                id: Some(cell.id.clone()),
+                kind: cell.kind.clone(),
+                content: cell.content.clone(),
+                stored: false,
+                layout: cell.layout.clone(),
+            }),
+    );
 
     // Stored cells the old entry had and the body did not take back.
     out.extend(
@@ -765,6 +837,7 @@ pub fn rebuild(
                 kind: cell.kind.clone(),
                 content: cell.content.clone(),
                 stored: true,
+                layout: cell.layout.clone(),
             }),
     );
     // One cell owns one attachment: nothing is stored twice, and nothing is
@@ -790,6 +863,8 @@ pub fn rebuild(
 /// 已注册的类型名。
 pub const CELL_KINDS: &[&str] = &[
     MdCell::NAME,
+    NoteCell::NAME,
+    GroupCell::NAME,
     PlanCell::NAME,
     ImageCell::NAME,
     DemoCell::NAME,
@@ -801,6 +876,8 @@ pub const CELL_KINDS: &[&str] = &[
 #[derive(Clone, Debug, PartialEq)]
 pub enum CellBody {
     Md(String),
+    Note(String),
+    Group(GroupBody),
     Plan(PlanBody),
     Image(AttachmentBody),
     Demo(AttachmentBody),
@@ -812,6 +889,8 @@ impl CellBody {
     /// 按类型名解码存储正文。
     pub fn parse(kind: &str, content: &str) -> Result<Self> {
         match kind {
+            NoteCell::NAME => Ok(Self::Note(NoteCell::decode(content)?)),
+            GroupCell::NAME => Ok(Self::Group(GroupCell::decode(content)?)),
             PlanCell::NAME => Ok(Self::Plan(PlanCell::decode(content)?)),
             ImageCell::NAME => Ok(Self::Image(ImageCell::decode(content)?)),
             DemoCell::NAME => Ok(Self::Demo(DemoCell::decode(content)?)),
@@ -825,6 +904,8 @@ impl CellBody {
     pub fn kind(&self) -> &'static str {
         match self {
             Self::Md(_) => MdCell::NAME,
+            Self::Note(_) => NoteCell::NAME,
+            Self::Group(_) => GroupCell::NAME,
             Self::Plan(_) => PlanCell::NAME,
             Self::Image(_) => ImageCell::NAME,
             Self::Demo(_) => DemoCell::NAME,
@@ -835,7 +916,8 @@ impl CellBody {
 
     pub fn as_json(&self) -> serde_json::Value {
         match self {
-            Self::Md(text) => serde_json::json!(text),
+            Self::Md(text) | Self::Note(text) => serde_json::json!(text),
+            Self::Group(group) => serde_json::json!(group),
             Self::Plan(plan) => serde_json::json!(plan),
             Self::Image(body) | Self::Demo(body) => serde_json::json!(body),
             Self::Quiz(quiz) => serde_json::json!(quiz),
@@ -850,6 +932,18 @@ pub fn encode_json(kind: &str, body: &serde_json::Value) -> Option<Result<String
         MdCell::NAME => serde_json::from_value::<String>(body.clone())
             .map_err(Into::into)
             .and_then(|text| MdCell::encode(&text)),
+        NoteCell::NAME => serde_json::from_value::<String>(body.clone())
+            .map_err(Into::into)
+            .and_then(|text| NoteCell::encode(&text)),
+        GroupCell::NAME => {
+            if body.is_null() {
+                GroupCell::encode(&GroupBody::default())
+            } else {
+                serde_json::from_value::<GroupBody>(body.clone())
+                    .map_err(Into::into)
+                    .and_then(|group| GroupCell::encode(&group))
+            }
+        }
         PlanCell::NAME => serde_json::from_value::<PlanBody>(body.clone())
             .map_err(Into::into)
             .and_then(|plan| PlanCell::encode(&plan)),
@@ -882,6 +976,302 @@ pub fn encode_json(kind: &str, body: &serde_json::Value) -> Option<Result<String
     Some(encoded)
 }
 
+/// 画布上的 2D 几何与视觉属性。坐标为 `None` 表示尚未落位(前端按 `position` 懒排布)。
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct CellLayout {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<f64>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub color: String,
+    #[serde(default)]
+    pub z_index: i64,
+    #[serde(default)]
+    pub collapsed: bool,
+}
+
+impl CellLayout {
+    pub fn is_empty(&self) -> bool {
+        self.x.is_none()
+            && self.y.is_none()
+            && self.width.is_none()
+            && self.height.is_none()
+            && self.color.is_empty()
+            && self.z_index == 0
+            && !self.collapsed
+    }
+}
+
+fn default_edge_side() -> String {
+    "auto".into()
+}
+
+fn default_from_end() -> String {
+    "none".into()
+}
+
+fn default_to_end() -> String {
+    "arrow".into()
+}
+
+fn default_edge_style() -> String {
+    "bezier".into()
+}
+
+/// 画布中连接两个 cell 的有向/无向边及关系批注。
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct CanvasEdge {
+    pub id: String,
+    pub from_cell_id: String,
+    #[serde(default = "default_edge_side")]
+    pub from_side: String,
+    #[serde(default = "default_from_end")]
+    pub from_end: String,
+    pub to_cell_id: String,
+    #[serde(default = "default_edge_side")]
+    pub to_side: String,
+    #[serde(default = "default_to_end")]
+    pub to_end: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub color: String,
+    #[serde(default = "default_edge_style")]
+    pub style: String,
+}
+
+/// 待写入的一条画布边;`id` 缺省时由服务端生成 UUID。
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct CanvasEdgeInput {
+    #[serde(default)]
+    pub id: Option<String>,
+    pub from_cell_id: String,
+    #[serde(default = "default_edge_side")]
+    pub from_side: String,
+    #[serde(default = "default_from_end")]
+    pub from_end: String,
+    pub to_cell_id: String,
+    #[serde(default = "default_edge_side")]
+    pub to_side: String,
+    #[serde(default = "default_to_end")]
+    pub to_end: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub color: String,
+    #[serde(default = "default_edge_style")]
+    pub style: String,
+}
+
+/// 单个 cell 的高频布局增量更新项。
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct CellLayoutPatch {
+    pub id: String,
+    #[serde(default)]
+    pub x: Option<f64>,
+    #[serde(default)]
+    pub y: Option<f64>,
+    #[serde(default)]
+    pub width: Option<f64>,
+    #[serde(default)]
+    pub height: Option<f64>,
+    #[serde(default)]
+    pub clear_height: bool,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub z_index: Option<i64>,
+    #[serde(default)]
+    pub collapsed: Option<bool>,
+}
+
+/// 轻量画布增量补丁:仅改几何、颜色、折叠态与边,不重写正文投影。
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct CanvasPatch {
+    #[serde(default)]
+    pub cell_layouts: Vec<CellLayoutPatch>,
+    #[serde(default)]
+    pub edges_upsert: Vec<CanvasEdgeInput>,
+    #[serde(default)]
+    pub edge_ids_delete: Vec<String>,
+}
+
+fn normalize_side(side: &str) -> Result<String> {
+    let s = side.trim().to_ascii_lowercase();
+    match s.as_str() {
+        "" | "auto" => Ok("auto".into()),
+        "top" | "right" | "bottom" | "left" => Ok(s),
+        _ => Err(bad(&format!("invalid edge side {side:?}"))),
+    }
+}
+
+fn normalize_end(end: &str, default: &str) -> Result<String> {
+    let s = end.trim().to_ascii_lowercase();
+    match s.as_str() {
+        "" => Ok(default.into()),
+        "none" | "arrow" => Ok(s),
+        _ => Err(bad(&format!("invalid edge end {end:?}"))),
+    }
+}
+
+fn normalize_style(style: &str) -> Result<String> {
+    let s = style.trim().to_ascii_lowercase();
+    match s.as_str() {
+        "" | "bezier" => Ok("bezier".into()),
+        "straight" | "step" => Ok(s),
+        _ => Err(bad(&format!("invalid edge style {style:?}"))),
+    }
+}
+
+/// 校验并定稿画布边;悬空端点或自环会被拒绝。
+pub fn materialize_edges(
+    edges: &[CanvasEdgeInput],
+    valid_cell_ids: &std::collections::HashSet<&str>,
+) -> Result<Vec<CanvasEdge>> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::with_capacity(edges.len());
+    for edge in edges {
+        let from = edge.from_cell_id.trim();
+        let to = edge.to_cell_id.trim();
+        if from.is_empty() || to.is_empty() {
+            return Err(bad("edge requires both from_cell_id and to_cell_id"));
+        }
+        if from == to {
+            return Err(bad("self-loop edge is not allowed"));
+        }
+        if !valid_cell_ids.contains(from) || !valid_cell_ids.contains(to) {
+            return Err(bad(
+                "edge endpoint does not match a visible cell in this entry",
+            ));
+        }
+        let id = match edge
+            .id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        {
+            Some(id) => id.to_string(),
+            None => uuid::Uuid::new_v4().to_string(),
+        };
+        if !seen.insert(id.clone()) {
+            return Err(bad(&format!("edge id {id:?} appears twice")));
+        }
+        out.push(CanvasEdge {
+            id,
+            from_cell_id: from.to_string(),
+            from_side: normalize_side(&edge.from_side)?,
+            from_end: normalize_end(&edge.from_end, "none")?,
+            to_cell_id: to.to_string(),
+            to_side: normalize_side(&edge.to_side)?,
+            to_end: normalize_end(&edge.to_end, "arrow")?,
+            label: edge.label.trim().to_string(),
+            color: edge.color.trim().to_string(),
+            style: normalize_style(&edge.style)?,
+        });
+    }
+    Ok(out)
+}
+
+/// 按类型给新 cell 的默认宽高（像素，正文类卡片默认 768px 对齐原 max-w-3xl 宽度）。
+pub fn default_dimensions(kind: &str) -> (f64, f64) {
+    match kind {
+        NoteCell::NAME => (340.0, 160.0),
+        GroupCell::NAME => (860.0, 480.0),
+        PlanCell::NAME => (768.0, 260.0),
+        QuizCell::NAME => (768.0, 280.0),
+        ImageCell::NAME => (768.0, 420.0),
+        DemoCell::NAME => (768.0, 480.0),
+        AgentCell::NAME => (768.0, 560.0),
+        _ => (768.0, 220.0),
+    }
+}
+
+/// 为缺少坐标的新 cell 计算不重叠的默认画布坐标（用于 Agent 插入或快捷新建）。
+pub fn auto_place_layout(
+    existing: &[CellInput],
+    kind: &str,
+    near_cell_id: Option<&str>,
+    placement: Option<&str>,
+) -> CellLayout {
+    let (def_w, def_h) = default_dimensions(kind);
+    let gap = 40.0;
+    let boxes: Vec<(f64, f64, f64, f64)> = existing
+        .iter()
+        .filter(|c| !c.stored)
+        .enumerate()
+        .map(|(idx, c)| {
+            let (dw, dh) = default_dimensions(&c.kind);
+            let w = c.layout.width.unwrap_or(dw);
+            let h = c.layout.height.unwrap_or(dh);
+            let x = c.layout.x.unwrap_or(0.0);
+            let y = c.layout.y.unwrap_or(idx as f64 * (dh + gap));
+            (x, y, x + w, y + h)
+        })
+        .collect();
+
+    let overlaps = |cx: f64, cy: f64| -> bool {
+        let (x1, y1, x2, y2) = (cx, cy, cx + def_w, cy + def_h);
+        boxes.iter().any(|&(bx1, by1, bx2, by2)| {
+            x1 < bx2 + 12.0 && x2 + 12.0 > bx1 && y1 < by2 + 12.0 && y2 + 12.0 > by1
+        })
+    };
+
+    let (x, mut y) = if let Some(anchor_id) = near_cell_id
+        && let Some((idx, anchor)) = existing
+            .iter()
+            .filter(|c| !c.stored)
+            .enumerate()
+            .find(|(_, c)| c.id.as_deref() == Some(anchor_id))
+    {
+        let (ax1, ay1, ax2, ay2) = boxes[idx];
+        let _ = anchor;
+        match placement.unwrap_or("right") {
+            "left" => (ax1 - def_w - gap, ay1),
+            "above" => (ax1, ay1 - def_h - gap),
+            "below" => (ax1, ay2 + gap),
+            _ => (ax2 + gap, ay1),
+        }
+    } else if let Some(&max_y) = boxes.iter().map(|b| &b.3).max_by(|a, b| a.total_cmp(b)) {
+        let min_x = boxes
+            .iter()
+            .map(|b| b.0)
+            .min_by(|a, b| a.total_cmp(b))
+            .unwrap_or(0.0);
+        (min_x, max_y + gap)
+    } else {
+        (0.0, 0.0)
+    };
+
+    for _ in 0..32 {
+        if !overlaps(x, y) {
+            break;
+        }
+        match placement.unwrap_or("below") {
+            "right" | "left" => y += def_h + gap,
+            _ => y += 120.0,
+        }
+    }
+
+    CellLayout {
+        x: Some(x.round()),
+        y: Some(y.round()),
+        width: Some(def_w),
+        height: if matches!(kind, GroupCell::NAME | DemoCell::NAME | AgentCell::NAME) {
+            Some(def_h)
+        } else {
+            None
+        },
+        color: String::new(),
+        z_index: existing.iter().map(|c| c.layout.z_index).max().unwrap_or(0) + 1,
+        collapsed: false,
+    }
+}
+
 /// 存储里的一行 cell。
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Cell {
@@ -893,6 +1283,9 @@ pub struct Cell {
     /// 收纳:属于这篇词条,但不在正文的 cell 序列里显示,也不进投影。
     #[serde(default)]
     pub stored: bool,
+    /// 2D 画布几何与视觉属性。
+    #[serde(default)]
+    pub layout: CellLayout,
 }
 
 /// 待写入的 cell:没有 `id` 的会分到新 id。
@@ -904,6 +1297,8 @@ pub struct CellInput {
     pub content: String,
     #[serde(default)]
     pub stored: bool,
+    #[serde(default)]
+    pub layout: CellLayout,
 }
 
 /// 给待写入的 cell 定稿:类型必须已注册(正文可以为空),id 缺省则新分、
@@ -938,6 +1333,7 @@ pub fn materialize(cells: &[CellInput]) -> Result<Vec<Cell>> {
             kind: cell.kind.clone(),
             content: cell.content.clone(),
             stored: cell.stored,
+            layout: cell.layout.clone(),
         });
     }
     Ok(out)
@@ -965,6 +1361,7 @@ mod tests {
             kind: kind.into(),
             content: content.into(),
             stored: false,
+            layout: CellLayout::default(),
         }
     }
 
@@ -1234,6 +1631,9 @@ mod tests {
     fn every_cell_kind_round_trips_an_empty_default() {
         let cases = [
             (MdCell::NAME, serde_json::json!("")),
+            (NoteCell::NAME, serde_json::json!("")),
+            (GroupCell::NAME, serde_json::json!({"label": ""})),
+            (GroupCell::NAME, serde_json::Value::Null),
             (
                 PlanCell::NAME,
                 serde_json::json!({"steps": [], "notes": ""}),

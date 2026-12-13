@@ -67,6 +67,7 @@ impl ToolFunction for WikiCreateTool {
                         kind: cell.kind,
                         content,
                         stored: false,
+                        layout: Default::default(),
                     })
                 })
                 .collect::<Result<Vec<_>, ToolError>>()?,
@@ -79,6 +80,7 @@ impl ToolFunction for WikiCreateTool {
                     kind: "md".into(),
                     content,
                     stored: false,
+                    layout: Default::default(),
                 })
                 .collect(),
         };

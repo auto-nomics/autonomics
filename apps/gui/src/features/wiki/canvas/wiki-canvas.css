@@ -1,0 +1,1224 @@
+/* ── Wiki 2D Spatial Canvas Container (Obsidian Canvas-inspired DOM+SVG engine) ── */
+
+.wiki-canvas-wrapper {
+  --wiki-zoom-multiplier: 1;
+  --wiki-resizer-size: 16px;
+  --wiki-canvas-dot: color-mix(in oklab, var(--foreground) 16%, transparent);
+  --wiki-canvas-edge: color-mix(in oklab, var(--muted-foreground) 60%, transparent);
+  --wiki-canvas-node-border: var(--border);
+  --wiki-canvas-color-1: #e5484d;
+  --wiki-canvas-color-2: #f76b15;
+  --wiki-canvas-color-3: #e5a000;
+  --wiki-canvas-color-4: #30a46c;
+  --wiki-canvas-color-5: #00a2c7;
+  --wiki-canvas-color-6: #8e4ec6;
+
+  position: relative;
+  flex: 1 1 0%;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  contain: strict;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+  background-color: var(--background);
+}
+
+.wiki-canvas-wrapper.is-panning {
+  cursor: grab;
+}
+
+.wiki-canvas-wrapper.is-dragging {
+  cursor: grabbing;
+}
+
+.wiki-canvas-wrapper[data-drag-pending="true"],
+.wiki-canvas-wrapper[data-drag-pending="true"] *,
+.wiki-canvas-wrapper.is-dragging,
+.wiki-canvas-wrapper.is-dragging * {
+  user-select: none !important;
+}
+
+.wiki-canvas-wrapper[data-drag-pending="true"] iframe,
+.wiki-canvas-wrapper.is-dragging iframe,
+.wiki-canvas-node:not(.is-focused):not(.is-editing) iframe {
+  pointer-events: none !important;
+}
+
+/* Infinite dotted SVG background */
+.wiki-canvas-background {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.wiki-canvas-background circle {
+  fill: var(--wiki-canvas-dot);
+}
+
+/* World-space transform container */
+.wiki-canvas-stage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+
+.wiki-canvas-stage > * {
+  pointer-events: auto;
+}
+
+/* Dual SVG layers for edges and arrowheads */
+.wiki-canvas-edges {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.wiki-canvas-edge-ends {
+  z-index: 1;
+}
+
+.wiki-canvas-edges > g {
+  pointer-events: auto;
+}
+
+.wiki-canvas-edge-line {
+  fill: none;
+  stroke: var(--wiki-canvas-edge-color, var(--wiki-canvas-edge));
+  stroke-width: calc(2px * var(--wiki-zoom-multiplier));
+  stroke-linecap: round;
+  pointer-events: none;
+  transition: stroke-width 90ms ease-out;
+}
+
+.wiki-canvas-edge-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: calc(24px * var(--wiki-zoom-multiplier));
+  stroke-linecap: round;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.wiki-canvas-edge-group:hover .wiki-canvas-edge-line,
+.wiki-canvas-edge-group.is-selected .wiki-canvas-edge-line {
+  stroke: var(--wiki-canvas-edge-color, var(--primary));
+  stroke-width: calc(4.5px * var(--wiki-zoom-multiplier));
+}
+
+.wiki-canvas-edge-group:hover .wiki-canvas-edge-hit,
+.wiki-canvas-edge-group.is-selected .wiki-canvas-edge-hit {
+  stroke: color-mix(in oklab, var(--wiki-canvas-edge-color, var(--primary)) 12%, transparent);
+}
+
+.wiki-canvas-edge-group.is-preview .wiki-canvas-edge-line {
+  stroke: var(--primary);
+  stroke-dasharray: 6 4;
+}
+
+.wiki-canvas-edge-arrow {
+  fill: var(--wiki-canvas-edge-color, var(--wiki-canvas-edge));
+  stroke: var(--wiki-canvas-edge-color, var(--wiki-canvas-edge));
+  stroke-width: 1px;
+  stroke-linejoin: round;
+  pointer-events: none;
+  transform-box: fill-box;
+  transform-origin: center top;
+  transform: scale(var(--wiki-zoom-multiplier));
+}
+
+.wiki-canvas-edge-group.is-selected .wiki-canvas-edge-arrow,
+.wiki-canvas-edge-group.is-preview .wiki-canvas-edge-arrow {
+  fill: var(--wiki-canvas-edge-color, var(--primary));
+  stroke: var(--wiki-canvas-edge-color, var(--primary));
+}
+
+/* Midpoint inline edge annotation */
+.wiki-canvas-edge-label-wrap {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 4;
+  width: fit-content;
+  height: fit-content;
+}
+
+.wiki-canvas-edge-label,
+.wiki-canvas-edge-label-input {
+  display: inline-block;
+  transform: translate(-50%, -50%);
+  padding: calc(3px * var(--wiki-zoom-multiplier)) calc(8px * var(--wiki-zoom-multiplier));
+  border-radius: 6px;
+  border: 1px solid var(--wiki-canvas-node-color, var(--border));
+  background: var(--card);
+  color: var(--foreground);
+  font-size: calc(12px * var(--wiki-zoom-multiplier));
+  line-height: 1.3;
+  white-space: nowrap;
+  max-width: calc(240px * var(--wiki-zoom-multiplier));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 12%);
+  cursor: pointer;
+}
+
+.wiki-canvas-edge-label-wrap.is-selected .wiki-canvas-edge-label,
+.wiki-canvas-edge-label-input {
+  border-color: var(--wiki-canvas-node-color, var(--primary));
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--wiki-canvas-node-color, var(--primary)) 25%, transparent);
+}
+
+.wiki-canvas-edge-label-input {
+  outline: none;
+  min-width: calc(120px * var(--wiki-zoom-multiplier));
+  text-align: center;
+  cursor: text;
+}
+
+/* Cell nodes */
+.wiki-canvas-node {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.wiki-canvas-node.is-dragging {
+  pointer-events: none;
+}
+
+.wiki-canvas-node-label {
+  position: absolute;
+  left: 2px;
+  top: calc(-4px * var(--wiki-zoom-multiplier));
+  transform: translateY(-100%) scale(var(--wiki-zoom-multiplier));
+  transform-origin: bottom left;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% / var(--wiki-zoom-multiplier));
+  font-size: 11px;
+  color: var(--muted-foreground);
+  cursor: grab;
+  opacity: 0.72;
+  transition: opacity 100ms ease-out;
+}
+
+.wiki-canvas-node:hover .wiki-canvas-node-label,
+.wiki-canvas-node.is-selected .wiki-canvas-node-label,
+.wiki-canvas-node.is-focused .wiki-canvas-node-label {
+  opacity: 1;
+  color: var(--foreground);
+}
+
+.wiki-canvas-node-expand-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-left: 2px;
+  border-radius: 4px;
+  color: var(--muted-foreground);
+  background: transparent;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 90ms ease-out, background-color 90ms ease-out, color 90ms ease-out;
+}
+
+.wiki-canvas-node:hover .wiki-canvas-node-expand-btn,
+.wiki-canvas-node.is-selected .wiki-canvas-node-expand-btn,
+.wiki-canvas-node.is-focused .wiki-canvas-node-expand-btn {
+  opacity: 1;
+}
+
+.wiki-canvas-node-expand-btn:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.wiki-canvas-wrapper.mod-zoomed-out .wiki-canvas-node-label {
+  display: none;
+}
+
+.wiki-canvas-node-container {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 10px;
+  border: 1px solid var(--wiki-canvas-node-border);
+  background: var(--card);
+  color: var(--card-foreground);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 8%);
+  overflow: hidden;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  contain: layout style;
+  transition: box-shadow 100ms ease-out, border-color 100ms ease-out;
+}
+
+.wiki-canvas-wrapper:not(.mod-readonly) .wiki-canvas-node:not(.is-editing):not(.is-focused) .wiki-canvas-node-container {
+  cursor: grab;
+}
+
+.wiki-canvas-wrapper:not(.mod-readonly) .wiki-canvas-node.is-dragging .wiki-canvas-node-container {
+  cursor: grabbing;
+  box-shadow: 0 12px 28px rgb(0 0 0 / 22%);
+}
+
+.wiki-canvas-node.is-selected .wiki-canvas-node-container,
+.wiki-canvas-node.is-focused .wiki-canvas-node-container {
+  border-color: var(--wiki-canvas-node-color, var(--primary));
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--wiki-canvas-node-color, var(--primary)) 45%, transparent),
+    0 2px 8px rgb(0 0 0 / 10%);
+}
+
+.wiki-canvas-node.is-themed .wiki-canvas-node-container {
+  border-color: color-mix(in oklab, var(--wiki-canvas-node-color) 70%, transparent);
+  background: color-mix(in oklab, var(--wiki-canvas-node-color) 6%, var(--card));
+}
+
+/* Free annotation note card */
+.wiki-canvas-node.is-note .wiki-canvas-node-container {
+  border-style: dashed;
+  background: color-mix(in oklab, var(--wiki-canvas-node-color, var(--wiki-canvas-color-3)) 9%, var(--card));
+}
+
+.wiki-canvas-note-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px 0;
+  font-size: 10px;
+  font-weight: 600;
+  color: color-mix(in oklab, var(--wiki-canvas-node-color, var(--wiki-canvas-color-3)) 85%, var(--foreground));
+  user-select: none;
+}
+
+.wiki-canvas-node-content {
+  position: relative;
+  z-index: 1;
+  isolation: isolate;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 12px 14px;
+  max-height: 640px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  user-select: text;
+}
+
+.wiki-canvas-node-content.is-fixed-height {
+  max-height: none;
+  height: 100%;
+}
+
+.wiki-canvas-node:not(.is-focused):not(.is-editing) .wiki-canvas-node-content {
+  overflow: hidden;
+  user-select: none;
+}
+
+.wiki-canvas-content-blocker {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  background: transparent;
+  user-select: none;
+}
+
+.wiki-canvas-node-collapsed {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  min-height: 44px;
+}
+
+.wiki-canvas-node-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  min-height: 120px;
+  height: 100%;
+  padding: 16px;
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--foreground);
+  background: color-mix(in oklab, var(--wiki-canvas-node-color, var(--muted-foreground)) 8%, transparent);
+}
+
+/* Group container */
+.wiki-canvas-node.is-group:not(.is-selected):not(.is-focused) {
+  pointer-events: none;
+}
+
+.wiki-canvas-node.is-group .wiki-canvas-node-container {
+  background: color-mix(in oklab, var(--wiki-canvas-node-color, var(--muted-foreground)) 6%, transparent);
+  border: 1.5px solid color-mix(in oklab, var(--wiki-canvas-node-color, var(--border)) 65%, transparent);
+  box-shadow: none;
+  border-radius: 12px;
+}
+
+.wiki-canvas-group-surface {
+  width: 100%;
+  height: 100%;
+}
+
+.wiki-canvas-group-label {
+  position: absolute;
+  left: 0;
+  top: calc(-6px * var(--wiki-zoom-multiplier));
+  transform: translateY(-100%) scale(var(--wiki-zoom-multiplier));
+  transform-origin: bottom left;
+  max-width: calc(100% / var(--wiki-zoom-multiplier));
+  pointer-events: auto;
+  padding: 3px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--foreground);
+  background: color-mix(in oklab, var(--wiki-canvas-node-color, var(--muted-foreground)) 16%, var(--card));
+  border: 1px solid color-mix(in oklab, var(--wiki-canvas-node-color, var(--border)) 50%, transparent);
+  cursor: grab;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wiki-canvas-group-label-input {
+  background: transparent;
+  border: none;
+  outline: none;
+  color: inherit;
+  font: inherit;
+  width: 180px;
+}
+
+/* Resize handles & 4 connection ports */
+.wiki-canvas-node-handles {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.wiki-canvas-resizer {
+  position: absolute;
+  pointer-events: auto;
+  width: calc(var(--wiki-resizer-size) * var(--wiki-zoom-multiplier));
+  height: calc(var(--wiki-resizer-size) * var(--wiki-zoom-multiplier));
+}
+
+.wiki-canvas-resizer[data-resize="top"] {
+  left: 0;
+  right: 0;
+  width: auto;
+  top: calc(var(--wiki-resizer-size) * var(--wiki-zoom-multiplier) * -0.5);
+  cursor: ns-resize;
+}
+
+.wiki-canvas-resizer[data-resize="bottom"] {
+  left: 0;
+  right: 0;
+  width: auto;
+  bottom: calc(var(--wiki-resizer-size) * var(--wiki-zoom-multiplier) * -0.5);
+  cursor: ns-resize;
+}
+
+.wiki-canvas-resizer[data-resize="left"] {
+  top: 0;
+  bottom: 0;
+  height: auto;
+  left: calc(var(--wiki-resizer-size) * var(--wiki-zoom-multiplier) * -0.5);
+  cursor: ew-resize;
+}
+
+.wiki-canvas-resizer[data-resize="right"] {
+  top: 0;
+  bottom: 0;
+  height: auto;
+  right: calc(var(--wiki-resizer-size) * var(--wiki-zoom-multiplier) * -0.5);
+  cursor: ew-resize;
+}
+
+.wiki-canvas-resizer[data-resize="topright"] {
+  right: calc(var(--wiki-resizer-size) * var(--wiki-zoom-multiplier) * -0.5);
+  top: calc(var(--wiki-resizer-size) * var(--wiki-zoom-multiplier) * -0.5);
+  cursor: nesw-resize;
+}
+
+.wiki-canvas-resizer[data-resize="bottomright"] {
+  right: calc(var(--wiki-resizer-size) * var(--wiki-zoom-multiplier) * -0.5);
+  bottom: calc(var(--wiki-resizer-size) * var(--wiki-zoom-multiplier) * -0.5);
+  cursor: nwse-resize;
+}
+
+.wiki-canvas-resizer[data-resize="topleft"] {
+  left: calc(var(--wiki-resizer-size) * var(--wiki-zoom-multiplier) * -0.5);
+  top: calc(var(--wiki-resizer-size) * var(--wiki-zoom-multiplier) * -0.5);
+  cursor: nwse-resize;
+}
+
+.wiki-canvas-resizer[data-resize="bottomleft"] {
+  left: calc(var(--wiki-resizer-size) * var(--wiki-zoom-multiplier) * -0.5);
+  bottom: calc(var(--wiki-resizer-size) * var(--wiki-zoom-multiplier) * -0.5);
+  cursor: nesw-resize;
+}
+
+.wiki-canvas-port {
+  position: absolute;
+  width: calc(14px * var(--wiki-zoom-multiplier));
+  height: calc(14px * var(--wiki-zoom-multiplier));
+  border-radius: 9999px;
+  border: calc(2.5px * var(--wiki-zoom-multiplier)) solid var(--background);
+  background: var(--primary);
+  padding: 0;
+  cursor: crosshair;
+  opacity: 0;
+  pointer-events: auto;
+  transition: opacity 100ms ease-out, transform 100ms ease-out;
+}
+
+.wiki-canvas-port[data-side="top"] {
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.wiki-canvas-port[data-side="bottom"] {
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.wiki-canvas-port[data-side="left"] {
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.wiki-canvas-port[data-side="right"] {
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.wiki-canvas-node:hover .wiki-canvas-port,
+.wiki-canvas-node.is-focused .wiki-canvas-port,
+.wiki-canvas-port:hover {
+  opacity: 1;
+}
+
+.wiki-canvas-port:hover {
+  transform: translate(-50%, -50%) scale(1.25);
+}
+
+/* Snap guides & marquee & ghost */
+.wiki-canvas-snaps {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 9999;
+  opacity: 0.7;
+}
+
+.wiki-canvas-snaps line {
+  stroke: var(--primary);
+  stroke-width: calc(1.2px * var(--wiki-zoom-multiplier));
+  stroke-dasharray: 4 3;
+}
+
+.wiki-canvas-snaps circle {
+  fill: var(--primary);
+}
+
+.wiki-canvas-marquee {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  border: 1.5px solid var(--primary);
+  background: color-mix(in oklab, var(--primary) 12%, transparent);
+  border-radius: 4px;
+  z-index: 9998;
+}
+
+.wiki-canvas-ghost {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 10px;
+  border: 2px dashed var(--primary);
+  background: color-mix(in oklab, var(--primary) 10%, var(--card));
+  color: var(--primary);
+  z-index: 9999;
+}
+
+/* Floating toolbar */
+.wiki-canvas-floating-menu {
+  position: absolute;
+  z-index: 30;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.wiki-canvas-floating-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 16%);
+}
+
+.wiki-canvas-menu-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  color: var(--muted-foreground);
+  background: transparent;
+  cursor: pointer;
+}
+
+.wiki-canvas-menu-btn:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.wiki-canvas-menu-btn.is-active {
+  background: var(--accent);
+  color: var(--primary);
+}
+
+.wiki-canvas-menu-btn.is-danger:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--destructive) 14%, transparent);
+  color: var(--destructive);
+}
+
+.wiki-canvas-menu-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.wiki-canvas-color-popover {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 16%);
+}
+
+.wiki-canvas-color-swatch {
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  border: 2px solid var(--border);
+  background: var(--muted);
+  cursor: pointer;
+}
+
+.wiki-canvas-color-swatch.is-active,
+.wiki-canvas-color-swatch:hover {
+  box-shadow: 0 0 0 2px var(--primary);
+}
+
+/* Top-right controls & bottom creation dock */
+.wiki-canvas-controls {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wiki-canvas-control-group {
+  display: flex;
+  flex-direction: column;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 10%);
+}
+
+.wiki-canvas-control-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  color: var(--muted-foreground);
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.wiki-canvas-control-btn:last-child,
+.wiki-canvas-control-group > .relative:last-child > .wiki-canvas-control-btn {
+  border-bottom: none;
+}
+
+.wiki-canvas-control-btn:hover:not(:disabled),
+.wiki-canvas-control-btn.is-active {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.wiki-canvas-control-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.wiki-canvas-popover,
+.wiki-canvas-drop-menu {
+  position: absolute;
+  min-width: 164px;
+  padding: 4px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 18%);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.wiki-canvas-popover {
+  right: calc(100% + 8px);
+  top: 0;
+}
+
+.wiki-canvas-popover-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--foreground);
+  text-align: left;
+  cursor: pointer;
+}
+
+.wiki-canvas-popover-item:hover {
+  background: var(--accent);
+}
+
+.wiki-canvas-dock {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: color-mix(in oklab, var(--card) 94%, transparent);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 14%);
+}
+
+.wiki-canvas-dock-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  cursor: grab;
+  transition: background-color 90ms ease-out, color 90ms ease-out, transform 90ms ease-out;
+}
+
+.wiki-canvas-dock-btn:hover {
+  background: var(--accent);
+  color: var(--foreground);
+  transform: translateY(-2px);
+}
+
+.wiki-canvas-dock-btn:active {
+  cursor: grabbing;
+  transform: translateY(0);
+}
+
+.wiki-canvas-empty-hint {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  padding: 12px 18px;
+  border-radius: 10px;
+  border: 1px dashed var(--border);
+  background: color-mix(in oklab, var(--card) 85%, transparent);
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+
+/* Fullscreen cell overlay filling the entire canvas container */
+.wiki-canvas-fullscreen {
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  background: var(--background);
+  color: var(--foreground);
+  user-select: text;
+}
+
+.wiki-canvas-fullscreen-header {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(460px, calc(100% - 24px));
+  height: 32px;
+  padding: 3px 5px 3px 10px;
+  border-radius: 9999px;
+  border: 1px solid var(--border);
+  background: color-mix(in oklab, var(--card) 86%, transparent);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 16%);
+  opacity: 0.82;
+  transition: opacity 120ms ease-out, box-shadow 120ms ease-out;
+  user-select: none;
+}
+
+.wiki-canvas-fullscreen-header:hover,
+.wiki-canvas-fullscreen-header:focus-within {
+  opacity: 1;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 22%);
+}
+
+.wiki-canvas-fullscreen-body {
+  position: relative;
+  flex: 1 1 0%;
+  min-height: 0;
+  width: 100%;
+  padding: 50px 28px 24px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.wiki-canvas-fullscreen-body.is-fill {
+  display: flex;
+  flex-direction: column;
+  padding: 48px 16px 12px;
+  overflow: hidden;
+}
+
+/* ── BSP / Master-Stack Tiling View Mode ── */
+.wiki-tiling-view {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  background: var(--background);
+  color: var(--foreground);
+  user-select: text;
+}
+
+.wiki-tiling-view[data-tiling-dragging="true"],
+.wiki-tiling-view[data-tiling-dragging="true"] * {
+  user-select: none !important;
+}
+
+.wiki-tiling-view[data-tiling-dragging="true"] iframe {
+  pointer-events: none !important;
+}
+
+.wiki-tiling-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  flex-shrink: 0;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in oklab, var(--card) 75%, var(--background));
+  user-select: none;
+}
+
+.wiki-tiling-segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: color-mix(in oklab, var(--muted) 55%, transparent);
+}
+
+.wiki-tiling-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 90ms ease-out, color 90ms ease-out, box-shadow 90ms ease-out;
+}
+
+.wiki-tiling-seg-btn:hover {
+  color: var(--foreground);
+}
+
+.wiki-tiling-seg-btn.is-active {
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 12%);
+}
+
+.wiki-tiling-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--border);
+  flex-shrink: 0;
+}
+
+.wiki-tiling-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 90ms ease-out, color 90ms ease-out, border-color 90ms ease-out;
+}
+
+.wiki-tiling-tool-btn:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.wiki-tiling-tool-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.wiki-tiling-tool-btn.is-primary {
+  border-color: var(--border);
+  background: var(--card);
+  color: var(--foreground);
+}
+
+.wiki-tiling-tool-btn.is-primary:hover,
+.wiki-tiling-tool-btn.is-active {
+  border-color: color-mix(in oklab, var(--primary) 50%, var(--border));
+  background: color-mix(in oklab, var(--primary) 12%, var(--card));
+  color: var(--foreground);
+}
+
+.wiki-tiling-add-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 60;
+  min-width: 148px;
+  padding: 4px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 20%);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.wiki-tiling-stage {
+  position: relative;
+  flex: 1 1 0%;
+  min-height: 0;
+  min-width: 0;
+  padding: 6px;
+  display: flex;
+  overflow: hidden;
+}
+
+.wiki-tiling-split {
+  display: flex;
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.wiki-tiling-split.is-horizontal {
+  flex-direction: row;
+}
+
+.wiki-tiling-split.is-vertical {
+  flex-direction: column;
+}
+
+.wiki-tiling-branch {
+  display: flex;
+  flex-basis: 0%;
+  flex-shrink: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.wiki-tiling-gutter {
+  position: relative;
+  flex-shrink: 0;
+  z-index: 4;
+}
+
+.wiki-tiling-gutter.is-horizontal {
+  width: 6px;
+  cursor: col-resize;
+}
+
+.wiki-tiling-gutter.is-vertical {
+  height: 6px;
+  cursor: row-resize;
+}
+
+.wiki-tiling-gutter::after {
+  content: "";
+  position: absolute;
+  border-radius: 9999px;
+  background: transparent;
+  transition: background-color 100ms ease-out;
+}
+
+.wiki-tiling-gutter.is-horizontal::after {
+  top: 6px;
+  bottom: 6px;
+  left: 2px;
+  width: 2px;
+}
+
+.wiki-tiling-gutter.is-vertical::after {
+  left: 6px;
+  right: 6px;
+  top: 2px;
+  height: 2px;
+}
+
+.wiki-tiling-gutter:hover::after {
+  background: color-mix(in oklab, var(--primary) 70%, transparent);
+}
+
+.wiki-tiling-pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--card-foreground);
+  overflow: hidden;
+  transition: border-color 100ms ease-out, box-shadow 100ms ease-out, opacity 100ms ease-out;
+}
+
+.wiki-tiling-pane.is-themed {
+  border-color: color-mix(in oklab, var(--wiki-canvas-node-color) 65%, transparent);
+  background: color-mix(in oklab, var(--wiki-canvas-node-color) 5%, var(--card));
+}
+
+.wiki-tiling-pane.is-focused,
+.wiki-tiling-pane.is-editing {
+  border-color: var(--wiki-canvas-node-color, var(--primary));
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--wiki-canvas-node-color, var(--primary)) 45%, transparent);
+}
+
+.wiki-tiling-pane.is-drag-source {
+  opacity: 0.45;
+}
+
+.wiki-tiling-pane-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 30px;
+  flex-shrink: 0;
+  padding: 0 6px 0 8px;
+  border-bottom: 1px solid color-mix(in oklab, var(--border) 75%, transparent);
+  background: color-mix(in oklab, var(--muted) 35%, var(--card));
+  user-select: none;
+}
+
+.wiki-tiling-pane-header.is-draggable {
+  cursor: grab;
+}
+
+.wiki-tiling-pane-header.is-draggable:active {
+  cursor: grabbing;
+}
+
+.wiki-tiling-pane-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  opacity: 0.65;
+  transition: opacity 90ms ease-out;
+}
+
+.wiki-tiling-pane:hover .wiki-tiling-pane-actions,
+.wiki-tiling-pane.is-focused .wiki-tiling-pane-actions,
+.wiki-tiling-pane.is-editing .wiki-tiling-pane-actions {
+  opacity: 1;
+}
+
+.wiki-tiling-pane-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  color: var(--muted-foreground);
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 90ms ease-out, color 90ms ease-out;
+}
+
+.wiki-tiling-pane-btn:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.wiki-tiling-pane-btn.is-danger:hover {
+  background: color-mix(in oklab, var(--destructive) 16%, transparent);
+  color: var(--destructive);
+}
+
+.wiki-tiling-pane-body {
+  position: relative;
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  padding: 12px 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.wiki-tiling-pane-body.is-fill {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 12px;
+  overflow: hidden;
+}
+
+.wiki-tiling-drop-overlay {
+  position: absolute;
+  z-index: 20;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--primary);
+  border-radius: 6px;
+  background: color-mix(in oklab, var(--primary) 16%, transparent);
+  transition: inset 70ms ease-out;
+}
+
+.wiki-tiling-drop-overlay.is-center {
+  inset: 6px;
+}
+
+.wiki-tiling-drop-overlay.is-left {
+  inset: 6px 50% 6px 6px;
+}
+
+.wiki-tiling-drop-overlay.is-right {
+  inset: 6px 6px 6px 50%;
+}
+
+.wiki-tiling-drop-overlay.is-top {
+  inset: 6px 6px 50% 6px;
+}
+
+.wiki-tiling-drop-overlay.is-bottom {
+  inset: 50% 6px 6px 6px;
+}
+
+.wiki-tiling-drop-badge {
+  padding: 3px 10px;
+  border-radius: 9999px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 11px;
+  font-weight: 600;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 24%);
+}
+
+.wiki-tiling-drag-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 100;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 9999px;
+  border: 1px solid var(--primary);
+  background: color-mix(in oklab, var(--card) 92%, transparent);
+  color: var(--foreground);
+  font-size: 12px;
+  font-weight: 500;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 24%);
+}

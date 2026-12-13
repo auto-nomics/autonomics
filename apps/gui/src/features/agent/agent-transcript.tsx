@@ -6,6 +6,7 @@ import {
   ArrowUp,
   Brain,
   CheckCircle2,
+  ChevronRight,
   Copy,
   GitFork,
   Terminal,
@@ -21,6 +22,7 @@ import { useAgentMarkdown } from "./agent-markdown";
 import { IntelligentResponse } from "./intelligent-response";
 import type { ChatItem } from "@/types";
 import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -340,11 +342,29 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, dis
           ? t("message.agentFromLabel", { from: message.originFrom })
           : t("message.agentLabel")
         : t("message.systemLabel");
+    const open = expanded[message.id] ?? false;
     return (
-      <div className="mx-auto max-w-[85%] rounded-lg border border-border/60 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-        <span className="mr-2 font-medium">{label}</span>
-        <span className="whitespace-pre-wrap">{message.text}</span>
-      </div>
+      <Collapsible
+        open={open}
+        onOpenChange={(next) => onToggle(message.id, next)}
+        className="mx-auto max-w-[85%] rounded-lg border border-border/60 bg-muted/40 text-xs text-muted-foreground"
+      >
+        <CollapsibleTrigger
+          type="button"
+          className="flex w-full cursor-pointer items-center gap-1.5 px-3 py-1.5 text-left transition-colors hover:text-foreground"
+        >
+          <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
+          <span className="shrink-0 font-medium">{label}</span>
+          {!open && message.text && (
+            <span className="min-w-0 truncate opacity-80">{preview(message.text)}</span>
+          )}
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          <div className="border-t border-border/40 px-3 py-2 whitespace-pre-wrap break-words">
+            {message.text}
+          </div>
+        </CollapsibleContent>
+      </Collapsible>
     );
   }
 

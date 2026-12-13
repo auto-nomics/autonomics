@@ -1,10 +1,20 @@
 import { DraftContextAttachments, parseContextMessage, resourceKey, serializeContext } from "@/features/context";
+import {
+  applyWikiLinkCompletion,
+  convertChineseBracketsInText,
+  findActiveWikiLinkQuery,
+  queryWikiSuggestions,
+  warmWikiEntryCache,
+  type ActiveWikiLinkQuery,
+  type WikiSuggestEntry,
+} from "@/features/wiki";
 import i18next from "i18next";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Archive,
   ArrowUp,
+  BookOpen,
   Brain,
   Check,
   ChevronDown,
@@ -148,6 +158,15 @@ export function AgentComposer(props: AgentComposerProps) {
   // instead of an empty-state that would read as "no models exist".
   const [modelPickerError, setModelPickerError] = useState<string | null>(null);
 
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const composingRef = useRef(false);
+  const pendingCaretRef = useRef<number | null>(null);
+  const [wikiQuery, setWikiQuery] = useState<ActiveWikiLinkQuery | null>(null);
+  const [wikiItems, setWikiItems] = useState<WikiSuggestEntry[]>([]);
+  const [wikiLoading, setWikiLoading] = useState(false);
+  const [wikiActiveIndex, setWikiActiveIndex] = useState(0);
+  const wikiOpen = Boolean(wikiQuery && (wikiItems.length > 0 || wikiLoading));
+
   // Composer turn state: a turn is in flight unless the lifecycle rests on
   // a terminal state — busy covers the POST window before the first
   // lifecycle event, streaming covers text deltas between events.
@@ -189,6 +208,59 @@ export function AgentComposer(props: AgentComposerProps) {
     setEffortPickerOpen(true);
   };
 
+  // Pre-warm the wiki entry cache so `[[` completion opens with 0ms local hits.
+  useEffect(() => {
+    void warmWikiEntryCache();
+  }, []);
+
+  // Reset wikilink completion when switching agents.
+  useEffect(() => {
+    setWikiQuery(null);
+  }, [activeAgent]);
+
+  // Restore caret after `【【` → `[[` conversion or wikilink insertion.
+  useEffect(() => {
+    const caret = pendingCaretRef.current;
+    if (caret === null) return;
+    pendingCaretRef.current = null;
+    const el = textareaRef.current;
+    if (el && document.activeElement === el) {
+      el.setSelectionRange(caret, caret);
+    }
+  }, [visibleDraft]);
+
+  // Stream wiki entry suggestions for the active `[[query` token.
+  useEffect(() => {
+    if (!wikiQuery) {
+      setWikiItems([]);
+      setWikiLoading(false);
+      return;
+    }
+    setWikiActiveIndex(0);
+    return queryWikiSuggestions(wikiQuery.query, (items, loading) => {
+      setWikiItems(items);
+      setWikiLoading(loading);
+      setWikiActiveIndex((prev) => (items.length === 0 ? 0 : Math.min(prev, items.length - 1)));
+    });
+  }, [wikiQuery?.start, wikiQuery?.query]);
+
+  const syncWikiQuery = (value: string, selStart: number, selEnd: number) => {
+    const next = findActiveWikiLinkQuery(value, selStart, selEnd);
+    setWikiQuery(next);
+    if (next) {
+      setModelPickerOpen(false);
+      setEffortPickerOpen(false);
+    }
+  };
+
+  const selectWikiSuggestion = (title: string) => {
+    if (!wikiQuery) return;
+    const applied = applyWikiLinkCompletion(visibleDraft, wikiQuery, title);
+    pendingCaretRef.current = applied.caret;
+    setWikiQuery(null);
+    props.onDraftChange(applied.value + serializeContext(attachedDraft?.resources ?? []));
+  };
+
   // Re-read the effective effort whenever the active agent changes; the
   // model switch refreshes its own path.
   useEffect(() => {
@@ -202,16 +274,17 @@ export function AgentComposer(props: AgentComposerProps) {
   // already folding away. Both pills stay excluded: their own clicks go
   // through the toggles.
   useEffect(() => {
-    if (!modelPickerOpen && !effortPickerOpen) return;
+    if (!modelPickerOpen && !effortPickerOpen && !wikiOpen) return;
     const onPointerDown = (event: PointerEvent) => {
       if (!(event.target instanceof Element)) return;
       if (event.target.closest("[data-composer-popover]")) return;
       setModelPickerOpen(false);
       setEffortPickerOpen(false);
+      setWikiQuery(null);
     };
     document.addEventListener("pointerdown", onPointerDown, true);
     return () => document.removeEventListener("pointerdown", onPointerDown, true);
-  }, [modelPickerOpen, effortPickerOpen]);
+  }, [modelPickerOpen, effortPickerOpen, wikiOpen]);
 
   return (
     <form
@@ -345,6 +418,44 @@ export function AgentComposer(props: AgentComposerProps) {
           )}
         </div>
       )}
+      {/* Wikilink completion popover triggered by `[[` or `【【`. */}
+      {wikiOpen && (
+        <div
+          data-composer-popover=""
+          data-testid="composer-wikilink-menu"
+          role="listbox"
+          className="absolute inset-x-2 bottom-full z-30 mb-2 max-h-64 overflow-y-auto rounded-xl border bg-popover p-1 text-popover-foreground shadow-lg sm:inset-x-3"
+        >
+          {wikiItems.length > 0 ? (
+            wikiItems.map((item, index) => {
+              const active = index === wikiActiveIndex;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="option"
+                  aria-selected={active}
+                  data-wikilink-option={item.title}
+                  onMouseDown={(event) => {
+                    event.preventDefault();
+                    selectWikiSuggestion(item.title);
+                  }}
+                  onMouseEnter={() => setWikiActiveIndex(index)}
+                  className={cn(
+                    "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-none transition-colors",
+                    active ? "bg-accent text-accent-foreground" : "hover:bg-accent/60",
+                  )}
+                >
+                  <BookOpen className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 flex-1 truncate">{item.title}</span>
+                </button>
+              );
+            })
+          ) : (
+            <div className="px-2.5 py-1.5 text-xs text-muted-foreground" data-wiki-hint-loading="">…</div>
+          )}
+        </div>
+      )}
       <div className="rounded-2xl border border-border bg-card shadow-xs transition-colors focus-within:border-muted-foreground/50">
         {imageError && <p role="alert" className="px-3 pt-2 text-xs text-destructive">{imageError}</p>}
         {pasting && <p role="status" className="px-3 pt-2 text-xs text-muted-foreground">{t("image.reading")}</p>}
@@ -353,9 +464,54 @@ export function AgentComposer(props: AgentComposerProps) {
         </DraftContextAttachments>
         <div className="flex items-end gap-2 px-2.5 pt-2">
           <Textarea
+            ref={textareaRef}
             value={visibleDraft}
             rows={1}
-            onChange={(event) => props.onDraftChange(event.target.value + serializeContext(attachedDraft?.resources ?? []))}
+            onCompositionStart={() => {
+              composingRef.current = true;
+            }}
+            onCompositionEnd={(event) => {
+              composingRef.current = false;
+              const el = event.currentTarget;
+              const selStart = el.selectionStart ?? el.value.length;
+              const selEnd = el.selectionEnd ?? selStart;
+              const converted = convertChineseBracketsInText(el.value, selStart, selEnd);
+              if (converted) {
+                pendingCaretRef.current = converted.caret;
+                syncWikiQuery(converted.value, converted.caret, converted.caret);
+                props.onDraftChange(converted.value + serializeContext(attachedDraft?.resources ?? []));
+              } else {
+                syncWikiQuery(el.value, selStart, selEnd);
+              }
+            }}
+            onChange={(event) => {
+              const el = event.currentTarget;
+              let nextValue = el.value;
+              let selStart = el.selectionStart ?? nextValue.length;
+              let selEnd = el.selectionEnd ?? selStart;
+              if (!composingRef.current) {
+                const converted = convertChineseBracketsInText(nextValue, selStart, selEnd);
+                if (converted) {
+                  nextValue = converted.value;
+                  selStart = converted.caret;
+                  selEnd = converted.caret;
+                  pendingCaretRef.current = converted.caret;
+                }
+                syncWikiQuery(nextValue, selStart, selEnd);
+              }
+              props.onDraftChange(nextValue + serializeContext(attachedDraft?.resources ?? []));
+            }}
+            onClick={(event) => {
+              const el = event.currentTarget;
+              syncWikiQuery(el.value, el.selectionStart ?? 0, el.selectionEnd ?? 0);
+            }}
+            onKeyUp={(event) => {
+              if (composingRef.current) return;
+              if (event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "Home" || event.key === "End") {
+                const el = event.currentTarget;
+                syncWikiQuery(el.value, el.selectionStart ?? 0, el.selectionEnd ?? 0);
+              }
+            }}
             onPaste={async event => {
               const files = Array.from(event.clipboardData.items).filter(item => item.kind === "file" && item.type.startsWith("image/")).map(item => item.getAsFile()).filter((file): file is File => Boolean(file));
               if (!files.length || !imagePaste) return;
@@ -389,7 +545,37 @@ export function AgentComposer(props: AgentComposerProps) {
             onKeyDown={(event) => {
               if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && hasContent && !pasting && busy !== "send") {
                 event.preventDefault();
+                setWikiQuery(null);
                 props.onSend();
+                return;
+              }
+              if (wikiOpen && !composingRef.current) {
+                if (event.key === "ArrowDown") {
+                  event.preventDefault();
+                  if (wikiItems.length > 0) setWikiActiveIndex((i) => (i + 1) % wikiItems.length);
+                  return;
+                }
+                if (event.key === "ArrowUp") {
+                  event.preventDefault();
+                  if (wikiItems.length > 0) setWikiActiveIndex((i) => (i - 1 + wikiItems.length) % wikiItems.length);
+                  return;
+                }
+                if (
+                  (event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) ||
+                  event.key === "Tab"
+                ) {
+                  if (wikiItems.length > 0) {
+                    event.preventDefault();
+                    selectWikiSuggestion(wikiItems[wikiActiveIndex]?.title ?? wikiItems[0].title);
+                    return;
+                  }
+                }
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setWikiQuery(null);
+                  return;
+                }
               }
             }}
             aria-label={t("composer.placeholder")}

@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use tokio::sync::{broadcast, mpsc, oneshot};
 
-use crate::cells::{Cell, CellInput};
+use crate::cells::{CanvasEdge, CanvasEdgeInput, CanvasPatch, Cell, CellInput};
 use crate::error::{Error, Result};
 use crate::storage::types::{
     AttachmentMeta, EntryVersionSummary, KnowledgeEntryData, ListEntrySummary, ListFilter,
@@ -19,10 +19,11 @@ use crate::storage::types::{
 };
 use crate::types::{RewrittenLinkSource, UpdateMetaOutcome};
 
-/// 供 Agent 编辑的词条、cell 和修订号。
+/// 供 Agent 编辑的词条、cell、画布边和修订号。
 pub struct CellDocument {
     pub entry: KnowledgeEntryData,
     pub cells: Vec<Cell>,
+    pub edges: Vec<CanvasEdge>,
     pub revision: i64,
 }
 
@@ -82,17 +83,29 @@ pub enum WikiCommand {
         id: uuid::Uuid,
         reply: oneshot::Sender<Result<Vec<crate::cells::Cell>>>,
     },
+    ListEdges {
+        id: uuid::Uuid,
+        reply: oneshot::Sender<Result<Vec<CanvasEdge>>>,
+    },
     GetCellDocument {
         id: uuid::Uuid,
         reply: oneshot::Sender<Result<CellDocument>>,
     },
-    /// 整篇替换词条的 cell，拒绝过期的 mtime 或修订号。
+    /// 整篇替换词条的 cell（及可选的画布边），拒绝过期的 mtime 或修订号。
     SetCells {
         id: uuid::Uuid,
         cells: Vec<crate::cells::CellInput>,
+        edges: Option<Vec<CanvasEdgeInput>>,
         expected_mtime: Option<i64>,
         expected_revision: Option<i64>,
         reply: oneshot::Sender<Result<KnowledgeEntryData>>,
+    },
+    /// 轻量增量更新画布布局与连线批注，不重写正文投影与版本快照。
+    PatchCanvas {
+        id: uuid::Uuid,
+        expected_mtime: Option<i64>,
+        patch: CanvasPatch,
+        reply: oneshot::Sender<Result<(i64, Vec<CanvasEdge>)>>,
     },
     ListVersions {
         id: uuid::Uuid,
@@ -242,8 +255,10 @@ impl WikiCommand {
             WikiCommand::UpdateEntryBatch { .. } => "UpdateEntryBatch",
             WikiCommand::RewriteEntryLinks { .. } => "RewriteEntryLinks",
             WikiCommand::ListCells { .. } => "ListCells",
+            WikiCommand::ListEdges { .. } => "ListEdges",
             WikiCommand::GetCellDocument { .. } => "GetCellDocument",
             WikiCommand::SetCells { .. } => "SetCells",
+            WikiCommand::PatchCanvas { .. } => "PatchCanvas",
             WikiCommand::ListVersions { .. } => "ListVersions",
             WikiCommand::GetVersion { .. } => "GetVersion",
             WikiCommand::RestoreVersion { .. } => "RestoreVersion",
@@ -543,14 +558,19 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
                 WikiCommand::ListCells { id, reply } => {
                     let _ = reply.send(self.store.list_cells(id).await.map_err(Error::from));
                 }
+                WikiCommand::ListEdges { id, reply } => {
+                    let _ = reply.send(self.store.list_edges(id).await.map_err(Error::from));
+                }
                 WikiCommand::GetCellDocument { id, reply } => {
                     let result = async {
                         let entry = self.store.get_entry(id).await?;
                         let cells = self.store.list_cells(id).await?;
+                        let edges = self.store.list_edges(id).await?;
                         let revision = self.store.latest_revision(id).await?;
                         Ok(CellDocument {
                             entry,
                             cells,
+                            edges,
                             revision,
                         })
                     }
@@ -560,6 +580,7 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
                 WikiCommand::SetCells {
                     id,
                     mut cells,
+                    edges,
                     expected_mtime,
                     expected_revision,
                     reply,
@@ -579,9 +600,43 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
                             .timestamp()
                             .max(entry.mtime.saturating_add(1));
                         self.store
-                            .set_cells_checked(entry.clone(), &cells, expected_revision)
+                            .set_cells_and_edges_checked(
+                                entry.clone(),
+                                &cells,
+                                edges.as_deref(),
+                                expected_revision,
+                            )
                             .await?;
                         Ok(entry)
+                    }
+                    .await
+                    .map_err(Error::from);
+                    if result.is_ok() {
+                        self.notify(WikiChange::Updated {
+                            ids: vec![id.to_string()],
+                        });
+                    }
+                    let _ = reply.send(result);
+                }
+                WikiCommand::PatchCanvas {
+                    id,
+                    expected_mtime,
+                    patch,
+                    reply,
+                } => {
+                    let result = async {
+                        let entry = self.store.get_entry(id).await?;
+                        if expected_mtime.is_some_and(|mtime| entry.mtime != mtime) {
+                            return Err(crate::storage::error::Error::Stale);
+                        }
+                        let new_mtime = chrono::Utc::now()
+                            .timestamp()
+                            .max(entry.mtime.saturating_add(1));
+                        let edges = self
+                            .store
+                            .patch_canvas(id, expected_mtime, new_mtime, &patch)
+                            .await?;
+                        Ok((new_mtime, edges))
                     }
                     .await
                     .map_err(Error::from);
@@ -988,6 +1043,12 @@ impl WikiHandle {
             .await
     }
 
+    /// 词条画布上的连线与关系批注。
+    pub async fn list_edges(&self, id: uuid::Uuid) -> Result<Vec<CanvasEdge>> {
+        self.call(|reply| WikiCommand::ListEdges { id, reply })
+            .await
+    }
+
     /// 整篇替换词条的 cell。`content` 变成 cell 的投影,`mtime` 由 worker
     /// 更新,索引与版本快照一并重建。`expected_mtime` 过期返回
     /// [`crate::storage::error::Error::Stale`]。返回写入后的词条。
@@ -997,11 +1058,38 @@ impl WikiHandle {
         cells: Vec<crate::cells::CellInput>,
         expected_mtime: i64,
     ) -> Result<KnowledgeEntryData> {
+        self.set_cells_and_edges(id, cells, None, expected_mtime)
+            .await
+    }
+
+    pub async fn set_cells_and_edges(
+        &self,
+        id: uuid::Uuid,
+        cells: Vec<crate::cells::CellInput>,
+        edges: Option<Vec<CanvasEdgeInput>>,
+        expected_mtime: i64,
+    ) -> Result<KnowledgeEntryData> {
         self.call(|reply| WikiCommand::SetCells {
             id,
             cells,
+            edges,
             expected_mtime: Some(expected_mtime),
             expected_revision: None,
+            reply,
+        })
+        .await
+    }
+
+    pub async fn patch_canvas(
+        &self,
+        id: uuid::Uuid,
+        expected_mtime: Option<i64>,
+        patch: CanvasPatch,
+    ) -> Result<(i64, Vec<CanvasEdge>)> {
+        self.call(|reply| WikiCommand::PatchCanvas {
+            id,
+            expected_mtime,
+            patch,
             reply,
         })
         .await
@@ -1021,6 +1109,7 @@ impl WikiHandle {
         self.call(|reply| WikiCommand::SetCells {
             id,
             cells,
+            edges: None,
             expected_mtime: None,
             expected_revision: Some(revision),
             reply,

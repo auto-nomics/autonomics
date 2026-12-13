@@ -151,6 +151,7 @@ export function AgentCell({
   body,
   editing,
   saving,
+  fullscreen = false,
   onStartEdit,
   onCancelEdit,
   onBind,
@@ -158,6 +159,7 @@ export function AgentCell({
   body: AgentBody | null;
   editing: boolean;
   saving: boolean;
+  fullscreen?: boolean;
   onStartEdit: () => void;
   onCancelEdit: () => void;
   onBind: (next: AgentBody) => Promise<boolean>;
@@ -181,11 +183,13 @@ export function AgentCell({
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target;
       if (!(target instanceof Node)) return;
-      const cell = rootRef.current?.closest("[data-cell-kind='agent']") ?? rootRef.current;
+      const cell = rootRef.current?.closest("[data-canvas-cell-boundary], [data-cell-kind='agent']") ?? rootRef.current;
       if (cell?.contains(target)) return;
       if (
         target instanceof Element
-        && target.closest("[role='dialog'], [role='alertdialog'], [role='menu'], [role='listbox'], [data-slot='popover-content']")
+        && target.closest(
+          "[role='dialog'], [role='alertdialog'], [role='menu'], [role='listbox'], [data-slot='popover-content'], [data-slot='dialog-content'], [data-slot='select-content'], [data-slot='dropdown-menu-content']",
+        )
       ) {
         return;
       }
@@ -256,7 +260,7 @@ export function AgentCell({
       );
     }
     return (
-      <div ref={rootRef}>
+      <div ref={rootRef} className={fullscreen ? "min-h-0 flex-1 overflow-y-auto" : undefined}>
         <ExistingAgentPicker
           saving={saving}
           onSelect={handleSelectAgent}
@@ -304,7 +308,7 @@ export function AgentCell({
   return (
     <div
       ref={rootRef}
-      className="flex min-w-0 flex-col"
+      className={fullscreen ? "flex h-full min-h-0 flex-1 min-w-0 flex-col" : "flex min-h-full min-w-0 flex-col"}
       data-agent-cell={agentPath}
     >
       <div
@@ -365,7 +369,7 @@ export function AgentCell({
       </div>
 
       {editing && picking ? (
-        <div className="p-3">
+        <div className={fullscreen ? "min-h-0 flex-1 overflow-y-auto p-3" : "p-3"}>
           <ExistingAgentPicker
             currentAgentId={agentId}
             currentAgentPath={agentPath}
@@ -375,7 +379,7 @@ export function AgentCell({
           />
         </div>
       ) : missing ? (
-        <div className="flex flex-col gap-2 p-3 text-sm">
+        <div className={fullscreen ? "flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3 text-sm" : "flex flex-col gap-2 p-3 text-sm"}>
           <div className="flex items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
             <AlertTriangle className="size-4 shrink-0" />
             <span className="flex-1">引用的 Agent（{agentPath}）在 agent.db 中不存在或已删除。</span>
@@ -405,12 +409,19 @@ export function AgentCell({
             display={runtime.display}
             onBranch={handleBranch}
             emptyMessage={editing ? t("transcript.empty") : "暂无对话记录，双击进入编辑模式发送消息"}
-            autoHeight
-            contentClassName="space-y-3 py-3 px-0"
+            autoHeight={!fullscreen}
+            contentClassName={fullscreen ? "space-y-3 py-3 px-2" : "space-y-3 py-3 px-0"}
           />
 
           {editing && (
-            <div data-agent-cell-composer="">
+            <div
+              className={
+                fullscreen
+                  ? "shrink-0 pt-2"
+                  : "sticky bottom-0 z-10 -mx-3.5 mt-auto -mb-3 shrink-0 bg-card/95 px-3.5 pt-2 pb-3 backdrop-blur-sm"
+              }
+              data-agent-cell-composer=""
+            >
               <QueuedMessages messages={queued} />
               <AgentComposer
                 activeAgent={agentPath}

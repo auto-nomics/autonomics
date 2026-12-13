@@ -37,8 +37,13 @@ export type Quiz = {
   questions?: { questionId: number; questionText: string; answer: string }[];
 };
 
+/** A group cell is a visual/spatial container on the canvas. */
+export type GroupBody = { label: string };
+
 export const CELL_KINDS: CellKindDef[] = [
   { name: "md", label: "Markdown", description: "自由书写的 Markdown 段落。", emptyBody: () => "" },
+  { name: "note", label: "批注", description: "画布上的自由批注便签，支持 Markdown 与双链。", emptyBody: () => "" },
+  { name: "group", label: "分组", description: "画布区域分组框，移动分组时同步带动内部卡片。", emptyBody: () => ({ label: "未命名分组" }) },
   { name: "plan", label: "计划", description: "带链接的步骤清单，可为每一步向 Agent 发任务。", emptyBody: () => ({ steps: [], notes: "" }) },
   { name: "image", label: "图片", description: "词条拥有的一张图片。", emptyBody: () => ({ entry_id: "", attachment_id: "", filename: "" }) },
   { name: "demo", label: "演示", description: "词条拥有的一个可运行的演示。", emptyBody: () => ({ entry_id: "", attachment_id: "", filename: "" }) },
@@ -91,6 +96,11 @@ export function quizOf(cell: { kind: string; body: unknown }): Quiz | null {
 }
 
 /** The existing agent handle an agent cell references; `null` while unbound. */
+export function groupOf(cell: { kind: string; body: unknown }): GroupBody {
+  const body = (cell.body ?? {}) as Partial<GroupBody>;
+  return { label: typeof body.label === "string" ? body.label : "" };
+}
+
 export function agentOf(cell: { kind: string; body: unknown }): AgentBody | null {
   if (cell.kind !== "agent") return null;
   const body = (cell.body ?? {}) as Partial<AgentBody>;

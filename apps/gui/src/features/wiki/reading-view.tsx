@@ -4,7 +4,7 @@
  * one-click create prompts) and copy-able code blocks; every cell is edited
  * on its own. The whole-document editor is the 编辑 side of the switch.
  */
-import { Loader2, Pencil, Trash2, X } from "lucide-react";
+import { Archive, ChevronDown, ChevronRight, Link2, Loader2, Pencil, Tags, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
@@ -12,10 +12,12 @@ import { useTranslation } from "react-i18next";
 import { gatewayRequest } from "@/gateway";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { TaskDialog } from "./task-board";
-import { CellDocument } from "./cell-document";
+import { WikiCanvas, type StoredCellsBridge } from "./canvas/wiki-canvas";
+import "./canvas/wiki-canvas.css";
+import { cellKind } from "./cell-kinds";
+import { cellSummary } from "./cell-renderers";
 import { formatTime, updateEntryMeta } from "./wiki-api";
 import type { UpdateWikiMetaBody, WikiEntry } from "./wiki-types";
 
@@ -327,10 +329,31 @@ export function ReadingView({
   const [taskSaving, setTaskSaving] = useState(false);
   const [taskError, setTaskError] = useState("");
   const [metaOpen, setMetaOpen] = useState(false);
+  const [propsOpen, setPropsOpen] = useState(() => {
+    try {
+      return window.localStorage.getItem("autonomics:wiki-props-open") === "true";
+    } catch {
+      return false;
+    }
+  });
+  const [rightDrawer, setRightDrawer] = useState<"none" | "stored" | "info">("none");
+  const [storedBridge, setStoredBridge] = useState<StoredCellsBridge | null>(null);
   const { t } = useTranslation("wiki");
   const entryIdRef = useRef(entry.id);
   const latestMtimeRef = useRef(entry.mtime);
   const metaSaveChainRef = useRef<Promise<void>>(Promise.resolve());
+
+  function toggleProps() {
+    setPropsOpen((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem("autonomics:wiki-props-open", String(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }
 
   useEffect(() => {
     entryIdRef.current = entry.id;
@@ -383,60 +406,182 @@ export function ReadingView({
     }
   }
 
+  const storedCount = storedBridge?.stored.length ?? 0;
+
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <div className="shrink-0 border-b px-2 py-1.5">
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex min-w-0 items-start gap-1">{navigation}<h1 className="min-w-0 break-words text-[15px] leading-6 font-semibold">{entry.title}</h1></div>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
+            {navigation}
+            <h1 className="min-w-0 truncate text-[15px] leading-6 font-semibold">{entry.title}</h1>
+            <button
+              type="button"
+              aria-expanded={propsOpen}
+              aria-label="展开或折叠词条属性"
+              title="展开或折叠词条属性"
+              onClick={toggleProps}
+              className="ml-1 inline-flex shrink-0 items-center gap-1 rounded-md border border-transparent px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-border hover:bg-accent hover:text-foreground"
+            >
+              {propsOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+              <Tags className="h-3 w-3" />
+              <span>属性</span>
+              {(entry.tags.length > 0 || entry.alias.length > 0) && (
+                <span className="rounded bg-muted px-1 text-[10px]">
+                  {entry.tags.length + entry.alias.length}
+                </span>
+              )}
+            </button>
+            {!propsOpen && entry.tags.length > 0 && (
+              <div className="hidden items-center gap-1 overflow-hidden md:flex">
+                {entry.tags.slice(0, 3).map((tag) => (
+                  <Badge key={tag} variant="secondary" className="px-1.5 py-0 text-[10px]">
+                    {tag}
+                  </Badge>
+                ))}
+                {entry.tags.length > 3 && (
+                  <span className="text-[10px] text-muted-foreground">+{entry.tags.length - 3}</span>
+                )}
+              </div>
+            )}
+          </div>
           <span className="flex shrink-0 items-center gap-1">
-            <Button size="icon-sm" variant="ghost" title={t("reading.editMeta")} aria-label={t("reading.editMeta")}
-              onClick={() => setMetaOpen(true)}><Pencil className="h-3.5 w-3.5" /></Button>
+            {storedCount > 0 && (
+              <Button
+                size="sm"
+                variant={rightDrawer === "stored" ? "secondary" : "ghost"}
+                className="h-7 gap-1 px-2 text-xs"
+                title="收纳的卡片"
+                onClick={() => setRightDrawer((cur) => (cur === "stored" ? "none" : "stored"))}
+              >
+                <Archive className="h-3.5 w-3.5" />
+                <span>收纳 ({storedCount})</span>
+              </Button>
+            )}
+            {footer && (
+              <Button
+                size="sm"
+                variant={rightDrawer === "info" ? "secondary" : "ghost"}
+                className="h-7 gap-1 px-2 text-xs"
+                title="关联链接与版本历史"
+                onClick={() => setRightDrawer((cur) => (cur === "info" ? "none" : "info"))}
+              >
+                <Link2 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">关联 / 历史</span>
+              </Button>
+            )}
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              title={t("reading.editMeta")}
+              aria-label={t("reading.editMeta")}
+              onClick={() => setMetaOpen(true)}
+            >
+              <Pencil className="h-3.5 w-3.5" />
+            </Button>
             <Button size="icon-sm" variant="ghost" title={t("reading.moveToRecycle")} onClick={() => void onDelete()}>
               <Trash2 className="h-3.5 w-3.5" />
             </Button>
           </span>
         </div>
       </div>
-      <ScrollArea className="min-h-0 flex-1" contentClassName="pl-0.5 pr-3 py-2">
-        {/* Obsidian-style properties block at the top of the content body,
-            inside the same max-width column as the note itself. */}
-        <div className="wiki-properties mx-auto mb-4 max-w-3xl text-xs">
-          <EditableListProperty
-            property="tags"
-            entryId={entry.id}
-            values={entry.tags}
-            badgeVariant="secondary"
-            editLabel={t("reading.editTags")}
-            placeholder={t("reading.addTagPlaceholder")}
-            addMorePlaceholder={t("reading.addMorePlaceholder")}
-            onCommit={tags => saveProperty({ tags })}
-          />
-          <EditableListProperty
-            property="aliases"
-            entryId={entry.id}
-            values={entry.alias}
-            badgeVariant="outline"
-            editLabel={t("reading.editAliases")}
-            placeholder={t("reading.addAliasPlaceholder")}
-            addMorePlaceholder={t("reading.addMorePlaceholder")}
-            onCommit={alias => saveProperty({ alias })}
-          />
-          <div className="wiki-properties-row" data-property="created">
-            <span className="wiki-properties-key">created</span>
-            <span className="text-muted-foreground">{formatTime(entry.ctime)}</span>
-          </div>
-          <div className="wiki-properties-row" data-property="modified">
-            <span className="wiki-properties-key">modified</span>
-            <span className="text-muted-foreground">{formatTime(entry.mtime)}</span>
+
+      {/* Collapsible top entry properties bar */}
+      {propsOpen && (
+        <div className="shrink-0 border-b bg-muted/25 px-4 py-2 text-xs" data-wiki-properties-panel="">
+          <div className="wiki-properties max-w-4xl">
+            <EditableListProperty
+              property="tags"
+              entryId={entry.id}
+              values={entry.tags}
+              badgeVariant="secondary"
+              editLabel={t("reading.editTags")}
+              placeholder={t("reading.addTagPlaceholder")}
+              addMorePlaceholder={t("reading.addMorePlaceholder")}
+              onCommit={(tags) => saveProperty({ tags })}
+            />
+            <EditableListProperty
+              property="aliases"
+              entryId={entry.id}
+              values={entry.alias}
+              badgeVariant="outline"
+              editLabel={t("reading.editAliases")}
+              placeholder={t("reading.addAliasPlaceholder")}
+              addMorePlaceholder={t("reading.addMorePlaceholder")}
+              onCommit={(alias) => saveProperty({ alias })}
+            />
+            <div className="flex flex-wrap items-center gap-6 pt-0.5 text-[11px] text-muted-foreground">
+              <span>created: {formatTime(entry.ctime)}</span>
+              <span>modified: {formatTime(entry.mtime)}</span>
+            </div>
           </div>
         </div>
-        {/* The body is a list of cells; each one is edited on its own. */}
-        <div className="mx-auto max-w-3xl">
-          <CellDocument entry={entry} onOpenEntry={onOpenEntry} onMissingLink={onMissingLink}
-            onTaskAnchor={setTaskAnchor} onSaved={() => onChanged()} />
-        </div>
-        {footer}
-      </ScrollArea>
+      )}
+
+      {/* Full-viewport 2D spatial canvas + optional slide-over drawer */}
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        <WikiCanvas
+          entry={entry}
+          onOpenEntry={onOpenEntry}
+          onMissingLink={onMissingLink}
+          onTaskAnchor={setTaskAnchor}
+          onSaved={() => onChanged()}
+          onStoredBridgeChange={setStoredBridge}
+        />
+
+        {rightDrawer !== "none" && (
+          <aside className="flex w-80 shrink-0 flex-col border-l bg-background shadow-lg">
+            <div className="flex items-center justify-between border-b px-3 py-2 text-xs font-semibold">
+              <span>{rightDrawer === "stored" ? `收纳的卡片 (${storedCount})` : "关联链接与版本历史"}</span>
+              <Button size="icon-xs" variant="ghost" onClick={() => setRightDrawer("none")} aria-label="关闭侧栏">
+                <X className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-3">
+              {rightDrawer === "stored" ? (
+                storedCount === 0 ? (
+                  <p className="text-xs text-muted-foreground">暂无收纳卡片</p>
+                ) : (
+                  <ul className="m-0 flex list-none flex-col gap-2 p-0">
+                    {storedBridge?.stored.map((cell) => (
+                      <li
+                        key={cell.id}
+                        data-stored-cell={cell.id}
+                        className="flex items-center gap-2 rounded-md border bg-card px-2.5 py-2 text-xs"
+                      >
+                        <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                          {cellKind(cell.kind).label}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate" title={cellSummary(cell)}>
+                          {cellSummary(cell)}
+                        </span>
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          onClick={() => storedBridge.restore(cell)}
+                        >
+                          放入画布
+                        </Button>
+                        <Button
+                          size="icon-xs"
+                          variant="ghost"
+                          aria-label="删除收纳卡片"
+                          onClick={() => storedBridge.discard(cell)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                )
+              ) : (
+                footer
+              )}
+            </div>
+          </aside>
+        )}
+      </div>
+
       <TaskDialog
         open={Boolean(taskAnchor)}
         anchor={taskAnchor}
@@ -444,10 +589,13 @@ export function ReadingView({
         submitError={taskError}
         instruction={taskInstruction}
         onInstruction={setTaskInstruction}
-        onAnchor={(value) => { setTaskAnchor(value); if (!value) setTaskError(""); }}
+        onAnchor={(value) => {
+          setTaskAnchor(value);
+          if (!value) setTaskError("");
+        }}
         onSubmit={() => void submitTask()}
       />
-      <MetadataDialog entry={entry} open={metaOpen} onOpenChange={setMetaOpen} onSaved={entry => onChanged(entry)} />
+      <MetadataDialog entry={entry} open={metaOpen} onOpenChange={setMetaOpen} onSaved={(entry) => onChanged(entry)} />
     </div>
   );
 }

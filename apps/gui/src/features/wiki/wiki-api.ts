@@ -88,6 +88,54 @@ export async function createEntry(body: {
   return gatewayRequest("POST", "/wiki/entries", body);
 }
 
+/** 2D canvas geometry and visual styling persisted per cell. */
+export type CellLayout = {
+  x?: number | null;
+  y?: number | null;
+  width?: number | null;
+  height?: number | null;
+  color?: string;
+  z_index?: number;
+  collapsed?: boolean;
+};
+
+export type EdgeSide = "auto" | "top" | "right" | "bottom" | "left";
+export type EdgeEnd = "none" | "arrow";
+export type EdgeStyle = "bezier" | "straight" | "step";
+
+export type CanvasEdge = {
+  id: string;
+  from_cell_id: string;
+  from_side: EdgeSide;
+  from_end: EdgeEnd;
+  to_cell_id: string;
+  to_side: EdgeSide;
+  to_end: EdgeEnd;
+  label: string;
+  color: string;
+  style: EdgeStyle;
+};
+
+export type CanvasEdgeInput = Omit<CanvasEdge, "id"> & { id?: string };
+
+export type CellLayoutPatch = {
+  id: string;
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+  clear_height?: boolean;
+  color?: string;
+  z_index?: number;
+  collapsed?: boolean;
+};
+
+export type CanvasPatch = {
+  cell_layouts?: CellLayoutPatch[];
+  edges_upsert?: CanvasEdgeInput[];
+  edge_ids_delete?: string[];
+};
+
 /** One cell of an entry. `body` is the cell's structured body for its kind. */
 export type WikiCell = {
   id: string;
@@ -96,20 +144,54 @@ export type WikiCell = {
   body: unknown;
   /** A stored cell belongs to the entry without being shown in its flow. */
   stored?: boolean;
+  /** Optional 2D canvas layout metadata. */
+  layout?: CellLayout;
 };
-export type WikiCells = { id: string; mtime: number; cells: WikiCell[] };
+export type WikiCells = { id: string; mtime: number; cells: WikiCell[]; edges?: CanvasEdge[] };
 
-/** The cells of an entry, in order. An entry without cells reports one Markdown cell. */
+/** The cells and canvas edges of an entry. An entry without cells reports one Markdown cell. */
 export async function getCells(entryId: string): Promise<WikiCells> {
   return gatewayRequest("GET", `/wiki/entries/${entryId}/cells`);
 }
 
+export type PutCellInput = {
+  id?: string;
+  kind: string;
+  body: unknown;
+  stored?: boolean;
+  layout?: CellLayout;
+};
+
 /**
- * Replace every cell of an entry. A cell without an `id` is created; the
- * others keep theirs. `mtime` is the value last read; a stale one answers 409.
+ * Replace every cell (and optionally edges) of an entry. A cell without an `id`
+ * is created; the others keep theirs. `mtime` is the value last read; a stale one answers 409.
  */
-export async function putCells(entryId: string, mtime: number, cells: { id?: string; kind: string; body: unknown }[]): Promise<WikiCells> {
-  return gatewayRequest("PUT", `/wiki/entries/${entryId}/cells`, { mtime, cells });
+export async function putCells(
+  entryId: string,
+  mtime: number,
+  cells: PutCellInput[],
+  edges?: CanvasEdgeInput[],
+): Promise<WikiCells> {
+  return gatewayRequest("PUT", `/wiki/entries/${entryId}/cells`, {
+    mtime,
+    cells,
+    ...(edges !== undefined ? { edges } : {}),
+  });
+}
+
+/**
+ * Lightweight incremental patch for 2D cell coordinates/sizes/colors and
+ * canvas edges/annotations. Does not rebuild BM25 or append content versions.
+ */
+export async function patchCanvas(
+  entryId: string,
+  expectedMtime: number | undefined,
+  patch: CanvasPatch,
+): Promise<{ id: string; mtime: number; edges: CanvasEdge[] }> {
+  return gatewayRequest("PATCH", `/wiki/entries/${entryId}/canvas`, {
+    expected_mtime: expectedMtime,
+    ...patch,
+  });
 }
 
 export async function updateEntryMeta(

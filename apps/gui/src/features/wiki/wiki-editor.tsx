@@ -208,7 +208,7 @@ function SidePanel({
 }) {
   const { t } = useTranslation("wiki");
   return (
-    <div className="mx-auto mt-12 max-w-3xl border-t pb-8 pt-4 text-sm" aria-label={t("surface.panelAria")}>
+    <div className="text-sm" aria-label={t("surface.panelAria")}>
       <LinksTab entry={entry} onNavigate={onNavigate} />
       <DetailSection title={t("surface.history")}><HistoryTab entry={entry} /></DetailSection>
     </div>

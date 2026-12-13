@@ -14,6 +14,7 @@ mod citations;
 mod create;
 mod delete;
 mod demos;
+mod edge_write;
 mod edit;
 mod get;
 mod links;
@@ -191,6 +192,7 @@ fn cell_json(cell: &crate::cells::Cell) -> Result<serde_json::Value, ToolError> 
         "kind": body.kind(),
         "body": body.as_json(),
         "stored": cell.stored,
+        "layout": cell.layout,
     }))
 }
 
@@ -219,6 +221,7 @@ impl EditableCells {
                 kind: cell.kind,
                 content: cell.content,
                 stored: cell.stored,
+                layout: cell.layout,
             })
             .collect();
         if cells.is_empty() && !document.entry.content.trim().is_empty() {
@@ -227,6 +230,7 @@ impl EditableCells {
                 kind: "md".into(),
                 content: document.entry.content,
                 stored: false,
+                layout: Default::default(),
             });
         }
         Ok(Self {
@@ -339,6 +343,10 @@ pub fn wiki_write_registrations(handle: Arc<WikiHandle>) -> Vec<ToolRegistration
         }
         .into(),
         cell_write::WikiWriteCellTool {
+            handle: handle.clone(),
+        }
+        .into(),
+        edge_write::WikiWriteEdgeTool {
             handle: handle.clone(),
         }
         .into(),

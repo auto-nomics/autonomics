@@ -512,6 +512,7 @@ mod tests {
                     })
                     .unwrap(),
                     stored: false,
+                    layout: Default::default(),
                 }],
             )
             .await

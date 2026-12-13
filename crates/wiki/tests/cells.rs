@@ -25,6 +25,7 @@ fn cell(kind: &str, content: &str) -> CellInput {
         kind: kind.into(),
         content: content.into(),
         stored: false,
+        layout: Default::default(),
     }
 }
 
@@ -217,6 +218,7 @@ fn stored_cells_stay_out_of_the_body_and_survive_whole_body_edits() {
         kind: "md".into(),
         content: "正文".into(),
         stored: false,
+        layout: Default::default(),
     }];
     assert_eq!(project(&cells), "正文");
     assert_eq!(
@@ -574,4 +576,186 @@ async fn agent_cell_hydrates_and_syncs_searchable_transcript_from_agent_db() {
         wiki.list_versions(entry_id).await.unwrap().len(),
         versions_before
     );
+}
+
+#[tokio::test]
+async fn canvas_layout_edges_note_group_and_lightweight_patch_round_trip() {
+    use wiki::cells::{
+        CanvasEdgeInput, CanvasPatch, CellKind, CellLayout, CellLayoutPatch, GroupBody, GroupCell,
+        NoteCell,
+    };
+
+    let storage = TursoWikiStorage::open_in_memory().await.unwrap();
+    let id = uuid::Uuid::new_v4();
+    storage
+        .create_entry(entry(id, "CanvasEntry", ""))
+        .await
+        .unwrap();
+
+    let e0 = storage.get_entry(id).await.unwrap();
+    let inputs = vec![
+        CellInput {
+            id: Some("c-md".into()),
+            kind: "md".into(),
+            content: "# 核心论点".into(),
+            stored: false,
+            layout: CellLayout {
+                x: Some(100.0),
+                y: Some(80.0),
+                width: Some(480.0),
+                height: None,
+                color: "1".into(),
+                z_index: 1,
+                collapsed: false,
+            },
+        },
+        CellInput {
+            id: Some("c-note".into()),
+            kind: NoteCell::NAME.into(),
+            content: "批注：需要复核样本量".into(),
+            stored: false,
+            layout: CellLayout {
+                x: Some(660.0),
+                y: Some(100.0),
+                width: Some(280.0),
+                height: Some(140.0),
+                color: "3".into(),
+                z_index: 2,
+                collapsed: false,
+            },
+        },
+        CellInput {
+            id: Some("c-group".into()),
+            kind: GroupCell::NAME.into(),
+            content: GroupCell::encode(&GroupBody {
+                label: "论证区".into(),
+            })
+            .unwrap(),
+            stored: false,
+            layout: CellLayout {
+                x: Some(60.0),
+                y: Some(40.0),
+                width: Some(920.0),
+                height: Some(420.0),
+                color: "5".into(),
+                z_index: 0,
+                collapsed: false,
+            },
+        },
+    ];
+    let edge_in = vec![CanvasEdgeInput {
+        id: Some("e1".into()),
+        from_cell_id: "c-md".into(),
+        from_side: "right".into(),
+        from_end: "none".into(),
+        to_cell_id: "c-note".into(),
+        to_side: "left".into(),
+        to_end: "arrow".into(),
+        label: "补充批注".into(),
+        color: "3".into(),
+        style: "bezier".into(),
+    }];
+
+    storage
+        .set_cells_and_edges_checked(
+            wiki::storage::types::KnowledgeEntryData {
+                mtime: e0.mtime + 1,
+                ..e0.clone()
+            },
+            &inputs,
+            Some(&edge_in),
+            None,
+        )
+        .await
+        .unwrap();
+
+    // Group does not pollute projected markdown; note does.
+    let updated = storage.get_entry(id).await.unwrap();
+    assert!(updated.content.contains("# 核心论点"));
+    assert!(updated.content.contains("批注：需要复核样本量"));
+    assert!(!updated.content.contains("论证区"));
+
+    let versions_before = storage.list_versions(id).await.unwrap().len();
+
+    // Lightweight patch moves cell and updates edge label without appending a version snapshot.
+    let edges = storage
+        .patch_canvas(
+            id,
+            Some(updated.mtime),
+            updated.mtime + 1,
+            &CanvasPatch {
+                cell_layouts: vec![CellLayoutPatch {
+                    id: "c-note".into(),
+                    x: Some(720.0),
+                    y: Some(150.0),
+                    width: None,
+                    height: None,
+                    clear_height: false,
+                    color: Some("4".into()),
+                    z_index: Some(5),
+                    collapsed: Some(true),
+                }],
+                edges_upsert: vec![CanvasEdgeInput {
+                    id: Some("e1".into()),
+                    from_cell_id: "c-md".into(),
+                    from_side: "right".into(),
+                    from_end: "none".into(),
+                    to_cell_id: "c-note".into(),
+                    to_side: "left".into(),
+                    to_end: "arrow".into(),
+                    label: "已复核".into(),
+                    color: "4".into(),
+                    style: "bezier".into(),
+                }],
+                edge_ids_delete: vec![],
+            },
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(edges.len(), 1);
+    assert_eq!(edges[0].label, "已复核");
+    assert_eq!(
+        storage.list_versions(id).await.unwrap().len(),
+        versions_before,
+        "patch_canvas should not create version snapshots"
+    );
+
+    let cells = storage.list_cells(id).await.unwrap();
+    let note = cells.iter().find(|c| c.id == "c-note").unwrap();
+    assert_eq!(note.layout.x, Some(720.0));
+    assert_eq!(note.layout.y, Some(150.0));
+    assert_eq!(note.layout.color, "4");
+    assert!(note.layout.collapsed);
+
+    // Removing the target cell prunes dangling edges automatically.
+    let after = storage.get_entry(id).await.unwrap();
+    storage
+        .set_cells_and_edges_checked(
+            wiki::storage::types::KnowledgeEntryData {
+                mtime: after.mtime + 1,
+                ..after
+            },
+            &[inputs[0].clone()],
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(storage.list_edges(id).await.unwrap().is_empty());
+
+    // Restoring the earlier version brings back the cells, layouts, and edges.
+    let latest_with_edge = storage
+        .list_versions(id)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|v| v.version == versions_before as i64)
+        .unwrap();
+    storage
+        .restore_version(id, latest_with_edge.version)
+        .await
+        .unwrap();
+    assert_eq!(storage.list_edges(id).await.unwrap().len(), 1);
+    assert_eq!(storage.list_cells(id).await.unwrap().len(), 3);
 }
