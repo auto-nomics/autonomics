@@ -51,6 +51,12 @@ impl RuntimeHost {
         // event makes the reply indistinguishable from a fresh
         // spawn, so frontends populate the reopened tab.
         if let Some(entry) = self.agents.get(child_path.as_str()) {
+            // A branch must always create a distinct child conversation rather
+            // than silently returning an existing live agent at the same path.
+            if fork.is_some() {
+                let _ = reply_tx.send(Err(crate::control::BRANCH_NAME_TAKEN.to_string()));
+                return;
+            }
             let info = self.snapshot_info(entry);
             let _ = reply_tx.send(Ok(child_path.as_str().to_string()));
             self.emit_host_event(super::super::events::HostEvent::AgentRegistered {

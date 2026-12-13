@@ -28,19 +28,32 @@ const history = [
 ];
 const posted = [];
 const mock = http.createServer((req, res) => {
-  const path = decodeURIComponent(new URL(req.url, 'http://mock').pathname);
+  // Match raw pathname without decoding so unencoded multi-segment agent paths
+  // (e.g. `/api/v1/agents//root/alpha/branch`) fail with 404 just like Axum.
+  const path = new URL(req.url, 'http://mock').pathname;
   const json = (body) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
   if (path === '/api/session') return json({});
   if (path === '/api/v1/state') return json(snapshot);
   if (path === '/api/v1/agents/a1/sessions/s1/history') return json({ messages: history });
+  if (path === '/api/v1/agents/%2Froot%2Falpha%2Fbranch/context') {
+    return json({ agent_id: 'b1', context: { id: 'bs1', title: '分支 · alpha', created_at: 2, last_active: 3 } });
+  }
+  if (path === '/api/v1/agents/b1/sessions/bs1/history') return json({ messages: history });
   if (path === '/api/v1/bib/collections/changes') return json({ revision: 0 });
-  if (path === '/api/v1/agents//root/alpha/branch' && req.method === 'POST') {
+  if (
+    (path === '/api/v1/agents/%2Froot%2Falpha/branch'
+      || path === '/api/v1/agents/%2Froot%2Falpha%2Fbranch/branch')
+    && req.method === 'POST'
+  ) {
     const chunks = [];
     req.on('data', chunk => chunks.push(chunk));
     req.on('end', () => {
       const body = JSON.parse(Buffer.concat(chunks).toString() || '{}');
-      posted.push(body);
-      json({ path: `/root/alpha/${body.name ?? 'branch-1'}` });
+      posted.push({ path, body });
+      const next = path === '/api/v1/agents/%2Froot%2Falpha/branch'
+        ? (posted.length === 1 ? '/root/alpha/branch' : '/root/alpha/branch_1')
+        : '/root/alpha/branch/branch';
+      json({ path: next });
     });
     return;
   }
@@ -104,24 +117,37 @@ try {
   // ── the question: the row is matched to its stored message ──
   await question.hover();
   await question.locator('xpath=ancestor::div[contains(@class,"group")][1]').getByRole('button', { name: '创建分支', exact: true }).click();
-    for (let attempt = 0; attempt < 100 && posted.length === 0; attempt++) await page.waitForTimeout(50);
+  for (let attempt = 0; attempt < 100 && posted.length === 0; attempt++) await page.waitForTimeout(50);
   assert.equal(posted.length, 1, 'one POST to /agents/{path}/branch');
-  assert.equal(posted[0].message_id, 'u1', 'the stored message behind the row');
-  assert.equal(posted[0].role, 'user');
+  assert.equal(posted[0].path, '/api/v1/agents/%2Froot%2Falpha/branch');
+  assert.equal(posted[0].body.message_id, 'u1', 'the stored message behind the row');
+  assert.equal(posted[0].body.role, 'user');
 
   // ── the new agent opens in a tab of its own ──
-  await page.getByRole('tab', { name: /branch-1/ }).first().waitFor({ timeout: 10_000 });
+  await page.getByRole('tab', { name: 'branch', exact: true }).first().waitFor({ timeout: 10_000 });
+
+  // ── branching from a branch agent whose own segment is named `branch` ──
+  const branchQuestion = page.getByText('第一问', { exact: true }).locator('visible=true');
+  await branchQuestion.waitFor({ state: 'visible', timeout: 10_000 });
+  await branchQuestion.hover();
+  await branchQuestion.locator('xpath=ancestor::div[contains(@class,"group")][1]').getByRole('button', { name: '创建分支', exact: true }).click();
+  for (let attempt = 0; attempt < 100 && posted.length === 1; attempt++) await page.waitForTimeout(50);
+  assert.equal(posted.length, 2, 'branching a `branch` agent encodes its full path');
+  assert.equal(posted[1].path, '/api/v1/agents/%2Froot%2Falpha%2Fbranch/branch');
+  assert.equal(posted[1].body.message_id, 'u1');
 
   // ── the answer: an assistant message can be branched from too ──
   await page.getByRole('tab', { name: 'alpha', exact: true }).click();
-  const answer = page.getByText('第一答', { exact: true }).first();
+  const answer = page.getByText('第一答', { exact: true }).locator('visible=true');
+  await answer.waitFor({ state: 'visible', timeout: 10_000 });
   await answer.hover();
   await page.waitForTimeout(150);
-  await page.getByRole('button', { name: '创建分支', exact: true }).last().click();
-  for (let attempt = 0; attempt < 100 && posted.length === 1; attempt++) await page.waitForTimeout(50);
-  assert.equal(posted.length, 2);
-  assert.equal(posted[1].message_id, 'a1m');
-  assert.equal(posted[1].role, 'assistant');
+  await answer.locator('xpath=ancestor::div[contains(@class,"group")][1]').getByRole('button', { name: '创建分支', exact: true }).click();
+  for (let attempt = 0; attempt < 100 && posted.length === 2; attempt++) await page.waitForTimeout(50);
+  assert.equal(posted.length, 3);
+  assert.equal(posted[2].path, '/api/v1/agents/%2Froot%2Falpha/branch');
+  assert.equal(posted[2].body.message_id, 'a1m');
+  assert.equal(posted[2].body.role, 'assistant');
 
   assert.deepEqual(errors, [], 'no page errors');
   console.log('agent-branch: all assertions passed');

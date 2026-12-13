@@ -52,7 +52,7 @@ function normalizeApiPath(path: string): string {
   const pathname = queryStart < 0 ? trimmed : trimmed.slice(0, queryStart);
   const query = queryStart < 0 ? "" : trimmed.slice(queryStart);
   const agents = pathname.match(
-    /^\/agents\/(.+?)((?:\/(?:messages|cancel|compact|config|dag|model|sessions|shutdown))(?:\/.*)?)$/,
+    /^\/agents\/(.+)(\/(?:branch|browser|cancel|compact|config|context|dag|flow|messages|model|shutdown)|\/sessions\/.+)$/,
   );
   if (!agents) return trimmed;
   const agentPath = agents[1].includes("%")
@@ -93,7 +93,7 @@ export async function gatewayRequest(
   signal?.addEventListener("abort",cancel,{once:true});
   try {
     if (isTauri) {
-      const result = await tauriInvoke<{data:any}>("api",{method,path,body:body===undefined?null:body,requestId:id??null});
+      const result = await tauriInvoke<{data:any}>("api",{method,path:normalizeApiPath(path),body:body===undefined?null:body,requestId:id??null});
       signal?.throwIfAborted();return result.data;
     }
     const response = await fetch(webApiPath(path), {

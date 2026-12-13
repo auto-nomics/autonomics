@@ -138,7 +138,7 @@ pub(crate) async fn deliver_message(
     responses(
         (status = 200, description = "The branch was created", body = BranchAgentResponse),
         (status = 400, description = "The message to branch at is not in the conversation"),
-        (status = 404, description = "Agent is not in the live registry"),
+        (status = 404, description = "Agent not found"),
         (status = 409, description = "No model configured, or the conversation has not started"),
         (status = 503, description = "Host runtime did not answer in time")
     )
@@ -148,21 +148,44 @@ pub(crate) async fn branch_agent(
     Path(name): Path<String>,
     Json(req): Json<BranchAgentRequest>,
 ) -> GatewayResult<Json<BranchAgentResponse>> {
-    let info = state.control.get_agent_info(&name).await.ok_or_else(|| {
-        GatewayError::Status(StatusCode::NOT_FOUND, format!("agent '{name}' is not live"))
-    })?;
-    let parent_path: agentik_types::AgentPath = info
-        .path
-        .parse()
-        .map_err(|e| format!("invalid agent path `{}`: {e}", info.path))?;
-    // The branch is of the same kind and preferences as its parent.
-    let mut config = state
-        .infra
-        .storage
-        .get_agent_by_name(info.path.as_str())
+    // Resolve from the live registry first, falling back to storage so dormant
+    // (persisted-only) agents can also be branched without waking them first.
+    let live_path = state
+        .control
+        .get_agent_info(&name)
         .await
-        .ok()
-        .flatten()
+        .and_then(|info| info.path.parse::<agentik_types::AgentPath>().ok());
+    let stored_record = match &live_path {
+        Some(path) => state
+            .infra
+            .storage
+            .get_agent_by_name(path.as_str())
+            .await
+            .map_err(|e| GatewayError::Message(e.to_string()))?,
+        None => state
+            .infra
+            .storage
+            .get_agent_by_name(&name)
+            .await
+            .map_err(|e| GatewayError::Message(e.to_string()))?,
+    };
+    let parent_path = match live_path {
+        Some(path) => path,
+        None => match &stored_record {
+            Some(record) => record
+                .name
+                .parse::<agentik_types::AgentPath>()
+                .map_err(|e| format!("invalid agent path `{}`: {e}", record.name))?,
+            None => {
+                return Err(GatewayError::Status(
+                    StatusCode::NOT_FOUND,
+                    format!("agent '{name}' not found"),
+                ));
+            }
+        },
+    };
+    // The branch is of the same kind and preferences as its parent.
+    let mut config = stored_record
         .map(|record| agentik_core::AgentProfileConfig::from_json(&record.config_json))
         .unwrap_or_else(|| {
             agentik_core::AgentProfileConfig::new(agentik_core::AgentKind::Researcher)
@@ -201,7 +224,7 @@ pub(crate) async fn branch_agent(
     // The name is the caller's, or the first free one of the default series.
     let wanted = req.name.clone().unwrap_or_else(|| "branch".to_string());
     let mut last_error = String::new();
-    for candidate in std::iter::once(wanted.clone()).chain((1..=50).map(|n| format!("branch-{n}")))
+    for candidate in std::iter::once(wanted.clone()).chain((1..=50).map(|n| format!("branch_{n}")))
     {
         match state
             .control

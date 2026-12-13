@@ -356,7 +356,8 @@ mod tests {
             "the branch ends on the last message of the exchange"
         );
 
-        // The name belongs to that conversation now.
+        // The name belongs to that conversation now — both in storage and while
+        // the branch is still live in the registry.
         let again = seed_branch(
             storage.as_ref(),
             "/root/parent",
@@ -369,5 +370,25 @@ mod tests {
         )
         .await;
         assert_eq!(again.unwrap_err(), BRANCH_NAME_TAKEN);
+
+        let control = host.control();
+        let parent_for_retry = AgentPath::try_from("/root/parent").unwrap();
+        let live_conflict = tokio::spawn(async move {
+            control
+                .branch_agent(
+                    "branch",
+                    &parent_for_retry,
+                    agentik_core::AgentProfileConfig::new(agentik_core::AgentKind::Researcher),
+                    None,
+                    ForkRequest {
+                        message_id: None,
+                        role: ForkRole::User,
+                        ordinal: 1,
+                    },
+                )
+                .await
+        });
+        host.recv_and_process_command().await; // Spawn rejects live collision
+        assert_eq!(live_conflict.await.unwrap().unwrap_err(), BRANCH_NAME_TAKEN);
     }
 }

@@ -1778,3 +1778,117 @@ async fn wiki_write_is_published_as_a_wiki_frame() {
     );
     gateway_daemon.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn branch_agent_supports_encoded_paths_live_collisions_and_dormant_agents() {
+    use agentik_core::storage::AgentRecord;
+    use agentik_sdk::AgentMessageExt;
+    use agentik_sdk::types::messages::Message;
+    use serde_json::{Value, json};
+    use uuid::Uuid;
+
+    let daemon = gateway::testing::start_mock_gateway_with_model(
+        gateway::testing::scripted_text_model_n("unused", 0),
+    )
+    .await;
+    let storage = daemon.infra.storage.as_ref();
+    let base = format!("http://{}", daemon.addr);
+    let http = reqwest::Client::new();
+
+    // Seed a dormant (persisted-only, non-live) agent with a conversation.
+    let parent_id = Uuid::new_v4();
+    let parent_path = "/root/dormant";
+    storage
+        .upsert_agent(AgentRecord {
+            id: parent_id,
+            name: parent_path.into(),
+            config_json: agentik_core::AgentProfileConfig::new(agentik_core::AgentKind::Researcher)
+                .to_json(),
+            created_at: 1,
+            last_active: 1,
+        })
+        .await
+        .unwrap();
+    let session_id = Uuid::new_v4();
+    storage.start_session(parent_id, session_id).await.unwrap();
+    let user_msg = Message::user("first question");
+    let assistant_msg = Message::assistant_text("first answer");
+    storage.append_message(session_id, &user_msg).await.unwrap();
+    storage
+        .append_message(session_id, &assistant_msg)
+        .await
+        .unwrap();
+    storage
+        .bind_agent_context(parent_id, session_id)
+        .await
+        .unwrap();
+
+    // Unencoded multi-segment path does not match Axum's single-segment `{name}`.
+    let unencoded = http
+        .post(format!("{base}/api/v1/agents/{parent_path}/branch"))
+        .bearer_auth(&daemon.token)
+        .json(&json!({ "message_id": user_msg.id, "role": "user", "ordinal": 1 }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unencoded.status(), reqwest::StatusCode::NOT_FOUND);
+
+    // Dormant agent can be branched directly via percent-encoded path.
+    let first: Value = http
+        .post(format!("{base}/api/v1/agents/%2Froot%2Fdormant/branch"))
+        .bearer_auth(&daemon.token)
+        .json(&json!({ "message_id": user_msg.id, "role": "user", "ordinal": 1 }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(first["path"], "/root/dormant/branch");
+
+    // A second branch while `/root/dormant/branch` is live allocates `branch_1`.
+    let second: Value = http
+        .post(format!("{base}/api/v1/agents/%2Froot%2Fdormant/branch"))
+        .bearer_auth(&daemon.token)
+        .json(&json!({ "message_id": assistant_msg.id, "role": "assistant", "ordinal": 1 }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(second["path"], "/root/dormant/branch_1");
+
+    // Branching from the live child whose own segment is `branch` also works.
+    let nested: Value = http
+        .post(format!(
+            "{base}/api/v1/agents/%2Froot%2Fdormant%2Fbranch/branch"
+        ))
+        .bearer_auth(&daemon.token)
+        .json(&json!({ "message_id": user_msg.id, "role": "user", "ordinal": 1 }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(nested["path"], "/root/dormant/branch/branch");
+
+    // Unknown agent still returns 404.
+    let missing = http
+        .post(format!("{base}/api/v1/agents/%2Froot%2Fmissing/branch"))
+        .bearer_auth(&daemon.token)
+        .json(&json!({ "message_id": user_msg.id, "role": "user", "ordinal": 1 }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), reqwest::StatusCode::NOT_FOUND);
+
+    daemon.stop().await;
+}

@@ -98,6 +98,52 @@ fn encoded_segment(value: &str) -> String {
         .replace('?', "%3F")
 }
 
+const AGENT_LEAF_SUBPATHS: &[&str] = &[
+    "/branch",
+    "/browser",
+    "/cancel",
+    "/compact",
+    "/config",
+    "/context",
+    "/dag",
+    "/flow",
+    "/messages",
+    "/model",
+    "/shutdown",
+];
+
+fn normalize_api_path(path: &str) -> String {
+    let trimmed = path.trim_start_matches('/');
+    let (pathname, query) = match trimmed.find('?') {
+        Some(idx) => (&trimmed[..idx], &trimmed[idx..]),
+        None => (trimmed, ""),
+    };
+    let Some(rest) = pathname.strip_prefix("agents/") else {
+        return trimmed.to_string();
+    };
+    let split = AGENT_LEAF_SUBPATHS
+        .iter()
+        .find_map(|suffix| {
+            rest.strip_suffix(suffix)
+                .filter(|agent| !agent.is_empty())
+                .map(|agent| (agent, *suffix))
+        })
+        .or_else(|| {
+            let idx = rest.rfind("/sessions/")?;
+            let agent = &rest[..idx];
+            (!agent.is_empty()).then_some((agent, &rest[idx..]))
+        });
+    let Some((agent, tail)) = split else {
+        return trimmed.to_string();
+    };
+    let encoded_agent = if agent.contains('%') {
+        agent.to_string()
+    } else {
+        encoded_segment(agent)
+    };
+    format!("agents/{encoded_agent}{tail}{query}")
+}
+
 fn endpoint(base: &str, path: &str) -> String {
     let path = path.trim_start_matches('/');
     format!("{base}/{path}")
@@ -234,20 +280,7 @@ async fn api_request(
     let operation = async {
         let base = lock(&state.base).clone();
         let token = lock(&state.token).clone();
-        let path = path.trim_start_matches('/');
-        let normalized_path = if path.starts_with("agents/") {
-            match path.split_once('/') {
-                Some(("agents", rest)) => match rest.split_once('/') {
-                    Some((agent, tail)) => {
-                        format!("agents/{}/{}", encoded_segment(agent), tail)
-                    }
-                    None => format!("agents/{}", encoded_segment(rest)),
-                },
-                _ => path.to_string(),
-            }
-        } else {
-            path.to_string()
-        };
+        let normalized_path = normalize_api_path(&path);
 
         let verb = reqwest::Method::from_bytes(method.to_uppercase().as_bytes())
             .map_err(|error| format!("invalid HTTP method: {error}"))?;
@@ -783,6 +816,43 @@ mod tests {
         assert_eq!(event_boundary("id: 1\n\n"), Some((5, 7)));
         assert_eq!(event_boundary("id: 1\r\n\r\n"), Some((5, 9)));
         assert_eq!(event_boundary("id: 1\n"), None);
+    }
+
+    #[test]
+    fn normalizes_multi_segment_and_pre_encoded_agent_paths() {
+        assert_eq!(
+            normalize_api_path("/agents//root/alpha/branch"),
+            "agents/%2Froot%2Falpha/branch"
+        );
+        assert_eq!(
+            normalize_api_path("/agents//root/alpha/branch/branch"),
+            "agents/%2Froot%2Falpha%2Fbranch/branch"
+        );
+        assert_eq!(
+            normalize_api_path("/agents//root/alpha/branch/messages"),
+            "agents/%2Froot%2Falpha%2Fbranch/messages"
+        );
+        assert_eq!(
+            normalize_api_path("/agents/%2Froot%2Falpha/context"),
+            "agents/%2Froot%2Falpha/context"
+        );
+        assert_eq!(
+            normalize_api_path("/agents/a1/sessions/s1/history"),
+            "agents/a1/sessions/s1/history"
+        );
+        assert_eq!(
+            normalize_api_path("/agents//root/sessions/messages"),
+            "agents/%2Froot%2Fsessions/messages"
+        );
+        assert_eq!(
+            normalize_api_path("/agents//root/alpha/flow?limit=10"),
+            "agents/%2Froot%2Falpha/flow?limit=10"
+        );
+        assert_eq!(normalize_api_path("/agents"), "agents");
+        assert_eq!(
+            normalize_api_path("/bib/search/sessions"),
+            "bib/search/sessions"
+        );
     }
 }
 
