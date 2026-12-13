@@ -2,7 +2,7 @@
 
 Async Rust SDK for the [Enrichr](https://maayanlab.cloud/Enrichr/help#api)
 gene-set enrichment API and its Speedrichr background-corrected companion.
-The client layer has no DAG or agent-framework dependencies so either layer
+The client layer has no agent-framework dependencies so tools
 can wrap it independently, mirroring `string-sdk`.
 
 ## Coverage
@@ -54,7 +54,7 @@ are selected with `EnrichrClient::builder().host(EnrichrHost::Fly)` or
 `with_host`. `ENDPOINT_ENRICHR_URL` / `ENDPOINT_SPEEDRICHR_URL` override the
 defaults.
 
-## Agent and DAG integration
+## Agent tools
 
 `enrichr_registrations` exposes six agent tools:
 
@@ -65,20 +65,10 @@ defaults.
 - `enrichr_background_enrich`
 - `enrichr_gene_map`
 
-`nodes::Plugin` registers five DAG sources:
-
-- `source_enrichr_enrich`
-- `source_enrichr_libraries`
-- `source_enrichr_view_list`
-- `source_enrichr_genemap`
-- `source_enrichr_background_enrich`
-
-The plugin is registered by `nodes-io` in the default data-engine registry.
-
 ## Verification
 
 ```bash
 cargo test -p enrichr-sdk                                    # offline
 cargo test -p enrichr-sdk --test live -- --ignored           # network smoke
-cargo test -p enrichr-sdk --test e2e -- --ignored            # tools + DAG nodes
+cargo test -p enrichr-sdk --test e2e -- --ignored            # agent tools
 ```

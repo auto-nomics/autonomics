@@ -8,10 +8,6 @@ description = "Async Rust SDK for the Semantic Scholar Academic Graph API with a
 
 [dependencies]
 bib-types = { path = "../bib-types" }
-agentik-core = { path = "../agentik-core" }
-agentik-proc = { path = "../agentik-proc" }
-agentik-sdk = { path = "../agentik-sdk" }
-async-trait = { workspace = true }
 reqwest = { version = "0.13", features = ["json"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -19,7 +15,6 @@ thiserror = { workspace = true }
 httpdate = "1"
 tokio = { workspace = true, features = ["sync", "time"] }
 
-schemars.workspace = true
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util"] }
 serial_test = "3"

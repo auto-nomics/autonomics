@@ -10,11 +10,7 @@ description = "Async Rust SDK for the Enrichr and Speedrichr gene-set enrichment
 agentik-core = { path = "../agentik-core" }
 agentik-proc = { path = "../agentik-proc" }
 agentik-sdk = { path = "../agentik-sdk" }
-arrow-array.workspace = true
-arrow-schema.workspace = true
 async-trait = { workspace = true }
-dag-core = { path = "../dag-core" }
-datafusion.workspace = true
 reqwest = { version = "0.13", features = ["form", "json", "multipart"] }
 serde = { workspace = true }
 serde_json = { workspace = true }

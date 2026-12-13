@@ -1,9 +1,9 @@
 //! Async Rust SDK for the [STRING](https://string-db.org) protein
 //! association API.
 //!
-//! The crate is intentionally free of DAG and agent-framework dependencies:
-//! it provides typed HTTP operations and preview formatting that higher-level
-//! DAG nodes and agent tools can wrap without inheriting HTTP details.
+//! The client layer is intentionally free of agent-framework dependencies:
+//! it provides typed HTTP operations and preview formatting that the agent
+//! tools can wrap without inheriting HTTP details.
 //!
 //! Conventional STRING API calls require no API key. Only asynchronous
 //! Values/Ranks enrichment jobs require the free anonymous key returned by
@@ -12,7 +12,6 @@
 pub mod client;
 pub mod error;
 pub mod format;
-pub mod nodes;
 pub mod request;
 pub mod tools;
 pub mod types;

@@ -1,7 +1,7 @@
 //! # agentik-network — persistent mutable multi-agent topology routing.
 //!
 //! [`AgentNetwork`] is a long-lived topology manager (same lifetime as
-//! [`RuntimeHost`](runtime::RuntimeHost)). It owns a mutable
+//! `RuntimeHost` (runtime crate)). It owns a mutable
 //! [`NetworkGraph`] (petgraph-backed) that supports dynamic node/edge
 //! operations at runtime. Routing decisions are computed by
 //! [`process_event`](AgentNetwork::process_event), which returns

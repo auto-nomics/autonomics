@@ -8,7 +8,7 @@
 //!
 //! - **Query** ([`query::LiteratureGateway`]) — unified entry point that
 //!   searches PubMed and arXiv concurrently through a
-//!   single [`query::LiteratureSource`] trait. Consumed by the DAG evidence
+//!   single [`query::LiteratureSource`] trait. Consumed by the literature
 //!   nodes ([`nodes`]) — literature retrieval left the agent tool surface.
 //!
 //! Depends on [`bib_types`] for the canonical data model.
@@ -45,7 +45,6 @@ mod local_index;
 pub mod managed_fulltext;
 pub mod manuscript_citations;
 pub mod mineru;
-pub mod nodes;
 pub mod oa_fetch;
 pub mod pmc_pdf;
 #[cfg(feature = "pubmed_local")]

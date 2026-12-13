@@ -498,9 +498,21 @@ mod tests {
             metadata: None,
             target_id: target.id.clone(),
             source_ids: vec![source.id.clone()],
+            // The upsert assigns the citekey, so the revision must come from
+            // the database record, not the in-memory draft.
             expected_revisions: HashMap::from([
-                (target.id.clone(), bib_base::article_revision(&target)),
-                (source.id.clone(), bib_base::article_revision(&source)),
+                (
+                    target.id.clone(),
+                    bib_base::article_revision(
+                        &shared.bib.get_article(&target.id).await.unwrap().unwrap(),
+                    ),
+                ),
+                (
+                    source.id.clone(),
+                    bib_base::article_revision(
+                        &shared.bib.get_article(&source.id).await.unwrap().unwrap(),
+                    ),
+                ),
             ]),
         };
         let _ = merge(State(shared.clone()), Json(input)).await.unwrap();

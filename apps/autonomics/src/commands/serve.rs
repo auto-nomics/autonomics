@@ -45,8 +45,7 @@ pub fn run_serve(args: ServeArgs) -> color_eyre::Result<()> {
     // The daemon child (re-exec'd below) runs the real daemon in this
     // process; the launcher spawn-waits and returns.
     if args.action.is_none() && std::env::var_os(DAEMON_CHILD_ENV).is_none() {
-        let vault_env = vault_unlock_env()?;
-        return spawn_detached_and_wait(vault_env);
+        return spawn_detached_and_wait();
     }
     if matches!(args.action, Some(ServeAction::Restart)) {
         return restart_daemon();
@@ -93,11 +92,11 @@ pub fn run_serve(args: ServeArgs) -> color_eyre::Result<()> {
     // Bound the time the runtime waits for background tasks once the
     // foreground future returns. Without this, `Runtime::drop` blocks
     // indefinitely on tasks that don't observe the daemon's
-    // `CancellationToken` — e.g. `spawn_container_gc`'s infinite sleep
-    // loop — pinning the 25 GB `SharedInfra` and preventing the process
-    // from exiting after a graceful `serve stop`. Five seconds is enough
-    // for `bib-extraction-sweep` (one-shot) and the GC's current sweep;
-    // anything still running is forcibly cancelled.
+    // `CancellationToken` — an infinite sleep loop — pinning
+    // `SharedInfra` and preventing the process from exiting after a
+    // graceful `serve stop`. Five seconds is enough for
+    // `bib-extraction-sweep` (one-shot); anything still running is
+    // forcibly cancelled.
     runtime.shutdown_timeout(Duration::from_secs(5));
     Ok(())
 }
@@ -161,60 +160,7 @@ fn format_uptime(total_secs: u64) -> String {
     }
 }
 
-/// Re-execute this binary as a detached daemon child and wait until its
-/// gateway is ready, then return so the CLI exits and the terminal is
-/// freed. The child runs in its own process group with stdin/stdout
-/// closed and stderr piped back to the launcher — the daemon mirrors its
-/// startup log to stderr and only points fd 2 at /dev/null once bound
-/// (`detach_stdio_on_ready`), so a child that dies mid-startup can
-/// explain itself below. The daemon still survives the launcher, the
-/// terminal, and Ctrl+C; only `autonomics serve stop`
-/// (POST /gateway-shutdown) stops it.
-/// Interactively unlock the SSH credential vault on behalf of the daemon.
-///
-/// The daemon child runs in its own process group with stdin closed, so it
-/// can never prompt (a background read on the terminal would stop it with
-/// SIGTTIN). The launcher owns the terminal: when a sealed vault exists,
-/// the passphrase is unset, and this is an interactive launch, ask here —
-/// verified against the sealed bytes — and hand it to the child through
-/// the environment. Unattended launches keep today's loud daemon error.
-fn vault_unlock_env() -> color_eyre::Result<Vec<(&'static str, String)>> {
-    use std::io::IsTerminal;
-
-    if std::env::var_os("AUTONOMICS_SSH_PASSPHRASE").is_some() {
-        return Ok(Vec::new());
-    }
-    let Some(vault) = runtime::config::fixed_ssh_vault_path() else {
-        return Ok(Vec::new());
-    };
-    let sealed = match std::fs::read(&vault) {
-        Ok(sealed) => sealed,
-        Err(_) => return Ok(Vec::new()), // no vault yet: nothing to unlock
-    };
-    if !std::io::stdin().is_terminal() {
-        return Ok(Vec::new()); // unattended: the daemon explains loudly
-    }
-    eprintln!("{}", t!("cli.serve.vaultSealed", path = vault.display()));
-    for _ in 0..3 {
-        let Ok(passphrase) = rpassword::prompt_password(t!("cli.serve.vaultPassphrasePrompt"))
-        else {
-            return Ok(Vec::new());
-        };
-        if vfs::credential::CredentialVault::open(&sealed, &passphrase).is_ok() {
-            return Ok(vec![("AUTONOMICS_SSH_PASSPHRASE", passphrase)]);
-        }
-        eprintln!("{}", t!("cli.serve.vaultUnlockFailed"));
-    }
-    Err(color_eyre::eyre::eyre!(
-        "{}",
-        t!("cli.serve.vaultExhausted")
-    ))
-}
-
 fn restart_daemon() -> color_eyre::Result<()> {
-    // Unlock the vault before stopping the running daemon so an aborted or
-    // exhausted passphrase prompt never leaves the gateway down.
-    let vault_env = vault_unlock_env()?;
     let runtime = tokio::runtime::Runtime::new()
         .map_err(|e| color_eyre::eyre::eyre!("failed to build tokio runtime: {e}"))?;
     runtime.block_on(async move {
@@ -232,19 +178,26 @@ fn restart_daemon() -> color_eyre::Result<()> {
                 ));
             }
         }
-        spawn_detached_and_wait_async(vault_env).await
+        spawn_detached_and_wait_async().await
     })
 }
 
-fn spawn_detached_and_wait(vault_env: Vec<(&'static str, String)>) -> color_eyre::Result<()> {
+/// Re-execute this binary as a detached daemon child and wait until its
+/// gateway is ready, then return so the CLI exits and the terminal is
+/// freed. The child runs in its own process group with stdin/stdout
+/// closed and stderr piped back to the launcher — the daemon mirrors its
+/// startup log to stderr and only points fd 2 at /dev/null once bound
+/// (`detach_stdio_on_ready`), so a child that dies mid-startup can
+/// explain itself below. The daemon still survives the launcher, the
+/// terminal, and Ctrl+C; only `autonomics serve stop`
+/// (POST /gateway-shutdown) stops it.
+fn spawn_detached_and_wait() -> color_eyre::Result<()> {
     let runtime = tokio::runtime::Runtime::new()
         .map_err(|e| color_eyre::eyre::eyre!("failed to build tokio runtime: {e}"))?;
-    runtime.block_on(spawn_detached_and_wait_async(vault_env))
+    runtime.block_on(spawn_detached_and_wait_async())
 }
 
-async fn spawn_detached_and_wait_async(
-    vault_env: Vec<(&'static str, String)>,
-) -> color_eyre::Result<()> {
+async fn spawn_detached_and_wait_async() -> color_eyre::Result<()> {
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
 
@@ -253,9 +206,6 @@ async fn spawn_detached_and_wait_async(
 
     let mut command = Command::new(exe);
     command.arg("serve").env(DAEMON_CHILD_ENV, "1");
-    for (key, value) in vault_env {
-        command.env(key, value);
-    }
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -417,20 +367,18 @@ fn format_startup_tail(text: &str) -> String {
 async fn run_daemon_child(config: gateway::RuntimeConfig) -> color_eyre::Result<()> {
     init_gateway_logging(&config.state_dir)?;
 
-    // Startup diagnostic gate — the exact same offline checks as
-    // `autonomics prepare --check`. Zero network; a fatal gap (plugins,
-    // model, images) aborts before the daemon owns the process and
-    // before the instance lock, so nothing starts half-provisioned.
-    // Provisioning is `prepare`'s job; the daemon-internal plugin sync
-    // (`SharedInfra::open` → materialize_registry) stays as an
-    // idempotent, network-free no-op backstop once the gate passed.
-    // The report is mirrored to stderr (piped back to the launcher), so
-    // a fatal gate abort shows it in the CLI error; the file log keeps
-    // the full record.
+    // Startup diagnostic gate — the same offline checks as the bare
+    // `autonomics` guide. Zero network; a fatal gap (embedding config)
+    // aborts before the daemon owns the process and before the instance
+    // lock. The report is mirrored to stderr (piped back to the
+    // launcher), so a fatal gate abort shows it in the CLI error; the
+    // file log keeps the full record.
     let report = crate::diagnostics::check_readiness(&config).await;
     tracing::info!("startup readiness report:\n{}", report.render());
     if report.has_fatal_gaps() {
-        tracing::error!("daemon not started — run `autonomics prepare` to provision the gaps");
+        tracing::error!(
+            "daemon not started — fix the readiness gap reported above (see `autonomics`)"
+        );
         std::process::exit(1);
     }
 
@@ -492,7 +440,6 @@ fn stabilize_daemon_cwd(config: &mut gateway::RuntimeConfig) -> color_eyre::Resu
     std::fs::create_dir_all(&config.state_dir).map_err(|error| {
         color_eyre::eyre::eyre!("cannot create {}: {error}", config.state_dir.display())
     })?;
-    config.dag_history_db = absolute(&config.dag_history_db);
     config.bib_db_path = absolute(&config.bib_db_path);
     config.app_db_path = absolute(&config.app_db_path);
     config.agent_db = absolute(&config.agent_db);
@@ -535,12 +482,12 @@ fn init_gateway_logging(state_dir: &std::path::Path) -> color_eyre::Result<()> {
     );
 
     // Targets are `module_path!()` strings, so a hyphenated crate name appears
-    // with an underscore (`data_engine::...`) — match that spelling here,
+    // with an underscore (`autonomics_tui`) — match that spelling here,
     // exactly as agentik_core is spelled below.
     let env_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| {
         EnvFilter::new(
             "gateway=debug,runtime=debug,agentik_core=debug,agentik_sdk=debug,\
-             data_engine=info,autonomics=info,wiki=info",
+             autonomics=info,wiki=info",
         )
     });
 
@@ -576,9 +523,9 @@ mod startup_tail_tests {
 
     #[test]
     fn short_capture_is_indented_under_header() {
-        let rendered = format_startup_tail("plugins  ok\ndaemon error: boom");
+        let rendered = format_startup_tail("model    ok\ndaemon error: boom");
         assert!(rendered.starts_with("\ndaemon startup output:\n"));
-        assert!(rendered.contains("  plugins  ok\n"));
+        assert!(rendered.contains("  model    ok\n"));
         assert!(rendered.contains("  daemon error: boom\n"));
         assert!(rendered.ends_with('\n'));
         assert!(!rendered.contains("cut"));

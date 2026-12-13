@@ -1,7 +1,6 @@
 use std::path::PathBuf;
 
 use bib_base::BibHttpOptions;
-use container_runtime::ImageReference;
 
 use super::defaults::*;
 use super::*;
@@ -35,14 +34,9 @@ fn defaults() {
         .map(|h| PathBuf::from(h).join(DEFAULT_STATE_DIR))
         .unwrap_or_else(|| PathBuf::from(DEFAULT_STATE_DIR));
     assert_eq!(cfg.state_dir, expected_state_dir);
-    assert_eq!(
-        cfg.dag_history_db,
-        expected_state_dir.join(DEFAULT_DAG_HISTORY_DB)
-    );
     assert_eq!(cfg.bib_db_path, expected_state_dir.join(DEFAULT_BIB_DB));
     assert_eq!(cfg.app_db_path, expected_state_dir.join(DEFAULT_APP_DB));
     assert_eq!(cfg.browser_download_dir, None);
-    assert!(cfg.enable_dag_history);
     assert!(cfg.enable_bibliography);
     assert!(cfg.enable_opengwas);
     assert!(cfg.enable_opentargets);
@@ -73,14 +67,12 @@ fn builder_overrides() {
         .name("test-agent")
         .data_dir("/tmp/test-data")
         .state_dir("/tmp/test-state")
-        .dag_history_db("/tmp/custom-history.db")
         .bib_db_path("/tmp/custom-bib.db")
         .app_db_path("/tmp/custom-app.db")
         .browser_download_dir("/tmp/browser-downloads")
         .opengwas_token("secret-token")
         .agent_identity("Custom agent")
         .system_prompt(Some("Custom prompt".to_string()))
-        .enable_dag_history(false)
         .enable_opengwas(false)
         .enable_rcsb(false)
         .use_memory(false)
@@ -90,7 +82,6 @@ fn builder_overrides() {
     assert_eq!(cfg.name, "test-agent");
     assert_eq!(cfg.data_dir, PathBuf::from("/tmp/test-data"));
     assert_eq!(cfg.state_dir, PathBuf::from("/tmp/test-state"));
-    assert_eq!(cfg.dag_history_db, PathBuf::from("/tmp/custom-history.db"));
     assert_eq!(cfg.bib_db_path, PathBuf::from("/tmp/custom-bib.db"));
     assert_eq!(cfg.app_db_path, PathBuf::from("/tmp/custom-app.db"));
     assert_eq!(
@@ -100,7 +91,6 @@ fn builder_overrides() {
     assert_eq!(cfg.opengwas_token.as_deref(), Some("secret-token"));
     assert_eq!(cfg.agent_identity, "Custom agent");
     assert_eq!(cfg.system_prompt.as_deref(), Some("Custom prompt"));
-    assert!(!cfg.enable_dag_history);
     assert!(!cfg.enable_opengwas);
     // Flags not touched → still true
     assert!(cfg.enable_bibliography);
@@ -148,7 +138,6 @@ fn system_prompt_dynamic_sections() {
     assert!(prompt.contains("GWAS Catalog (EBI)"));
     assert!(prompt.contains("Structural Biology (RCSB PDB)"));
     assert!(prompt.contains("Protein Association (STRING)"));
-    assert!(prompt.contains("DAG Version Control"));
     // Minimal config — no external service tools.
     let cfg = RuntimeConfig::builder()
         .enable_bibliography(false)
@@ -158,7 +147,6 @@ fn system_prompt_dynamic_sections() {
         .enable_string(false)
         .enable_chembl(false)
         .enable_rcsb(false)
-        .enable_dag_history(false)
         .build();
     let prompt = build_system_prompt(&cfg);
     assert!(!prompt.contains("Literature & Evidence"));
@@ -168,41 +156,10 @@ fn system_prompt_dynamic_sections() {
     assert!(!prompt.contains("Drug & Bioactivity Data (ChEMBL)"));
     assert!(!prompt.contains("Structural Biology (RCSB PDB)"));
     assert!(!prompt.contains("Protein Association (STRING)"));
-    assert!(!prompt.contains("DAG Version Control"));
     // These are always present:
     assert!(prompt.contains("Core Competencies"));
-    assert!(prompt.contains("Data Pipeline (DAG Engine)"));
-    assert!(prompt.contains("SQL Conventions"));
+    assert!(prompt.contains("### Filesystem domains"));
     assert!(prompt.contains("## Guidelines"));
-}
-
-#[test]
-fn system_prompt_separates_researcher_and_developer_handoff() {
-    use agentik_core::AgentKind;
-
-    let researcher_prompt = build_system_prompt(&AgentKind::Researcher);
-    assert!(researcher_prompt.contains("Researcher / Developer Collaboration"));
-    assert!(researcher_prompt.contains("delegate_to"));
-    assert!(researcher_prompt.contains("profile_segment=\"developer\""));
-    assert!(researcher_prompt.contains("does not execute your research dataset"));
-    assert!(researcher_prompt.contains("Do not hand over production or"));
-    assert!(researcher_prompt.contains("do not attempt to patch the plugin"));
-    assert!(!researcher_prompt.contains("Plugin Development"));
-    assert!(!researcher_prompt.contains("Developer Handoff"));
-
-    let developer_prompt = build_system_prompt(&AgentKind::Developer);
-    assert!(developer_prompt.contains("Plugin Development"));
-    assert!(developer_prompt.contains("Developer Handoff"));
-    assert!(developer_prompt.contains("Maintain the execution boundary"));
-    assert!(developer_prompt.contains("explicitly reject that task"));
-    assert!(developer_prompt.contains("synthetic"));
-    assert!(developer_prompt.contains("full `plugin/node` address"));
-    assert!(developer_prompt.contains("validation evidence"));
-    assert!(!developer_prompt.contains("Researcher / Developer Collaboration"));
-    // Neither researcher nor developer should advertise the browser
-    // tool group — only the Browser kind should.
-    assert!(!researcher_prompt.contains("Web Browsing"));
-    assert!(!developer_prompt.contains("Web Browsing"));
 }
 
 #[test]
@@ -219,11 +176,7 @@ fn system_prompt_advertises_central_downloads_for_researcher_only() {
 fn system_prompt_advertises_literature_for_researcher_and_curator_only() {
     use agentik_core::AgentKind;
 
-    for kind in [
-        AgentKind::Researcher,
-        AgentKind::Curator,
-        AgentKind::Illustrator,
-    ] {
+    for kind in [AgentKind::Researcher, AgentKind::Curator, AgentKind::Omni] {
         let prompt = build_system_prompt(&kind);
         assert!(
             prompt.contains("### Literature & Evidence"),
@@ -281,95 +234,11 @@ fn system_prompt_advertises_browser_for_browser_kind_only() {
     assert!(browser_prompt.contains("browser_wait_for_download"));
     assert!(browser_prompt.contains("/browser-downloads"));
     assert!(browser_prompt.contains("Collaboration Boundary"));
-    // Browser agents are not researchers and not plugin developers;
-    // those sections must be absent so the prompt doesn't waste
+    // Browser agents are not researchers; those sections must be absent so
+    // the prompt does not waste context advertising tools they lack.
     // context advertising tools they don't have.
     assert!(!browser_prompt.contains("Literature & Evidence"));
-    assert!(!browser_prompt.contains("Plugin Development"));
     assert!(!browser_prompt.contains("Researcher / Developer Collaboration"));
-}
-
-#[test]
-fn system_prompt_requires_dedicated_node_priority() {
-    let prompt = RuntimeConfig::default().system_prompt_or_default();
-
-    assert!(prompt.contains("**Prefer dedicated nodes**"));
-    // The visualization bullet must keep pinning computation
-    // upstream: it is a terminal sink, never a compute node.
-    assert!(prompt.contains("**Visualization**"));
-    assert!(prompt.contains("terminal sink for plot-ready data"));
-    assert!(!prompt.contains("python_script"));
-    assert!(!prompt.contains("r_script"));
-    assert!(!prompt.contains("container_command"));
-}
-
-#[test]
-fn plugin_rsi_defaults_builder_and_backward_compatibility() {
-    let config = RuntimeConfig::default();
-    // Only the base images are seeded — tool images come from the
-    // project's own GHCR namespace via the plugin manifests.
-    assert_eq!(
-        config
-            .plugin_rsi
-            .environments
-            .list()
-            .keys()
-            .cloned()
-            .collect::<Vec<_>>(),
-        vec![
-            "alpine",
-            "bioconductor",
-            "debian",
-            "python",
-            "rocker-verse",
-            "ubuntu",
-        ]
-    );
-    for (id, environment) in config.plugin_rsi.environments.list() {
-        ImageReference::parse(&environment.reference)
-            .unwrap_or_else(|error| panic!("default environment `{id}` is invalid: {error}"));
-    }
-    assert_eq!(
-        config
-            .plugin_rsi
-            .environments
-            .get("alpine")
-            .map(|environment| environment.reference.as_str()),
-        Some(
-            "docker.io/library/alpine@sha256:ce64758a109eb420d874a118f87920e625e12d3634e03b4a5573fd9f6e5d3507"
-        )
-    );
-    assert!(config.plugin_rsi.publisher.enabled);
-    assert_eq!(config.plugin_rsi.publisher.owner, "auto-nomics");
-
-    let mut environments = plugin_rsi::EnvironmentCatalog::default();
-    environments.insert(
-            "alpine",
-            plugin_rsi::Environment {
-                reference: "docker.io/library/alpine@sha256:0123456789012345678901234567890123456789012345678901234567890123".into(),
-                interpreters: vec!["sh".into()],
-            },
-        );
-    let config = RuntimeConfig::builder()
-        .plugin_rsi(PluginRsiConfig {
-            environments,
-            publisher: plugin_rsi::GhPublisherConfig {
-                enabled: false,
-                owner: "example".into(),
-                ..Default::default()
-            },
-            ..Default::default()
-        })
-        .build();
-    assert!(config.plugin_rsi.environments.get("alpine").is_some());
-    assert!(!config.plugin_rsi.publisher.enabled);
-    assert_eq!(config.plugin_rsi.publisher.owner, "example");
-
-    let mut legacy = serde_json::to_value(RuntimeConfig::default()).unwrap();
-    legacy.as_object_mut().unwrap().remove("plugin_rsi");
-    let config: RuntimeConfig = serde_json::from_value(legacy).unwrap();
-    assert!(config.plugin_rsi.environments.get("alpine").is_some());
-    assert!(config.plugin_rsi.publisher.enabled);
 }
 
 #[test]
@@ -448,13 +317,4 @@ fn bib_http_env_user_agent_override() {
     unsafe {
         std::env::remove_var(ENV_HTTP_USER_AGENT);
     }
-}
-
-#[test]
-fn illustrator_prompt_has_its_own_handoff_and_source_tools() {
-    let prompt = build_system_prompt(&agentik_core::AgentKind::Illustrator);
-    assert!(prompt.contains("### Illustration Collaboration"));
-    assert!(prompt.contains("### Literature & Evidence"));
-    assert!(!prompt.contains("You are the Researcher."));
-    assert!(!prompt.contains("### Plugin Development"));
 }

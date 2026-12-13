@@ -226,7 +226,6 @@ pub(in crate::host) mod test_support {
         config.data_dir = dir.path().join("data");
         config.state_dir = dir.path().join("state");
         config.agent_db = dir.path().join("agent.db");
-        config.dag_history_db = dir.path().join("dag-history.db");
         config.bib_db_path = dir.path().join("bib.db");
         config.app_db_path = dir.path().join("app.db");
         config.knowledge_db_path = dir.path().join("knowledge.db");

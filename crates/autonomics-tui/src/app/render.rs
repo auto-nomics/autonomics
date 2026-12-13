@@ -409,22 +409,6 @@ impl App {
                     &mut self.state.vfs_browser,
                 );
             }
-            Overlay::HpcPanel => {
-                use ratatui::widgets::StatefulWidgetRef as _;
-                let popup_width = frame.area().width * 8 / 10;
-                let popup_height = frame.area().height * 9 / 10;
-                let title = t!("tui.hpc.title").to_string();
-                let popup = crate::widgets::popup::Popup::new(
-                    &title,
-                    crate::widgets::popup::PopupControls::default(),
-                )
-                .width(popup_width)
-                .height(popup_height)
-                .accent(crate::theme::current().accent_alt);
-                let inner = popup.render(frame.area(), frame.buffer_mut());
-                let widget = crate::widgets::hpc_panel_widget::HpcPanelWidget;
-                widget.render_ref(inner, frame.buffer_mut(), &mut self.state.hpc_panel);
-            }
             Overlay::ModelConfig => {
                 use ratatui::widgets::StatefulWidgetRef as _;
                 let popup_width = frame.area().width * 9 / 10;
@@ -469,12 +453,6 @@ impl App {
                 if let Some((x, y)) = self.state.embedding_config_state.cursor_pos {
                     frame.set_cursor_position(ratatui::layout::Position { x, y });
                 }
-            }
-            Overlay::DagView => {
-                self.render_dag_view(frame.area(), frame.buffer_mut());
-            }
-            Overlay::FlowView => {
-                self.render_flow_view(frame.area(), frame.buffer_mut());
             }
             Overlay::Bibliography => {
                 self.render_bibliography(frame.area(), frame.buffer_mut());

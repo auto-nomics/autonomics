@@ -50,9 +50,7 @@ fn registrations_exclude_migrated_search() {
 }
 
 // NOTE: `opentargets_associated_diseases` / `opentargets_associated_targets`
-// tool tests were removed with the tools themselves — the ranked association
-// tables are served by the DAG nodes `source_opentargets_associated_diseases`
-// / `source_opentargets_associated_targets` (see data-engine live tests).
+// have no tool test; those table surfaces are no longer exposed.
 
 #[tokio::test]
 #[ignore = "hits the live Open Targets API"]

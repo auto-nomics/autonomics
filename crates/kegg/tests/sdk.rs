@@ -62,7 +62,8 @@ fn tables_have_stable_dag_friendly_columns() {
 #[test]
 fn registrations_have_unique_schemas() {
     let registrations = kegg_registrations(Arc::new(KeggClient::new()));
-    assert_eq!(registrations.len(), 6);
+    // info, find, entry_preview, link, convert.
+    assert_eq!(registrations.len(), 5);
     let mut names: Vec<_> = registrations
         .iter()
         .map(|registration| registration.definition.name.as_str())

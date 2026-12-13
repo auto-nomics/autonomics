@@ -7,7 +7,7 @@
 //!
 //! - the delete-agent confirmation captured keys while rendering
 //!   *beneath* the agents popup that opened it (invisible y/n prompt);
-//! - the command palette opened over the DAG/bibliography overlays via
+//! - the command palette opened over the full-screen overlays via
 //!   the global `Ctrl+P` chord but painted beneath them (invisible
 //!   palette that swallowed every key);
 //!
@@ -20,8 +20,8 @@
 //! that captures keys first is painted last. Concretely — confirmation
 //! dialogs on top (they outrank even the global chords), then the
 //! command palette, then the pickers/popups in the order `handle_key`
-//! consults them, then the full-screen overlays (DAG, bibliography,
-//! dashboards, config forms).
+//! consults them, then the full-screen overlays (bibliography, VFS
+//! browser, config forms).
 //!
 //! Two surfaces deliberately stay outside the stack:
 //!
@@ -40,17 +40,12 @@ pub(super) enum Overlay {
     AgentConfig,
     /// Model provider/catalog config form.
     ModelConfig,
-    /// HPC (Slurm) site config + job monitor panel.
-    HpcPanel,
     /// Embedding model config form.
     EmbeddingConfig,
     /// Bibliography browser.
     Bibliography,
     /// VFS browser (files, mounts, container outputs).
     VfsBrowser,
-    /// Interactive DAG view.
-    DagView,
-    FlowView,
     // ── Pickers and popups ──
     /// "Copy message" picker.
     MessagePicker,
@@ -88,12 +83,9 @@ impl AppState {
         [
             (AgentConfig, self.agent_config.visible),
             (ModelConfig, self.model_config_visible),
-            (HpcPanel, self.hpc_panel.visible),
             (EmbeddingConfig, self.embedding_config_visible),
             (Bibliography, self.bibliography_visible),
             (VfsBrowser, self.vfs_browser.visible),
-            (DagView, self.dag_view_visible),
-            (FlowView, self.flow_view_visible),
             (MessagePicker, self.message_picker.is_visible()),
             (TasksPopup, self.tasks_popup.visible),
             (PlanPopup, self.plan_popup.visible),
@@ -122,12 +114,9 @@ mod tests {
     fn all_visible(state: &mut AppState) {
         state.agent_config.visible = true;
         state.model_config_visible = true;
-        state.hpc_panel.visible = true;
         state.embedding_config_visible = true;
         state.bibliography_visible = true;
         state.vfs_browser.visible = true;
-        state.flow_view_visible = true;
-        state.dag_view_visible = true;
         state.message_picker.picker.visible = true;
         state.agent_effort_picker.visible = true;
         state.agent_model_picker.picker.visible = true;
@@ -158,7 +147,7 @@ mod tests {
         let mut state = AppState::default();
         all_visible(&mut state);
         let stack = state.overlay_stack();
-        assert_eq!(stack.len(), 18, "every overlay variant must be listed");
+        assert_eq!(stack.len(), 15, "every overlay variant must be listed");
         let unique: std::collections::HashSet<_> = stack.iter().collect();
         assert_eq!(unique.len(), stack.len(), "no duplicates in the stack");
     }
@@ -166,7 +155,7 @@ mod tests {
     #[test]
     fn confirmations_paint_above_everything() {
         let mut state = AppState::default();
-        state.dag_view_visible = true;
+        state.bibliography_visible = true;
         state.agents_popup.picker.visible = true;
         state.delete_agent_confirm = true;
         state.bulk_confirm = Some(crate::state::BulkConfirm {
@@ -184,16 +173,16 @@ mod tests {
 
     #[test]
     fn palette_paints_above_overlays_it_opens_over() {
-        // Ctrl+P pierces the DAG/bibliography overlays, so the palette
+        // Ctrl+P pierces the VFS/bibliography overlays, so the palette
         // must render on top of them (it used to paint beneath and
         // invisibly swallow every key).
         let mut state = AppState::default();
-        state.dag_view_visible = true;
+        state.vfs_browser.visible = true;
         state.bibliography_visible = true;
         state.command_palette.open();
         let stack = state.overlay_stack();
         let pos = |o| stack.iter().position(|&x| x == o).unwrap();
-        assert!(pos(Overlay::CommandPalette) > pos(Overlay::DagView));
+        assert!(pos(Overlay::CommandPalette) > pos(Overlay::VfsBrowser));
         assert!(pos(Overlay::CommandPalette) > pos(Overlay::Bibliography));
     }
 
@@ -233,12 +222,12 @@ mod tests {
         // The stack is a fixed z-order table, not open-order tracking:
         // whichever flags are set, relative order must be the same.
         let mut a = AppState::default();
-        a.dag_view_visible = true;
+        a.bibliography_visible = true;
         a.message_picker.picker.visible = true;
         a.command_palette.open();
         let mut b = AppState::default();
         b.command_palette.open();
-        b.dag_view_visible = true;
+        b.bibliography_visible = true;
         b.message_picker.picker.visible = true;
         assert_eq!(a.overlay_stack(), b.overlay_stack());
     }

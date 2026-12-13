@@ -1,10 +1,8 @@
 //! Agent tools for RCSB PDB previews and summaries.
 //!
-//! The table surfaces (`rcsb_search`, `rcsb_entry`, `rcsb_polymer`) have
-//! been deregistered in favor of the DAG nodes `source_rcsb_search` /
-//! `source_rcsb_entry` / `source_rcsb_polymer_entity` (and
-//! `source_rcsb_structure` / `source_rcsb_assembly` for full files). The
-//! one tool left here is the human-facing half: a bounded mmCIF/PDB/FASTA
+//! The table surfaces (search, entry, polymer entity, full files) are
+//! reached through [`crate::RcsbClient`] directly. The one tool here is
+//! the human-facing half: a bounded mmCIF/PDB/FASTA
 //! preview for quick reading inside a conversation.
 
 mod structure;

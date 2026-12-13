@@ -181,8 +181,6 @@
     "model": "模型",
     "status": "状态",
     "tokens": "Token 用量",
-    "dagFlow": "DAG / Flow",
-    "flow": "流程",
     "noAgentSelected": "未选择 agent",
     "browser": "浏览器",
     "plan": "计划",

@@ -122,9 +122,6 @@ impl App {
                     self.state.delete_agent_confirm = true;
                 }
             }
-            CommandAction::HpcPanel => {
-                self.open_hpc_panel();
-            }
             CommandAction::VfsBrowser => {
                 self.open_vfs_browser();
             }
@@ -137,9 +134,6 @@ impl App {
             CommandAction::EmbeddingConfig => self.open_embedding_config(),
             CommandAction::AgentConfig => {
                 self.open_agent_config();
-            }
-            CommandAction::ViewDag => {
-                self.open_dag_view();
             }
             CommandAction::BibliographyPanel => {
                 self.open_bibliography();

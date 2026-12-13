@@ -227,7 +227,7 @@ fn stored_cells_stay_out_of_the_body_and_survive_whole_body_edits() {
     );
 }
 
-const ENTRY: uuid::Uuid = uuid::Uuid::from_u128(0x1111_1111_1111_4111_8111_111111111111);
+const ENTRY: uuid::Uuid = uuid::Uuid::from_u128(0x1111_1111_1111_4111_8111_1111_1111_1111);
 
 fn image_ref(attachment: &uuid::Uuid, name: &str) -> String {
     wiki::attachments::markdown_ref(&ENTRY.to_string(), &attachment.to_string(), name)

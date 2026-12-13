@@ -46,15 +46,11 @@ pub enum CommandAction {
     NewAgent,
     /// Open the model config popup for the active agent.
     ModelConfig,
-    /// Open the HPC (Slurm) site config + job monitor panel.
-    HpcPanel,
     /// Open the VFS browser overlay (files, mounts, container outputs).
     VfsBrowser,
     EmbeddingConfig,
     /// Open per-agent runtime settings for the active agent.
     AgentConfig,
-    /// Open the active agent's data-engine DAG view.
-    ViewDag,
     /// Open the bibliography library browser in a popup.
     BibliographyPanel,
     /// Open the agent resume picker.
@@ -355,13 +351,6 @@ fn default_commands() -> Vec<Command> {
             action: CommandAction::ModelConfig,
         },
         Command {
-            title: t!("tui.commandPalette.computeDashboard").to_string(),
-            keywords: "hpc slurm cluster site config jobs monitor ssh partition apptainer sbatch"
-                .into(),
-            category: t!("tui.commandPalette.catSystem").to_string(),
-            action: CommandAction::HpcPanel,
-        },
-        Command {
             title: t!("tui.commandPalette.vfsBrowser").to_string(),
             keywords:
                 "vfs files browse mounts container outputs upload downloads rename delete mkdir"
@@ -380,12 +369,6 @@ fn default_commands() -> Vec<Command> {
             keywords: "agent settings memory runtime use generate per agent".into(),
             category: t!("tui.commandPalette.catAgent").to_string(),
             action: CommandAction::AgentConfig,
-        },
-        Command {
-            title: t!("tui.commandPalette.viewDag").to_string(),
-            keywords: "dag graph pipeline topology data engine node edges ctrl o".into(),
-            category: t!("tui.commandPalette.catData").to_string(),
-            action: CommandAction::ViewDag,
         },
         Command {
             title: t!("tui.commandPalette.bibliographyLibrary").to_string(),

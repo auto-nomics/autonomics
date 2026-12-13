@@ -13,9 +13,6 @@ pub enum Error {
     #[error("failed to build agent: {0}")]
     AgentBuild(#[from] AgentError),
 
-    #[error("{0}")]
-    Engine(#[from] data_engine::error::Error),
-
     #[error("OpenGWAS setup failed: {0}")]
     Opengwas(#[from] opengwas::OpengwasError),
 

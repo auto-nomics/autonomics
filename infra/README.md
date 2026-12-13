@@ -1,11 +1,12 @@
 # Autonomics Infrastructure
 
-This directory contains local reference-data preparation utilities.
+This directory holds the local test environment for VFS object-storage
+backends.
 
 Current contents:
 
-- `thousand_genomes/`: helpers for downloading and preprocessing public 1000
-  Genomes data.
+- `docker/`: a Garage (S3-compatible) object-storage stack with a web UI; see
+  `docker/README.md`.
 
 Dataset persistence is handled by the VFS mounts configured in
 `$AUTONOMICS_STATE_DIR/vfs.toml`; project documentation describes those mounts.

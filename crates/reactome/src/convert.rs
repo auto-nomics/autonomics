@@ -1,8 +1,8 @@
-//! Column-oriented conversion helpers for DAG integration.
+//! Column-oriented conversion helpers.
 //!
 //! [`Table`] intentionally uses JSON values rather than Arrow types. SDK
 //! callers can inspect columns and cast each column when constructing a
-//! RecordBatch, while the Reactome crate remains independent of DataFusion.
+//! RecordBatch, while the Reactome crate stays independent of Arrow.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

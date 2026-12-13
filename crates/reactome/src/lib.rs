@@ -4,9 +4,8 @@
 //! Reactome is a curated, open-source pathway database. This crate separates
 //! the two integration surfaces used by this workspace:
 //!
-//! - [`client`] and [`types`] provide typed structured data for future DAG
-//!   source and computation nodes; [`convert`] normalizes responses into
-//!   column/value rows before they are promoted to Arrow/DataFrame nodes.
+//! - [`client`] and [`types`] provide typed structured data; [`convert`]
+//!   normalizes responses into column/value rows.
 //! - [`format`] and [`tools`] provide concise previews suitable for agents.
 //!
 //! # SDK example
@@ -57,7 +56,6 @@ pub mod client;
 pub mod convert;
 pub mod error;
 pub mod format;
-pub mod nodes;
 pub mod tools;
 pub mod types;
 

@@ -28,9 +28,6 @@
     "readOnlyBadge": "只读挂载",
     "loading": "加载中…",
     "empty": "(空)",
-    "backendLocal": "本地",
-    "groupTitle": "{{name}} · {{backend}}",
-    "groupTitleReadOnly": "{{name}} · {{backend}} · 只读",
     "newFolderPrompt": "在 {{dir}} 下新建文件夹:",
     "newFilePrompt": "在 {{dir}} 下新建文件:",
     "newFolder": "新建文件夹",
@@ -43,9 +40,6 @@
     "browserLabel": "VFS 文件浏览",
     "readOnlyNotice": "{{dir}} 位于只读挂载,仅可浏览与下载。",
     "treeLabel": "VFS 目录树"
-  },
-  "tree": {
-    "localTarget": "本地"
   },
   "api": {
     "uploadFailed": "上传失败 ({{status}})",

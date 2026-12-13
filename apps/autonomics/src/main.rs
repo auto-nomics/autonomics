@@ -1,5 +1,5 @@
 use clap::Parser;
-use cli::{CacheAction, Cli, Command};
+use cli::{Cli, Command};
 use time::macros::format_description;
 use tracing::Level;
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
@@ -62,12 +62,12 @@ fn init_frontend_logging(nocapture: bool) -> color_eyre::Result<()> {
     }));
 
     // Targets are `module_path!()` strings, so a hyphenated crate name appears
-    // with an underscore (`data_engine::runtime`) — match that spelling here,
+    // with an underscore (`autonomics_tui`) — match that spelling here,
     // exactly as agentik_core is spelled below.
     let env_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| {
         EnvFilter::new(
             "autonomics=debug,autonomics_tui=debug,agentik_core=debug,agentik_sdk=debug,\
-             runtime=debug,data_engine=info,wiki=info",
+             runtime=debug,wiki=info",
         )
     });
 
@@ -124,40 +124,11 @@ fn main() -> color_eyre::Result<()> {
     match cli.command {
         None => commands::guide::run_guide(),
         Some(Command::Tui(args)) => commands::tui::run_tui(args),
-        Some(Command::Prepare(args)) => commands::prepare::run_prepare(args),
-        Some(Command::Cache(cache)) => match cache.action {
-            CacheAction::RefreshOpengwas(args) => commands::cache::run_refresh_opengwas(args),
-            CacheAction::ClearOpengwas(args) => commands::cache::run_clear_opengwas(args),
-        },
-        Some(Command::Panels(args)) => commands::panels::run_panels(args),
         Some(Command::Bib(bib)) => {
             let runtime = tokio::runtime::Runtime::new()
                 .map_err(|e| color_eyre::eyre::eyre!("failed to build tokio runtime: {e}"))?;
             runtime.block_on(commands::bib::run_bib(bib))
         }
-        Some(Command::Vault { args }) => {
-            // The vault lives at the system-fixed location; the CLI never
-            // accepts an arbitrary path.
-            let Some(vault) = runtime::config::fixed_ssh_vault_path() else {
-                eprintln!("cannot resolve the state directory; set HOME or AUTONOMICS_STATE_DIR");
-                std::process::exit(1);
-            };
-            std::process::exit(vfs::cli::vault_main(&vault, &args))
-        }
-        Some(Command::Compute { args }) => {
-            let runtime = tokio::runtime::Runtime::new()
-                .map_err(|e| color_eyre::eyre::eyre!("failed to build tokio runtime: {e}"))?;
-            let code = match args.first().map(String::as_str) {
-                Some("enroll") => runtime.block_on(gateway::cli::compute_enroll_main(&args[1..])),
-                Some("check") => runtime.block_on(gateway::cli::compute_check_main(&args[1..])),
-                _ => {
-                    eprintln!("usage: autonomics compute <enroll|check> …");
-                    2
-                }
-            };
-            std::process::exit(code);
-        }
-        Some(Command::Askpass { .. }) => std::process::exit(vfs::cli::askpass_main()),
         Some(Command::Run(args)) => commands::run::run_headless(args),
         // Serve was taken above (`if let Some(Command::Serve(..))`).
         Some(Command::Serve(_)) => unreachable!("dispatched before init_frontend_logging"),

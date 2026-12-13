@@ -42,7 +42,6 @@ base64 = "0.22"
 tiny_http = "0.12"
 getrandom = "0.3"
 arc-swap.workspace = true
-backoff = "0.4"
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1.12", features = ["v4", "serde"] }
 mockall = "0.14"
@@ -55,8 +54,8 @@ test-util = []
 
 [dev-dependencies]
 dotenvy = "0.15"
-tokio-test = "0.4"
-tokio = { version = "1.0", features = ["macros", "rt-multi-thread"] }
+# `test-util` + `time` drive the paused-clock tests (`start_paused`, `time::advance`).
+tokio = { version = "1.0", features = ["macros", "rt-multi-thread", "time", "test-util"] }
 chrono = "0.4"
 
 [lints]

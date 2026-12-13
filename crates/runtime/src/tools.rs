@@ -10,7 +10,6 @@ use std::sync::Arc;
 use agentik_core::tools::ToolRegistration;
 use bib_base::{BibBase, LiteratureGateway};
 use chembl::ChEMBLClient;
-use data_engine::runtime::DataEngineClient;
 use gwascatalog_sdk::GwasCatalogClient;
 use kegg::KeggClient;
 use opengwas::OpengwasClient;
@@ -96,16 +95,12 @@ pub fn gwascatalog_tools(storage: Arc<OpendalFileStorage>) -> Vec<ToolRegistrati
 /// `AUTONOMICS_BIB_DB` environment variable.
 pub const DEFAULT_BIB_DB: &str = "bib.db";
 
-/// Bibliography tools: local-library management (`bib_save` is a DAG node;
-/// `bib_create_collection`, …, `bib_export`).
+/// Bibliography tools: local-library management (`bib_create_collection`, …, `bib_export`).
 ///
-/// Literature *retrieval* flows through two surfaces: the unified
+/// Literature *retrieval* flows through the unified
 /// `literature_search` / `literature_import` tools (single-call decisions;
 /// registered by the multi-agent host from its `BibShared`, see
-/// [`crate::RuntimeHost`]) and the DAG evidence channel
-/// (`source_literature`, `source_literature_fetch`,
-/// `source_literature_citations`, `source_s2_recommendations`) for
-/// multi-step pipelines.
+/// [`crate::RuntimeHost`]).
 ///
 /// `db_path` selects the libSQL file backing [`BibBase`]; pass
 /// [`DEFAULT_BIB_DB`] for the conventional location.
@@ -161,28 +156,11 @@ async fn writing_tools_with_vfs(
     ))
 }
 
-/// The complete default tool set: File + OpenGWAS + Open Targets
-/// + GWAS Catalog + ChEMBL + RCSB PDB + STRING + DataEngine + Bibliography.
-///
-/// Pass a shared [`OpendalFileStorage`] used by both the fs tools
-/// and the OpenGWAS download tool.
-///
-/// **Note**: prefer [`tool_set_from_config`] for new code — it respects
-/// per-agent feature flags and token overrides.
-pub async fn default_tool_set(
-    file_storage: Arc<OpendalFileStorage>,
-    data_engine_client: Arc<DataEngineClient>,
-) -> Result<Vec<ToolRegistration>> {
-    let cfg = RuntimeConfig::default();
-    tool_set_from_config(file_storage, data_engine_client, &cfg).await
-}
-
 /// Build a tool set from a [`RuntimeConfig`], enabling/disabling each
 /// tool group according to the config's feature flags and using the
 /// config's token overrides.
 pub async fn tool_set_from_config(
     file_storage: Arc<OpendalFileStorage>,
-    data_engine_client: Arc<DataEngineClient>,
     config: &RuntimeConfig,
 ) -> Result<Vec<ToolRegistration>> {
     // Filesystem / shell tools — always enabled.
@@ -219,15 +197,6 @@ pub async fn tool_set_from_config(
     if config.enable_kegg {
         tools.extend(kegg_tools());
     }
-
-    // The alphafold/interpro/pubchem/clinicaltrials/protocolio tool layers
-    // were removed in the dag-generalization migration — their DAG node
-    // counterparts (`source_alphafold_prediction`, `source_interpro_entry`,
-    // `source_pubchem_compound`, `source_clinicaltrials_study`,
-    // `source_protocolio_*`) are the surviving surface, registered by the
-    // io bundle.
-
-    tools.extend(data_engine_tools::registrations(data_engine_client));
 
     if config.enable_bibliography {
         match bib_tools(&config.bib_db_path.to_string_lossy(), file_storage.clone()).await {
@@ -270,8 +239,6 @@ mod tests {
         ] {
             assert!(names.contains(&name.to_string()), "missing tool: {name}");
         }
-        // The table surfaces were deregistered in favor of the
-        // `source_chembl_*` DAG nodes.
         for removed in [
             "chembl_activities",
             "chembl_mechanisms",
@@ -292,8 +259,6 @@ mod tests {
             .map(|tool| tool.definition.name.as_str())
             .collect::<Vec<_>>();
 
-        // Only the bounded structure preview survives; the table surfaces
-        // moved to the `source_rcsb_*` DAG nodes.
         assert_eq!(names, ["rcsb_structure_preview"]);
     }
 
@@ -311,8 +276,6 @@ mod tests {
         ] {
             assert!(names.contains(&name), "missing tool: {name}");
         }
-        // The table surfaces were deregistered in favor of the
-        // `source_string_*` DAG nodes.
         for removed in [
             "string_network_interactions",
             "string_functional_enrichment",

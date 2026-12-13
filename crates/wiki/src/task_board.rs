@@ -61,6 +61,7 @@ const ARTIFACT_FIELDS: &str = "id, entry_id, cell_id, step_id, task_id, kind, la
 pub struct TaskBoard(pub(crate) Arc<Mutex<Connection>>);
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct Task {
     pub id: String,
     pub entry_id: String,
@@ -79,6 +80,7 @@ pub struct Task {
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct NewTask {
     pub entry_id: Uuid,
     pub entry_mtime: i64,
@@ -94,6 +96,7 @@ pub struct NewTask {
 /// What an agent produced for an entry or one of its plan steps. The item
 /// itself stays where it is; this records where to find it and who made it.
 #[derive(Debug, Serialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct Artifact {
     pub id: String,
     pub entry_id: String,
@@ -111,6 +114,7 @@ pub struct Artifact {
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct NewArtifact {
     pub entry_id: Uuid,
     pub cell_id: Option<Uuid>,

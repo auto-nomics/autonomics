@@ -13,7 +13,6 @@ ratatui = { version = "0.30.0", features = [
   "unstable-rendered-line-info",
   "unstable-widget-ref",
 ] }
-ratatui-comfy-tabs = "0.5"
 ratatui-core = "0.1"
 tui-scrollbar = "0.2"
 textwrap = "0.16"
@@ -23,19 +22,12 @@ agentik-types = { path = "../agentik-types" }
 gateway = { path = "../gateway" }
 bib-base = { path = "../bib-base" }
 vfs = { path = "../vfs" }
-dag-core = { path = "../dag-core" }
-data-engine = { path = "../data-engine" }
-ascii-dag-core = { path = "../ascii-dag-core", default-features = false, features = [
-  "std",
-  "layout-horizontal",
-] }
 chrono = { workspace = true }
 pulldown-cmark = "0.13"
 syntect = { version = "5.3.0", default-features = false, features = [
   "default-fancy",
 ] }
 tracing.workspace = true
-time = { version = "0.3", features = ["macros"] }
 uuid = "1.23.3"
 tokio = { workspace = true, features = ["signal"] }
 tokio-stream = "0.1"
@@ -57,6 +49,3 @@ rand = "0.9"
 pretty_assertions = "1"
 chrono = "0.4"
 arboard = "3.6"
-itertools = "0.14"
-fuzzy-matcher = "0.3"
-ignore = "0.4"

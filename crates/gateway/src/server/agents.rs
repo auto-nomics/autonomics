@@ -5,7 +5,6 @@ use std::sync::Arc;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use dag_core::dag::DagTuiSnapshot;
 use runtime::control::AgentInfo;
 
 use super::error::{GatewayError, GatewayResult};
@@ -369,19 +368,6 @@ pub(crate) async fn set_agent_model(
     Ok(StatusCode::ACCEPTED)
 }
 
-#[utoipa::path(get, path = "/api/v1/agents/{name}/flow", tag = "agents", responses((status = 200, body = Object), (status = 500, description = "Flow view failed")))]
-pub(crate) async fn get_agent_flow(
-    State(state): State<GatewayState>,
-    Path(name): Path<String>,
-) -> GatewayResult<Json<data_engine::flow::FlowView>> {
-    let client = state.infra.engine_manager.client_for_agent(&name);
-    let view = client
-        .get_flow_view()
-        .await
-        .map_err(|e| GatewayError::Status(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    Ok(Json(view))
-}
-
 /// Live browser monitor snapshot for an agent. Returns 200 with
 /// `live: false` when no session is up (non-browser agent, or the session
 /// dropped) — polling clients prefer that over 404 churn.
@@ -432,20 +418,6 @@ pub(crate) async fn get_agent_browser(
         tabs,
         screenshot,
     }))
-}
-
-#[utoipa::path(get, path = "/api/v1/agents/{name}/dag", tag = "agents", responses((status = 200, body = Object), (status = 500, description = "DAG snapshot failed")))]
-pub(crate) async fn get_agent_dag(
-    State(state): State<GatewayState>,
-    Path(name): Path<String>,
-) -> GatewayResult<Json<DagTuiSnapshot>> {
-    // Pure SharedInfra operation — no host lock involved.
-    let client = state.infra.engine_manager.client_for_agent(&name);
-    let snapshot = client
-        .dag_tui_snapshot()
-        .await
-        .map_err(|e| GatewayError::Status(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    Ok(Json(snapshot))
 }
 
 #[utoipa::path(get, path = "/api/v1/agents/{name}/config", tag = "agents", responses((status = 200, body = AgentRuntimeConfigView), (status = 404, description = "Agent not found")))]

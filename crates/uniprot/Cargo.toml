@@ -17,20 +17,10 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["time", "fs"] }
 
-# DAG node dependencies
-dag-core = { path = "../dag-core" }
-vfs = { path = "../vfs" }
-arrow-array.workspace = true
-arrow-schema.workspace = true
-datafusion.workspace = true
-sha2.workspace = true
-
 schemars.workspace = true
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 serial_test = "3"
-tempfile = "3"
 
 [lints]
 workspace = true

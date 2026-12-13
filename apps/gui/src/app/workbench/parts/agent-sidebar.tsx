@@ -5,7 +5,7 @@ import { AgentInspector, openAgentDialog } from "@/features/agent";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useWorkbenchRuntime } from "../runtime-context";
-import { openEditor, setContainerView, useWorkbenchState } from "../workbench-store";
+import { setContainerView, useWorkbenchState } from "../workbench-store";
 import { AgentListPanel } from "./agent-list-panel";
 
 export function AgentSidebar({ onSpawn }: { onSpawn: () => void }) {
@@ -35,7 +35,7 @@ export function AgentSidebar({ onSpawn }: { onSpawn: () => void }) {
     </div>
     <AgentListPanel runtime={runtime} active={view === "list"} />
     <div id="agent-sidebar-overview" role="tabpanel" aria-label={t("agentSidebar.overview")} hidden={view !== "overview"} className={cn("min-h-0 flex-1 flex-col overflow-hidden", view === "overview" ? "flex" : "hidden")}>
-      <AgentInspector activeAgent={runtime.activeAgent} activeInfo={runtime.agents.find(agent => agent.path === runtime.activeAgent) ?? (runtime.agentModels[runtime.activeAgent] ? { path: runtime.activeAgent, agent_id: null, status: "Idle", ...runtime.agentModels[runtime.activeAgent] } : undefined)} status={runtime.statuses[runtime.activeAgent]} plan={runtime.plans[runtime.activeAgent] ?? null} usage={runtime.usage[runtime.activeAgent] ?? null} display={runtime.display} inspectorOpen={view === "overview"} onToggleDisplay={key => void runtime.toggleDisplay(key)} onOpenFlow={() => { if (runtime.activeAgent) openEditor({ kind: "flow", params: { agentPath: runtime.activeAgent } }); }}
+      <AgentInspector activeAgent={runtime.activeAgent} activeInfo={runtime.agents.find(agent => agent.path === runtime.activeAgent) ?? (runtime.agentModels[runtime.activeAgent] ? { path: runtime.activeAgent, agent_id: null, status: "Idle", ...runtime.agentModels[runtime.activeAgent] } : undefined)} status={runtime.statuses[runtime.activeAgent]} plan={runtime.plans[runtime.activeAgent] ?? null} usage={runtime.usage[runtime.activeAgent] ?? null} display={runtime.display} inspectorOpen={view === "overview"} onToggleDisplay={key => void runtime.toggleDisplay(key)}
 onOpenCopy={() => openAgentDialog("copy")} onOpenHistory={() => openAgentDialog("history")} onRefreshHistory={runtime.refreshHistory} />
     </div>
   </div>;

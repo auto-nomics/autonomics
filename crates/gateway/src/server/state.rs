@@ -10,7 +10,6 @@ use tokio_util::sync::CancellationToken;
 
 use crate::driver::ContextCache;
 use crate::hub::EventHub;
-use crate::server::plugin_environments::DockerHubClient;
 use runtime::model_actor::ModelHandle;
 
 /// Shared state for every gateway request handler. Cheap to clone —
@@ -23,8 +22,6 @@ pub struct GatewayState {
     pub infra: SharedInfra,
     /// Independent external ACP harness & session manager.
     pub acp: Arc<acp::AcpManager>,
-    /// Read-only Docker Hub lookup client used by the user approval flow.
-    pub dockerhub: Arc<DockerHubClient>,
     /// Handle to the model actor (owns the app DB, the default model
     /// slot, and the ChatGPT OAuth flows).
     pub models: ModelHandle,

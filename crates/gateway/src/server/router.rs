@@ -12,8 +12,7 @@ use super::auth::{self, AuthContext, bearer_or_session};
 use super::docs::ApiDoc;
 use super::state::GatewayState;
 use super::{
-    acp, agents, compute, context, events, gui, hpc_config, hpc_jobs, hydration, lifecycle,
-    model_config, plugin_environments, plugins, settings, storage, vfs,
+    acp, agents, context, events, gui, hydration, lifecycle, model_config, settings, storage, vfs,
 };
 
 /// Build the gateway API router. Routes are relative and mounted by the
@@ -21,9 +20,6 @@ use super::{
 pub fn api_router(state: GatewayState) -> Router {
     Router::new()
         .merge(acp::routes())
-        .merge(compute::routes())
-        .merge(hpc_config::routes())
-        .merge(hpc_jobs::routes())
         // ── daemon lifecycle ──
         // No shutdown route: stopping the daemon goes through SIGTERM
         // (`autonomics serve stop`), never the API.
@@ -50,9 +46,7 @@ pub fn api_router(state: GatewayState) -> Router {
             "/agents/{name}/config",
             get(agents::get_agent_config).put(agents::set_agent_config),
         )
-        .route("/agents/{name}/dag", get(agents::get_agent_dag))
         .route("/agents/{name}/browser", get(agents::get_agent_browser))
-        .route("/agents/{name}/flow", get(agents::get_agent_flow))
         .route("/agents/{name}/context", get(context::request_context_list))
         // ── storage (persisted agents / history / plans) ──
         .route("/storage/agents", get(storage::list_storage_agents))
@@ -125,31 +119,6 @@ pub fn api_router(state: GatewayState) -> Router {
             "/settings",
             get(settings::get_settings).put(settings::put_setting),
         )
-        // ── plugins ──
-        .route("/plugins", get(plugins::list_plugins))
-        .route("/plugins/{name}/install", post(plugins::install_plugin))
-        .route("/plugins/{name}/uninstall", post(plugins::uninstall_plugin))
-        .route("/plugins/{name}/rollback", post(plugins::rollback_plugin))
-        .route(
-            "/plugins/environments",
-            get(plugin_environments::list_environments),
-        )
-        .route(
-            "/plugins/environments/dockerhub",
-            get(plugin_environments::search_docker_hub),
-        )
-        .route(
-            "/plugins/environments/dockerhub/tag",
-            get(plugin_environments::inspect_docker_hub_tag),
-        )
-        .route(
-            "/plugins/environments/approve",
-            post(plugin_environments::approve_environment),
-        )
-        .route(
-            "/plugins/environments/{id}",
-            delete(plugin_environments::delete_environment),
-        )
         // ── VFS browser ──
         // The group carries a raised body limit: uploads stream through
         // PUT /vfs/file (bounded by VFS_MAX_UPLOAD_BYTES), while the rest
@@ -196,11 +165,9 @@ pub fn router_with_bib(
     gateway_token: String,
     bib_shared: bib_base::BibShared,
     wiki: Arc<wiki::service::WikiHandle>,
-    visualization_store: visualization::Store,
     env_token: Option<String>,
 ) -> Router {
     let auth = Arc::new(AuthContext::new(gateway_token));
-    let infra = state.infra.clone();
     let api = api_router(state).layer(axum::middleware::from_fn_with_state(
         auth.clone(),
         bearer_or_session,
@@ -230,9 +197,6 @@ pub fn router_with_bib(
         )),
         None => wiki_router,
     };
-    let visualization_router = api_server::visualization::router(visualization_store).layer(
-        axum::middleware::from_fn_with_state(auth.clone(), bearer_or_session),
-    );
     let session: Router = Router::new()
         .route(
             "/api/session",
@@ -241,17 +205,10 @@ pub fn router_with_bib(
                 .delete(auth::logout),
         )
         .with_state(auth.clone());
-    // MCP surface at `/mcp` — outside `/api/v1` on purpose: it is not a
-    // REST resource but a protocol endpoint with its own session
-    // lifecycle, guarded by the same bearer token (cookie auth also
-    // accepted by the shared middleware, but MCP clients use the header).
-    let mcp = super::mcp::router(&infra, auth.clone());
     Router::new()
         .merge(docs)
         .merge(session)
-        .merge(mcp)
         .nest("/api/v1/bib", bib)
-        .nest("/api/v1/visualization", visualization_router)
         .nest("/api/v1/wiki", wiki_router)
         .nest("/api/v1", api)
         .merge(gui::router())

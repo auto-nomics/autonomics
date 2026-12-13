@@ -188,7 +188,7 @@ pub struct EntryContainerIdentifiers {
     pub pubmed_id: Option<u64>,
 }
 
-/// Flat row emitted by DAG entry nodes and useful in previews.
+/// Flat row for an entry, useful in previews.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EntryRecord {
     pub entry_id: String,
@@ -360,7 +360,7 @@ pub struct Annotation {
     pub provenance_source: String,
 }
 
-/// Flat row emitted by polymer-entity DAG nodes.
+/// Flat row for a polymer entity.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PolymerEntityRecord {
     pub entry_id: String,
@@ -445,7 +445,7 @@ impl Assembly {
     }
 }
 
-/// Flat row emitted by assembly DAG nodes.
+/// Flat row for an assembly.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AssemblyRecord {
     pub assembly_id: String,

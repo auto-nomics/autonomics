@@ -1,8 +1,7 @@
-//! Typed Rust SDK and DAG integration for EBI Single Cell Expression Atlas.
+//! Typed Rust SDK for EBI Single Cell Expression Atlas.
 
 pub mod client;
 pub mod error;
-pub mod nodes;
 pub mod types;
 
 pub use client::{DEFAULT_ENDPOINT, SceaClient};

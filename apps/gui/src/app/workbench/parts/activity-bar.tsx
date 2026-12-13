@@ -6,7 +6,7 @@
  */
 
 import { useTranslation } from "react-i18next";
-import { BookOpen, FileText, Bot, Compass, FolderCode, FolderTree, Library, LogOut, Monitor, Moon, PanelBottom, PanelLeft, Rss, Search, Settings, Sun } from "lucide-react";
+import { BookOpen, FileText, Bot, Compass, FolderTree, Library, LogOut, Monitor, Moon, PanelBottom, PanelLeft, Rss, Search, Settings, Sun } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -74,7 +74,6 @@ export function ActivityBar(props: {
     setContainer(container);
     setSidebarCollapsed(false);
     if (container === "bibliography") openBibliographyEditor();
-    if (container === "projects") openEditor({ kind: "plugin-projects" });
   };
 
   const { editor: activeEditor } = useActiveEditorContext();
@@ -109,7 +108,6 @@ export function ActivityBar(props: {
           active={wikiActive}
           onClick={() => containerClick("wiki")}
         />
-        <RailButton label={t("views.projects")} title={t("views.projects")} icon={FolderCode} active={!collapsed && state.sidebar.container === "projects"} onClick={() => containerClick("projects")} />
         <RailButton
           label={t("activityBar.vfsLabel")}
           title={t("activityBar.vfsTitle")}
@@ -124,7 +122,7 @@ export function ActivityBar(props: {
           active={agentsActive}
           onClick={() => containerClick("agents")}
         />
-        {views.filter(view => !["bibliography", "wiki", "projects", "vfs", "agents"].includes(view.id)).map(view => <RailButton key={view.id} label={view.title} title={view.title} icon={view.icon ?? Library} active={!collapsed && state.sidebar.container === view.id} badge={view.id === "acp" && pendingAcpApprovals > 0} onClick={() => {
+        {views.filter(view => !["bibliography", "wiki", "vfs", "agents"].includes(view.id)).map(view => <RailButton key={view.id} label={view.title} title={view.title} icon={view.icon ?? Library} active={!collapsed && state.sidebar.container === view.id} badge={view.id === "acp" && pendingAcpApprovals > 0} onClick={() => {
           const location = workbenchViewLocation(view.id, viewLayout);
           moveWorkbenchView(view.id, location);
           if (location === "primarySidebar") {

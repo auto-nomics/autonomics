@@ -274,7 +274,7 @@ stdout。
 |------|------|
 | `OPENGWAS_TOKEN` | `cache refresh-opengwas` 及任何 OpenGWAS 智能体查询所必需 |
 | `OPENGWAS_CACHE_DIR` | 覆盖 OpenGWAS 缓存目录 |
-| `RUST_LOG` | 覆盖默认 tracing 过滤器（默认为 `tui=debug,agentik_core=debug,agentik_sdk=debug,runtime=debug,nodes_ldsc=debug,ldsc=debug`） |
+| `RUST_LOG` | 覆盖默认 tracing 过滤器（默认为 `tui=debug,agentik_core=debug,agentik_sdk=debug,runtime=debug,wiki=info`） |
 
 ## 磁盘产物
 

@@ -261,8 +261,6 @@ pub fn kind_preview_lines(
         ("chembl", kind.enable_chembl()),
         ("rcsb", kind.enable_rcsb()),
         ("kegg", kind.enable_kegg()),
-        ("dag-history", kind.enable_dag_history()),
-        ("plugin-rsi", kind.enable_plugin_rsi()),
         ("wiki-read", kind.enable_wiki_read()),
         ("wiki-write", kind.enable_wiki_write()),
     ] {

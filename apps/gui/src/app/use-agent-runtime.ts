@@ -501,11 +501,6 @@ export function useAgentRuntime() {
     const entry: FrameLogEntry = { seq: frame.seq, kind: frame.kind, summary: frameSummary(frame), time: Date.now() };
     setFrameLog((current) => [...current.slice(-(FRAME_LOG_LIMIT - 1)), entry]);
     if (frame.kind === "notice") {
-      const noticeKind = (frame.data as { kind?: string } | null)?.kind;
-      if (noticeKind === "compute_changed") {
-        // 计算目录变更 → HPC 计算目标编辑器即时刷新。
-        window.dispatchEvent(new CustomEvent("autonomics:compute-changed"));
-      }
       setNotices((current) => [...current.slice(-(NOTICE_LIMIT - 1)), { seq: frame.seq, data: frame.data, time: Date.now() }]);
     }
   }, []);
@@ -963,28 +958,6 @@ export function useAgentRuntime() {
     }
   }, [closeTab, refreshStoredAgents]);
 
-  const specialistRequests = useRef(new Map<string, Promise<string>>());
-  const ensureIllustratorAgent = useCallback((name: string): Promise<string> => {
-    const path = `/root/${name}`;
-    if (stateRef.current.agents.some(agent => agent.path === path)) {
-      setOpenTabs(current => current.includes(path) ? current : [...current, path]);
-      return Promise.resolve(path);
-    }
-    const pending = specialistRequests.current.get(path);
-    if (pending) return pending;
-    const request = (async () => {
-      const result = await gatewayRequest("POST", "/agents", {
-        name, parent_path: "/root", profile: "illustrator", model_spec: null,
-      });
-      if (result?.path !== path) throw new Error(i18n.t("workbench:runtime.illustratorFailed"));
-      setAgents(current => current.some(agent => agent.path === path) ? current : [...current, { path, agent_id: null, status: "Idle" }]);
-      setOpenTabs(current => current.includes(path) ? current : [...current, path]);
-      return path;
-    })().finally(() => specialistRequests.current.delete(path));
-    specialistRequests.current.set(path, request);
-    return request;
-  }, []);
-
   const spawnAgent = async (input: { name: string; parentPath: string; profile: string }) => {
     setBusy("spawn");
     try {
@@ -1116,7 +1089,6 @@ export function useAgentRuntime() {
     statuses,
     selectAgent,
     spawnAgent,
-    ensureIllustratorAgent,
     shutdownAgent,
     resumeAgent,
     storedAgents,

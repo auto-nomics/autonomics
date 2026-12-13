@@ -301,11 +301,17 @@ mod routing_tests {
         host.shutdown_agent("/root/a/child");
         assert!(!host.contains_agent("/root/a/child"));
 
+        // The host command loop is not self-driven: issue the ask from a
+        // task and pump the loop here, or the oneshot reply never comes.
         let control = host.control();
-        let children = control
-            .list_sub_agents("/root/a")
-            .await
-            .expect("host answered");
+        let ask_task = tokio::spawn(async move {
+            control
+                .list_sub_agents("/root/a")
+                .await
+                .expect("host answered")
+        });
+        host.recv_and_process_command().await; // answer ListSubAgents
+        let children = ask_task.await.unwrap();
         let names: Vec<&str> = children.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, ["/root/a/child"], "grandchild and sibling excluded");
     }
@@ -322,12 +328,12 @@ mod routing_tests {
             register_agent_at(&mut host, path, model.clone()).await;
         }
 
-        let result = host.route_task("analyze gwas data", "/root/a");
+        let result = host.route_task("research gwas summary statistics", "/root/a");
         let names: Vec<&str> = result.candidates.iter().map(|c| c.agent.as_str()).collect();
         assert!(!names.is_empty(), "expected some candidates");
         for name in &names {
             assert!(
-                matches!(*name, "child" | "researcher" | "developer" | "hpc-ops"),
+                matches!(*name, "child" | "researcher" | "omni" | "developer"),
                 "unexpected candidate '{name}' in {names:?}"
             );
         }

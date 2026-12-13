@@ -4,9 +4,6 @@
 /// [`agentik_core::AgentKind`] or a [`RuntimeConfig`] — both carry the same
 /// boolean tool-capability flags.
 pub trait PromptCapabilities {
-    fn is_illustrator(&self) -> bool {
-        false
-    }
     fn enable_bibliography(&self) -> bool;
     fn enable_opengwas(&self) -> bool;
     fn enable_opentargets(&self) -> bool;
@@ -15,10 +12,6 @@ pub trait PromptCapabilities {
     fn enable_rcsb(&self) -> bool;
     fn enable_string(&self) -> bool;
     fn enable_kegg(&self) -> bool;
-    fn enable_dag_history(&self) -> bool;
-    fn enable_plugin_rsi(&self) -> bool {
-        false
-    }
     fn enable_browser(&self) -> bool {
         false
     }
@@ -34,20 +27,12 @@ pub trait PromptCapabilities {
     fn enable_wiki_write(&self) -> bool {
         true
     }
-    // HPC tools are keyed on the agent *kind* (hpc-ops only), never on
-    // the global runtime config.
-    fn enable_hpc(&self) -> bool {
-        false
-    }
 }
 
 // AgentKind carries the same tool-capability flags as the runtime config, so
 // we can build a dynamic system prompt that only mentions tools the kind
 // actually enables.
 impl PromptCapabilities for crate::profile::AgentKind {
-    fn is_illustrator(&self) -> bool {
-        matches!(self, Self::Illustrator)
-    }
     fn enable_bibliography(&self) -> bool {
         (*self).enable_bibliography()
     }
@@ -72,12 +57,6 @@ impl PromptCapabilities for crate::profile::AgentKind {
     fn enable_kegg(&self) -> bool {
         (*self).enable_kegg()
     }
-    fn enable_dag_history(&self) -> bool {
-        (*self).enable_dag_history()
-    }
-    fn enable_plugin_rsi(&self) -> bool {
-        (*self).enable_plugin_rsi()
-    }
     fn enable_browser(&self) -> bool {
         (*self).enable_browser()
     }
@@ -89,8 +68,5 @@ impl PromptCapabilities for crate::profile::AgentKind {
     }
     fn enable_wiki_write(&self) -> bool {
         (*self).enable_wiki_write()
-    }
-    fn enable_hpc(&self) -> bool {
-        (*self).enable_hpc()
     }
 }

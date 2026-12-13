@@ -23,11 +23,6 @@ impl App {
                     return 0;
                 }
 
-                if self.state.hpc_panel.visible && self.state.hpc_panel.edit_buffer.is_some() {
-                    self.state.hpc_panel.paste_into_edit(s);
-                    return 0;
-                }
-
                 if self.state.bibliography_visible {
                     return 0;
                 }
@@ -236,21 +231,6 @@ impl App {
             }
         }
 
-        // Ctrl+O opens a read-only view of the active agent's data DAG. This
-        // is intentionally global: the overlay is useful while an agent is
-        // composing or executing pipeline changes.
-        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('o') {
-            self.open_dag_view();
-            return;
-        }
-
-        // Ctrl+Y opens the stage-model flow view (process granularity), the
-        // batch-workflow counterpart of the DAG overlay.
-        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('y') {
-            self.open_flow_view();
-            return;
-        }
-
         // The top-most visible overlay captures all remaining keys. The
         // stack ([`AppState::overlay_stack`]) is the same ordered list the
         // render pass paints with, so the surface the user sees on top is
@@ -265,12 +245,9 @@ impl App {
                 Overlay::AgentModelPicker => self.handle_agent_model_picker_key(key),
                 Overlay::AgentEffortPicker => self.handle_agent_effort_picker_key(key),
                 Overlay::MessagePicker => self.handle_message_picker_key(key),
-                Overlay::DagView => self.handle_dag_view_key(key),
-                Overlay::FlowView => self.handle_flow_view_key(key),
                 Overlay::Bibliography => self.handle_bibliography_key(key),
                 Overlay::EmbeddingConfig => self.handle_embedding_config_key(key),
                 Overlay::ModelConfig => self.handle_model_config_key(key),
-                Overlay::HpcPanel => self.handle_hpc_panel_key(key),
                 Overlay::VfsBrowser => self.handle_vfs_browser_key(key),
                 Overlay::AgentConfig => self.handle_agent_config_key(key),
                 // Captured above, before the global chords; handled here

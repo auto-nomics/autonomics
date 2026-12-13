@@ -51,23 +51,6 @@ const PROMPT_RESOURCE_DOWNLOADS: &str = concat!(
     include_str!("system_prompt/sections/resource_downloads.md")
 );
 
-const PROMPT_DAG_ENGINE: &str = concat!("\n", include_str!("system_prompt/sections/dag_engine.md"));
-
-const PROMPT_DAG_HISTORY: &str =
-    concat!("\n", include_str!("system_prompt/sections/dag_history.md"));
-
-const PROMPT_PLUGIN_RSI: &str = concat!("\n", include_str!("system_prompt/sections/plugin_rsi.md"));
-
-const PROMPT_RESEARCHER_DEVELOPMENT_HANDOFF: &str = concat!(
-    "\n",
-    include_str!("system_prompt/sections/researcher_development_handoff.md")
-);
-
-const PROMPT_DEVELOPER_HANDOFF: &str = concat!(
-    "\n",
-    include_str!("system_prompt/sections/developer_handoff.md")
-);
-
 const PROMPT_BROWSER: &str = concat!("\n", include_str!("system_prompt/sections/browser.md"));
 
 const PROMPT_BROWSER_HANDOFF: &str = concat!(
@@ -75,16 +58,9 @@ const PROMPT_BROWSER_HANDOFF: &str = concat!(
     include_str!("system_prompt/sections/browser_handoff.md")
 );
 
-const PROMPT_SQL_CONVENTIONS: &str = concat!(
-    "\n",
-    include_str!("system_prompt/sections/sql_conventions.md")
-);
-
 const PROMPT_FILESYSTEM: &str = concat!("\n", include_str!("system_prompt/sections/filesystem.md"));
 
 const PROMPT_GENERAL: &str = concat!("\n", include_str!("system_prompt/sections/general.md"));
-
-const PROMPT_HPC: &str = concat!("\n", include_str!("system_prompt/sections/hpc.md"));
 
 /// Build the default system prompt dynamically, including only the sections for
 /// tool groups that are actually enabled. This prevents the prompt from
@@ -141,37 +117,15 @@ pub fn build_system_prompt<C: PromptCapabilities>(caps: &C) -> String {
     if caps.enable_wiki_read() {
         s.push_str(PROMPT_WIKI_ENTRY_RULES);
     }
-    if caps.enable_hpc() {
-        s.push_str(PROMPT_HPC);
-    }
-
-    // DAG engine, SQL conventions, and general sections are always included —
-    // the data-engine tools and filesystem tools are always registered.
-    s.push_str(PROMPT_DAG_ENGINE);
-
-    if caps.enable_dag_history() {
-        s.push_str(PROMPT_DAG_HISTORY);
-    }
-    if caps.enable_plugin_rsi() {
-        s.push_str(PROMPT_PLUGIN_RSI);
-        s.push_str(PROMPT_DEVELOPER_HANDOFF);
-    } else if caps.is_illustrator() {
-        s.push_str("\n### Illustration Collaboration\nYou own editable figure composition and visual refinement. Ask the researcher for missing scientific conclusions or analysis; use delegate_to with profile_segment=\"researcher\" when appropriate. Delegate plugin implementation to profile_segment=\"developer\". Work from the active canvas context, apply edits directly to the current canvas, inspect its preview, and preserve source attribution.\n");
-    } else if !caps.enable_browser() {
-        // Browser agents participate in neither collaboration: they get
-        // their own handoff section below instead of the
-        // researcher/developer material.
-        s.push_str(PROMPT_RESEARCHER_DEVELOPMENT_HANDOFF);
-    }
+    // Filesystem and general sections are always included — the filesystem
+    // tools are always registered.
+    s.push_str(PROMPT_FILESYSTEM);
 
     if caps.enable_browser() {
         s.push_str(PROMPT_BROWSER);
         s.push_str(PROMPT_BROWSER_HANDOFF);
     }
 
-    s.push_str(PROMPT_SQL_CONVENTIONS);
-
-    s.push_str(PROMPT_FILESYSTEM);
     s.push_str(PROMPT_GENERAL);
     s
 }
@@ -208,19 +162,10 @@ pub fn default_system_prompt() -> String {
         fn enable_kegg(&self) -> bool {
             true
         }
-        fn enable_dag_history(&self) -> bool {
-            true
-        }
-        fn enable_plugin_rsi(&self) -> bool {
-            true
-        }
         fn enable_browser(&self) -> bool {
             true
         }
         fn enable_wiki_write(&self) -> bool {
-            true
-        }
-        fn enable_hpc(&self) -> bool {
             true
         }
     }

@@ -118,8 +118,7 @@ function AgentWorkspaceHost({ path, visible, runtime, onSpawn }: { path: string;
       agentEffort={runtime.agentEfforts[path]} onRefreshEffort={refreshEffort} onChangeEffort={runtime.setAgentEffort}
       onSelectAgent={select} openTabs={runtime.openTabs} onCloseAgent={runtime.closeTab} onSpawn={onSpawn}
       storedAgents={runtime.storedAgents} onSearchStoredAgents={query => void runtime.refreshStoredAgents(query)}
-      onResumeAgent={agent => { void runtime.resumeAgent(agent).then(() => openAgentEditor(runtime.agents.find(item => item.agent_id === agent.id)?.path ?? agent.name)).catch(cause => void appAlert({ title: i18n.t("common:alert.operationFailed"), description: String(cause), destructive: true })); }}
-      onOpenFlow={() => openEditor({ kind: "flow", params: { agentPath: path } })} />
+      onResumeAgent={agent => { void runtime.resumeAgent(agent).then(() => openAgentEditor(runtime.agents.find(item => item.agent_id === agent.id)?.path ?? agent.name)).catch(cause => void appAlert({ title: i18n.t("common:alert.operationFailed"), description: String(cause), destructive: true })); }} />
   </ContextBasketScope>;
 }
 

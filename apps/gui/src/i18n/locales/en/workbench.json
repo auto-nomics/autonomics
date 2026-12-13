@@ -33,7 +33,6 @@
     "openAcp": "Open external ACP sidebar",
     "openAcpHarnesses": "Configure external ACP harnesses",
     "openConfig": "Open settings",
-    "openHpcJobs": "Open HPC jobs",
     "openVfs": "Open VFS browser",
     "cycleTheme": "Cycle color theme",
     "newAgent": "New agent",
@@ -52,10 +51,8 @@
   },
   "views": {
     "bibliography": "Bibliography",
-    "projects": "Plugins",
     "wiki": "Knowledge base",
     "vfs": "Files",
-    "canvases": "Canvases",
     "agents": "Agent",
     "acp": "External ACP",
     "events": "Events",
@@ -71,17 +68,11 @@
     "workspaceAria": "Bibliography workspace"
   },
   "editorKinds": {
-    "untitledCanvas": "Untitled canvas",
     "untitledEntry": "Untitled entry",
     "wikiGraphName": "Knowledge graph",
     "file": "File",
-    "canvasDirty": "The canvas has unsaved changes; closing will discard them. Continue?",
     "entryEditing": "This tab is being edited; closing will discard unsaved changes. Continue?",
-    "pluginDirty": "This file has unsaved changes; closing will discard them. Continue?",
     "vfsDirty": "This file has unsaved changes; closing will discard them. Continue?",
-    "loadCanvas": "Loading canvas editor…",
-    "computeTargets": "Compute targets",
-    "hpcJobs": "HPC jobs",
     "acpHarnesses": "ACP Harnesses",
     "acpSession": "ACP Session"
   },
@@ -118,9 +109,7 @@
     "sidebarAria": "Workbench side bar",
     "collapse": "Collapse side bar",
     "tagline": "Research workspace",
-    "plugins": "Plugins",
-    "moveBack": "Move view back to side bar",
-    "pluginsHint": "Manage installed plugins here. Plugins are developed by agents."
+    "moveBack": "Move view back to side bar"
   },
   "editorTabs": {
     "tabsAria": "Editor tabs",
@@ -227,11 +216,7 @@
     "selectionTitle": "{{title}} · selected text"
   },
   "gateway": {
-    "loginFailed": "Login failed ({{status}})",
-    "enrollFailed": "Enroll request failed (HTTP {{status}})",
-    "noStream": "Cannot read installation progress. Refresh the compute target status and retry.",
-    "unrecognizedProgress": "Received an unrecognized installation progress message",
-    "progressDisconnected": "Installation progress connection dropped; the backend may still be running. Refresh the compute target status to confirm the result, then retry."
+    "loginFailed": "Login failed ({{status}})"
   },
   "markdown": {
     "imagePending": "Image pending…",
@@ -244,7 +229,6 @@
     "retry": "Retry {{attempt}}/{{max}}: {{message}}",
     "unauthenticated": "{{addr}} (unauthenticated)",
     "needToken": "Gateway token required",
-    "illustratorFailed": "Failed to create illustrator specialist: returned agent path does not match.",
     "modelFailed": "Failed to switch model: {{cause}}",
     "effortFailed": "Failed to switch reasoning effort: {{cause}}"
   },

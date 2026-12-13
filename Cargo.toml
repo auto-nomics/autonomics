@@ -8,33 +8,13 @@ members = [
   "crates/agentik-proc",
   "crates/agentik-shell",
   "crates/gwascatalog-sdk",
-  "crates/dag-core",
-  "crates/ascii-dag-core",
-  "crates/data-engine",
-  "crates/node-bundles/nodes-hypothesize",
-  "crates/node-bundles/nodes-power",
-  "crates/node-bundles/nodes-ml",
-  "crates/node-bundles/nodes-sql",
-  "crates/node-bundles/nodes-regression",
-  "crates/node-bundles/nodes-survival",
-  "crates/node-bundles/nodes-epi",
-  "crates/node-bundles/nodes-io",
-  "crates/node-bundles/nodes-opengwas",
-  "crates/node-bundles/nodes-causal",
-  "crates/node-bundles/nodes-lcmm",
-  "crates/node-bundles/nodes-survey",
-  "crates/node-bundles/nodes-genetics",
-  "crates/node-bundles/nodes-alphagenome",
-  "crates/node-bundles/nodes-mice",
   "apps/autonomics",
-  "apps/autonomics-worker",
   "crates/i18n",
   "crates/autonomics-tui",
   "apps/gui/src-tauri",
   "crates/opengwas",
   "crates/eutils",
   "crates/allen-brain",
-  "crates/alphagenome",
   "crates/cellxgene",
   "crates/hca",
   "crates/hcl",
@@ -50,41 +30,19 @@ members = [
   "crates/opentargets",
   "crates/runtime",
   "crates/vfs",
-  "crates/hpc-tools",
-  "crates/biofusion",
-  "crates/bioart",
-  "crates/bioicons",
-  "crates/visualization-assets",
-  "crates/visualization",
-  "crates/visualization-tools",
   "crates/alphafold",
   "crates/interpro",
   "crates/pubchem",
   "crates/protocolio",
   "crates/clinicaltrials",
-  "crates/container-runtime",
   "crates/headless",
   "crates/resource-downloader",
   "crates/gateway",
-  "crates/data-catalog",
-  "crates/data-engine-tools",
   "crates/apply-patch",
 
-
-  "stat_crates/statkit",
-  "stat_crates/epi",
-  "stat_crates/hypothesize",
-  "stat_crates/cmprsk",
-  "stat_crates/evalue",
-  "stat_crates/lcmm",
-  "stat_crates/rdrobust",
-  "stat_crates/rdpower",
-  "stat_crates/rdmulti",
-  "stat_crates/rddensity",
-  "stat_crates/rdlocrand",
-  "stat_crates/crrkit",
-  "stat_crates/survey",
   "crates/bib-types",
+  "crates/writing-types",
+  "crates/writing-base",
   "crates/bib-base",
   "crates/api-server",
   "crates/arxiv",
@@ -94,13 +52,8 @@ members = [
   "crates/openalex",
   "crates/semantic-scholar",
   "crates/agentik-network",
-  "stat_crates/ml",
-  "stat_crates/mice",
-  "stat_crates/hierint",
   "crates/writing-types",
-  "crates/writing-base",
   "crates/manuscript-engine",
-  "crates/node-bundles/nodes-writing",
   "crates/crossref",
   "crates/uniprot",
   "crates/reactome",
@@ -109,13 +62,6 @@ members = [
   "crates/string-sdk",
   "crates/enrichr-sdk",
   "crates/kegg",
-  "crates/node-bundles/nodes-rd",
-  "stat_crates/dl",
-  "crates/node-bundles/nodes-dl",
-  "crates/plugin",
-  "crates/environment-manager",
-  "crates/plugin-rsi",
-  "crates/rsi-foundation",
   "crates/text-embedding",
   "crates/browser-use",
   "crates/wiki",
@@ -139,11 +85,9 @@ sqlx = { version = "0.9.1", features = [
   "macros",
   "migrate",
 ] }
-bollard = "0.22.0"
 pulldown-cmark = "0.13"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-serde_yaml_ng = "0.10"
 thiserror = "2.0"
 opendal = { version = "0.57", features = [
   "services-fs",
@@ -154,9 +98,6 @@ sha2 = "0.10"
 aes-gcm = "0.10"
 argon2 = "0.5"
 zeroize = "1"
-sas_xport = "0.4.1"
-clap = { version = "4.6", features = ["derive"] }
-tar = "0.4"
 # default-features off: the default set pulls xz2, whose lzma-sys conflicts
 # with datafusion's liblzma-sys (`links = "lzma"` clash). These features cover
 # the common ZIP compression methods without adding that conflicting backend.
@@ -183,45 +124,25 @@ totp-rs = { version = "5", default-features = false }
 libc = "0.2"
 tracing = "0.1"
 async-trait = "0.1"
-derive_more = { version = "2.1.1", features = ["from"] }
-rayon = "1.12.0"
 futures = "0.3"
 schemars = "1.2.1"
-num-traits = "0.2"
 arc-swap = "1.9.2"
-unicode-width = "0.2"
 
 rquickjs = "0.15.0"
 
-arrow = { version = "58.3.0", features = ["prettyprint"] }
 arrow-array = "58.3.0"
-arrow-buffer = "58.3.0"
-arrow-cast = "58.3.0"
 arrow-schema = "58.3.0"
-arrow-csv = "58.3.0"
-arrow-select = "58.3.0"
-arrow-ord = "58.3.0"
-parquet = "58.3.0"
 datafusion = { version = "53" }
-noodles = { version = "0.107.0", features = ["vcf"] }
-oxbow = { git = "https://github.com/wjixiang/oxbow.git" }
-
-faer = "0.24.4"
-hf-hub = "1.0.0"
-
-mockall = "0.15.0"
 
 chromiumoxide = "0.9.1"
-# Suppress unused-warnings for the public-API workspace.dependencies that
-# the umbrella doesn't directly import. Keep this list as a hint for
-# future members; do not delete entries just because a single member
-# doesn't use them.
+# Re-export-heavy API crates import items their consumers reach through
+# the re-exports, so an unused import is not a defect there.
 [workspace.lints.rust]
 unused_imports = "allow"
 
 [workspace.lints.clippy]
-# The statistical and DAG code deliberately uses index-heavy loops and wide
-# parameter sets that mirror established numerical APIs.
+# Workspace-wide clippy allowances. Most were introduced for the former
+# statistical and DAG crates; revisit them now that those are gone.
 needless_range_loop = "allow"
 too_many_arguments = "allow"
 type_complexity = "allow"
@@ -254,15 +175,8 @@ unnecessary_cast = "allow"
 inconsistent_digit_grouping = "allow"
 unnecessary_literal_unwrap = "allow"
 
-[profile.dev.package.faer]
-opt-level = 3
-
 [profile.release]
 # lto = "fat"
 # codegen-units = 1
 opt-level = 3
 # strip = "symbols"
-
-# The node-side artifact is distributed independently.
-[profile.release.package.autonomics-worker]
-strip = "symbols"

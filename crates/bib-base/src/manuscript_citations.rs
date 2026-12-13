@@ -283,7 +283,7 @@ mod tests {
         )
         .await;
         let (snapshot, report) = compile_snapshot(&store, &bib, &id).await.unwrap();
-        assert_eq!(report.overridden, [key.clone()]);
+        assert_eq!(report.overridden, [key]);
         let references = text(&snapshot, "references.bib");
         assert!(!references.contains("edited by hand"));
         assert!(references.contains("title = {A study}"));

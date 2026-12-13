@@ -136,7 +136,7 @@ export function SpawnAgentDialog({
   const [spawnName, setSpawnName] = useState("");
   const [spawnParent, setSpawnParent] = useState("/root");
   const [spawnProfile, setSpawnProfile] = useState("researcher");
-  const [profiles, setProfiles] = useState(["researcher", "omni", "developer", "browser", "curator", "illustrator", "hpc-ops"]);
+  const [profiles, setProfiles] = useState(["researcher", "omni", "developer", "browser", "curator"]);
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();

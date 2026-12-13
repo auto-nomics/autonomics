@@ -1171,12 +1171,7 @@ mod tests {
             vec![("image", Some("s1")), ("demo", None)]
         );
         assert_eq!(
-            out.iter()
-                .filter(|cell| !cell.stored)
-                .next()
-                .unwrap()
-                .id
-                .as_deref(),
+            out.iter().find(|cell| !cell.stored).unwrap().id.as_deref(),
             Some("m1")
         );
 

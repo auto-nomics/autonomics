@@ -54,7 +54,7 @@ pub struct UploadArgs {
     #[arg(long, value_name = "PATH")]
     pub pdf: PathBuf,
 
-    /// Article ID in the local library (from a `bib_save` DAG node or
+    /// Article ID in the local library (from an agent's `bib_save` tool call or
     /// `source_literature_fetch`).
     #[arg(long)]
     pub article_id: String,

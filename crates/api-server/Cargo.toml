@@ -7,14 +7,10 @@ rust-version.workspace = true
 description = "Composable local HTTP API server hosted by the Autonomics gateway daemon."
 
 [dependencies]
-utoipa = { version = "5", features = ["axum_extras", "chrono"] }
+utoipa = { version = "5", features = ["axum_extras", "chrono", "uuid"] }
 zip.workspace = true
 manuscript-engine = { path = "../manuscript-engine" }
 manuscript-core = { path = "../manuscript-core" }
-bioart = { path = "../bioart" }
-bioicons = { path = "../bioicons" }
-visualization = { path = "../visualization" }
-visualization-assets = { path = "../visualization-assets" }
 bib-base = { path = "../bib-base" }
 bib-types = { path = "../bib-types" }
 axum = { version = "0.8", features = ["multipart"] }
@@ -33,11 +29,6 @@ wiki = { path = "../wiki", features = ["vfs", "schema"] }
 
 [dev-dependencies]
 syn = { version = "2", features = ["full", "visit"] }
-agentik-core = { path = "../agentik-core" }
-agentik-sdk = { path = "../agentik-sdk" }
-rusqlite = "0.40.1"
-visualization-tools = { path = "../visualization-tools" }
-turso.workspace = true
 async-trait.workspace = true
 http-body-util = "0.1"
 tempfile = "3"

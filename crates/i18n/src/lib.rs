@@ -114,18 +114,29 @@ mod cli_catalog_tests {
     fn cli_catalog_interpolates_both_locales() {
         set_locale("en");
         assert_eq!(
-            t!("cli.cache.refreshed", count = 3, path = "/tmp/x").to_string(),
-            "OpenGWAS cache refreshed: 3 dataset(s) persisted to /tmp/x"
+            t!(
+                "cli.diag.modelOk",
+                model = "bge-m3",
+                url = "http://localhost:11434"
+            )
+            .to_string(),
+            "configured — bge-m3 @ http://localhost:11434"
         );
         set_locale("zh");
         assert_eq!(
-            t!("cli.cache.cacheFile", path = "/tmp/x").to_string(),
-            "OpenGWAS 缓存文件:/tmp/x"
+            t!("cli.diag.modelDisabledSkipped").to_string(),
+            "Ollama 嵌入已禁用 —— 文献中枢由语料库上的 BM25 提供检索"
         );
         // interpolation with a zh plural-neutral key
         assert_eq!(
-            t!("cli.diag.pluginsSummaryMany", count = 2, kinds = 14).to_string(),
-            "2 个插件家族已验证,14 个节点类型"
+            t!(
+                "cli.bib.exported",
+                count = 2,
+                path = "/tmp/x",
+                format = "bibtex"
+            )
+            .to_string(),
+            "已导出 2 篇文章到 /tmp/x(bibtex)"
         );
         assert_eq!(
             t!("cli.serve.notRunningStarting").to_string(),

@@ -334,15 +334,16 @@ mod tests {
             .get_transcript_messages(parent_context)
             .await
             .unwrap();
-        // The whole first exchange: the user's message, the notice the harness
-        // injected behind it, and the assistant's reply. The parent kept all.
-        assert_eq!(copied.len(), 3, "the first exchange, whole");
+        // The whole first exchange: the user's message and the assistant's
+        // reply. The parent kept both.
+        assert_eq!(copied.len(), 2, "the first exchange, whole");
         assert_eq!(copied.len(), original.len());
         assert_eq!(
             copied[0].id, original[0].id,
             "the copy keeps the message ids"
         );
-        assert_eq!(copied[2].content, original[2].content);
+        assert_eq!(copied[1].content, original[1].content);
+        assert_eq!(copied[1].id, original[1].id);
 
         let record = storage
             .list_session_records(child.id)

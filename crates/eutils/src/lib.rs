@@ -38,7 +38,6 @@ pub mod convert;
 pub mod error;
 pub mod format;
 pub mod geo;
-pub mod nodes;
 pub mod query;
 pub mod types;
 
@@ -46,7 +45,3 @@ pub use client::EutilsClient;
 pub use convert::{esummary_to_articles, medline_to_articles};
 pub use error::EutilsError;
 pub use geo::{GeoSearchRequest, GeoSearchResults, GeoSummary};
-pub use nodes::geo::{
-    GeoEGQueryNodeFactory, GeoEInfoNodeFactory, GeoELinkNodeFactory, GeoESearchNodeFactory,
-    GeoESpellNodeFactory, GeoESummaryNodeFactory,
-};

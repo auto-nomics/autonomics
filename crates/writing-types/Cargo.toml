@@ -8,8 +8,10 @@ description = "Core data types for the LaTeX writing system — pure data, no I/
 
 [dependencies]
 serde = { workspace = true }
-serde_json = { workspace = true }
 chrono = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
 
 [lints]
 workspace = true

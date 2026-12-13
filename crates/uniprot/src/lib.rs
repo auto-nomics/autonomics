@@ -31,7 +31,7 @@
 //! # }
 //! ```
 //!
-//! # Bulk downloads (DAG source nodes)
+//! # Bulk downloads
 //!
 //! The `/search` endpoints cap pages at 500 entries; for bulk data use
 //! [`UniProtClient::stream`], which returns raw TSV/FASTA text ready to
@@ -80,7 +80,6 @@
 pub mod client;
 pub mod error;
 pub mod format;
-pub mod nodes;
 pub mod query;
 pub mod tools;
 pub mod types;

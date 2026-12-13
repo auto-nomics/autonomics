@@ -76,8 +76,8 @@ autonomics serve restart  # graceful stop (if running) and start a fresh daemon
 ```
 
 The daemon must already be running — the TUI never spawns one (bare
-`autonomics` prints a guide, `autonomics prepare` provisions plugins,
-verifies the embedding configuration, and images first); `autonomics run` submits
+`autonomics` prints a guide; `autonomics prepare` provisions
+what the daemon needs first); `autonomics run` submits
 one-shot prompts to the same daemon. Full protocol and design:
 `docs/design/gateway-architecture.md`.
 
@@ -309,7 +309,7 @@ citations are written to stdout.
 |----------|---------|
 | `OPENGWAS_TOKEN` | Required for `cache refresh-opengwas` and any OpenGWAS agent query |
 | `OPENGWAS_CACHE_DIR` | Override the OpenGWAS cache directory |
-| `RUST_LOG` | Override the default tracing filter (defaults to `tui=debug,agentik_core=debug,agentik_sdk=debug,runtime=debug,nodes_ldsc=debug,ldsc=debug`) |
+| `RUST_LOG` | Override the default tracing filter (defaults to `tui=debug,agentik_core=debug,agentik_sdk=debug,runtime=debug,wiki=info`) |
 
 ## On-disk artifacts
 

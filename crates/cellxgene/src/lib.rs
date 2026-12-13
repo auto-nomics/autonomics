@@ -1,8 +1,7 @@
-//! Typed Rust SDK and DAG integration for CZ CELLxGENE Discover.
+//! Typed Rust SDK for CZ CELLxGENE Discover.
 
 pub mod client;
 pub mod error;
-pub mod nodes;
 pub mod types;
 
 pub use client::{CellxgeneClient, DEFAULT_ENDPOINT};

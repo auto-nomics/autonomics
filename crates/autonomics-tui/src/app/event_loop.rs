@@ -6,8 +6,8 @@ use super::*;
 /// Fixed-rate render clock driven by a dedicated OS thread.
 ///
 /// `tokio::time::interval` only fires when a runtime worker advances the
-/// time driver. While every worker is busy with CPU-bound or blocking DAG
-/// work (container-node input staging, output hashing), the timer wheel
+/// time driver. While every worker is busy with CPU-bound or blocking
+/// work, the timer wheel
 /// stalls — the interval stops firing and the screen freezes, even though
 /// terminal input still reaches the main thread. This ticker sends each
 /// tick through a bounded mpsc, so the sender wakes the `block_on`'d main

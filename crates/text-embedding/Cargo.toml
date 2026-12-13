@@ -17,8 +17,6 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "rus
 name = "ollama_probe"
 
 [dev-dependencies]
-mockall.workspace = true
-tempfile = "3"
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread"] }
 
 [lints]

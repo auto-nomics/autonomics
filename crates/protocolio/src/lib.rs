@@ -1,4 +1,4 @@
-//! Typed Rust SDK and DAG integration for the protocols.io public API.
+//! Typed Rust SDK for the protocols.io public API.
 //!
 //! The client is read-only. Creation, publication, discussion, and other
 //! mutation endpoints are intentionally outside this crate's initial scope.
@@ -6,7 +6,6 @@
 pub mod client;
 pub mod convert;
 pub mod error;
-pub mod nodes;
 pub mod query;
 pub mod rate;
 pub mod types;

@@ -1,8 +1,7 @@
-//! Typed Rust SDK and DAG integration for Allen Brain cell type resources.
+//! Typed Rust SDK for Allen Brain cell type resources.
 
 pub mod client;
 pub mod error;
-pub mod nodes;
 pub mod types;
 
 pub use client::{

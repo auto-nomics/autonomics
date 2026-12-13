@@ -8,7 +8,6 @@ use bib_base::BibHttpOptions;
 use super::builder::RuntimeConfigBuilder;
 use super::defaults::*;
 use super::prompt::build_system_prompt;
-use super::rsi::PluginRsiConfig;
 
 // ---------------------------------------------------------------------------
 // RuntimeConfig
@@ -30,11 +29,8 @@ pub struct RuntimeConfig {
     /// (downloads, scratch files, artifacts).
     pub data_dir: PathBuf,
 
-    /// Directory for agent-internal state (DAG history DB, etc.).
+    /// Directory for agent-internal state.
     pub state_dir: PathBuf,
-
-    /// Path to the DAG history SQLite database.
-    pub dag_history_db: PathBuf,
 
     /// Path to the bibliography SQLite database.
     pub bib_db_path: PathBuf,
@@ -80,9 +76,6 @@ pub struct RuntimeConfig {
     pub system_prompt: Option<String>,
 
     // ── Feature flags ─────────────────────────────────────────────────
-    /// Whether to enable DAG history persistence (snapshots / refs).
-    pub enable_dag_history: bool,
-
     /// Whether to enable bibliography tools (lit_search, bib_*, etc.).
     pub enable_bibliography: bool,
 
@@ -166,47 +159,10 @@ pub struct RuntimeConfig {
     /// [`ENV_HTTP_REQUEST_TIMEOUT_SECS`], and [`ENV_HTTP_PROXY`].
     #[serde(default)]
     pub bib_http: BibHttpOptions,
-    /// Plugin-based recursive self-improvement services.
-    #[serde(default)]
-    pub plugin_rsi: PluginRsiConfig,
     /// Central resource downloader policy, transport limits, and object-store
     /// profiles. Defaults to deny-all network sources.
     #[serde(default)]
     pub downloader: resource_downloader::DownloaderConfig,
-    /// Slurm (HPC) integration settings. Defaults to disabled.
-    #[serde(default)]
-    pub slurm: super::slurm::SlurmConfig,
-    /// Reuse authenticated SSH master connections across every SSH channel
-    /// (execution, file access, scheduler tools). Each invocation stays an
-    /// independent exec session; only the TCP/KEX/auth handshake is
-    /// shared, keyed per destination endpoint. Defaults to off (stateless
-    /// one-shot connections).
-    #[serde(default)]
-    pub ssh_multiplex: bool,
-    /// OpenSSH duration bounding how long an idle multiplexing master
-    /// survives (for example `10m` or `yes`). Only meaningful with
-    /// [`Self::ssh_multiplex`].
-    #[serde(default = "default_ssh_control_persist")]
-    pub ssh_control_persist: String,
-    /// Path to the sealed SSH credential vault (passwords and TOTP
-    /// secrets for password/OTP-only clusters). The daemon unlocks it at
-    /// startup with the `AUTONOMICS_SSH_PASSPHRASE` environment variable
-    /// and serves answers to SSH prompts through the askpass helper.
-    #[serde(default)]
-    pub ssh_credential_vault: Option<std::path::PathBuf>,
-}
-
-fn default_ssh_control_persist() -> String {
-    "10m".into()
-}
-
-/// Enable SSH connection multiplexing (mandatory for OTP clusters: a
-/// one-time password authenticates exactly one connection, so every
-/// operation must reuse a single master).
-pub const ENV_SSH_MULTIPLEX: &str = "AUTONOMICS_SSH_MULTIPLEX";
-
-fn default_ssh_credential_vault() -> Option<std::path::PathBuf> {
-    std::env::var_os("AUTONOMICS_SSH_VAULT").map(std::path::PathBuf::from)
 }
 
 impl Default for RuntimeConfig {
@@ -255,19 +211,6 @@ fn default_knowledge_db_path() -> PathBuf {
 }
 
 impl RuntimeConfig {
-    /// Whether this deployment admits local containers. A validated ordinary
-    /// remote-only placement profile uses a rejecting local runtime instead of
-    /// requiring a local Podman installation. No remote readiness is inferred.
-    pub fn local_container_execution_required(&self) -> crate::Result<bool> {
-        let mode = std::env::var("AUTONOMICS_EXECUTION_MODE").unwrap_or_default();
-        let resolved = if mode.trim() == "formal" {
-            self.clone()
-        } else {
-            crate::compute::startup_config(self).map_err(crate::error::Error::Other)?
-        };
-        crate::host::hpc_placement::requires_local_containers(&resolved, &mode, false)
-    }
-
     /// Create a new [`RuntimeConfigBuilder`].
     pub fn builder() -> RuntimeConfigBuilder {
         RuntimeConfigBuilder::new()
@@ -297,10 +240,6 @@ impl RuntimeConfig {
                     .map(|h| PathBuf::from(h).join(DEFAULT_STATE_DIR))
                     .unwrap_or_else(|| PathBuf::from(DEFAULT_STATE_DIR))
             });
-
-        let dag_history_db = base
-            .and_then(|b| b.dag_history_db.clone())
-            .unwrap_or_else(|| state_dir.join(DEFAULT_DAG_HISTORY_DB));
 
         let bib_db_path = base
             .and_then(|b| b.bib_db_path.clone())
@@ -372,7 +311,6 @@ impl RuntimeConfig {
             name,
             data_dir,
             state_dir,
-            dag_history_db,
             bib_db_path,
             app_db_path,
             agent_db,
@@ -383,7 +321,6 @@ impl RuntimeConfig {
             opengwas_cache_dir,
             agent_identity,
             system_prompt,
-            enable_dag_history: resolve_flag(base, |b| b.enable_dag_history, true),
             enable_bibliography: resolve_flag(base, |b| b.enable_bibliography, true),
             enable_writing: resolve_flag(base, |b| b.enable_writing, true),
             enable_opengwas: resolve_flag(base, |b| b.enable_opengwas, true),
@@ -408,18 +345,7 @@ impl RuntimeConfig {
                 .and_then(|b| b.agent_idle_ttl)
                 .or_else(default_agent_idle_ttl),
             bib_http: resolve_bib_http(base),
-            plugin_rsi: base.and_then(|b| b.plugin_rsi.clone()).unwrap_or_default(),
             downloader: base.and_then(|b| b.downloader.clone()).unwrap_or_default(),
-            slurm: base.and_then(|b| b.slurm.clone()).unwrap_or_default(),
-            ssh_multiplex: resolve_flag(base, |b| b.ssh_multiplex, false)
-                || std::env::var(ENV_SSH_MULTIPLEX)
-                    .is_ok_and(|value| value != "0" && value != "false"),
-            ssh_control_persist: base
-                .and_then(|b| b.ssh_control_persist.clone())
-                .unwrap_or_else(default_ssh_control_persist),
-            ssh_credential_vault: base
-                .and_then(|b| b.ssh_credential_vault.clone())
-                .or_else(default_ssh_credential_vault),
         }
     }
 }
@@ -435,20 +361,17 @@ impl RuntimeConfig {
     pub fn summary(&self) -> String {
         format!(
             "RuntimeConfig {{ name: {:?}, data_dir: {}, state_dir: {}, \
-             dag_history_db: {}, bib_db: {}, app_db: {}, knowledge_db: {}, \
-             dag_history: {}, bib: {}, opengwas: {}, \
+             bib_db: {}, app_db: {}, knowledge_db: {}, \
+             bib: {}, opengwas: {}, \
              opentargets: {}, gwascatalog: {}, chembl: {}, rcsb: {}, string: {}, kegg: {}, \
              browser_headless: {}, browser_no_sandbox: {}, \
-             browser_download_dir: {}, \
-             rsi_publisher: {} }}",
+             browser_download_dir: {} }}",
             self.name,
             self.data_dir.display(),
             self.state_dir.display(),
-            self.dag_history_db.display(),
             self.bib_db_path.display(),
             self.app_db_path.display(),
             self.knowledge_db_path.display(),
-            self.enable_dag_history,
             self.enable_bibliography,
             self.enable_opengwas,
             self.enable_opentargets,
@@ -463,7 +386,6 @@ impl RuntimeConfig {
                 .as_ref()
                 .map(|path| path.display().to_string())
                 .unwrap_or_else(|| "<state_dir>/browser-downloads".to_string()),
-            self.plugin_rsi.publisher.enabled,
         )
     }
 }

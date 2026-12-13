@@ -581,18 +581,14 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         // An empty object is how the editor compiles the saved project: stored.
-        assert!(matches!(
-            call(
-                &app,
-                "POST",
-                &format!("/manuscripts/{}/compile", p.id),
-                json!({})
-            )
-            .await
-            .1
-            .get("draft"),
-            None
-        ));
+        let compiled = call(
+            &app,
+            "POST",
+            &format!("/manuscripts/{}/compile", p.id),
+            json!({}),
+        )
+        .await;
+        assert!(compiled.1.get("draft").is_none(), "{compiled:?}");
     }
     #[tokio::test]
     async fn project_history_is_served_from_git() {
@@ -603,7 +599,7 @@ mod tests {
             call(&app, "GET", &format!("/manuscripts/{}", p.id), Value::Null).await;
         assert_eq!(status, StatusCode::OK, "{detail}");
         assert_eq!(detail["git"], true);
-        let snapshot = detail["snapshot"].as_str().unwrap().to_owned();
+        assert!(detail["snapshot"].as_str().is_some(), "{detail}");
         let original = shared.manuscripts.detail(&p.id).await.unwrap().files[0]
             .content
             .clone();

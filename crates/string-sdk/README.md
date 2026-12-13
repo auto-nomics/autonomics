@@ -1,7 +1,7 @@
 # string-sdk
 
-Async Rust SDK for the STRING protein association REST API. The crate has no
-DAG or agent-framework dependencies so either layer can wrap it independently.
+Async Rust SDK for the STRING protein association REST API. The client
+layer has no agent-framework dependencies so tools can wrap it independently.
 
 ## Coverage
 
@@ -40,7 +40,7 @@ let mappings = client
 For reproducible integrations, call `version`, then rebuild the client with
 the returned stable address instead of the floating default endpoint.
 
-## Agent and DAG integration
+## Agent tools
 
 `string_registrations` exposes five Agent tools:
 
@@ -50,15 +50,7 @@ the returned stable address instead of the floating default endpoint.
 - `string_network_summary`
 - `string_network_image`
 
-`nodes::Plugin` registers four DAG sources:
-
-- `source_string_id_map`
-- `source_string_network`
-- `source_string_enrichment`
-- `source_string_ppi_enrichment`
-
-The runtime `enable_string` capability controls tool registration; `nodes-io`
-registers the DAG plugin in the default data-engine registry.
+The runtime `enable_string` capability controls tool registration.
 
 The client sends a polite caller identity and spaces public requests by one
 second by default. Disable pacing only for local tests or a transport that
@@ -78,7 +70,7 @@ Run the small network smoke test explicitly with:
 cargo test -p string-sdk --test live -- --ignored
 ```
 
-Run Agent-tool and DAG-node live E2E checks with:
+Run agent-tool live E2E checks with:
 
 ```bash
 cargo test -p string-sdk --test e2e -- --ignored

@@ -373,8 +373,6 @@ pub async fn unified_search(
     let want_mirror = sources
         .iter()
         .any(|name| name == crate::pubmed_local::UNIFIED_SOURCE);
-    #[cfg(not(feature = "pubmed_local"))]
-    let want_mirror = false;
     let externals: Vec<String> = sources
         .into_iter()
         .filter(|name| name != LOCAL_SOURCE && name != "pubmed_local")

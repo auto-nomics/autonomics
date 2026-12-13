@@ -1,10 +1,10 @@
 //! Async Rust SDK for the [Enrichr](https://maayanlab.cloud/Enrichr/help#api)
 //! gene-set enrichment API and its Speedrichr background-corrected companion.
 //!
-//! The crate is intentionally free of DAG and agent-framework entanglement in
+//! The crate is intentionally free of agent-framework entanglement in
 //! its client layer: [`client`] and [`types`] provide typed HTTP operations
-//! that higher-level DAG nodes ([`nodes`]) and agent tools ([`tools`]) wrap
-//! without inheriting HTTP details, mirroring `string-sdk`.
+//! that the agent tools ([`tools`]) wrap without inheriting HTTP details,
+//! mirroring `string-sdk`.
 //!
 //! Enrichr is free and anonymous — no API key. The client spaces requests by
 //! one second to honor Enrichr's fair-use guidance.
@@ -36,7 +36,6 @@
 pub mod client;
 pub mod error;
 pub mod format;
-pub mod nodes;
 pub mod request;
 pub mod tools;
 pub mod types;

@@ -14,8 +14,6 @@ import zhAgent from "./locales/zh/agent.json";
 import enAgent from "./locales/en/agent.json";
 import zhBibliography from "./locales/zh/bibliography.json";
 import enBibliography from "./locales/en/bibliography.json";
-import zhCanvas from "./locales/zh/canvas.json";
-import enCanvas from "./locales/en/canvas.json";
 import zhDiscovery from "./locales/zh/discovery.json";
 import enDiscovery from "./locales/en/discovery.json";
 import zhReader from "./locales/zh/reader.json";
@@ -24,10 +22,6 @@ import zhWiki from "./locales/zh/wiki.json";
 import enWiki from "./locales/en/wiki.json";
 import zhWorkbench from "./locales/zh/workbench.json";
 import enWorkbench from "./locales/en/workbench.json";
-import zhHpc from "./locales/zh/hpc.json";
-import enHpc from "./locales/en/hpc.json";
-import zhProjects from "./locales/zh/projects.json";
-import enProjects from "./locales/en/projects.json";
 import zhSystem from "./locales/zh/system.json";
 import enSystem from "./locales/en/system.json";
 import zhVfs from "./locales/zh/vfs.json";
@@ -43,13 +37,10 @@ export const resources = {
     common: zhCommon,
     agent: zhAgent,
     bibliography: zhBibliography,
-    canvas: zhCanvas,
     discovery: zhDiscovery,
     reader: zhReader,
     wiki: zhWiki,
     workbench: zhWorkbench,
-    hpc: zhHpc,
-    projects: zhProjects,
     system: zhSystem,
     vfs: zhVfs,
     context: zhContext,
@@ -59,13 +50,10 @@ export const resources = {
     common: enCommon,
     agent: enAgent,
     bibliography: enBibliography,
-    canvas: enCanvas,
     discovery: enDiscovery,
     reader: enReader,
     wiki: enWiki,
     workbench: enWorkbench,
-    hpc: enHpc,
-    projects: enProjects,
     system: enSystem,
     vfs: enVfs,
     context: enContext,

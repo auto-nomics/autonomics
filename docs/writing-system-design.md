@@ -3,7 +3,7 @@
 > 历史设计文档：本文中的 WritingStore、Turso 手稿存储及 AUTONOMICS_WRITING_DB 配置已退出当前运行链路。现行实现见 [VFS 手稿文件协议](engineering/manuscript-workspace.md)。
 
 > 状态：设计稿 (2026-08-09)
-> 关联：`bib-types` / `bib-base` 文献管理 · `dag-core` DAG 引擎 · `agentik-core` Agent 工具框架
+> 关联：`bib-types` / `bib-base` 文献管理 · `agentik-core` Agent 工具框架
 
 ---
 
@@ -20,7 +20,7 @@
 | **结构化标引** | 文档内部不是平铺文本，而是语义块树（段落/公式/图表/声明）；声明可挂载证据链（引文 + 数据） |
 | **引文自动管理** | 引用风格切换 (natbib / biblatex)；断引检测；引文图谱（哪段话引了哪篇文） |
 | **Agent 优化编辑** | AST 级语义操作（插入段落 / 移动章节 / 插入引文），而非文本 diff；稳定 block ID；可组合编辑脚本 |
-| **数据 & 图表插入** | DAG DataFrame → LaTeX tabular；可视化 artifact → `\includegraphics`；VFS 查询 → 内联表格 |
+| **数据 & 图表插入** | 显式单元格数据 → LaTeX tabular；VFS 文件路径 → `\includegraphics`；VFS 查询 → 内联表格 |
 | **LaTeX 编译** | 可插拔引擎（Tectonic 内嵌 / XeLaTeX 子进程），模板系统，实时编译反馈 |
 
 ### 非目标
@@ -66,14 +66,6 @@ crates/
 │           ├── compile_tools.rs    # compile/status
 │           └── insert_tools.rs     # figure/table/data
 │
-├── node-bundles/
-│   └── nodes-writing/      # DAG 节点 bundle
-│       └── src/
-│           ├── lib.rs      # Plugin
-│           ├── table_node.rs       # DataFrame → LaTeX tabular
-│           ├── figure_node.rs      # 产物路径 → \includegraphics
-│           ├── render_node.rs      # Document AST → .tex + PDF
-│           └── bib_compile_node.rs # 引文扫描 → .bib 文件
 ```
 
 ### Workspace 集成
@@ -83,15 +75,6 @@ crates/
 [workspace.dependencies]
 writing-types = { path = "crates/writing-types" }
 writing-base  = { path = "crates/writing-base" }
-nodes-writing = { path = "crates/node-bundles/nodes-writing", optional = true }
-
-# data-engine/Cargo.toml
-[features]
-bundle-writing = ["dep:nodes-writing"]
-
-# default_registry.rs
-#[cfg(feature = "bundle-writing")]
-registry.register_plugin(&nodes_writing::Plugin);
 ```
 
 ---
@@ -354,12 +337,6 @@ pub enum EvidenceType {
 pub enum EvidenceTarget {
     /// 指向 bib-base Article。
     Article { cite_key: String },
-    /// 指向 DAG 节点输出（DataFrame artifact）。
-    DagOutput {
-        dag_id: String,
-        node_id: String,
-        port: String,
-    },
     /// 指向文档内 block。
     BlockRef { block_id: BlockId },
     /// 外部 URL。
@@ -385,8 +362,6 @@ pub struct FigureBlock {
 pub enum FigureSource {
     /// 文件路径（OpendalFileStorage 内）。
     FilePath(String),
-    /// DAG artifact 产物路径。
-    DagArtifact { dag_id: String, node_id: String },
     /// TikZ 代码（内联绘图）。
     Tikz(String),
 }
@@ -407,15 +382,6 @@ pub enum TableSource {
         header: Vec<String>,
         rows: Vec<Vec<TableCell>>,
         alignment: Vec<ColumnAlign>,   // l/c/r
-    },
-    /// DAG DataFrame 引用（编译时从节点输出拉取）。
-    DagOutput {
-        dag_id: String,
-        node_id: String,
-        port: String,
-        columns: Option<Vec<String>>,  // None = 全部列
-        max_rows: Option<usize>,       // 截断
-        format: TableFormat,           // booktabs / plain / longtable
     },
     /// VFS SQL 查询。
     VFSQuery {
@@ -1018,8 +984,8 @@ pub struct EditScript {
 
 | 工具 | 描述 |
 |------|------|
-| `doc_insert_table` | 插入表格（手动数据或 DAG 输出引用） |
-| `doc_insert_figure` | 插入图片（文件路径或 DAG artifact） |
+| `doc_insert_table` | 插入表格（手动数据或 VFS 查询） |
+| `doc_insert_figure` | 插入图片（VFS 文件路径） |
 | `doc_insert_data` | 从 VFS 查询 → 表格/内联值 |
 | `doc_cross_reference` | 创建交叉引用 |
 
@@ -1099,7 +1065,7 @@ impl ToolFunction for DocInsertBlockTool {
     description = "Add a citation to a paragraph in the document. \
                   Automatically resolves cite keys against the local bibliography \
                   library. If the article is not yet in the library, the tool \
-                  returns a suggestion to import it via a `bib_save` DAG node first. \
+                  returns a suggestion to import it into the library first. \
                   \
                   Examples: \
                   • block_id='blk_abc', keys=['smith2024'], style='parenthetical' \
@@ -1157,7 +1123,7 @@ impl ToolFunction for DocAddCitationTool {
             return Ok(ToolResult::warning(
                 "unresolved_citations",
                 format!("Cannot find these cite keys in the library: {unresolved:?}. \
-                        Import them via a `bib_save` DAG node first."),
+                        Import them into the library first."),
             ));
         }
 
@@ -1178,100 +1144,9 @@ impl ToolFunction for DocAddCitationTool {
 
 ---
 
-## 10. DAG 节点 (`nodes-writing`)
+## 10. DAG 节点
 
-### 10.1 TableFromDfNode — DataFrame → LaTeX 表格
-
-```rust
-/// 将上游 DataFrame 转换为 LaTeX tabular 块。
-/// 输出格式为 JSON（可直接被 doc_insert_table 消费）。
-pub struct TableFromDfNodeSpec {
-    pub format: TableFormat,           // Booktabs | Plain | Longtable
-    pub caption: Option<String>,
-    pub label: Option<String>,
-    pub max_rows: Option<usize>,       // 截断行数
-    pub max_cols: Option<usize>,
-    pub float_placement: Option<String>,
-    pub significance_stars: Option<bool>, // p 值转星号
-}
-
-pub struct TableFromDfNode { ... }
-
-#[async_trait]
-impl DagNode for TableFromDfNode {
-    async fn execute(&self, ctx: &NodeCtx, inputs: &[NodeInput], ...) -> Result<PortOutputs, DagError> {
-        let df = &inputs[0].data;
-        // 1. 从 DataFrame 提取 schema + rows
-        let (header, rows) = dataframe_to_rows(df, self.spec.max_rows)?;
-        // 2. 生成 LaTeX tabular 文本
-        let tex = render_tabular(&header, &rows, &self.spec)?;
-        // 3. 输出为单行单列 DataFrame（content 列）
-        Ok(PortOutputs::from([("default", make_string_df(tex)?)]))
-    }
-}
-```
-
-### 10.2 FigureEmbedNode — 产物路径 → LaTeX figure
-
-```rust
-/// 将一个图片文件路径包装为 LaTeX figure 块 JSON。
-pub struct FigureEmbedNodeSpec {
-    pub caption: Option<String>,
-    pub label: Option<String>,
-    pub width: Option<String>,          // "0.8\\textwidth"
-    pub placement: Option<String>,
-}
-
-impl DagNode for FigureEmbedNode {
-    async fn execute(...) -> Result<PortOutputs, DagError> {
-        // 输入 port_0 = 包含 "path" 列的 DataFrame（通常来自可视化 artifact）
-        let path = extract_path(&inputs[0].data)?;
-        let figure_json = serde_json::json!({
-            "source": { "FilePath": path },
-            "caption": self.spec.caption,
-            ...
-        });
-        Ok(PortOutputs::from([("default", make_json_df(figure_json)?)]))
-    }
-}
-```
-
-### 10.3 RenderDocumentNode — Document → PDF
-
-```rust
-/// 将 WritingStore 中的文档编译为 PDF。
-/// 输入：document_id（spec 字符串）
-/// 输出：PDF 文件路径（DataFrame）
-pub struct RenderDocumentNodeSpec {
-    pub document_id: String,
-    pub template_id: Option<String>,   // 覆盖文档默认模板
-}
-
-impl DagNode for RenderDocumentNode {
-    async fn execute(...) -> Result<PortOutputs, DagError> {
-        // 1. 从 WritingStore 加载文档
-        let doc = store.get_document(&self.spec.document_id)?;
-        // 2. 引文解析 + .bib 生成
-        let resolver = CitationResolver::new(bib);
-        // 3. 编译
-        let output = compile_document(&doc, &resolver, &template, engine.as_ref()).await?;
-        // 4. 存 PDF 到 OpendalFileStorage
-        let pdf_path = save_pdf(output.pdf_bytes)?;
-        // 5. 返回路径
-        Ok(PortOutputs::from([("default", make_string_df(&pdf_path)?)]))
-    }
-}
-```
-
-### 10.4 BibCompileNode — 引文扫描 → .bib
-
-```rust
-/// 扫描文档的所有引文，生成 .bib 文件内容。
-/// 输出 port：bib_content (TEXT), citation_report (JSON)
-pub struct BibCompileNodeSpec {
-    pub document_id: String,
-}
-```
+数据分析能力（DAG 引擎与节点插件）已整体移除；原计划的 `nodes-writing` 节点方案作废，章节号保留以免引用错位。
 
 ---
 
@@ -1372,14 +1247,14 @@ if config.enable_writing() {
 │                              Agent (LLM)                                    │
 │                                                                              │
 │  "在 Results 第2段末尾引用 Smith 2024，                                     │
-│   并把 MR 分析结果的 DataFrame 插入为 Table 3"                               │
+│   并把这张表插入为 Table 3"                                                 │
 └──────────┬──────────────────────────────────────────────────────────────────┘
            │ Agent 工具调用
            ▼
 ┌──────────────────────┐    ┌─────────────────────────────────────────────────┐
 │  doc_add_citation    │    │  doc_insert_table                               │
 │                      │    │                                                 │
-│  1. 查找 cite key    │    │  1. 从 DAG 输出拉取 DataFrame                   │
+│  1. 查找 cite key    │    │  1. 读取单元格数据 / VFS 查询结果              │
 │     (bib-base)       │    │  2. 转 LaTeX tabular                            │
 │  2. EditOp::Insert   │    │  3. EditOp::InsertBlock                         │
 │     Citation         │    │                                                 │
@@ -1396,7 +1271,7 @@ if config.enable_writing() {
 │         ├─ Citation: [smith2024]  ← CitationCluster                         │
 │         └─ ClaimStart(id=claim_7)                                           │
 │    └─ Table (block_id=blk_43)                                              │
-│         └─ DagOutput { dag_id="mr_analysis", node_id="ivw" }                │
+│         └─ Cells { header, rows }                                           │
 └──────────────────────────────┬──────────────────────────────────────────────┘
                                │ doc_compile
                                ▼
@@ -1467,14 +1342,8 @@ if config.enable_writing() {
 
 **验收标准**：Agent 能通过工具完成完整写作流程
 
-### Phase 5: DAG 节点 (`nodes-writing`)
-- `TableFromDfNode`
-- `FigureEmbedNode`
-- `RenderDocumentNode`
-- `BibCompileNode`
-- 注册到 `data-engine` bundle
-
-**验收标准**：DAG 输出能直接嵌入文档
+### Phase 5: DAG 节点
+（已作废，见 §10。）
 
 ### Phase 6: 结构化标引
 - Claim 系统 + 证据链
@@ -1520,15 +1389,6 @@ xelatex = []                            # 子进程调用系统 xelatex
 [dependencies.tectonic]
 version = "0.15"
 optional = true
-
-# nodes-writing
-[dependencies]
-dag-core = { workspace = true }
-datafusion = { workspace = true }
-writing-types = { workspace = true }
-writing-base = { workspace = true }
-async-trait = { workspace = true }
-serde_json = { workspace = true }
 ```
 
 ---
@@ -1570,18 +1430,8 @@ LaTeX → AST 解析器用于导入已有文档，之后全部在 AST 层操作�
 
 **理由**：学术写作的核心是"声明→证据"链路。显式建模 Claim 让 Agent 能：
 - 检查每个声明是否有引文支撑
-- 检查证据完整性（数据引用是否指向有效 DAG 输出）
+- 检查证据完整性（数据引用是否指向有效来源）
 - 自动生成"声明摘要"（所有 hypothesis 是否被 result 验证）
-
-### D6: DAG 节点输出 JSON 而非直接修改文档
-
-**决策**：`nodes-writing` 的节点输出结构化 JSON（表格/图片块定义），
-由 Agent 通过 `doc_insert_table` / `doc_insert_figure` 工具插入文档，
-而非节点直接修改 WritingStore。
-
-**理由**：保持 DAG 的"纯计算"语义（输入→输出 DataFrame）。文档修改是 Agent 的
-职责。节点只负责格式转换，Agent 负责编排（决定插入位置、顺序、上下文）。
-这也让节点输出可以被多次使用、预览、比较。
 
 ---
 
@@ -1600,11 +1450,5 @@ writing-base ────────► bib-base ──────► bib-type
     │                                                │
     ├──► agentik-core (ToolFunction)                 │
     ├──► agentik-proc (#[tool])                      │
-    └──► tectonic (optional, compile backend)       │
-                                                     │
-nodes-writing ──► dag-core ─────────────────────────┘
-    │             │
-    │             ├──► datafusion
-    │             └──► arrow
-    └──► writing-base
+    └──► tectonic (optional, compile backend)
 ```

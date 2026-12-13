@@ -33,7 +33,6 @@
     "openAcp": "打开外部 ACP 面板",
     "openAcpHarnesses": "配置外部 ACP Harness",
     "openConfig": "打开设置",
-    "openHpcJobs": "打开 HPC 任务",
     "openVfs": "打开 VFS 文件浏览器",
     "cycleTheme": "切换配色主题",
     "newAgent": "新建 Agent",
@@ -52,10 +51,8 @@
   },
   "views": {
     "bibliography": "文献与证据",
-    "projects": "插件管理",
     "wiki": "知识库",
     "vfs": "文件",
-    "canvases": "画布",
     "agents": "Agent",
     "acp": "外部 ACP",
     "events": "事件流",
@@ -71,17 +68,11 @@
     "workspaceAria": "文献工作区"
   },
   "editorKinds": {
-    "untitledCanvas": "未命名画布",
     "untitledEntry": "未命名词条",
     "wikiGraphName": "知识关系图谱",
     "file": "文件",
-    "canvasDirty": "画布有未保存的修改，关闭将丢弃修改。继续？",
     "entryEditing": "该标签页正在编辑中,关闭将丢弃未保存的修改。继续?",
-    "pluginDirty": "当前文件有未保存的修改，关闭将丢弃修改。继续？",
     "vfsDirty": "该文件有未保存的修改，关闭将丢弃修改。继续？",
-    "loadCanvas": "加载画布编辑器…",
-    "computeTargets": "计算目标",
-    "hpcJobs": "HPC 任务",
     "acpHarnesses": "ACP Harness 管理",
     "acpSession": "ACP 会话"
   },
@@ -118,9 +109,7 @@
     "sidebarAria": "工作台侧栏",
     "collapse": "折叠侧栏",
     "tagline": "科研工作台",
-    "plugins": "插件管理",
-    "moveBack": "将视图移回侧边栏",
-    "pluginsHint": "在此管理已安装的插件。插件的开发由 agent 完成。"
+    "moveBack": "将视图移回侧边栏"
   },
   "editorTabs": {
     "tabsAria": "编辑器标签",
@@ -227,11 +216,7 @@
     "selectionTitle": "{{title}} · 选中文本"
   },
   "gateway": {
-    "loginFailed": "登录失败 ({{status}})",
-    "enrollFailed": "注册请求失败（HTTP {{status}}）",
-    "noStream": "无法读取安装进度，请刷新计算目标状态后再重试。",
-    "unrecognizedProgress": "收到无法识别的安装进度消息",
-    "progressDisconnected": "安装进度连接已断开，后台可能仍在执行。请刷新计算目标状态，确认结果后再重试。"
+    "loginFailed": "登录失败 ({{status}})"
   },
   "markdown": {
     "imagePending": "图片待插入…",
@@ -244,7 +229,6 @@
     "retry": "第 {{attempt}}/{{max}} 次重试: {{message}}",
     "unauthenticated": "{{addr}} (未认证)",
     "needToken": "需要 Gateway 令牌",
-    "illustratorFailed": "插画专家创建失败：返回的 Agent 路径不匹配。",
     "modelFailed": "切换模型失败: {{cause}}",
     "effortFailed": "切换推理力度失败: {{cause}}"
   },

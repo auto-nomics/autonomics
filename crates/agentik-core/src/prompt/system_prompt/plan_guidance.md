@@ -41,11 +41,11 @@ Write high-quality plans, not low-quality ones.
 4. Handle code blocks, images, links
 5. Add error handling for invalid files
 
-1. Set up DAG pipeline with LD-score reader
-2. Run univariate h² regression per trait
-3. Cross-validate against LDSC golden outputs
-4. Add bivariate genetic correlation module
-5. Write integration tests with fixture data
+1. Search the library and external sources for the target-domain term
+2. Screen candidates against the explicit inclusion criteria
+3. Import the kept articles with deduplication by DOI
+4. Tag the imported collection with the review topic
+5. Record the search strategy in the wiki entry
 
 **Low-quality plans** — steps are vague, tautological, or too coarse:
 

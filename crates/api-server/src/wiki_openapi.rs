@@ -15,6 +15,52 @@ pub(crate) struct AttachmentUpload {
     file: Vec<u8>,
 }
 
+/// `GET /tasks` answers with a page of task-board tasks.
+#[derive(utoipa::ToSchema)]
+#[allow(dead_code)]
+pub(crate) struct TaskListResponse {
+    tasks: Vec<wiki::task_board::Task>,
+}
+
+#[derive(utoipa::ToSchema)]
+#[allow(dead_code)]
+pub(crate) struct TaskCreatedResponse {
+    id: String,
+}
+
+/// `GET /artifacts` answers with a page of task-board artifacts.
+#[derive(utoipa::ToSchema)]
+#[allow(dead_code)]
+pub(crate) struct ArtifactListResponse {
+    artifacts: Vec<wiki::task_board::Artifact>,
+}
+
+#[derive(utoipa::ToSchema)]
+#[allow(dead_code)]
+pub(crate) struct ArtifactCreatedResponse {
+    id: String,
+}
+
+/// One cell as the wire renders it: the typed body stays dynamic JSON.
+#[derive(utoipa::ToSchema)]
+#[allow(dead_code)]
+pub(crate) struct CellOut {
+    id: String,
+    position: i64,
+    kind: String,
+    body: serde_json::Value,
+    stored: bool,
+}
+
+/// `GET`/`PUT /entries/{id}/cells` answers with the entry's cells in order.
+#[derive(utoipa::ToSchema)]
+#[allow(dead_code)]
+pub(crate) struct CellsResponse {
+    id: String,
+    mtime: i64,
+    cells: Vec<CellOut>,
+}
+
 #[derive(utoipa::ToSchema)]
 #[allow(dead_code)]
 pub(crate) struct HealthResponse {
@@ -241,6 +287,12 @@ pub(crate) struct DetachResponse {
         crate::wiki::save_demo,
         crate::wiki::read_demo,
         crate::wiki::detach_attachment,
+        crate::wiki::list_tasks,
+        crate::wiki::create_task,
+        crate::wiki::get_cells,
+        crate::wiki::put_cells,
+        crate::wiki::list_artifacts,
+        crate::wiki::create_artifact,
     ),
     components(schemas(
         wiki::storage::types::KnowledgeEntryData,
@@ -254,6 +306,18 @@ pub(crate) struct DetachResponse {
         crate::wiki::UpdateEntryBody,
         crate::wiki::PutContentBody,
         crate::wiki::SearchBody,
+        crate::wiki::PutCellsBody,
+        crate::wiki::CellBodyIn,
+        wiki::task_board::Task,
+        wiki::task_board::NewTask,
+        wiki::task_board::Artifact,
+        wiki::task_board::NewArtifact,
+        TaskListResponse,
+        TaskCreatedResponse,
+        ArtifactListResponse,
+        ArtifactCreatedResponse,
+        CellOut,
+        CellsResponse,
     )),
     tags(
         (name = "wiki", description = "Wiki service health"),
@@ -262,6 +326,8 @@ pub(crate) struct DetachResponse {
         (name = "wiki-search", description = "BM25 search"),
         (name = "wiki-links", description = "Links, mentions and the entry graph"),
         (name = "wiki-attachments", description = "Image and TSX demo attachments"),
+        (name = "wiki-tasks", description = "Task board tasks and artifacts"),
+        (name = "wiki-cells", description = "Structured entry cells"),
     )
 )]
 pub struct WikiApiDoc;
@@ -570,7 +636,7 @@ mod tests {
         assert_eq!(title["required"], false);
         // Optional query fields are nullable: `["string", "null"]`.
         assert_eq!(title["schema"]["type"], json!(["string", "null"]));
-        assert_eq!(title["description"].as_str().is_some(), true);
+        assert!(title["description"].as_str().is_some());
         assert_eq!(
             query_param("/api/v1/wiki/entries", "since")["schema"]["format"],
             "int64"
