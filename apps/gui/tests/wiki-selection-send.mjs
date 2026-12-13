@@ -170,7 +170,7 @@ try {
       await route.fulfill({ json: state });
       return;
     }
-    if (path.endsWith('/profiles')) {
+    if (path.endsWith('/profiles') || path.endsWith('/acp/presets') || path.endsWith('/acp/harnesses') || path.endsWith('/acp/sessions')) {
       await route.fulfill({ json: [] });
       return;
     }
@@ -212,8 +212,10 @@ try {
       const body = request.postDataJSON();
       metaPuts.push(body);
       if (body.new_title) ENTRY.title = body.new_title;
+      if (Array.isArray(body.alias)) ENTRY.alias = body.alias;
+      if (Array.isArray(body.tags)) ENTRY.tags = body.tags;
       ENTRY.mtime += 1;
-      await route.fulfill({ json: { entry: ENTRY, renamed_count: 0 } });
+      await route.fulfill({ json: { entry: { ...ENTRY }, renamed_count: 0 } });
       return;
     }
     if (path === `/api/v1/wiki/entries/${ENTRY.id}/attachments` && request.method() === 'POST') {
@@ -697,6 +699,54 @@ try {
   await lone.getByRole('heading', { name: '番茄栽培二', exact: true }).waitFor();
   assert.equal(metaPuts.at(-1).new_title, '番茄栽培二');
   assert.equal(metaPuts.at(-1).expected_mtime, doc.mtime, 'the save quotes the mtime it read');
+
+  // Properties block fields (tags, aliases) are editable inline by clicking the field value.
+  const tagsRow = lone.locator('.wiki-properties-row[data-property="tags"]');
+  const aliasesRow = lone.locator('.wiki-properties-row[data-property="aliases"]');
+  await tagsRow.getByRole('button', { name: '编辑标签', exact: true }).click();
+  const tagsInput = tagsRow.getByRole('textbox', { name: '编辑标签', exact: true });
+  await tagsInput.waitFor();
+  await tagsRow.getByRole('button', { name: '移除 蔬菜', exact: true }).click();
+  await tagsInput.fill('温室');
+  await tagsInput.press('Enter');
+  await tagsInput.press('Enter');
+  await tagsRow.getByRole('button', { name: '编辑标签', exact: true }).waitFor();
+  assert.deepEqual(metaPuts.at(-1).tags, ['园艺', '温室']);
+  await tagsRow.getByText('温室', { exact: true }).waitFor();
+  assert.equal(await tagsRow.getByText('蔬菜', { exact: true }).count(), 0);
+
+  // Escape discards unsaved edits on aliases without firing a PUT.
+  const putsBeforeEscape = metaPuts.length;
+  await aliasesRow.getByRole('button', { name: '编辑别名', exact: true }).click();
+  const aliasesInput = aliasesRow.getByRole('textbox', { name: '编辑别名', exact: true });
+  await aliasesInput.fill('临时别名');
+  await aliasesInput.press('Escape');
+  await aliasesRow.getByRole('button', { name: '编辑别名', exact: true }).waitFor();
+  assert.equal(metaPuts.length, putsBeforeEscape, 'Escape cancels without saving');
+
+  // Comma-separated input + blur saves aliases.
+  await aliasesRow.getByRole('button', { name: '编辑别名', exact: true }).click();
+  await aliasesRow.getByRole('textbox', { name: '编辑别名', exact: true }).fill('西红柿, 番茄');
+  await lone.locator('.wiki-properties-row[data-property="created"]').click();
+  await aliasesRow.getByRole('button', { name: '编辑别名', exact: true }).waitFor();
+  assert.deepEqual(metaPuts.at(-1).alias, ['tomato', '西红柿', '番茄']);
+  await aliasesRow.getByText('西红柿', { exact: true }).waitFor();
+  await aliasesRow.getByText('番茄', { exact: true }).waitFor();
+
+  // Backspace removes the last chip; clicking directly into aliases commits tags first with serialized mtime.
+  await tagsRow.getByRole('button', { name: '编辑标签', exact: true }).click();
+  await tagsRow.getByRole('textbox', { name: '编辑标签', exact: true }).press('Backspace');
+  await aliasesRow.getByRole('button', { name: '编辑别名', exact: true }).click();
+  const nextAliasesInput = aliasesRow.getByRole('textbox', { name: '编辑别名', exact: true });
+  await nextAliasesInput.waitFor();
+  await tagsRow.getByRole('button', { name: '编辑标签', exact: true }).waitFor();
+  await nextAliasesInput.press('Backspace');
+  await nextAliasesInput.press('Enter');
+  await aliasesRow.getByRole('button', { name: '编辑别名', exact: true }).waitFor();
+  assert.deepEqual(metaPuts.at(-2).tags, ['园艺']);
+  assert.deepEqual(metaPuts.at(-1).alias, ['tomato', '西红柿']);
+  assert.equal(metaPuts.at(-1).expected_mtime, metaPuts.at(-2).expected_mtime + 1, 'consecutive inline saves chain updated mtime');
+
   // The language switcher in the status bar is one button, not a button inside a button.
   await lone.bringToFront();
   await lone.getByRole('button', { name: '切换语言', exact: true }).click();

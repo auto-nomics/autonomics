@@ -1,7 +1,19 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { gatewayRequest } from "@/gateway";
-import { Bot, ChevronDown, Cpu, RefreshCw, Settings2, Terminal, X } from "lucide-react";
+import {
+  Bot,
+  ChevronDown,
+  Cpu,
+  Database,
+  Palette,
+  Puzzle,
+  RefreshCw,
+  Server,
+  SlidersHorizontal,
+  Terminal,
+  X,
+} from "lucide-react";
 import type {
   AgentRuntimeConfigView,
   AgentRuntimeOverrides,
@@ -11,26 +23,67 @@ import type {
   ProviderRow,
   StateSnapshot,
 } from "@/types";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { Separator } from "@/components/ui/separator";
 import { Badge } from "@/components/ui/badge";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
+import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
+import { useTheme } from "@/hooks/use-theme";
+import { setThemeMode, type ThemeMode } from "@/lib/theme";
+import { setLanguage } from "@/i18n";
+import { languages } from "@/i18n/languages";
+import { openPalette } from "@/app/workbench/command-registry";
+import { resetWorkbenchViewLocations } from "@/app/workbench/view-layout";
 import { ComputeEditorView } from "@/features/hpc";
 import { AcpHarnessesView } from "@/features/acp";
+import { PluginManager } from "@/features/plugins";
 import { GeminiOAuthPanel } from "./gemini-oauth-panel";
 import { GroupDraft, ModelGroupsEditor } from "./model-groups";
 import { selectedGroup } from "./selection";
+import {
+  SettingsCard,
+  SettingsCardFooter,
+  SettingsEmptyRow,
+  SettingsRow,
+  SettingsSearchResults,
+  SettingsSection,
+  SettingsShell,
+  type SettingsNavGroup,
+  type SettingsSearchEntry,
+} from "./settings-layout";
 
 type Catalog = StateSnapshot["model_catalog"];
 type DisplaySettings = StateSnapshot["display_settings"];
 type Status = { kind: "ok" | "error"; text: string } | null;
 
-const inputClass = "h-8 w-full rounded-md border border-input bg-background px-2 text-sm";
-const selectClass = `${inputClass} appearance-none`;
+type SettingsTabId =
+  | "general"
+  | "appearance"
+  | "models"
+  | "agent"
+  | "embedding"
+  | "compute"
+  | "acp"
+  | "plugins";
+
+function normalizeSettingsTab(tab?: string): SettingsTabId {
+  switch (tab) {
+    case "general":
+    case "appearance":
+    case "models":
+    case "agent":
+    case "embedding":
+    case "compute":
+    case "acp":
+    case "plugins":
+      return tab;
+    case "settings":
+      return "appearance";
+    default:
+      return "models";
+  }
+}
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -41,17 +94,25 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (checked: boolean) => void; label: string }) {
+function SwitchOption({
+  checked,
+  onChange,
+  label,
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  label: string;
+}) {
   return (
-    <label className="flex items-center gap-2 text-sm">
-      <input
-        type="checkbox"
+    <div className="flex items-center justify-between gap-3 rounded-lg border border-border/60 bg-background/60 px-3 py-2 text-xs">
+      <span className="text-foreground">{label}</span>
+      <Switch
+        size="sm"
+        aria-label={label}
         checked={checked}
-        onChange={(event) => onChange(event.target.checked)}
-        className="size-4 accent-[var(--primary)]"
+        onCheckedChange={(next) => onChange(Boolean(next))}
       />
-      {label}
-    </label>
+    </div>
   );
 }
 
@@ -91,9 +152,22 @@ export function ConfigView({
   requestedTab?: string;
   requestedTabNonce?: number;
 }) {
-  const { t } = useTranslation("system");
-  const [activeTab, setActiveTab] = useState(requestedTab ?? initialTab);
-  const [catalog, setCatalog] = useState<Catalog>({ providers: [], models: [], groups: [], active_model: null });
+  const { t, i18n } = useTranslation("system");
+  const { mode: themeMode } = useTheme();
+  const [activeTab, setActiveTab] = useState<SettingsTabId>(() =>
+    normalizeSettingsTab(requestedTab ?? initialTab),
+  );
+  const [searchQuery, setSearchQuery] = useState("");
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const pendingFocusRef = useRef<string | null>(null);
+
+  const [catalog, setCatalog] = useState<Catalog>({
+    providers: [],
+    models: [],
+    groups: [],
+    active_model: null,
+  });
   const [groupDraft, setGroupDraft] = useState<GroupDraft | null>(null);
   const [display, setDisplay] = useState<DisplaySettings>({
     collapse_thinking: false,
@@ -124,7 +198,7 @@ export function ConfigView({
   const [error, setError] = useState<string | null>(null);
 
   const refreshCatalog = useCallback(async () => {
-    const next = await gatewayRequest("GET", "/model-config") as Catalog;
+    const next = (await gatewayRequest("GET", "/model-config")) as Catalog;
     setCatalog(next);
     return next;
   }, []);
@@ -142,7 +216,10 @@ export function ConfigView({
       setDisplay(stateResponse.display_settings);
       setEmbedding(embeddingResponse);
       if (agent) {
-        const runtimeResponse = await gatewayRequest("GET", `/agents/${agent}/config`) as AgentRuntimeConfigView;
+        const runtimeResponse = (await gatewayRequest(
+          "GET",
+          `/agents/${agent}/config`,
+        )) as AgentRuntimeConfigView;
         setRuntime(runtimeResponse.runtime);
         setEffective(runtimeResponse.effective);
       } else {
@@ -157,12 +234,38 @@ export function ConfigView({
   }, []);
 
   useEffect(() => {
-    if (requestedTab) setActiveTab(requestedTab);
+    if (requestedTab) {
+      setActiveTab(normalizeSettingsTab(requestedTab));
+      setSearchQuery("");
+    }
   }, [requestedTab, requestedTabNonce]);
 
   useEffect(() => {
     void loadAll(activeAgent);
   }, [activeAgent, loadAll]);
+
+  // Scroll to a targeted setting after jumping from search, or reset to top on tab switch.
+  useEffect(() => {
+    const target = pendingFocusRef.current;
+    if (target) {
+      pendingFocusRef.current = null;
+      const frame = requestAnimationFrame(() => {
+        const element = viewportRef.current?.querySelector<HTMLElement>(
+          `[data-setting-id="${CSS.escape(target)}"]`,
+        );
+        if (element) {
+          element.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+        setHighlightedId(target);
+      });
+      const timer = window.setTimeout(() => setHighlightedId(null), 1800);
+      return () => {
+        cancelAnimationFrame(frame);
+        window.clearTimeout(timer);
+      };
+    }
+    viewportRef.current?.scrollTo({ top: 0 });
+  }, [activeTab, searchQuery]);
 
   const modelsFor = useMemo(() => (provider: string) => providerModels(catalog, provider), [catalog]);
 
@@ -193,8 +296,12 @@ export function ConfigView({
     const inputPrice = Number(modelForm.input_token_price);
     const outputPrice = Number(modelForm.output_token_price);
     if (!modelName) return setStatus({ kind: "error", text: t("config.modelNameRequired") });
-    if (!Number.isSafeInteger(contextLength) || contextLength <= 0) return setStatus({ kind: "error", text: t("config.contextLengthPositive") });
-    if (!Number.isSafeInteger(maxOutput) || maxOutput <= 0) return setStatus({ kind: "error", text: t("config.maxOutputPositive") });
+    if (!Number.isSafeInteger(contextLength) || contextLength <= 0) {
+      return setStatus({ kind: "error", text: t("config.contextLengthPositive") });
+    }
+    if (!Number.isSafeInteger(maxOutput) || maxOutput <= 0) {
+      return setStatus({ kind: "error", text: t("config.maxOutputPositive") });
+    }
     if (![inputPrice, outputPrice].every((value) => Number.isFinite(value) && value >= 0)) {
       return setStatus({ kind: "error", text: t("config.pricesNonNegative") });
     }
@@ -216,7 +323,12 @@ export function ConfigView({
       });
       await refreshCatalog();
       setModelForm(null);
-      setStatus({ kind: "ok", text: modelForm.original_model_name ? t("config.modelUpdated", { provider: modelForm.provider_name, model: modelName }) : t("config.modelAdded", { provider: modelForm.provider_name, model: modelName }) });
+      setStatus({
+        kind: "ok",
+        text: modelForm.original_model_name
+          ? t("config.modelUpdated", { provider: modelForm.provider_name, model: modelName })
+          : t("config.modelAdded", { provider: modelForm.provider_name, model: modelName }),
+      });
     } catch (cause) {
       setStatus({ kind: "error", text: String(cause) });
     }
@@ -252,10 +364,15 @@ export function ConfigView({
     setCatalogBusy(provider.name);
     setStatus({ kind: "ok", text: t("config.fetchingCatalog", { provider: provider.name }) });
     try {
-      await gatewayRequest("POST", `/model-config/providers/${encodeURIComponent(provider.name)}/catalog`, {
-        base_url: provider.base_url,
+      await gatewayRequest(
+        "POST",
+        `/model-config/providers/${encodeURIComponent(provider.name)}/catalog`,
+        { base_url: provider.base_url },
+      );
+      setStatus({
+        kind: "ok",
+        text: t("config.fetchingCatalogDaemon", { provider: provider.name }),
       });
-      setStatus({ kind: "ok", text: t("config.fetchingCatalogDaemon", { provider: provider.name }) });
     } catch (cause) {
       setStatus({ kind: "error", text: String(cause) });
     } finally {
@@ -267,7 +384,9 @@ export function ConfigView({
     if (!activeAgent) return;
     setRuntimeSaving(true);
     try {
-      const response = await gatewayRequest("PUT", `/agents/${activeAgent}/config`, { runtime }) as AgentRuntimeConfigView;
+      const response = (await gatewayRequest("PUT", `/agents/${activeAgent}/config`, {
+        runtime,
+      })) as AgentRuntimeConfigView;
       setRuntime(response.runtime);
       setEffective(response.effective);
       setStatus({ kind: "ok", text: t("config.agentRuntimeSaved") });
@@ -316,7 +435,10 @@ export function ConfigView({
     try {
       const response = await gatewayRequest("POST", "/model-config/chatgpt/refresh");
       await refreshCatalog();
-      setStatus({ kind: response.refreshed ? "ok" : "error", text: response.refreshed ? t("config.tokenRefreshed") : t("config.tokenRefreshNotNeeded") });
+      setStatus({
+        kind: response.refreshed ? "ok" : "error",
+        text: response.refreshed ? t("config.tokenRefreshed") : t("config.tokenRefreshNotNeeded"),
+      });
     } catch (cause) {
       setStatus({ kind: "error", text: String(cause) });
     }
@@ -326,7 +448,10 @@ export function ConfigView({
     try {
       const response = await gatewayRequest("POST", "/model-config/gemini/refresh");
       await refreshCatalog();
-      setStatus({ kind: response.refreshed ? "ok" : "error", text: response.refreshed ? t("config.tokenRefreshed") : t("config.tokenRefreshNotNeeded") });
+      setStatus({
+        kind: response.refreshed ? "ok" : "error",
+        text: response.refreshed ? t("config.tokenRefreshed") : t("config.tokenRefreshNotNeeded"),
+      });
     } catch (cause) {
       setStatus({ kind: "error", text: String(cause) });
     }
@@ -334,346 +459,1262 @@ export function ConfigView({
 
   const activeGroup = selectedGroup(catalog.active_model, catalog.groups ?? []);
 
-  const runtimeOption = (key: keyof Pick<AgentRuntimeOverrides, "use_memory" | "generate_memory">, option: "inherit" | "on" | "off") => {
+  const searchIndex = useMemo<SettingsSearchEntry[]>(() => {
+    const entries: SettingsSearchEntry[] = [
+      {
+        id: "general.language",
+        tab: "general",
+        tabLabel: t("config.tabs.general"),
+        sectionLabel: t("config.tabs.general"),
+        title: t("config.language"),
+        description: t("config.languageHint"),
+        keywords: "language locale english chinese i18n 语言 中文 英文",
+        targetId: "language",
+      },
+      {
+        id: "general.reload",
+        tab: "general",
+        tabLabel: t("config.tabs.general"),
+        sectionLabel: t("config.tabs.general"),
+        title: t("config.reloadConfig"),
+        description: t("config.reloadConfigHint"),
+        keywords: "reload sync refresh daemon configuration 同步 重新加载 刷新",
+        targetId: "reload-config",
+      },
+      {
+        id: "general.resetLayout",
+        tab: "general",
+        tabLabel: t("config.tabs.general"),
+        sectionLabel: t("config.workspaceSection"),
+        title: t("config.resetLayout"),
+        description: t("config.resetLayoutHint"),
+        keywords: "workspace layout sidebar panel reset view 工作台 布局 重置 侧边栏",
+        targetId: "reset-layout",
+      },
+      {
+        id: "general.commandPalette",
+        tab: "general",
+        tabLabel: t("config.tabs.general"),
+        sectionLabel: t("config.workspaceSection"),
+        title: t("config.commandPalette"),
+        description: t("config.commandPaletteHint"),
+        keywords: "command palette shortcut ctrl+k quick open 命令面板 快捷键",
+        targetId: "command-palette",
+      },
+      {
+        id: "appearance.theme",
+        tab: "appearance",
+        tabLabel: t("config.tabs.appearance"),
+        sectionLabel: t("config.tabs.appearance"),
+        title: t("config.appearance"),
+        description: t("config.appearanceHint"),
+        keywords: "theme dark light system color scheme 外观 主题 深色 浅色 配色",
+        targetId: "color-theme",
+      },
+      {
+        id: "appearance.collapseThinking",
+        tab: "appearance",
+        tabLabel: t("config.tabs.appearance"),
+        sectionLabel: t("config.display"),
+        title: t("config.collapseThinking"),
+        description: t("config.collapseThinkingHint"),
+        keywords: "display collapse thinking reasoning transcript 折叠 思考 显示",
+        targetId: "collapse-thinking",
+      },
+      {
+        id: "appearance.collapseToolCalls",
+        tab: "appearance",
+        tabLabel: t("config.tabs.appearance"),
+        sectionLabel: t("config.display"),
+        title: t("config.collapseToolCalls"),
+        description: t("config.collapseToolCallsHint"),
+        keywords: "display collapse tool calls transcript 折叠 工具调用",
+        targetId: "collapse-tool-calls",
+      },
+      {
+        id: "appearance.collapseToolResults",
+        tab: "appearance",
+        tabLabel: t("config.tabs.appearance"),
+        sectionLabel: t("config.display"),
+        title: t("config.collapseToolResults"),
+        description: t("config.collapseToolResultsHint"),
+        keywords: "display collapse tool results output transcript 折叠 工具结果",
+        targetId: "collapse-tool-results",
+      },
+      {
+        id: "models.active",
+        tab: "models",
+        tabLabel: t("config.tabs.models"),
+        sectionLabel: t("config.tabs.models"),
+        title: t("config.activeModel"),
+        description: t("config.chooseModelBelow"),
+        keywords: "active default model catalog refresh 当前模型 默认模型 刷新目录",
+        targetId: "active-model",
+      },
+      {
+        id: "models.groups",
+        tab: "models",
+        tabLabel: t("config.tabs.models"),
+        sectionLabel: t("config.groups"),
+        title: t("config.groups"),
+        description: t("config.groupsHint"),
+        keywords: "strategy group failover weighted routing fallback 策略组 主备 加权 路由",
+        targetId: "strategy-groups",
+      },
+      {
+        id: "models.providers",
+        tab: "models",
+        tabLabel: t("config.tabs.models"),
+        sectionLabel: t("config.providers"),
+        title: t("config.providers"),
+        description: t("config.providersHint"),
+        keywords: "provider api key base url oauth chatgpt gemini openai anthropic ollama 服务商 密钥",
+        targetId: "providers-section",
+      },
+      {
+        id: "agent.useMemory",
+        tab: "agent",
+        tabLabel: t("config.tabs.agentRuntime"),
+        sectionLabel: t("config.agentBehaviorSection"),
+        title: t("config.useMemory"),
+        description: t("config.useMemoryHint"),
+        keywords: "agent runtime memory recall inherit 使用记忆 运行时",
+        targetId: "agent-use-memory",
+      },
+      {
+        id: "agent.generateMemory",
+        tab: "agent",
+        tabLabel: t("config.tabs.agentRuntime"),
+        sectionLabel: t("config.agentBehaviorSection"),
+        title: t("config.generateMemory"),
+        description: t("config.generateMemoryHint"),
+        keywords: "agent runtime memory generate write inherit 生成记忆 运行时",
+        targetId: "agent-generate-memory",
+      },
+      {
+        id: "agent.reasoningEffort",
+        tab: "agent",
+        tabLabel: t("config.tabs.agentRuntime"),
+        sectionLabel: t("config.agentBehaviorSection"),
+        title: t("config.reasoningEffort"),
+        description: t("config.reasoningEffortHint"),
+        keywords: "agent runtime reasoning effort thinking low medium high max 推理力度 思考",
+        targetId: "agent-reasoning-effort",
+      },
+      {
+        id: "embedding.service",
+        tab: "embedding",
+        tabLabel: t("config.tabs.embedding"),
+        sectionLabel: t("config.embeddingModel"),
+        title: t("config.embeddingModel"),
+        description: t("config.embeddingHint"),
+        keywords: "embedding semantic search vector ollama base url batch timeout 嵌入 语义搜索 向量",
+        targetId: "embedding-enabled",
+      },
+      {
+        id: "compute.targets",
+        tab: "compute",
+        tabLabel: t("config.tabs.computeTargets"),
+        sectionLabel: t("config.tabs.computeTargets"),
+        title: t("config.tabs.computeTargets"),
+        description: t("config.computeHint"),
+        keywords: "compute target slurm ssh hpc podman apptainer singularity data source 计算目标 集群 算力",
+      },
+      {
+        id: "acp.harnesses",
+        tab: "acp",
+        tabLabel: t("config.tabs.acpHarnesses"),
+        sectionLabel: t("config.tabs.acpHarnesses"),
+        title: t("config.tabs.acpHarnesses"),
+        description: t("config.acpHint"),
+        keywords: "acp harness external agent claude codex registry probe mcp 外部 agent",
+      },
+      {
+        id: "plugins.manager",
+        tab: "plugins",
+        tabLabel: t("config.tabs.plugins"),
+        sectionLabel: t("config.tabs.plugins"),
+        title: t("config.tabs.plugins"),
+        description: t("config.pluginsHint"),
+        keywords: "plugin install rollback uninstall extension 插件 安装 卸载 回滚",
+      },
+    ];
+
+    for (const provider of catalog.providers) {
+      const models = providerModels(catalog, provider.name);
+      entries.push({
+        id: `provider:${provider.name}`,
+        tab: "models",
+        tabLabel: t("config.tabs.models"),
+        sectionLabel: t("config.providers"),
+        title: provider.name,
+        description: `${models.length} ${models.length === 1 ? t("config.modelOne") : t("config.modelOther")} · ${provider.provider_type}`,
+        keywords: [provider.provider_type, ...models.map((m) => m.model_name)].join(" "),
+        targetId: `provider:${provider.name}`,
+        providerName: provider.name,
+      });
+    }
+
+    for (const group of catalog.groups ?? []) {
+      entries.push({
+        id: `group:${group.id}`,
+        tab: "models",
+        tabLabel: t("config.tabs.models"),
+        sectionLabel: t("config.groups"),
+        title: group.name,
+        description: group.members.map((m) => `${m.provider_name}:${m.model_name}`).join(", "),
+        keywords: `${group.strategy} strategy group 策略组`,
+        targetId: "strategy-groups",
+      });
+    }
+
+    return entries;
+  }, [catalog, t]);
+
+  const searchMatches = useMemo(() => {
+    const needle = searchQuery.trim().toLowerCase();
+    if (!needle) return [];
+    return searchIndex.filter((entry) => {
+      const haystack = `${entry.title} ${entry.description ?? ""} ${entry.sectionLabel} ${entry.tabLabel} ${entry.keywords ?? ""}`.toLowerCase();
+      return haystack.includes(needle);
+    });
+  }, [searchIndex, searchQuery]);
+
+  const matchedTabs = useMemo(
+    () => new Set(searchMatches.map((entry) => entry.tab)),
+    [searchMatches],
+  );
+
+  const navGroups = useMemo<SettingsNavGroup[]>(() => {
+    const tabKeywords = (tab: SettingsTabId, base: string) =>
+      matchedTabs.has(tab) && searchQuery.trim() ? `${base} ${searchQuery.trim()}` : base;
+
+    return [
+      {
+        id: "options",
+        title: t("config.nav.options"),
+        items: [
+          {
+            id: "general",
+            label: t("config.tabs.general"),
+            icon: <SlidersHorizontal />,
+            keywords: tabKeywords("general", "general language workspace reset reload 通用 语言 工作台"),
+          },
+          {
+            id: "appearance",
+            label: t("config.tabs.appearance"),
+            icon: <Palette />,
+            keywords: tabKeywords("appearance", "appearance theme dark light display collapse thinking 外观 主题 显示 折叠"),
+          },
+        ],
+      },
+      {
+        id: "ai",
+        title: t("config.nav.ai"),
+        items: [
+          {
+            id: "models",
+            label: t("config.tabs.models"),
+            icon: <Cpu />,
+            keywords: tabKeywords("models", "models providers api key oauth strategy group 模型 服务商 密钥 策略组"),
+          },
+          {
+            id: "agent",
+            label: t("config.tabs.agentRuntime"),
+            icon: <Bot />,
+            keywords: tabKeywords("agent", "agent runtime memory reasoning effort 运行时 记忆 推理"),
+          },
+          {
+            id: "embedding",
+            label: t("config.tabs.embedding"),
+            icon: <Database />,
+            keywords: tabKeywords("embedding", "embedding semantic search vector ollama 嵌入 语义搜索"),
+          },
+        ],
+      },
+      {
+        id: "extensions",
+        title: t("config.nav.extensions"),
+        items: [
+          {
+            id: "compute",
+            label: t("config.tabs.computeTargets"),
+            icon: <Server />,
+            keywords: tabKeywords("compute", "compute slurm ssh hpc 计算 集群 算力"),
+          },
+          {
+            id: "acp",
+            label: t("config.tabs.acpHarnesses"),
+            icon: <Terminal />,
+            keywords: tabKeywords("acp", "acp harness external claude codex registry 外部"),
+          },
+          {
+            id: "plugins",
+            label: t("config.tabs.plugins"),
+            icon: <Puzzle />,
+            keywords: tabKeywords("plugins", "plugins install rollback uninstall 插件"),
+          },
+        ],
+      },
+    ];
+  }, [matchedTabs, searchQuery, t]);
+
+  const handleSelectTab = useCallback((id: string) => {
+    setActiveTab(normalizeSettingsTab(id));
+    setSearchQuery("");
+  }, []);
+
+  const handleSelectSearchEntry = useCallback((entry: SettingsSearchEntry) => {
+    if (entry.providerName) {
+      setExpanded((current) => {
+        const next = new Set(current);
+        next.add(entry.providerName!);
+        return next;
+      });
+    }
+    pendingFocusRef.current = entry.targetId ?? null;
+    setActiveTab(normalizeSettingsTab(entry.tab));
+    setSearchQuery("");
+  }, []);
+
+  const runtimeOption = (
+    key: keyof Pick<AgentRuntimeOverrides, "use_memory" | "generate_memory">,
+    option: "inherit" | "on" | "off",
+  ) => {
     const value = runtime[key];
-    const active = option === "inherit" ? value == null : option === "on" ? value === true : value === false;
+    const active =
+      option === "inherit" ? value == null : option === "on" ? value === true : value === false;
+    const label =
+      option === "inherit"
+        ? t("config.inherit")
+        : option === "on"
+          ? t("config.optionOn")
+          : t("config.optionOff");
     return (
       <Button
         key={option}
         type="button"
         size="xs"
         variant={active ? "default" : "ghost"}
-        onClick={() => setRuntime((current) => ({ ...current, [key]: option === "inherit" ? null : option === "on" }))}
+        onClick={() =>
+          setRuntime((current) => ({
+            ...current,
+            [key]: option === "inherit" ? null : option === "on",
+          }))
+        }
       >
-        {option}
+        {label}
       </Button>
     );
   };
 
+  const searching = searchQuery.trim().length > 0;
+  const isWideTab = !searching && (activeTab === "compute" || activeTab === "acp");
+
+  const statusBanner = status ? (
+    <div
+      role={status.kind === "error" ? "alert" : "status"}
+      className={cn(
+        "flex items-start justify-between gap-3 rounded-xl border bg-card px-4 py-3 text-sm",
+        status.kind === "ok"
+          ? "border-primary/40 text-foreground"
+          : "border-destructive/40 text-destructive",
+      )}
+    >
+      <span className="min-w-0 break-words">{status.text}</span>
+      <button
+        type="button"
+        aria-label={t("config.dismissNotification")}
+        className="shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground"
+        onClick={() => setStatus(null)}
+      >
+        <X className="size-4" />
+      </button>
+    </div>
+  ) : null;
+
   return (
-    <ScrollArea className="min-h-0 flex-1" viewportLabel={t("config.title")}>
-      <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 px-1 pb-8 pt-2 sm:px-4 sm:pt-5">
-        <header className="space-y-1">
-          <h1 className="text-xl font-semibold tracking-tight">{t("config.title")}</h1>
-          <p className="text-sm text-muted-foreground">{t("config.subtitle")}</p>
-        </header>
-        {loading && <Card className="p-4 text-sm text-muted-foreground" role="status">{t("config.loading")}</Card>}
-        {error && <Card className="gap-3 p-4 text-sm text-destructive" role="alert"><span>{t("config.loadFailed", { error })}</span><Button className="w-fit" size="sm" variant="outline" onClick={() => void loadAll(activeAgent)}>{t("config.tryAgain")}</Button></Card>}
-        {status && (
-          <div role={status.kind === "error" ? "alert" : "status"} className={cn(
-            "flex items-start justify-between gap-3 rounded-lg border p-3 text-sm",
-            status.kind === "ok" ? "border-primary/40 text-foreground" : "border-destructive/40 text-destructive",
-          )}>
-            <span className="min-w-0 break-words">{status.text}</span>
-            <button type="button" aria-label={t("config.dismissNotification")} className="shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground" onClick={() => setStatus(null)}><X className="size-4" /></button>
+    <SettingsShell
+      groups={navGroups}
+      activeTab={activeTab}
+      onSelectTab={handleSelectTab}
+      query={searchQuery}
+      onQueryChange={setSearchQuery}
+      searchPlaceholder={t("config.search")}
+      searchClearLabel={t("config.searchClear")}
+      searchEmptyLabel={t("config.searchEmpty")}
+      navLabel={t("config.navLabel")}
+      viewportLabel={t("config.title")}
+      viewportRef={viewportRef}
+      wide={isWideTab}
+      headerSlot={statusBanner}
+    >
+      {loading && (
+        <SettingsCard>
+          <div className="px-5 py-4 text-sm text-muted-foreground" role="status">
+            {t("config.loading")}
           </div>
-        )}
+        </SettingsCard>
+      )}
 
-        {!loading && !error && <Tabs value={activeTab} onValueChange={(value) => { if (typeof value === "string") setActiveTab(value); }} className="gap-5">
-          <TabsList className="h-auto max-w-full flex-wrap justify-start gap-1 p-1">
-            <TabsTrigger className="px-3 py-1.5" value="models"><Cpu /> {t("config.tabs.models")}</TabsTrigger>
-            <TabsTrigger className="px-3 py-1.5" value="agent"><Bot /> {t("config.tabs.agentRuntime")}</TabsTrigger>
-            <TabsTrigger className="px-3 py-1.5" value="compute"><Cpu /> {t("config.tabs.computeTargets")}</TabsTrigger>
-            <TabsTrigger className="px-3 py-1.5" value="acp"><Terminal /> {t("config.tabs.acpHarnesses")}</TabsTrigger>
-            <TabsTrigger className="px-3 py-1.5" value="settings"><Settings2 /> {t("config.tabs.settings")}</TabsTrigger>
-          </TabsList>
+      {error && (
+        <SettingsCard>
+          <SettingsRow
+            title={t("config.loadFailed", { error })}
+            className="text-destructive"
+          >
+            <Button size="sm" variant="outline" onClick={() => void loadAll(activeAgent)}>
+              {t("config.tryAgain")}
+            </Button>
+          </SettingsRow>
+        </SettingsCard>
+      )}
 
-          <TabsContent value="models" className="grid gap-4">
-            <Card className="p-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="min-w-0 space-y-1">
-                  <h2 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{t("config.activeModel")}</h2>
-                  <p className="break-all text-base font-medium" data-active-model>
-                    {activeGroup
-                      ? <><span className="mr-1.5 rounded bg-secondary px-1.5 py-0.5 text-xs font-normal text-secondary-foreground">{t("config.groups")}</span>{activeGroup.name}</>
-                      : catalog.active_model ?? t("config.noModelSelected")}
-                  </p>
-                  <p className="text-xs text-muted-foreground">{t("config.chooseModelBelow")}</p>
-                </div>
-                <Button size="sm" variant="outline" onClick={() => void refreshCatalog().then(() => setStatus({ kind: "ok", text: t("config.catalogRefreshed") })).catch((cause) => setStatus({ kind: "error", text: String(cause) }))}>
-                  <RefreshCw /> {t("config.refreshCatalog")}
+      {!loading && !error && searching && (
+        <SettingsSearchResults
+          query={searchQuery}
+          entries={searchMatches}
+          onSelectEntry={handleSelectSearchEntry}
+          title={t("config.searchResults")}
+          emptyTitle={t("config.searchEmpty")}
+          emptyHint={t("config.searchEmptyHint")}
+        />
+      )}
+
+      {!loading && !error && !searching && activeTab === "general" && (
+        <>
+          <SettingsCard>
+            <SettingsRow
+              id="language"
+              highlighted={highlightedId === "language"}
+              title={t("config.language")}
+              description={t("config.languageHint")}
+            >
+              <NativeSelect
+                aria-label={t("config.language")}
+                value={i18n.language === "en" ? "en" : "zh"}
+                onChange={(event) => setLanguage(event.target.value as "zh" | "en")}
+              >
+                {languages.map((lang) => (
+                  <option key={lang.value} value={lang.value}>
+                    {lang.label}
+                  </option>
+                ))}
+              </NativeSelect>
+            </SettingsRow>
+            <SettingsRow
+              id="reload-config"
+              highlighted={highlightedId === "reload-config"}
+              title={t("config.reloadConfig")}
+              description={t("config.reloadConfigHint")}
+            >
+              <Button
+                size="sm"
+                variant="secondary"
+                className="border border-border/60"
+                onClick={() =>
+                  void loadAll(activeAgent).then(() =>
+                    setStatus({ kind: "ok", text: t("config.configReloaded") }),
+                  )
+                }
+              >
+                <RefreshCw /> {t("config.reload")}
+              </Button>
+            </SettingsRow>
+          </SettingsCard>
+
+          <SettingsSection heading={t("config.workspaceSection")}>
+            <SettingsCard>
+              <SettingsRow
+                id="reset-layout"
+                highlighted={highlightedId === "reset-layout"}
+                title={t("config.resetLayout")}
+                description={t("config.resetLayoutHint")}
+              >
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="border border-border/60"
+                  onClick={() => {
+                    resetWorkbenchViewLocations();
+                    setStatus({ kind: "ok", text: t("config.layoutReset") });
+                  }}
+                >
+                  {t("config.resetButton")}
                 </Button>
-              </div>
-            </Card>
+              </SettingsRow>
+              <SettingsRow
+                id="command-palette"
+                highlighted={highlightedId === "command-palette"}
+                title={t("config.commandPalette")}
+                description={t("config.commandPaletteHint")}
+              >
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="border border-border/60"
+                  onClick={() => openPalette("all")}
+                >
+                  {t("config.openButton")}
+                </Button>
+              </SettingsRow>
+            </SettingsCard>
+          </SettingsSection>
+        </>
+      )}
 
-            <ModelGroupsEditor
-              providers={catalog.providers}
-              models={catalog.models}
-              groups={catalog.groups ?? []}
-              activeModel={catalog.active_model}
-              draft={groupDraft}
-              onDraftChange={setGroupDraft}
-              onSaved={refreshCatalog}
-              onSetActive={setActiveModel}
-              setStatus={setStatus}
-            />
+      {!loading && !error && !searching && activeTab === "appearance" && (
+        <>
+          <SettingsCard>
+            <SettingsRow
+              id="color-theme"
+              highlighted={highlightedId === "color-theme"}
+              title={t("config.appearance")}
+              description={t("config.appearanceHint")}
+            >
+              <NativeSelect
+                aria-label={t("config.appearance")}
+                value={themeMode}
+                onChange={(event) => setThemeMode(event.target.value as ThemeMode)}
+              >
+                <option value="system">{t("config.themes.system")}</option>
+                <option value="light">{t("config.themes.light")}</option>
+                <option value="dark">{t("config.themes.dark")}</option>
+              </NativeSelect>
+            </SettingsRow>
+          </SettingsCard>
 
-            <div className="space-y-1 px-1">
-              <h2 className="text-sm font-semibold">{t("config.providers")}</h2>
-              <p className="text-xs text-muted-foreground">{t("config.providersHint")}</p>
-            </div>
-            {catalog.providers.length === 0 && <Card className="p-4 text-sm text-muted-foreground">{t("config.noProviders")}</Card>}
-            {catalog.providers.map((provider) => {
-              const open = expanded.has(provider.name);
-              const models = modelsFor(provider.name);
-              const token = catalog.openai_token;
-              return (
-                <Card key={provider.id} className="p-0">
-                  <button
-                    type="button"
-                    className="flex w-full items-center gap-3 p-4 text-left transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
-                    aria-expanded={open}
-                    onClick={() => setExpanded((current) => {
-                      const next = new Set(current);
-                      if (next.has(provider.name)) next.delete(provider.name);
-                      else next.add(provider.name);
-                      return next;
-                    })}
+          <SettingsSection heading={t("config.display")} description={t("config.displayHint")}>
+            <SettingsCard>
+              <SettingsRow
+                id="collapse-thinking"
+                highlighted={highlightedId === "collapse-thinking"}
+                inlineOnMobile
+                title={t("config.collapseThinking")}
+                description={t("config.collapseThinkingHint")}
+              >
+                <Switch
+                  aria-label={t("config.collapseThinking")}
+                  checked={display.collapse_thinking}
+                  onCheckedChange={(checked) => void saveDisplay("collapse_thinking", Boolean(checked))}
+                />
+              </SettingsRow>
+              <SettingsRow
+                id="collapse-tool-calls"
+                highlighted={highlightedId === "collapse-tool-calls"}
+                inlineOnMobile
+                title={t("config.collapseToolCalls")}
+                description={t("config.collapseToolCallsHint")}
+              >
+                <Switch
+                  aria-label={t("config.collapseToolCalls")}
+                  checked={display.collapse_tool_calls}
+                  onCheckedChange={(checked) => void saveDisplay("collapse_tool_calls", Boolean(checked))}
+                />
+              </SettingsRow>
+              <SettingsRow
+                id="collapse-tool-results"
+                highlighted={highlightedId === "collapse-tool-results"}
+                inlineOnMobile
+                title={t("config.collapseToolResults")}
+                description={t("config.collapseToolResultsHint")}
+              >
+                <Switch
+                  aria-label={t("config.collapseToolResults")}
+                  checked={display.collapse_tool_results}
+                  onCheckedChange={(checked) => void saveDisplay("collapse_tool_results", Boolean(checked))}
+                />
+              </SettingsRow>
+            </SettingsCard>
+          </SettingsSection>
+        </>
+      )}
+
+      {!loading && !error && !searching && activeTab === "models" && (
+        <>
+          <SettingsCard>
+            <SettingsRow
+              id="active-model"
+              highlighted={highlightedId === "active-model"}
+              title={t("config.activeModel")}
+              badge={
+                <span
+                  data-active-model
+                  className="inline-flex items-center gap-1.5 rounded-md bg-secondary px-2 py-0.5 font-mono text-xs font-medium text-secondary-foreground break-all"
+                >
+                  {activeGroup ? (
+                    <>
+                      <span className="font-sans text-[11px] font-normal text-muted-foreground">
+                        {t("config.groups")}
+                      </span>
+                      <span>{activeGroup.name}</span>
+                    </>
+                  ) : (
+                    catalog.active_model ?? t("config.noModelSelected")
+                  )}
+                </span>
+              }
+              description={t("config.chooseModelBelow")}
+            >
+              <Button
+                size="sm"
+                variant="secondary"
+                className="border border-border/60"
+                onClick={() =>
+                  void refreshCatalog()
+                    .then(() => setStatus({ kind: "ok", text: t("config.catalogRefreshed") }))
+                    .catch((cause) => setStatus({ kind: "error", text: String(cause) }))
+                }
+              >
+                <RefreshCw /> {t("config.refreshCatalog")}
+              </Button>
+            </SettingsRow>
+          </SettingsCard>
+
+          <ModelGroupsEditor
+            providers={catalog.providers}
+            models={catalog.models}
+            groups={catalog.groups ?? []}
+            activeModel={catalog.active_model}
+            draft={groupDraft}
+            onDraftChange={setGroupDraft}
+            onSaved={refreshCatalog}
+            onSetActive={setActiveModel}
+            setStatus={setStatus}
+          />
+
+          <SettingsSection
+            id="providers-section"
+            heading={t("config.providers")}
+            description={t("config.providersHint")}
+          >
+            <SettingsCard>
+              {catalog.providers.length === 0 && (
+                <SettingsEmptyRow>{t("config.noProviders")}</SettingsEmptyRow>
+              )}
+              {catalog.providers.map((provider) => {
+                const open = expanded.has(provider.name);
+                const models = modelsFor(provider.name);
+                const token = catalog.openai_token;
+                const providerSettingId = `provider:${provider.name}`;
+                return (
+                  <div
+                    key={provider.id}
+                    data-setting-id={providerSettingId}
+                    className={cn(highlightedId === providerSettingId && "bg-primary/8")}
                   >
-                    <span className="min-w-0 flex-1">
-                      <strong className="block truncate text-sm">{provider.name}</strong>
-                      <span className="text-xs text-muted-foreground">{models.length} {models.length === 1 ? t("config.modelOne") : t("config.modelOther")} · {provider.provider_type}</span>
-                    </span>
-                    <Badge variant="secondary">{provider.api_key ? t("config.configured") : t("config.notConfigured")}</Badge>
-                    <ChevronDown aria-hidden="true" className={cn("size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-180")} />
-                  </button>
-                  {open && (
-                    <div className="space-y-3 border-t p-3">
-                      {models.map((model) => {
-                        const spec = `${provider.name}:${model.model_name}`;
-                        return (
-                          <div key={spec} className="flex flex-wrap items-center gap-2 rounded-lg border bg-background p-3">
-                            <span className={cn("text-xs", catalog.active_model === spec ? "text-primary" : "text-transparent")}>●</span>
-                            <span className="min-w-[8rem] flex-1 break-all text-sm font-medium">{model.model_name}</span>
-                            <span className="text-xs text-muted-foreground">{t("config.ctxCount", { count: model.context_length.toLocaleString() })}</span>
-                            <Button size="xs" variant={catalog.active_model === spec ? "secondary" : "outline"} disabled={catalog.active_model === spec} onClick={() => void setActiveModel(spec)}>
-                              {catalog.active_model === spec ? t("config.active") : t("config.activate")}
-                            </Button>
-                            {model.custom && (
-                              <>
-                                <Button size="xs" variant="ghost" onClick={() => {
-                                  setModelForm({
-                                    provider_name: provider.name,
-                                    original_model_name: model.model_name,
-                                    model_name: model.model_name,
-                                    context_length: String(model.context_length),
-                                    max_output_tokens: String(model.max_output_tokens),
-                                    vision_ability: model.vision_ability,
-                                    supports_function_calling: model.supports_function_calling,
-                                    supports_streaming: model.supports_streaming,
-                                    supports_thinking: model.supports_thinking,
-                                    thinking_enabled: model.thinking_enabled,
-                                    input_token_price: String(model.input_token_price),
-                                    output_token_price: String(model.output_token_price),
-                                  });
-                                }}>{t("config.edit")}</Button>
-                                <Button size="xs" variant={confirmDelete === spec ? "destructive" : "ghost"} onClick={() => void deleteModel(provider.name, model.model_name)}>
-                                  {confirmDelete === spec ? t("config.confirm") : t("config.delete")}
-                                </Button>
-                              </>
-                            )}
+                    <button
+                      type="button"
+                      className="flex w-full items-center gap-3 px-5 py-3.5 text-left transition-colors hover:bg-accent/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                      aria-expanded={open}
+                      onClick={() =>
+                        setExpanded((current) => {
+                          const next = new Set(current);
+                          if (next.has(provider.name)) next.delete(provider.name);
+                          else next.add(provider.name);
+                          return next;
+                        })
+                      }
+                    >
+                      <span className="min-w-0 flex-1">
+                        <strong className="block truncate text-sm font-medium text-foreground">
+                          {provider.name}
+                        </strong>
+                        <span className="mt-0.5 block text-xs text-muted-foreground">
+                          {models.length} {models.length === 1 ? t("config.modelOne") : t("config.modelOther")} · {provider.provider_type}
+                        </span>
+                      </span>
+                      <Badge variant={provider.api_key ? "secondary" : "outline"}>
+                        {provider.api_key ? t("config.configured") : t("config.notConfigured")}
+                      </Badge>
+                      <ChevronDown
+                        aria-hidden="true"
+                        className={cn(
+                          "size-4 shrink-0 text-muted-foreground transition-transform",
+                          open && "rotate-180",
+                        )}
+                      />
+                    </button>
+
+                    {open && (
+                      <div className="space-y-3 border-t border-border/50 bg-muted/20 px-5 py-4 dark:bg-background/35">
+                        {models.length > 0 ? (
+                          <div className="overflow-hidden rounded-lg border border-border/70 bg-card divide-y divide-border/50">
+                            {models.map((model) => {
+                              const spec = `${provider.name}:${model.model_name}`;
+                              return (
+                                <div
+                                  key={spec}
+                                  className="flex flex-wrap items-center gap-2 px-3.5 py-2.5"
+                                >
+                                  <span
+                                    className={cn(
+                                      "text-xs",
+                                      catalog.active_model === spec ? "text-primary" : "text-transparent",
+                                    )}
+                                  >
+                                    ●
+                                  </span>
+                                  <span className="min-w-[8rem] flex-1 break-all text-sm font-medium">
+                                    {model.model_name}
+                                  </span>
+                                  <span className="text-xs text-muted-foreground">
+                                    {t("config.ctxCount", { count: model.context_length.toLocaleString() })}
+                                  </span>
+                                  <Button
+                                    size="xs"
+                                    variant={catalog.active_model === spec ? "secondary" : "outline"}
+                                    disabled={catalog.active_model === spec}
+                                    onClick={() => void setActiveModel(spec)}
+                                  >
+                                    {catalog.active_model === spec ? t("config.active") : t("config.activate")}
+                                  </Button>
+                                  {model.custom && (
+                                    <>
+                                      <Button
+                                        size="xs"
+                                        variant="ghost"
+                                        onClick={() => {
+                                          setModelForm({
+                                            provider_name: provider.name,
+                                            original_model_name: model.model_name,
+                                            model_name: model.model_name,
+                                            context_length: String(model.context_length),
+                                            max_output_tokens: String(model.max_output_tokens),
+                                            vision_ability: model.vision_ability,
+                                            supports_function_calling: model.supports_function_calling,
+                                            supports_streaming: model.supports_streaming,
+                                            supports_thinking: model.supports_thinking,
+                                            thinking_enabled: model.thinking_enabled,
+                                            input_token_price: String(model.input_token_price),
+                                            output_token_price: String(model.output_token_price),
+                                          });
+                                        }}
+                                      >
+                                        {t("config.edit")}
+                                      </Button>
+                                      <Button
+                                        size="xs"
+                                        variant={confirmDelete === spec ? "destructive" : "ghost"}
+                                        onClick={() => void deleteModel(provider.name, model.model_name)}
+                                      >
+                                        {confirmDelete === spec ? t("config.confirm") : t("config.delete")}
+                                      </Button>
+                                    </>
+                                  )}
+                                </div>
+                              );
+                            })}
                           </div>
-                        );
-                      })}
-                      {!models.length && <p className="text-sm text-muted-foreground">{t("config.noModels")}</p>}
+                        ) : (
+                          <p className="text-xs text-muted-foreground">{t("config.noModels")}</p>
+                        )}
 
-                      <div className="flex flex-wrap gap-2">
-                        {provider.provider_type !== "openai" && (
-                          <Button size="sm" variant="secondary" onClick={() => {
-                            const opening = credentialProvider !== provider.name;
-                            setCredentialProvider(opening ? provider.name : "");
-                            if (opening) {
-                              const isOAuthBlob = provider.provider_type === "gemini" && provider.api_key.trim().startsWith("{");
-                              setApiKey(isOAuthBlob ? "" : provider.api_key);
-                              setBaseUrl(isOAuthBlob ? "https://generativelanguage.googleapis.com" : provider.base_url);
-                              if (provider.provider_type === "gemini") setGeminiOAuthOpen(false);
+                        <div className="flex flex-wrap gap-2">
+                          {provider.provider_type !== "openai" && (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              className="border border-border/60"
+                              onClick={() => {
+                                const opening = credentialProvider !== provider.name;
+                                setCredentialProvider(opening ? provider.name : "");
+                                if (opening) {
+                                  const isOAuthBlob =
+                                    provider.provider_type === "gemini" &&
+                                    provider.api_key.trim().startsWith("{");
+                                  setApiKey(isOAuthBlob ? "" : provider.api_key);
+                                  setBaseUrl(
+                                    isOAuthBlob
+                                      ? "https://generativelanguage.googleapis.com"
+                                      : provider.base_url,
+                                  );
+                                  if (provider.provider_type === "gemini") setGeminiOAuthOpen(false);
+                                }
+                              }}
+                            >
+                              {provider.api_key ? t("config.editApiKey") : t("config.addApiKey")}
+                            </Button>
+                          )}
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              setModelForm(
+                                modelForm?.provider_name === provider.name && !modelForm.original_model_name
+                                  ? null
+                                  : newModelDraft(provider.name),
+                              )
                             }
-                          }}>
-                            {provider.api_key ? t("config.editApiKey") : t("config.addApiKey")}
+                          >
+                            {modelForm?.provider_name === provider.name && !modelForm.original_model_name
+                              ? t("config.cancelAdd")
+                              : t("config.addModel")}
                           </Button>
-                        )}
-                        <Button size="sm" variant="outline" onClick={() => setModelForm(modelForm?.provider_name === provider.name && !modelForm.original_model_name ? null : newModelDraft(provider.name))}>
-                          {modelForm?.provider_name === provider.name && !modelForm.original_model_name ? t("config.cancelAdd") : t("config.addModel")}
-                        </Button>
-                        {supportsRemoteCatalog(provider.provider_type) && (
-                          <Button size="sm" variant="outline" disabled={catalogBusy === provider.name} onClick={() => void fetchCatalog(provider)}>
-                            {catalogBusy === provider.name ? t("config.fetching") : t("config.fetchCatalog")}
-                          </Button>
-                        )}
-                      </div>
-
-                      {provider.provider_type === "openai" && (
-                        <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-                          <span>
-                            {!token?.present ? t("config.chatgpt.notSignedIn") : token.expired ? t("config.chatgpt.tokenExpired") : t("config.chatgpt.tokenActive")}
-                          </span>
-                          <Button size="xs" variant="secondary" onClick={() => void chatgptLogin()}>{t("config.chatgpt.login")}</Button>
-                          <Button size="xs" variant="secondary" onClick={() => void refreshChatgpt()}>{t("config.chatgpt.refreshToken")}</Button>
+                          {supportsRemoteCatalog(provider.provider_type) && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={catalogBusy === provider.name}
+                              onClick={() => void fetchCatalog(provider)}
+                            >
+                              {catalogBusy === provider.name ? t("config.fetching") : t("config.fetchCatalog")}
+                            </Button>
+                          )}
                         </div>
-                      )}
 
-                      {provider.provider_type === "gemini" && (() => {
-                        const geminiToken = catalog.gemini_token;
-                        const detailParts = [geminiToken?.oauth_type, geminiToken?.project_id, geminiToken?.tier_id].filter(Boolean);
-                        return (
-                          <div className="space-y-2">
-                            <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-                              <span>
-                                {!geminiToken?.present
-                                  ? t("config.gemini.notSignedIn")
-                                  : geminiToken.expired
-                                    ? t("config.gemini.tokenExpired")
-                                    : t("config.gemini.tokenActive")}
-                                {detailParts.length > 0 ? ` (${detailParts.join(" · ")})` : ""}
-                              </span>
-                              <Button
-                                size="xs"
-                                variant="secondary"
-                                onClick={() => {
-                                  setCredentialProvider("");
-                                  setGeminiOAuthOpen((prev) => !prev);
-                                }}
-                              >
-                                {geminiToken?.present ? t("config.gemini.reauth") : t("config.gemini.oauthLogin")}
+                        {provider.provider_type === "openai" && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-card px-3.5 py-2.5 text-xs text-muted-foreground">
+                            <span>
+                              {!token?.present
+                                ? t("config.chatgpt.notSignedIn")
+                                : token.expired
+                                  ? t("config.chatgpt.tokenExpired")
+                                  : t("config.chatgpt.tokenActive")}
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <Button size="xs" variant="secondary" onClick={() => void chatgptLogin()}>
+                                {t("config.chatgpt.login")}
                               </Button>
-                              {geminiToken?.present && (
-                                <Button size="xs" variant="secondary" onClick={() => void refreshGemini()}>
-                                  {t("config.gemini.refreshToken")}
-                                </Button>
+                              <Button size="xs" variant="outline" onClick={() => void refreshChatgpt()}>
+                                {t("config.chatgpt.refreshToken")}
+                              </Button>
+                            </div>
+                          </div>
+                        )}
+
+                        {provider.provider_type === "gemini" && (() => {
+                          const geminiToken = catalog.gemini_token;
+                          const detailParts = [
+                            geminiToken?.oauth_type,
+                            geminiToken?.project_id,
+                            geminiToken?.tier_id,
+                          ].filter(Boolean);
+                          return (
+                            <div className="space-y-2.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-card px-3.5 py-2.5 text-xs text-muted-foreground">
+                                <span>
+                                  {!geminiToken?.present
+                                    ? t("config.gemini.notSignedIn")
+                                    : geminiToken.expired
+                                      ? t("config.gemini.tokenExpired")
+                                      : t("config.gemini.tokenActive")}
+                                  {detailParts.length > 0 ? ` (${detailParts.join(" · ")})` : ""}
+                                </span>
+                                <div className="flex items-center gap-2">
+                                  <Button
+                                    size="xs"
+                                    variant="secondary"
+                                    onClick={() => {
+                                      setCredentialProvider("");
+                                      setGeminiOAuthOpen((prev) => !prev);
+                                    }}
+                                  >
+                                    {geminiToken?.present
+                                      ? t("config.gemini.reauth")
+                                      : t("config.gemini.oauthLogin")}
+                                  </Button>
+                                  {geminiToken?.present && (
+                                    <Button
+                                      size="xs"
+                                      variant="outline"
+                                      onClick={() => void refreshGemini()}
+                                    >
+                                      {t("config.gemini.refreshToken")}
+                                    </Button>
+                                  )}
+                                </div>
+                              </div>
+                              {geminiOAuthOpen && (
+                                <GeminiOAuthPanel
+                                  initialOAuthType={geminiToken?.oauth_type}
+                                  initialProjectId={geminiToken?.project_id}
+                                  onCompleted={async () => {
+                                    await refreshCatalog();
+                                    setGeminiOAuthOpen(false);
+                                  }}
+                                  onCancel={() => setGeminiOAuthOpen(false)}
+                                  setStatus={setStatus}
+                                />
                               )}
                             </div>
-                            {geminiOAuthOpen && (
-                              <GeminiOAuthPanel
-                                initialOAuthType={geminiToken?.oauth_type}
-                                initialProjectId={geminiToken?.project_id}
-                                onCompleted={async () => {
-                                  await refreshCatalog();
-                                  setGeminiOAuthOpen(false);
-                                }}
-                                onCancel={() => setGeminiOAuthOpen(false)}
-                                setStatus={setStatus}
+                          );
+                        })()}
+
+                        {credentialProvider === provider.name && (
+                          <form
+                            className="grid gap-3 rounded-lg border border-border/70 bg-card p-4"
+                            onSubmit={(event) => {
+                              event.preventDefault();
+                              void saveProvider(provider.name);
+                            }}
+                          >
+                            <Field label={t("config.apiKey")}>
+                              <Input
+                                type="password"
+                                value={apiKey}
+                                onChange={(event) => setApiKey(event.target.value)}
                               />
-                            )}
-                          </div>
-                        );
-                      })()}
+                            </Field>
+                            <Field label={t("config.baseUrl")}>
+                              <Input
+                                value={baseUrl}
+                                onChange={(event) => setBaseUrl(event.target.value)}
+                              />
+                            </Field>
+                            <div className="flex justify-end gap-2">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => setCredentialProvider("")}
+                              >
+                                {t("config.cancel")}
+                              </Button>
+                              <Button type="submit" size="sm">
+                                {t("config.save")}
+                              </Button>
+                            </div>
+                          </form>
+                        )}
 
-                      {credentialProvider === provider.name && (
-                        <form className="grid gap-3 rounded-md border p-3" onSubmit={(event) => { event.preventDefault(); void saveProvider(provider.name); }}>
-                          <Field label={t("config.apiKey")}><Input type="password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} /></Field>
-                          <Field label={t("config.baseUrl")}><Input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} /></Field>
-                          <div className="flex justify-end gap-2">
-                            <Button type="button" size="sm" variant="ghost" onClick={() => setCredentialProvider("")}>{t("config.cancel")}</Button>
-                            <Button type="submit" size="sm">{t("config.save")}</Button>
-                          </div>
-                        </form>
-                      )}
-
-                      {modelForm?.provider_name === provider.name && (
-                        <form className="grid gap-3 rounded-md border p-3" onSubmit={(event) => { event.preventDefault(); void saveModel(); }}>
-                          <h4 className="text-sm font-medium">{modelForm.original_model_name ? t("config.editModel", { name: modelForm.original_model_name }) : t("config.addCustomModel")}</h4>
-                          <div className="grid gap-3 md:grid-cols-2">
-                            <Field label={t("config.modelName")}><Input value={modelForm.model_name} onChange={(event) => setModelForm({ ...modelForm, model_name: event.target.value })} /></Field>
-                            <Field label={t("config.contextLength")}><Input type="number" value={modelForm.context_length} onChange={(event) => setModelForm({ ...modelForm, context_length: event.target.value })} /></Field>
-                            <Field label={t("config.maxOutput")}><Input type="number" value={modelForm.max_output_tokens} onChange={(event) => setModelForm({ ...modelForm, max_output_tokens: event.target.value })} /></Field>
-                            <Field label={t("config.inputPrice")}><Input type="number" value={modelForm.input_token_price} onChange={(event) => setModelForm({ ...modelForm, input_token_price: event.target.value })} /></Field>
-                            <Field label={t("config.outputPrice")}><Input type="number" value={modelForm.output_token_price} onChange={(event) => setModelForm({ ...modelForm, output_token_price: event.target.value })} /></Field>
-                          </div>
-                          <div className="grid gap-2 sm:grid-cols-2">
-                            <Toggle label={t("config.vision")} checked={modelForm.vision_ability} onChange={(checked) => setModelForm({ ...modelForm, vision_ability: checked })} />
-                            <Toggle label={t("config.functionCalling")} checked={modelForm.supports_function_calling} onChange={(checked) => setModelForm({ ...modelForm, supports_function_calling: checked })} />
-                            <Toggle label={t("config.streaming")} checked={modelForm.supports_streaming} onChange={(checked) => setModelForm({ ...modelForm, supports_streaming: checked })} />
-                            <Toggle label={t("config.thinkingSupport")} checked={modelForm.supports_thinking} onChange={(checked) => setModelForm({ ...modelForm, supports_thinking: checked })} />
-                            <Toggle label={t("config.thinkingEnabled")} checked={modelForm.thinking_enabled} onChange={(checked) => setModelForm({ ...modelForm, thinking_enabled: checked })} />
-                          </div>
-                          <div className="flex justify-end gap-2">
-                            <Button type="button" variant="ghost" size="sm" onClick={() => setModelForm(null)}>{t("config.cancel")}</Button>
-                            <Button type="submit" size="sm">{t("config.saveModel")}</Button>
-                          </div>
-                        </form>
-                      )}
-                    </div>
-                  )}
-                </Card>
-              );
-            })}
-          </TabsContent>
-
-          <TabsContent value="compute"><ComputeEditorView embedded /></TabsContent>
-          <TabsContent value="acp"><AcpHarnessesView embedded /></TabsContent>
-          <TabsContent value="agent" className="grid gap-4">
-            <Card className="p-4">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-medium">{t("config.tabs.agentRuntime")}</h3>
-                <Badge variant="secondary">{activeAgent || t("config.noAgent")}</Badge>
-              </div>
-              {!activeAgent ? (
-                <p className="mt-3 text-sm text-muted-foreground">{t("config.selectAgentHint")}</p>
-              ) : (
-                <div className="mt-4 space-y-4">
-                  {(["use_memory", "generate_memory"] as const).map((key) => (
-                    <div key={key} className="grid items-center gap-2 sm:grid-cols-[220px_1fr_auto]">
-                      <span className="text-sm capitalize">{key === "use_memory" ? t("config.useMemory") : t("config.generateMemory")}</span>
-                      <div className="inline-flex w-fit rounded-md bg-secondary p-0.5">{["inherit", "on", "off"].map((option) => runtimeOption(key, option as any))}</div>
-                      <small className="text-xs text-muted-foreground">
-                        {(key === "use_memory" ? effective?.use_memory : effective?.generate_memory) ? t("config.effectiveOn") : t("config.effectiveOff")}
-                      </small>
-                    </div>
-                  ))}
-                  <div className="grid items-center gap-2 sm:grid-cols-[220px_1fr_auto]">
-                    <span className="text-sm">{t("config.reasoningEffort")}</span>
-                    <select
-                      className={selectClass}
-                      value={runtime.reasoning_effort ?? ""}
-                      onChange={(event) => setRuntime({ ...runtime, reasoning_effort: (event.target.value || null) as AgentRuntimeOverrides["reasoning_effort"] })}
-                    >
-                      {["", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"].map((value) => (
-                        <option key={value || t("config.inherit")} value={value}>{value || t("config.inherit")}</option>
-                      ))}
-                    </select>
-                    <small className="text-xs text-muted-foreground">{effective?.reasoning_effort ? t("config.effectiveValue", { value: effective.reasoning_effort }) : t("config.effectiveModelDefault")}</small>
+                        {modelForm?.provider_name === provider.name && (
+                          <form
+                            className="grid gap-3 rounded-lg border border-border/70 bg-card p-4"
+                            onSubmit={(event) => {
+                              event.preventDefault();
+                              void saveModel();
+                            }}
+                          >
+                            <h4 className="text-sm font-medium">
+                              {modelForm.original_model_name
+                                ? t("config.editModel", { name: modelForm.original_model_name })
+                                : t("config.addCustomModel")}
+                            </h4>
+                            <div className="grid gap-3 md:grid-cols-2">
+                              <Field label={t("config.modelName")}>
+                                <Input
+                                  value={modelForm.model_name}
+                                  onChange={(event) =>
+                                    setModelForm({ ...modelForm, model_name: event.target.value })
+                                  }
+                                />
+                              </Field>
+                              <Field label={t("config.contextLength")}>
+                                <Input
+                                  type="number"
+                                  value={modelForm.context_length}
+                                  onChange={(event) =>
+                                    setModelForm({ ...modelForm, context_length: event.target.value })
+                                  }
+                                />
+                              </Field>
+                              <Field label={t("config.maxOutput")}>
+                                <Input
+                                  type="number"
+                                  value={modelForm.max_output_tokens}
+                                  onChange={(event) =>
+                                    setModelForm({ ...modelForm, max_output_tokens: event.target.value })
+                                  }
+                                />
+                              </Field>
+                              <Field label={t("config.inputPrice")}>
+                                <Input
+                                  type="number"
+                                  value={modelForm.input_token_price}
+                                  onChange={(event) =>
+                                    setModelForm({ ...modelForm, input_token_price: event.target.value })
+                                  }
+                                />
+                              </Field>
+                              <Field label={t("config.outputPrice")}>
+                                <Input
+                                  type="number"
+                                  value={modelForm.output_token_price}
+                                  onChange={(event) =>
+                                    setModelForm({ ...modelForm, output_token_price: event.target.value })
+                                  }
+                                />
+                              </Field>
+                            </div>
+                            <div className="grid gap-2 sm:grid-cols-2">
+                              <SwitchOption
+                                label={t("config.vision")}
+                                checked={modelForm.vision_ability}
+                                onChange={(checked) =>
+                                  setModelForm({ ...modelForm, vision_ability: checked })
+                                }
+                              />
+                              <SwitchOption
+                                label={t("config.functionCalling")}
+                                checked={modelForm.supports_function_calling}
+                                onChange={(checked) =>
+                                  setModelForm({ ...modelForm, supports_function_calling: checked })
+                                }
+                              />
+                              <SwitchOption
+                                label={t("config.streaming")}
+                                checked={modelForm.supports_streaming}
+                                onChange={(checked) =>
+                                  setModelForm({ ...modelForm, supports_streaming: checked })
+                                }
+                              />
+                              <SwitchOption
+                                label={t("config.thinkingSupport")}
+                                checked={modelForm.supports_thinking}
+                                onChange={(checked) =>
+                                  setModelForm({ ...modelForm, supports_thinking: checked })
+                                }
+                              />
+                              <SwitchOption
+                                label={t("config.thinkingEnabled")}
+                                checked={modelForm.thinking_enabled}
+                                onChange={(checked) =>
+                                  setModelForm({ ...modelForm, thinking_enabled: checked })
+                                }
+                              />
+                            </div>
+                            <div className="flex justify-end gap-2">
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setModelForm(null)}
+                              >
+                                {t("config.cancel")}
+                              </Button>
+                              <Button type="submit" size="sm">
+                                {t("config.saveModel")}
+                              </Button>
+                            </div>
+                          </form>
+                        )}
+                      </div>
+                    )}
                   </div>
-                  <Separator />
-                  <div className="flex justify-between">
-                    <Button variant="ghost" size="sm" onClick={() => setRuntime({})}>{t("config.allInherit")}</Button>
-                    <Button size="sm" disabled={runtimeSaving} onClick={() => void saveRuntime()}>{runtimeSaving ? t("config.saving") : t("config.save")}</Button>
-                  </div>
-                </div>
-              )}
-            </Card>
-          </TabsContent>
+                );
+              })}
+            </SettingsCard>
+          </SettingsSection>
+        </>
+      )}
 
-          <TabsContent value="settings" className="grid gap-4">
-            <Card className="p-4">
-              <h3 className="text-sm font-medium">{t("config.display")}</h3>
-              <p className="mt-1 text-xs text-muted-foreground">{t("config.displayHint")}</p>
-              <div className="mt-3 grid gap-2">
-                <Toggle label={t("config.collapseThinking")} checked={display.collapse_thinking} onChange={(checked) => void saveDisplay("collapse_thinking", checked)} />
-                <Toggle label={t("config.collapseToolCalls")} checked={display.collapse_tool_calls} onChange={(checked) => void saveDisplay("collapse_tool_calls", checked)} />
-                <Toggle label={t("config.collapseToolResults")} checked={display.collapse_tool_results} onChange={(checked) => void saveDisplay("collapse_tool_results", checked)} />
-              </div>
-            </Card>
-            <Card className="p-4">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-medium">{t("config.embeddingModel")}</h3>
-                <Badge variant="secondary">{embedding.enabled ? t("config.enabled") : t("config.disabled")}</Badge>
-              </div>
-              <p className="mt-1 text-xs text-muted-foreground">{t("config.embeddingHint")}</p>
-              <form className="mt-4 grid gap-3 md:grid-cols-2" onSubmit={(event) => { event.preventDefault(); void saveEmbedding(); }}>
-                <div className="md:col-span-2"><Toggle label={t("config.enabledLabel")} checked={embedding.enabled} onChange={(checked) => setEmbedding({ ...embedding, enabled: checked })} /></div>
-                <Field label={t("config.baseUrl")}><Input value={embedding.base_url} onChange={(event) => setEmbedding({ ...embedding, base_url: event.target.value })} /></Field>
-                <Field label={t("config.model")}><Input value={embedding.model} onChange={(event) => setEmbedding({ ...embedding, model: event.target.value })} /></Field>
-                <Field label={t("config.batchSize")}><Input type="number" min={1} value={embedding.batch_size} onChange={(event) => setEmbedding({ ...embedding, batch_size: Number(event.target.value) })} /></Field>
-                <Field label={t("config.timeoutSeconds")}><Input type="number" min={1} value={embedding.timeout_secs} onChange={(event) => setEmbedding({ ...embedding, timeout_secs: Number(event.target.value) })} /></Field>
-                <div className="flex justify-end gap-2 md:col-span-2">
-                  <Button type="button" variant="ghost" size="sm" onClick={() => void loadAll(activeAgent)}>{t("config.reload")}</Button>
-                  <Button type="submit" size="sm" disabled={embeddingSaving}>{embeddingSaving ? t("config.saving") : t("config.save")}</Button>
-                </div>
-              </form>
-            </Card>
-          </TabsContent>
-        </Tabs>}
-      </div>
-    </ScrollArea>
+      {!loading && !error && !searching && activeTab === "agent" && (
+        <>
+          <SettingsCard>
+            <SettingsRow
+              title={t("config.activeAgent")}
+              badge={<Badge variant="secondary">{activeAgent || t("config.noAgent")}</Badge>}
+              description={activeAgent ? t("config.activeAgentHint") : t("config.selectAgentHint")}
+            />
+          </SettingsCard>
+
+          {activeAgent && (
+            <SettingsSection heading={t("config.agentBehaviorSection")}>
+              <SettingsCard>
+                <SettingsRow
+                  id="agent-use-memory"
+                  highlighted={highlightedId === "agent-use-memory"}
+                  title={t("config.useMemory")}
+                  badge={
+                    <Badge variant="outline" className="text-[11px] font-normal">
+                      {effective?.use_memory ? t("config.effectiveOn") : t("config.effectiveOff")}
+                    </Badge>
+                  }
+                  description={t("config.useMemoryHint")}
+                >
+                  <div className="inline-flex rounded-md bg-secondary p-0.5">
+                    {(["inherit", "on", "off"] as const).map((option) =>
+                      runtimeOption("use_memory", option),
+                    )}
+                  </div>
+                </SettingsRow>
+
+                <SettingsRow
+                  id="agent-generate-memory"
+                  highlighted={highlightedId === "agent-generate-memory"}
+                  title={t("config.generateMemory")}
+                  badge={
+                    <Badge variant="outline" className="text-[11px] font-normal">
+                      {effective?.generate_memory ? t("config.effectiveOn") : t("config.effectiveOff")}
+                    </Badge>
+                  }
+                  description={t("config.generateMemoryHint")}
+                >
+                  <div className="inline-flex rounded-md bg-secondary p-0.5">
+                    {(["inherit", "on", "off"] as const).map((option) =>
+                      runtimeOption("generate_memory", option),
+                    )}
+                  </div>
+                </SettingsRow>
+
+                <SettingsRow
+                  id="agent-reasoning-effort"
+                  highlighted={highlightedId === "agent-reasoning-effort"}
+                  title={t("config.reasoningEffort")}
+                  badge={
+                    <Badge variant="outline" className="text-[11px] font-normal">
+                      {effective?.reasoning_effort
+                        ? t("config.effectiveValue", { value: effective.reasoning_effort })
+                        : t("config.effectiveModelDefault")}
+                    </Badge>
+                  }
+                  description={t("config.reasoningEffortHint")}
+                >
+                  <NativeSelect
+                    aria-label={t("config.reasoningEffort")}
+                    value={runtime.reasoning_effort ?? ""}
+                    onChange={(event) =>
+                      setRuntime({
+                        ...runtime,
+                        reasoning_effort: (event.target.value ||
+                          null) as AgentRuntimeOverrides["reasoning_effort"],
+                      })
+                    }
+                  >
+                    {["", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"].map(
+                      (value) => (
+                        <option key={value || "inherit"} value={value}>
+                          {value || t("config.inherit")}
+                        </option>
+                      ),
+                    )}
+                  </NativeSelect>
+                </SettingsRow>
+
+                <SettingsCardFooter>
+                  <Button variant="ghost" size="sm" onClick={() => setRuntime({})}>
+                    {t("config.allInherit")}
+                  </Button>
+                  <Button size="sm" disabled={runtimeSaving} onClick={() => void saveRuntime()}>
+                    {runtimeSaving ? t("config.saving") : t("config.save")}
+                  </Button>
+                </SettingsCardFooter>
+              </SettingsCard>
+            </SettingsSection>
+          )}
+        </>
+      )}
+
+      {!loading && !error && !searching && activeTab === "embedding" && (
+        <form
+          className="space-y-6"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void saveEmbedding();
+          }}
+        >
+          <SettingsCard>
+            <SettingsRow
+              id="embedding-enabled"
+              highlighted={highlightedId === "embedding-enabled"}
+              inlineOnMobile
+              title={t("config.embeddingModel")}
+              badge={
+                <Badge variant={embedding.enabled ? "secondary" : "outline"}>
+                  {embedding.enabled ? t("config.enabled") : t("config.disabled")}
+                </Badge>
+              }
+              description={t("config.embeddingHint")}
+            >
+              <Switch
+                aria-label={t("config.enabledLabel")}
+                checked={embedding.enabled}
+                onCheckedChange={(checked) =>
+                  setEmbedding({ ...embedding, enabled: Boolean(checked) })
+                }
+              />
+            </SettingsRow>
+          </SettingsCard>
+
+          <SettingsSection heading={t("config.embeddingServiceSection")}>
+            <SettingsCard>
+              <SettingsRow
+                title={t("config.baseUrl")}
+                description={t("config.embeddingBaseUrlHint")}
+              >
+                <Input
+                  aria-label={t("config.baseUrl")}
+                  className="w-full sm:w-72"
+                  value={embedding.base_url}
+                  onChange={(event) => setEmbedding({ ...embedding, base_url: event.target.value })}
+                />
+              </SettingsRow>
+              <SettingsRow title={t("config.model")} description={t("config.embeddingModelNameHint")}>
+                <Input
+                  aria-label={t("config.model")}
+                  className="w-full sm:w-72"
+                  value={embedding.model}
+                  onChange={(event) => setEmbedding({ ...embedding, model: event.target.value })}
+                />
+              </SettingsRow>
+              <SettingsRow title={t("config.batchSize")} description={t("config.batchSizeHint")}>
+                <Input
+                  aria-label={t("config.batchSize")}
+                  className="w-28"
+                  type="number"
+                  min={1}
+                  value={embedding.batch_size}
+                  onChange={(event) =>
+                    setEmbedding({ ...embedding, batch_size: Number(event.target.value) })
+                  }
+                />
+              </SettingsRow>
+              <SettingsRow
+                title={t("config.timeoutSeconds")}
+                description={t("config.timeoutSecondsHint")}
+              >
+                <Input
+                  aria-label={t("config.timeoutSeconds")}
+                  className="w-28"
+                  type="number"
+                  min={1}
+                  value={embedding.timeout_secs}
+                  onChange={(event) =>
+                    setEmbedding({ ...embedding, timeout_secs: Number(event.target.value) })
+                  }
+                />
+              </SettingsRow>
+              <SettingsCardFooter>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => void loadAll(activeAgent)}
+                >
+                  {t("config.reload")}
+                </Button>
+                <Button type="submit" size="sm" disabled={embeddingSaving}>
+                  {embeddingSaving ? t("config.saving") : t("config.save")}
+                </Button>
+              </SettingsCardFooter>
+            </SettingsCard>
+          </SettingsSection>
+        </form>
+      )}
+
+      {!loading && !error && !searching && activeTab === "compute" && (
+        <div data-settings-block="compute">
+          <ComputeEditorView embedded />
+        </div>
+      )}
+
+      {!loading && !error && !searching && activeTab === "acp" && (
+        <div data-settings-block="acp">
+          <SettingsSection
+            heading={t("config.tabs.acpHarnesses")}
+            description={t("config.acpHint")}
+          >
+            <AcpHarnessesView embedded />
+          </SettingsSection>
+        </div>
+      )}
+
+      {!loading && !error && !searching && activeTab === "plugins" && (
+        <div data-settings-block="plugins">
+          <PluginManager embedded />
+        </div>
+      )}
+    </SettingsShell>
   );
 }

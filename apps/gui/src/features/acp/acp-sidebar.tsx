@@ -1,15 +1,13 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  Folder,
+  List,
   Plus,
   Radar,
   RefreshCw,
+  Settings2,
   ShieldAlert,
   SlidersHorizontal,
-  Square,
-  Terminal,
-  Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -17,6 +15,15 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { useActiveEditorContext } from "@/app/workbench/active-editor-context";
+import { setContainerView, useWorkbenchState } from "@/app/workbench/workbench-store";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
 import {
   Dialog,
   DialogContent,
@@ -41,33 +48,14 @@ import {
   refreshAcpOverview,
   useAcpState,
 } from "./acp-store";
-import type { PermissionMode, SessionStatus, SessionSummary } from "./acp-types";
+import { AgentStatusIcon, leafName } from "@/features/agent";
+import { AcpAgentIcon } from "./acp-agent-icon";
+import { AcpInspector, reportAcpError } from "./acp-inspector";
+import { acpAgentStatus } from "./acp-transcript";
+import type { PermissionMode } from "./acp-types";
 
 const selectClass =
   "h-8 w-full rounded-md border border-input bg-background px-2 text-sm";
-
-function statusDotClass(status: SessionStatus): string {
-  switch (status) {
-    case "running":
-      return "bg-emerald-500 animate-pulse";
-    case "starting":
-      return "bg-sky-500 animate-pulse";
-    case "waiting_permission":
-      return "bg-amber-500 animate-pulse";
-    case "idle":
-      return "bg-emerald-500/75";
-    case "error":
-      return "bg-destructive";
-    case "stopped":
-    default:
-      return "bg-muted-foreground/40";
-  }
-}
-
-function folderBasename(path: string): string {
-  const parts = path.split(/[\\/]/).filter(Boolean);
-  return parts[parts.length - 1] || path;
-}
 
 export function NewAcpSessionDialog(props: {
   open: boolean;
@@ -231,7 +219,7 @@ export function NewAcpSessionDialog(props: {
                       onClick={() => setCwd(dir)}
                       className="rounded border bg-muted/50 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
                     >
-                      {folderBasename(dir)}
+                      {leafName(dir)}
                     </button>
                   ))}
                 </div>
@@ -305,8 +293,10 @@ export function NewAcpSessionDialog(props: {
 export function AcpSidebar(props: { headerEnd?: ReactNode }) {
   const { t } = useTranslation("acp");
   const acp = useAcpState();
+  const state = useWorkbenchState();
+  const { editor } = useActiveEditorContext();
+  const view = state.containerViews.acp === "overview" ? "overview" : "list";
   const [newOpen, setNewOpen] = useState(false);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
 
   useEffect(() => {
@@ -337,36 +327,10 @@ export function AcpSidebar(props: { headerEnd?: ReactNode }) {
     }
   };
 
-  const pendingSessions = useMemo(
-    () => acp.sessions.filter((s) => s.pending_permissions_count > 0),
-    [acp.sessions],
-  );
-  const totalPending = pendingSessions.reduce(
-    (sum, s) => sum + s.pending_permissions_count,
+  const totalPending = acp.sessions.reduce(
+    (sum, s) => sum + (s.pending_permissions_count || 0),
     0,
   );
-
-  const handleStop = async (session: SessionSummary) => {
-    try {
-      await stopAcpSession(session.id);
-    } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : String(cause));
-    }
-  };
-
-  const handleDelete = async (session: SessionSummary) => {
-    if (confirmDeleteId !== session.id) {
-      setConfirmDeleteId(session.id);
-      return;
-    }
-    try {
-      await deleteAcpSession(session.id);
-      closeAcpSessionTab(session.id);
-      setConfirmDeleteId(null);
-    } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : String(cause));
-    }
-  };
 
   return (
     <div
@@ -374,11 +338,48 @@ export function AcpSidebar(props: { headerEnd?: ReactNode }) {
       aria-label={t("sidebar.title")}
       className="flex min-h-0 flex-1 flex-col"
     >
-      <div className="flex h-9 shrink-0 items-center gap-1 border-b px-2">
-        <span className="truncate text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-          {t("sidebar.title")}
-        </span>
+      {/* Same tab strip as the agent sidebar: session list / session inspector. */}
+      <div className="flex h-9 shrink-0 items-center gap-0.5 border-b px-2">
+        <div role="tablist" aria-label={t("sidebar.tabsAria")} className="flex items-center gap-0.5">
+          {([
+            { id: "list", label: t("sidebar.tabs.list"), icon: List },
+            { id: "overview", label: t("sidebar.tabs.overview"), icon: SlidersHorizontal },
+          ] as const).map(tab => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={view === tab.id}
+              aria-controls={`acp-sidebar-${tab.id}`}
+              tabIndex={view === tab.id ? 0 : -1}
+              aria-label={tab.label}
+              title={tab.label}
+              className={cn("grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground", view === tab.id && "bg-secondary text-secondary-foreground")}
+              onClick={() => setContainerView("acp", tab.id)}
+              onKeyDown={(event) => {
+                if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                event.preventDefault();
+                const next = tab.id === "list" ? "overview" : "list";
+                setContainerView("acp", next);
+                event.currentTarget.parentElement
+                  ?.querySelector<HTMLButtonElement>(`[aria-controls="acp-sidebar-${next}"]`)
+                  ?.focus();
+              }}
+            >
+              <tab.icon className="size-4" />
+            </button>
+          ))}
+        </div>
         <span className="flex-1" />
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label={t("sidebar.manageHarnesses")}
+          title={t("sidebar.manageHarnesses")}
+          onClick={openAcpHarnessesTab}
+        >
+          <Settings2 className="size-4" />
+        </Button>
         <Button
           size="icon-sm"
           variant="ghost"
@@ -387,15 +388,6 @@ export function AcpSidebar(props: { headerEnd?: ReactNode }) {
           onClick={() => setNewOpen(true)}
         >
           <Plus className="size-4" />
-        </Button>
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label={t("sidebar.manageHarnesses")}
-          title={t("sidebar.manageHarnesses")}
-          onClick={openAcpHarnessesTab}
-        >
-          <SlidersHorizontal className="size-4" />
         </Button>
         <Button
           size="icon-sm"
@@ -415,218 +407,141 @@ export function AcpSidebar(props: { headerEnd?: ReactNode }) {
             <ShieldAlert className="size-3.5 shrink-0" />
             <span>{t("sidebar.pendingPermissions", { count: totalPending })}</span>
           </div>
-          <div className="mt-1 flex flex-col gap-1">
-            {pendingSessions.map((session) => (
-              <button
-                key={session.id}
-                type="button"
-                onClick={() => openAcpSessionTab(session.id, session.title)}
-                className="flex items-center justify-between gap-2 rounded bg-background/80 px-2 py-1 text-left text-xs hover:bg-accent"
-              >
-                <span className="truncate font-medium">{session.title}</span>
-                <Badge variant="outline" className="shrink-0 text-[10px]">
-                  {session.pending_permissions_count}
-                </Badge>
-              </button>
-            ))}
-          </div>
         </div>
       )}
 
-      <ScrollArea className="min-h-0 flex-1">
-        <div className="flex flex-col gap-3 p-2">
-          {acp.error && (
-            <p className="rounded-md border border-destructive/40 bg-destructive/10 p-2 text-xs text-destructive">
-              {acp.error}
-            </p>
-          )}
+      <div
+        id="acp-sidebar-list"
+        role="tabpanel"
+        aria-label={t("sidebar.tabs.list")}
+        hidden={view !== "list"}
+        className={cn("min-h-0 flex-1 flex-col", view === "list" ? "flex" : "hidden")}
+      >
+        <ScrollArea className="min-h-0 flex-1">
+          <div className="flex flex-col gap-3 p-2">
+            {acp.error && (
+              <p className="rounded-md border border-destructive/40 bg-destructive/10 p-2 text-xs text-destructive">
+                {acp.error}
+              </p>
+            )}
 
-          {acp.loaded && acp.harnesses.length === 0 ? (
-            <div className="rounded-lg border border-dashed p-3 text-xs">
-              <p className="font-medium text-foreground">
-                {t("sidebar.noHarnessesTitle")}
-              </p>
-              <p className="mt-1 text-muted-foreground">
-                {t("sidebar.noHarnessesDesc")}
-              </p>
-              <div className="mt-2.5 flex flex-col gap-1.5">
-                <Button
-                  size="sm"
-                  className="w-full"
-                  disabled={scanning}
-                  onClick={() => void handleScanLocal()}
-                >
-                  <Radar className={cn("size-3.5", scanning && "animate-spin")} />
-                  {scanning ? t("sidebar.scanning") : t("sidebar.scanLocal")}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="w-full"
-                  onClick={openAcpHarnessesTab}
-                >
-                  <SlidersHorizontal className="size-3.5" />
-                  {t("sidebar.configureHarness")}
-                </Button>
+            <div>
+              <div className="mb-1 flex items-center justify-between px-1">
+                <span className="text-[11px] font-medium text-muted-foreground uppercase">
+                  {t("sidebar.sessionsSection")} ({acp.sessions.length})
+                </span>
               </div>
-            </div>
-          ) : (
-            <>
-              <div>
-                <div className="mb-1 flex items-center justify-between px-1">
-                  <span className="text-[11px] font-medium text-muted-foreground uppercase">
-                    {t("sidebar.sessionsSection")} ({acp.sessions.length})
-                  </span>
+              {acp.sessions.length === 0 ? (
+                <div className="rounded-lg border border-dashed p-3 text-xs">
+                  <p className="font-medium">{t("sidebar.noSessionsTitle")}</p>
+                  <p className="mt-1 text-muted-foreground">{t("sidebar.noSessionsDesc")}</p>
                 </div>
-
-                {acp.sessions.length === 0 ? (
-                  <div className="rounded-lg border border-dashed p-3 text-xs">
-                    <p className="font-medium">{t("sidebar.noSessionsTitle")}</p>
-                    <p className="mt-1 text-muted-foreground">
-                      {t("sidebar.noSessionsDesc")}
-                    </p>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="mt-2 w-full"
-                      onClick={() => setNewOpen(true)}
-                    >
-                      <Plus className="size-3.5" />
-                      {t("sidebar.newSession")}
-                    </Button>
-                  </div>
-                ) : (
-                  <div className="flex flex-col gap-1">
-                    {acp.sessions.map((session) => (
-                      <div
-                        key={session.id}
-                        className="group relative flex flex-col gap-1 rounded-md border border-transparent px-2 py-1.5 transition-colors hover:border-border hover:bg-accent/60"
-                      >
+              ) : (
+                // Same row shape and context menu as the agent list.
+                <div role="list" aria-label={t("sidebar.sessionsSection")}>
+                  {acp.sessions.map(session => (
+                    <ContextMenu key={session.id}>
+                      <ContextMenuTrigger render={
                         <button
                           type="button"
+                          role="listitem"
+                          aria-label={t("sidebar.openSession", { title: session.title, status: t(`status.${session.status}`) })}
+                          aria-current={editor?.kind === "acp-session" && String(editor.params.sessionId ?? "") === session.id ? "true" : undefined}
+                          className={cn("flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground", editor?.kind === "acp-session" && String(editor.params.sessionId ?? "") === session.id && "bg-accent text-foreground")}
                           onClick={() => openAcpSessionTab(session.id, session.title)}
-                          className="flex w-full items-start gap-2 text-left"
                         >
-                          <span
-                            title={t(`status.${session.status}`)}
-                            className={cn(
-                              "mt-1.5 size-2 shrink-0 rounded-full",
-                              statusDotClass(session.status),
-                            )}
-                          />
-                          <span className="min-w-0 flex-1">
-                            <span className="flex items-center gap-1.5">
-                              <span className="truncate text-xs font-medium text-foreground">
-                                {session.title}
-                              </span>
-                              {session.pending_permissions_count > 0 && (
-                                <Badge
-                                  variant="destructive"
-                                  className="h-4 px-1 text-[10px]"
-                                >
-                                  {session.pending_permissions_count}
-                                </Badge>
-                              )}
-                            </span>
-                            <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-                              <span className="truncate">{session.harness_name}</span>
-                              <span aria-hidden>·</span>
-                              <span
-                                title={session.cwd}
-                                className="inline-flex min-w-0 items-center gap-0.5 truncate font-mono"
-                              >
-                                <Folder className="size-2.5 shrink-0" />
-                                <span className="truncate">
-                                  {folderBasename(session.cwd)}
-                                </span>
-                              </span>
-                            </span>
+                          <AgentStatusIcon status={acpAgentStatus(session.status)} />
+                          <span className="min-w-0 flex-1 truncate">{session.title}</span>
+                          {session.pending_permissions_count > 0 && (
+                            <Badge variant="destructive" className="h-4 px-1 text-[10px]">
+                              {session.pending_permissions_count}
+                            </Badge>
+                          )}
+                          <span className="flex shrink-0 items-center gap-1 text-[10px] tabular-nums text-muted-foreground/80">
+                            <span className="max-w-24 truncate">{session.harness_name}</span>
+                            <span aria-hidden>·</span>
+                            <span>{leafName(session.cwd) || session.cwd}</span>
                           </span>
                         </button>
-
-                        <div className="flex items-center justify-end gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-                          {session.live && (
-                            <Button
-                              size="xs"
-                              variant="ghost"
-                              title={t("sidebar.stopProcess")}
-                              onClick={() => void handleStop(session)}
-                            >
-                              <Square className="size-3" />
-                            </Button>
-                          )}
-                          {confirmDeleteId === session.id ? (
-                            <>
-                              <Button
-                                size="xs"
-                                variant="destructive"
-                                onClick={() => void handleDelete(session)}
-                              >
-                                {t("sidebar.confirmDelete")}
-                              </Button>
-                              <Button
-                                size="xs"
-                                variant="ghost"
-                                onClick={() => setConfirmDeleteId(null)}
-                              >
-                                {t("sidebar.cancel")}
-                              </Button>
-                            </>
-                          ) : (
-                            <Button
-                              size="xs"
-                              variant="ghost"
-                              title={t("sidebar.deleteSession")}
-                              onClick={() => void handleDelete(session)}
-                            >
-                              <Trash2 className="size-3" />
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div>
-                <div className="mb-1 flex items-center justify-between px-1">
-                  <span className="text-[11px] font-medium text-muted-foreground uppercase">
-                    {t("sidebar.harnessesSection")} ({acp.harnesses.length})
-                  </span>
-                  <button
-                    type="button"
-                    onClick={openAcpHarnessesTab}
-                    className="text-[11px] text-primary hover:underline"
-                  >
-                    {t("sidebar.manageHarnesses")}
-                  </button>
+                      } />
+                      <ContextMenuContent>
+                        <ContextMenuItem disabled={!session.live} onClick={() => void stopAcpSession(session.id).then(() => refreshAcpOverview()).catch(reportAcpError)}>
+                          {t("sidebar.stopProcess")}
+                        </ContextMenuItem>
+                        <ContextMenuSeparator />
+                        <ContextMenuItem variant="destructive" onClick={() => void deleteAcpSession(session.id).then(() => { closeAcpSessionTab(session.id); return refreshAcpOverview(); }).catch(reportAcpError)}>
+                          {t("sidebar.deleteSession")}
+                        </ContextMenuItem>
+                      </ContextMenuContent>
+                    </ContextMenu>
+                  ))}
                 </div>
-                <div className="flex flex-col gap-1">
-                  {acp.harnesses.map((h) => (
+              )}
+            </div>
+
+            <div>
+              <div className="mb-1 flex items-center justify-between px-1">
+                <span className="text-[11px] font-medium text-muted-foreground uppercase">
+                  {t("sidebar.harnessesSection")} ({acp.harnesses.length})
+                </span>
+              </div>
+              {acp.harnesses.length === 0 ? (
+                <div className="rounded-lg border border-dashed p-3 text-xs">
+                  <p className="font-medium">{t("sidebar.noHarnessesTitle")}</p>
+                  <p className="mt-1 text-muted-foreground">{t("sidebar.noHarnessesDesc")}</p>
+                  <div className="mt-2.5 flex flex-col gap-1.5">
+                    <Button size="sm" className="w-full" disabled={scanning} onClick={() => void handleScanLocal()}>
+                      <Radar className={cn("size-3.5", scanning && "animate-spin")} />
+                      {scanning ? t("sidebar.scanning") : t("sidebar.scanLocal")}
+                    </Button>
+                    <Button size="sm" variant="outline" className="w-full" onClick={openAcpHarnessesTab}>
+                      <SlidersHorizontal className="size-3.5" />
+                      {t("sidebar.configureHarness")}
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div role="list" aria-label={t("sidebar.harnessesSection")}>
+                  {acp.harnesses.map(harness => (
                     <button
-                      key={h.id}
+                      key={harness.id}
                       type="button"
+                      role="listitem"
                       onClick={openAcpHarnessesTab}
-                      className="flex items-center gap-2 rounded-md px-2 py-1 text-left text-xs hover:bg-accent/60"
+                      className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
                     >
-                      <Terminal className="size-3.5 shrink-0 text-muted-foreground" />
-                      <span className="min-w-0 flex-1 truncate font-medium">
-                        {h.name}
-                      </span>
-                      {!h.enabled && (
-                        <Badge variant="outline" className="text-[10px]">
-                          {t("sidebar.disabled")}
-                        </Badge>
+                      <AcpAgentIcon
+                        preset={harness.preset}
+                        name={harness.name}
+                        variant="inline"
+                        size={14}
+                        dimmed={!harness.enabled}
+                        custom={!harness.preset}
+                      />
+                      <span className="min-w-0 flex-1 truncate">{harness.name}</span>
+                      {!harness.enabled && (
+                        <Badge variant="outline" className="text-[10px]">{t("sidebar.disabled")}</Badge>
                       )}
                     </button>
                   ))}
                 </div>
-              </div>
-            </>
-          )}
-        </div>
-      </ScrollArea>
+              )}
+            </div>
+          </div>
+        </ScrollArea>
+      </div>
+
+      <div
+        id="acp-sidebar-overview"
+        role="tabpanel"
+        aria-label={t("sidebar.tabs.overview")}
+        hidden={view !== "overview"}
+        className={cn("min-h-0 flex-1 flex-col overflow-hidden", view === "overview" ? "flex" : "hidden")}
+      >
+        <AcpInspector
+          sessionId={editor?.kind === "acp-session" ? String(editor.params.sessionId ?? "") || null : null}
+        />
+      </div>
 
       <NewAcpSessionDialog open={newOpen} onOpenChange={setNewOpen} />
     </div>

@@ -6,7 +6,7 @@
 
 import { DagMinimap } from "@/features/system/dag-minimap";
 import { BrowserMonitor } from "./browser-monitor";
-import { Fragment } from "react";
+import { Fragment, type ComponentProps } from "react";
 import { useTranslation } from "react-i18next";
 import i18next from "i18next";
 import { Check, Circle, CircleDashed, Copy, History, RefreshCw, X } from "lucide-react";
@@ -27,6 +27,97 @@ function planStepStatus(status: unknown) {
   if (value === "inprogress") return { label: i18next.t("agent:inspector.stepInProgress"), Icon: CircleDashed, style: "text-primary", completed: false, active: true };
   if (value === "cancelled" || value === "canceled") return { label: i18next.t("agent:inspector.stepCancelled"), Icon: X, style: "text-muted-foreground", completed: false, active: false };
   return { label: i18next.t("agent:inspector.stepPending"), Icon: Circle, style: "text-muted-foreground", completed: false, active: false };
+}
+
+/** Section label shared by every inspector column. */
+export function InspectorHeading({ children, className, ...props }: ComponentProps<"h2">) {
+  return <h2 className={cn("mb-1.5 text-[10px] font-medium tracking-widest text-muted-foreground uppercase", className)} {...props}>{children}</h2>;
+}
+
+/** Plan card: completion bar plus one row per step. Used by the agent
+ *  inspector and by other session kinds that report a plan (ACP harnesses). */
+export function AgentPlan({ steps, explanation, className }: {
+  steps: { step: string; status: string }[];
+  explanation?: unknown;
+  className?: string;
+}) {
+  const { t } = useTranslation("agent");
+  const completedSteps = steps.filter(step => planStepStatus(step.status).completed).length;
+  return (
+    <section className={className}>
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <InspectorHeading className="mb-0">{t("inspector.plan")}</InspectorHeading>
+        {steps.length > 0 && <span className="text-[11px] tabular-nums text-muted-foreground" aria-live="polite">{t("inspector.planCompleted", { done: completedSteps, total: steps.length })}</span>}
+      </div>
+      {steps.length ? (
+        <div className="overflow-hidden rounded-lg border bg-card">
+          <div className="px-3 pt-3 pb-2">
+            <div role="progressbar" aria-label={t("inspector.planCompletionAria")} aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={completedSteps} className="h-1 overflow-hidden rounded-full bg-muted">
+              <div className="h-full rounded-full bg-emerald-500 transition-[width] motion-reduce:transition-none" style={{ width: `${completedSteps / steps.length * 100}%` }} />
+            </div>
+          </div>
+          {typeof explanation === "string" && explanation.trim() && (
+            <p className="mx-3 mb-2 whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">{explanation}</p>
+          )}
+          <ol className="space-y-1 p-1.5 pt-0" aria-label={t("inspector.planStepsAria")}>
+            {steps.map((step, index) => {
+              const state = planStepStatus(step.status);
+              const Icon = state.Icon;
+              return (
+                <li key={index} aria-current={state.active ? "step" : undefined} className={cn("flex items-start gap-2.5 rounded-md border border-transparent px-2 py-2 text-xs", state.active && "border-primary/20 bg-primary/5")}>
+                  <span className={cn("mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full", state.style, state.active && "bg-primary/10", state.completed && "bg-emerald-500/10")}>
+                    <Icon className="size-3.5" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="mb-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px]">
+                      <span className="tabular-nums text-muted-foreground">{t("inspector.stepN", { n: index + 1 })}</span>
+                      <span className={state.style}>{state.label}</span>
+                    </div>
+                    <p className={cn("whitespace-pre-wrap leading-relaxed [overflow-wrap:anywhere]", state.completed && "text-muted-foreground", state.active && "font-medium")}>{step.step}</p>
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+      ) : (
+        <div className="rounded-md border border-dashed p-2 text-xs text-muted-foreground">{t("inspector.noActivePlan")}</div>
+      )}
+    </section>
+  );
+}
+
+/** Transcript collapse toggles shared across agent and ACP inspectors. */
+export function InspectorViewToggles({
+  display,
+  onToggleDisplay,
+}: {
+  display: DisplaySettings;
+  onToggleDisplay: (key: keyof DisplaySettings) => void;
+}) {
+  const { t } = useTranslation("agent");
+  return (
+    <section>
+      <InspectorHeading>{t("inspector.view")}</InspectorHeading>
+      <Card size="sm" className="gap-0 py-0">
+        <CardContent className="p-0">
+          {([
+            ["collapse_thinking", t("inspector.collapseThinking")],
+            ["collapse_tool_calls", t("inspector.collapseToolCalls")],
+            ["collapse_tool_results", t("inspector.collapseToolResults")],
+          ] as const).map(([key, label], index) => (
+            <Fragment key={key}>
+              {index > 0 && <Separator />}
+              <label className="flex w-full cursor-pointer items-center justify-between gap-2 px-2 py-1.5 text-sm hover:bg-accent">
+                <span>{label}</span>
+                <Switch size="sm" checked={display[key]} onCheckedChange={() => onToggleDisplay(key)} />
+              </label>
+            </Fragment>
+          ))}
+        </CardContent>
+      </Card>
+    </section>
+  );
 }
 
 export type AgentInspectorProps = {
@@ -52,7 +143,6 @@ export function AgentInspector(props: AgentInspectorProps) {
   const { activeAgent, activeInfo, plan, usage, display, inspectorOpen } = props;
   const running = statusLabel(props.status);
   const planSteps: { step: string; status: string }[] = plan?.update?.plan ?? [];
-  const completedSteps = planSteps.filter(step => planStepStatus(step.status).completed).length;
   const explanation = plan?.update?.explanation;
 
   return (
@@ -95,67 +185,9 @@ export function AgentInspector(props: AgentInspectorProps) {
         {inspectorOpen && activeAgent ? <BrowserMonitor activeAgent={activeAgent} open={inspectorOpen} /> : <div className="rounded-md border border-dashed p-2 text-xs text-muted-foreground">{t("inspector.noAgentSelected")}</div>}
       </section>
 
-      <section>
-        <div className="mb-1.5 flex items-center justify-between gap-2">
-          <h2 className="text-[10px] font-medium tracking-widest text-muted-foreground uppercase">{t("inspector.plan")}</h2>
-          {planSteps.length > 0 && <span className="text-[11px] tabular-nums text-muted-foreground" aria-live="polite">{t("inspector.planCompleted", { done: completedSteps, total: planSteps.length })}</span>}
-        </div>
-        {planSteps.length ? (
-          <div className="overflow-hidden rounded-lg border bg-card">
-            <div className="px-3 pt-3 pb-2">
-              <div role="progressbar" aria-label={t("inspector.planCompletionAria")} aria-valuemin={0} aria-valuemax={planSteps.length} aria-valuenow={completedSteps} className="h-1 overflow-hidden rounded-full bg-muted">
-                <div className="h-full rounded-full bg-emerald-500 transition-[width] motion-reduce:transition-none" style={{ width: `${completedSteps / planSteps.length * 100}%` }} />
-              </div>
-            </div>
-            {typeof explanation === "string" && explanation.trim() && (
-              <p className="mx-3 mb-2 whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">{explanation}</p>
-            )}
-            <ol className="space-y-1 p-1.5 pt-0" aria-label={t("inspector.planStepsAria")}>
-              {planSteps.map((step, index) => {
-                const state = planStepStatus(step.status);
-                const Icon = state.Icon;
-                return (
-                  <li key={index} aria-current={state.active ? "step" : undefined} className={cn("flex items-start gap-2.5 rounded-md border border-transparent px-2 py-2 text-xs", state.active && "border-primary/20 bg-primary/5")}>
-                    <span className={cn("mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full", state.style, state.active && "bg-primary/10", state.completed && "bg-emerald-500/10")}>
-                      <Icon className="size-3.5" aria-hidden="true" />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="mb-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px]">
-                        <span className="tabular-nums text-muted-foreground">{t("inspector.stepN", { n: index + 1 })}</span>
-                        <span className={state.style}>{state.label}</span>
-                      </div>
-                      <p className={cn("whitespace-pre-wrap leading-relaxed [overflow-wrap:anywhere]", state.completed && "text-muted-foreground", state.active && "font-medium")}>{step.step}</p>
-                    </div>
-                  </li>
-                );
-              })}
-            </ol>
-          </div>
-        ) : (
-          <div className="rounded-md border border-dashed p-2 text-xs text-muted-foreground">{t("inspector.noActivePlan")}</div>
-        )}
-      </section>
+      <AgentPlan steps={planSteps} explanation={explanation} />
 
-      <section>
-        <h2 className="mb-1.5 text-[10px] font-medium tracking-widest text-muted-foreground uppercase">{t("inspector.view")}</h2>
-        <Card size="sm" className="gap-0 py-0">
-          <CardContent className="p-0">
-            {([
-              ["collapse_thinking", t("inspector.collapseThinking")],
-              ["collapse_tool_calls", t("inspector.collapseToolCalls")],
-              ["collapse_tool_results", t("inspector.collapseToolResults")],
-            ] as const).map(([key, label], index) => (
-              <Fragment key={key}>
-                {index > 0 && <Separator />}
-                <label className="flex w-full cursor-pointer items-center justify-between gap-2 px-2 py-1.5 text-sm hover:bg-accent">
-                  <span>{label}</span>
-                  <Switch size="sm" checked={display[key]} onCheckedChange={() => props.onToggleDisplay(key)} />
-                </label>
-              </Fragment>
-            ))}
-          </CardContent>
-        </Card>
-      </section>
+      <InspectorViewToggles display={display} onToggleDisplay={props.onToggleDisplay} />
 
       <section>
         <h2 className="mb-1.5 text-[10px] font-medium tracking-widest text-muted-foreground uppercase">{t("inspector.actions")}</h2>

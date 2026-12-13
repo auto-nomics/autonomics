@@ -125,7 +125,10 @@ export function WikiEntrySurface({
           navigation={navigation}
           footer={<SidePanel entry={entry} onNavigate={onNavigate} />}
           onChanged={saved => {
-            if (saved) cacheEntry(saved);
+            if (saved) {
+              setEntry(saved);
+              cacheEntry(saved);
+            }
             // Refetch so links, history and the sidebar see the new entry.
             bumpWikiRevision();
             if (saved) onSaved?.(saved);

@@ -23,12 +23,11 @@ import i18n from "@/i18n";
 import { appAlert } from "@/app/app-alert-dialog";
 import { AgentWorkspace, AgentDialogs, SpawnAgentDialog, leafName } from "@/features/agent";
 import { ContextBasketScope } from "@/features/context/context-basket";
-import { SearchDialog } from "@/features/wiki/search-dialog";
-import { closeWikiSearch, useWikiSearchOpen } from "@/features/wiki/wiki-state";
+import { registerWikiSearchOpener } from "@/features/wiki/wiki-state";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { cn } from "@/lib/utils";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
-import { registerCommands } from "./command-registry";
+import { openPalette, registerCommands } from "./command-registry";
 import { CommandPalette } from "./command-palette";
 import { registerWorkbenchEditorKinds } from "./editor-kinds";
 import { parseContextMessage, serializeContext } from "@/features/context/context-model";
@@ -64,26 +63,9 @@ import { EditorArea } from "./parts/editor-area";
 import { BottomPanel } from "./parts/bottom-panel";
 import { StatusBar } from "./parts/status-bar";
 
-// Editor kinds register once at module load.
+// Editor kinds and wiki search bridge register once at module load.
 registerWorkbenchEditorKinds();
-
-/** Wiki search dialog driven by the wiki search store; results open
- *  wiki-entry editor tabs through the workbench opener. */
-function WikiSearchDialog() {
-  const open = useWikiSearchOpen();
-  return (
-    <SearchDialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) closeWikiSearch();
-      }}
-      onOpen={(id, title) => {
-        closeWikiSearch();
-        openWikiEntryEditor(id, { title });
-      }}
-    />
-  );
-}
+registerWikiSearchOpener(() => openPalette("wiki"));
 
 /** One workspace per visible agent group, with agent-scoped input and context. */
 function AgentWorkspaceHost({ path, visible, runtime, onSpawn }: { path: string; visible: boolean; runtime: AgentRuntime; onSpawn: () => void }) {
@@ -345,8 +327,6 @@ export function WorkbenchShell({ runtime }: { runtime: AgentRuntime }) {
           busy={runtime.busy}
           onSpawnAgent={runtime.spawnAgent}
         />
-
-        <WikiSearchDialog />
 
         <CommandPalette />
       </main>

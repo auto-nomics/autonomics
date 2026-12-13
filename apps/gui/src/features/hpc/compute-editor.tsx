@@ -218,7 +218,7 @@ export function ComputeEditorView({ embedded = false }: { embedded?: boolean }) 
 
   return (
     <div className={embedded ? "" : "min-h-0 flex-1 overflow-auto"}>
-      <div className="mx-auto grid max-w-4xl gap-4 p-4 pb-12">
+      <div className={embedded ? "grid gap-4" : "mx-auto grid max-w-4xl gap-4 p-4 pb-12"}>
         <header className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-semibold">{t("compute.title")}</h2>

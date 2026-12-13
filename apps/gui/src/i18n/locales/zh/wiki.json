@@ -61,6 +61,12 @@
   "reading": {
     "editMeta": "编辑标题与标签",
     "editMetaDescription": "标题、别名和标签属于词条本身；正文在各 cell 里编辑。",
+    "editTags": "编辑标签",
+    "editAliases": "编辑别名",
+    "addTagPlaceholder": "添加标签，回车确认",
+    "addAliasPlaceholder": "添加别名，回车确认",
+    "addMorePlaceholder": "继续添加…",
+    "removePropertyItem": "移除 {{item}}",
     "modeAria": "视图切换",
     "readMode": "阅读模式",
     "editMode": "编辑模式",

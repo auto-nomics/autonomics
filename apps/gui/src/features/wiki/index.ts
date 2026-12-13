@@ -5,6 +5,7 @@ export {
   openWikiSearch,
   closeWikiSearch,
   registerWikiOpener,
+  registerWikiSearchOpener,
   useWikiRevision,
   useWikiSearchOpen,
 } from "./wiki-state";

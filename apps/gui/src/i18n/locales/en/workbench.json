@@ -1,21 +1,83 @@
 {
   "palette": {
-    "title": "Command palette",
-    "description": "Ctrl+P to open · type to filter · arrows to select · Enter to run.",
-    "placeholderCommands": "Select a command…",
-    "placeholderAll": "Search tabs or commands…",
-    "empty": "No matching commands",
+    "title": "Search & command palette",
+    "description": "Ctrl+K to open · search tabs, commands, and knowledge base · Tab to filter · Enter to open.",
+    "placeholderAll": "Jump to tabs, commands, or knowledge base… (> commands, # wiki, @ tabs)",
+    "placeholderCommands": "Run a command…",
+    "placeholderWiki": "Search knowledge base (BM25 full-text, or tag:name)…",
+    "placeholderTabs": "Jump to an open tab…",
+    "empty": "No matching results",
+    "emptyCommands": "No matching commands",
+    "emptyWiki": "No matching knowledge base entries",
+    "emptyTabs": "No matching open tabs",
+    "emptyHint": "Try another keyword, or press Tab to adjust filters.",
+    "emptyTagsHint": "No entries matched all selected tags.",
+    "searchingWiki": "Searching knowledge base…",
+    "resultSummary": "{{count}} results",
+    "seeMore": "See more",
+    "moreTabs": "{{count}} more open tabs",
+    "moreCommands": "{{count}} more commands",
+    "moreWiki": "{{count}} more knowledge base entries",
+    "clearScopeAria": "{{scope}}, show everything",
     "editorCategory": "editor",
-    "editorSplitCategory": "editor (split)"
+    "editorSplitCategory": "editor (split)",
+    "scopes": {
+      "all": "All",
+      "tabs": "Open Tabs",
+      "commands": "Commands",
+      "wiki": "Knowledge Base"
+    },
+    "sections": {
+      "tabs": "Open Tabs",
+      "commands": "Commands",
+      "wiki": "Knowledge Base",
+      "wikiRecent": "Recent Knowledge Base"
+    },
+    "badges": {
+      "currentTab": "Current Tab",
+      "split": "Split"
+    },
+    "categories": {
+      "view": "View",
+      "go": "Navigate",
+      "agent": "Agent",
+      "research": "Research",
+      "config": "Settings",
+      "clipboard": "Clipboard",
+      "editor": "Editor"
+    },
+    "filter": {
+      "label": "Filter",
+      "trigger": "Filter search scope and tags",
+      "scopeHeading": "Scope",
+      "tagsHeading": "Wiki Tags",
+      "tagsAndHint": "AND",
+      "tagsLabel": "Tags",
+      "tagPlaceholder": "Filter or add tag (Enter)…",
+      "addTag": "Filter by tag \"{{tag}}\"",
+      "noTags": "Type a tag name and press Enter.",
+      "removeTag": "Remove tag {{tag}}",
+      "activeCount": "{{count}} active",
+      "clearAll": "Clear all"
+    },
+    "footer": {
+      "open": "Open",
+      "close": "Close",
+      "move": "Move",
+      "filter": "Filter",
+      "showAll": "Show everything",
+      "commands": "Commands",
+      "wiki": "Wiki"
+    }
   },
   "commandCenter": {
-    "aria": "Command palette",
-    "title": "Command palette (Ctrl+P)",
-    "placeholder": "Search or type a command…"
+    "aria": "Search and command palette",
+    "title": "Search & command palette (Ctrl+K)",
+    "placeholder": "Search or run a command…"
   },
   "commands": {
-    "quickOpen": "Quick switch tabs and commands",
-    "openCommandPalette": "Open command palette",
+    "quickOpen": "Search tabs, commands, and knowledge base",
+    "openCommandPalette": "Run command",
     "wikiSearch": "Search knowledge base",
     "toggleSecondarySidebar": "Toggle secondary side bar",
     "resetViewLocations": "Reset view locations",
@@ -95,8 +157,8 @@
     "vfsLabel": "VFS files",
     "vfsTitle": "VFS file browser (mounts / container outputs / data)",
     "agentsTitle": "Agent overview (chats open as editor tabs)",
-    "search": "Search or type a command",
-    "searchTitle": "Search or type a command (Ctrl+P)",
+    "search": "Search or run a command",
+    "searchTitle": "Search & command palette (Ctrl+K)",
     "expandSidebar": "Expand side bar",
     "collapseSidebar": "Collapse side bar",
     "expandSidebarTitle": "Expand side bar (Ctrl+B)",
@@ -132,7 +194,7 @@
   },
   "editorArea": {
     "emptyPre": "Press ",
-    "emptyPost": " to search commands, or open from the left",
+    "emptyPost": " to search tabs, commands, or knowledge base, or open from the left",
     "library": "Library",
     "wiki": "Knowledge base",
     "settings": "Settings",

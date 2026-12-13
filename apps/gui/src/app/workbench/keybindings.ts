@@ -5,8 +5,7 @@
  */
 
 import { useEffect } from "react";
-import { openWikiSearch } from "@/features/wiki/wiki-state";
-import { openPalette } from "./command-registry";
+import { openPalette, togglePalette } from "./command-registry";
 import { togglePanel, toggleSidebar } from "./workbench-store";
 import { toggleSecondarySidebar } from "./view-layout";
 
@@ -35,10 +34,14 @@ export function useWorkbenchKeybindings(): void {
       const mod = event.ctrlKey || event.metaKey;
       if (!mod) return;
       const key = event.key.toLowerCase();
-      if (key === "p") {
-        // Shift turns quick-open into the commands-only palette.
+      if (key === "k" && !event.shiftKey && !event.altKey) {
+        // Unified search & command palette (tabs, commands, knowledge base).
         event.preventDefault();
-        openPalette(event.shiftKey ? "commands" : "all");
+        togglePalette("all");
+      } else if (key === "p" && event.shiftKey && !event.altKey) {
+        // Power-user shortcut directly scoped to commands.
+        event.preventDefault();
+        openPalette("commands");
       } else if (key === "b" && !event.shiftKey && event.altKey) {
         event.preventDefault();
         toggleSecondarySidebar();
@@ -48,10 +51,6 @@ export function useWorkbenchKeybindings(): void {
       } else if (key === "j" && !event.shiftKey && !event.altKey) {
         event.preventDefault();
         togglePanel();
-      } else if (key === "k" && !event.shiftKey && !event.altKey) {
-        // Wiki quick search — global since the wiki panel is tabs now.
-        event.preventDefault();
-        openWikiSearch();
       }
       // Ctrl+R stays with the prompt-history dialog.
     };

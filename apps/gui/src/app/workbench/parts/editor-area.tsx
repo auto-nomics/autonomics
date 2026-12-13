@@ -11,6 +11,7 @@ import i18n from "@/i18n";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import type { Layout } from "react-resizable-panels";
 import { editorKind } from "../editor-registry";
+import { openPalette } from "../command-registry";
 import { clearEditorSelection, setEditorSelection, setEditorSelectionPreserved } from "../editor-selection";
 import { clearEditorTitleOverride, createEditorTabApi, EditorTabProvider, resolveEditorTitle } from "../editor-tab-api";
 import {
@@ -64,7 +65,17 @@ function EditorEmptyState() {
   const { t } = useTranslation("workbench");
   return (
     <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
-      <div className="text-sm text-muted-foreground">{t("editorArea.emptyPre")}<kbd className="rounded border bg-muted px-1 font-mono text-[11px]">Ctrl P</kbd>{t("editorArea.emptyPost")}</div>
+      <div className="text-sm text-muted-foreground">
+        {t("editorArea.emptyPre")}
+        <button
+          type="button"
+          onClick={() => openPalette("all")}
+          className="mx-0.5 inline-flex items-center rounded border bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground transition-colors hover:bg-accent"
+        >
+          Ctrl K
+        </button>
+        {t("editorArea.emptyPost")}
+      </div>
       <div className="flex gap-2">
         <button
           type="button"

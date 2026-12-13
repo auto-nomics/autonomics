@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   AlertTriangle,
@@ -267,7 +267,7 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, dis
               <TraceIcon>
                 <Wrench className="size-3.5" />
               </TraceIcon>
-              <TraceTitle>{name}</TraceTitle>
+              <TraceTitle>{message.label ?? name}</TraceTitle>
               {input && (
                 <TraceDescription className="min-w-0 shrink max-w-[min(32rem,55vw)] truncate text-xs">
                   {inputJson ? <ToolPayloadPreview value={inputJson} /> : preview(input)}
@@ -379,6 +379,9 @@ export type TranscriptAreaProps = {
   className?: string;
   viewportClassName?: string;
   contentClassName?: string;
+  /** Extra rows mounted after the last message — decision gates and other
+   *  live controls that belong to the tail of the transcript. */
+  trailing?: ReactNode;
 };
 
 export function TranscriptArea({
@@ -404,6 +407,7 @@ export function TranscriptArea({
   className,
   viewportClassName,
   contentClassName,
+  trailing,
 }: TranscriptAreaProps) {
   const { t } = useTranslation("agent");
   const body = historyLoading ? (
@@ -462,6 +466,7 @@ export function TranscriptArea({
       {empty && (
         <div className="p-6 text-center text-sm text-muted-foreground">{emptyMessage ?? t("transcript.empty")}</div>
       )}
+      {trailing}
     </>
   );
 
@@ -507,6 +512,7 @@ export function AgentTranscript({
   className,
   viewportClassName,
   contentClassName,
+  trailing,
 }: {
   messages: ChatItem[];
   historyLoading: boolean;
@@ -519,6 +525,7 @@ export function AgentTranscript({
   className?: string;
   viewportClassName?: string;
   contentClassName?: string;
+  trailing?: ReactNode;
 }) {
   const { t } = useTranslation("agent");
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -684,6 +691,7 @@ export function AgentTranscript({
         autoHeight={autoHeight}
         viewportClassName={viewportClassName}
         contentClassName={contentClassName}
+        trailing={trailing}
       />
     </div>
   );

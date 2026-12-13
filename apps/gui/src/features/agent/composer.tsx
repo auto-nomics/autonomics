@@ -67,6 +67,12 @@ const TERMINAL_LIFECYCLE = new Set([
   "completed",
 ]);
 
+export type EffortOption = {
+  value: string;
+  label: string;
+  hint?: string;
+};
+
 export type AgentComposerProps = {
   activeAgent: string;
   contextControl?: ReactNode;
@@ -108,6 +114,16 @@ export type AgentComposerProps = {
   onCancel: () => void;
   /** 压缩对话(POST /agents/{id}/compact)——composer 内的 Archive 图标。 */
   onCompact: () => void;
+  /** Show the reasoning-effort pill. Off for backends with no effort ladder. */
+  showEffort?: boolean;
+  /** Custom effort choices for backends that advertise their own ladder
+   *  (e.g. ACP `thought_level` / `effort` config options). Defaults to `EFFORT_OPTIONS`. */
+  effortOptions?: EffortOption[];
+  /** Show the compact button. Off when the backend has no compact operation. */
+  showCompact?: boolean;
+  /** Accept pasted images as context attachments. Off for backends whose
+   *  prompt is plain text — the attachment markup would be sent verbatim. */
+  imagePaste?: boolean;
 };
 
 /** 回合操作中心:消息输入 + 发送/终止键 + 模型/推理力度切换 + 压缩/DAG。
@@ -115,6 +131,9 @@ export type AgentComposerProps = {
 export function AgentComposer(props: AgentComposerProps) {
   const { t } = useTranslation("agent");
   const { activeAgent, draft, busy, streamingActive, status } = props;
+  const showEffort = props.showEffort !== false;
+  const showCompact = props.showCompact !== false;
+  const imagePaste = props.imagePaste !== false;
   const attachedDraft = parseContextMessage(draft), visibleDraft = attachedDraft?.text ?? draft;
 
   const latestDraft = useRef({ draft, activeAgent });
@@ -140,6 +159,11 @@ export function AgentComposer(props: AgentComposerProps) {
   const currentGroup = props.modelGroups.find(group => group.name === props.modelInfo?.group) ?? null;
   const currentModelShort = modelPillLabel(props.currentModelSpec, currentGroup?.name);
   const switchReason = currentGroup ? props.modelInfo?.switch_reason ?? null : null;
+  const effortItems: EffortOption[] = props.effortOptions
+    ?? EFFORT_OPTIONS.map((option) => ({ value: option.value, label: t(option.labelKey), hint: option.hint }));
+  const currentEffortLabel = props.effortOptions
+    ? (props.effortOptions.find((option) => option.value === props.agentEffort)?.label ?? props.agentEffort ?? t("effort.label"))
+    : effortLabel(props.agentEffort);
 
   const toggleModelPicker = async () => {
     if (modelPickerOpen) {
@@ -168,9 +192,9 @@ export function AgentComposer(props: AgentComposerProps) {
   // Re-read the effective effort whenever the active agent changes; the
   // model switch refreshes its own path.
   useEffect(() => {
-    if (!activeAgent) return;
+    if (!activeAgent || !showEffort) return;
     props.onRefreshEffort();
-  }, [activeAgent, props.onRefreshEffort]);
+  }, [activeAgent, showEffort, props.onRefreshEffort]);
 
   // Click-outside closes whichever composer popover is open. pointerdown
   // (capture) so the close lands before any click the same gesture
@@ -295,7 +319,7 @@ export function AgentComposer(props: AgentComposerProps) {
             <div className="p-3 text-xs text-muted-foreground">{t("composer.noThinking")}</div>
           ) : (
             <div className="p-1">
-              {EFFORT_OPTIONS.map((option) => {
+              {effortItems.map((option) => {
                 const active = props.agentEffort === option.value;
                 return (
                   <button
@@ -306,10 +330,13 @@ export function AgentComposer(props: AgentComposerProps) {
                       if (!active) void props.onChangeEffort(activeAgent, option.value);
                     }}
                     data-checked={active ? "true" : undefined}
+                    data-effort-option={option.value}
                     className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none hover:bg-accent focus-visible:bg-accent"
                   >
-                    <span>{t(option.labelKey)}</span>
-                    <span className="text-xs text-muted-foreground">{option.hint}</span>
+                    <span>{option.label}</span>
+                    {option.hint && option.hint !== option.label && (
+                      <span className="text-xs text-muted-foreground">{option.hint}</span>
+                    )}
                     {active && <Check className="ml-auto size-3.5 shrink-0" />}
                   </button>
                 );
@@ -331,7 +358,7 @@ export function AgentComposer(props: AgentComposerProps) {
             onChange={(event) => props.onDraftChange(event.target.value + serializeContext(attachedDraft?.resources ?? []))}
             onPaste={async event => {
               const files = Array.from(event.clipboardData.items).filter(item => item.kind === "file" && item.type.startsWith("image/")).map(item => item.getAsFile()).filter((file): file is File => Boolean(file));
-              if (!files.length) return;
+              if (!files.length || !imagePaste) return;
               event.preventDefault();
               if (pasting) return;
               const agent = activeAgent;
@@ -432,26 +459,26 @@ export function AgentComposer(props: AgentComposerProps) {
               {t("modelGroup.switched", { reason: switchReason })}
             </span>
           )}
-          <button
+          {showEffort && <button
             type="button"
             data-composer-popover=""
             onClick={toggleEffortPicker}
             aria-expanded={effortPickerOpen}
             aria-label={t("composer.effortLabel")}
             disabled={props.agentEffort === null}
-            title={props.agentEffort === null ? t("composer.noThinking") : t("composer.effortTitle", { effort: effortLabel(props.agentEffort) })}
+            title={props.agentEffort === null ? t("composer.noThinking") : t("composer.effortTitle", { effort: currentEffortLabel })}
             className={cn(
               "flex shrink-0 items-center gap-1 rounded-md border border-transparent px-1.5 py-0.5 transition hover:border-border hover:bg-background disabled:pointer-events-none disabled:opacity-50",
               effortPickerOpen && "border-border bg-background",
             )}
           >
             <Brain className="size-3 shrink-0" />
-            <span className="truncate">{effortLabel(props.agentEffort)}</span>
+            <span className="truncate" data-testid="composer-effort-label">{currentEffortLabel}</span>
             <ChevronDown className={cn("size-3 shrink-0 transition-transform", effortPickerOpen && "rotate-180")} />
-          </button>
+          </button>}
           <div className="ml-auto flex shrink-0 items-center gap-0.5">
             {props.contextControl}
-            <Button
+            {showCompact && <Button
               size="icon-xs"
               variant="ghost"
               aria-label={t("composer.compact")}
@@ -460,7 +487,7 @@ export function AgentComposer(props: AgentComposerProps) {
               onClick={props.onCompact}
             >
               <Archive className="size-3.5" />
-            </Button>
+            </Button>}
           </div>
         </div>
       </div>

@@ -1,0 +1,200 @@
+// Adapts an ACP session timeline (persisted events + the live streaming
+// buffer) into the `ChatItem` shape consumed by the shared `AgentTranscript`,
+// so external harness sessions render through the same message rows, trace
+// grouping and work containers as internal agents.
+import i18next from "i18next";
+import type { ChatItem } from "@/types";
+import type { SessionDetail, StoredSessionEvent } from "./acp-types";
+
+/** ACP `toolCall.kind` → the agent-side tool name. The name drives the work
+ *  container's summary ("read 2 files, ran 1 command"); the human title
+ *  travels on `ChatItem.label`. */
+const TOOL_NAME_BY_KIND: Record<string, string> = {
+  read: "read_file",
+  edit: "edit_file",
+  delete: "delete_file",
+  move: "move_file",
+  execute: "bash",
+  search: "search",
+  fetch: "fetch",
+  think: "think",
+};
+
+const STREAM_THOUGHT_ID = -2;
+const STREAM_TEXT_ID = -1;
+
+/** Merge successive `tool_call` update events sharing a `toolCallId` into one
+ *  chronological entry while keeping every other event intact. */
+export function compactTimeline(events: StoredSessionEvent[]): StoredSessionEvent[] {
+  const out: StoredSessionEvent[] = [];
+  const toolIndex = new Map<string, number>();
+
+  for (const ev of events) {
+    if (ev.kind === "permission_request" || ev.kind === "plan") {
+      // Live pending permissions & plan have dedicated reactive UI surfaces.
+      continue;
+    }
+    if (ev.kind === "tool_call") {
+      const id = ev.payload?.toolCallId;
+      if (typeof id === "string" && id.length > 0) {
+        const key = `${ev.turn_id ?? ""}:${id}`;
+        const existingIdx = toolIndex.get(key);
+        if (existingIdx !== undefined) {
+          out[existingIdx] = ev;
+          continue;
+        }
+        toolIndex.set(key, out.length);
+      }
+    }
+    out.push(ev);
+  }
+  return out;
+}
+
+function slug(text: string) {
+  return (text.toLowerCase().match(/[a-z0-9_]+/g) ?? []).join("_").slice(0, 40) || "tool";
+}
+
+/** Tool content as plain text: text blocks verbatim, diffs as `-`/`+` lines. */
+function contentToText(blocks: unknown): string {
+  if (!Array.isArray(blocks)) return "";
+  const parts: string[] = [];
+  for (const block of blocks) {
+    if (!block || typeof block !== "object") continue;
+    const item = block as Record<string, unknown>;
+    if (item.type === "diff") {
+      const path = typeof item.path === "string" ? item.path : "";
+      const lines: string[] = [];
+      if (path) lines.push(`--- ${path}`, `+++ ${path}`);
+      const oldText = typeof item.oldText === "string" ? item.oldText : null;
+      const newText = typeof item.newText === "string" ? item.newText : null;
+      if (oldText === null && path) lines[0] = `--- /dev/null (new file)`;
+      for (const line of (oldText ?? "").split("\n")) lines.push(`- ${line}`);
+      for (const line of (newText ?? "").split("\n")) lines.push(`+ ${line}`);
+      parts.push(lines.join("\n"));
+      continue;
+    }
+    const text =
+      (item.content && typeof item.content === "object" ? (item.content as { text?: unknown }).text : null)
+      ?? item.text;
+    if (typeof text === "string" && text) parts.push(text);
+  }
+  return parts.join("\n\n");
+}
+
+function toolCallItems(ev: StoredSessionEvent): ChatItem[] {
+  const call = (ev.payload ?? {}) as Record<string, unknown>;
+  const kind = typeof call.kind === "string" ? call.kind : "";
+  const title = typeof call.title === "string" && call.title.trim() ? call.title.trim() : "";
+  const name = TOOL_NAME_BY_KIND[kind] ?? (title ? slug(title) : "tool");
+  const input: Record<string, unknown> = {};
+  if (title) input.title = title;
+  if (Array.isArray(call.locations) && call.locations.length) input.locations = call.locations;
+  const rawInput = call.rawInput ?? call.raw_input;
+  if (rawInput !== undefined) input.input = rawInput;
+  const items: ChatItem[] = [{
+    id: ev.seq * 4,
+    role: "tool",
+    kind: "tool_call",
+    text: `${name}: ${JSON.stringify(input, null, 2)}`,
+    label: title || name,
+    time: ev.created_at,
+  }];
+
+  const status = typeof call.status === "string" ? call.status : "in_progress";
+  if (status === "in_progress") return items;
+  const text = contentToText(call.content);
+  const rawOutput = call.rawOutput ?? call.raw_output;
+  const failed = status === "failed";
+  if (!text && rawOutput === undefined && !failed) return items;
+  const body = text || (rawOutput === undefined ? "" : typeof rawOutput === "string" ? rawOutput : JSON.stringify(rawOutput, null, 2));
+  items.push({
+    id: ev.seq * 4 + 1,
+    role: "tool",
+    kind: "tool_result",
+    text: `${failed ? "ERR " : "OK "}${body}`,
+    time: ev.created_at,
+  });
+  return items;
+}
+
+/** ACP lifecycle → the internal agent's lifecycle vocabulary, which the
+ *  shared status icon / composer ring / work-container logic key off. */
+export function acpAgentStatus(status: SessionDetail["status"]): string {
+  switch (status) {
+    case "running":
+      return "running";
+    case "starting":
+      return "request";
+    case "waiting_permission":
+      return "waiting";
+    case "error":
+      return "error";
+    default:
+      return "idle";
+  }
+}
+
+export function acpMessages(
+  events: StoredSessionEvent[],
+  stream: { text: string; thought: string } | undefined,
+): { messages: ChatItem[]; streaming: ChatItem | null } {
+  const messages: ChatItem[] = [];
+  for (const ev of compactTimeline(events)) {
+    const payload = (ev.payload ?? {}) as Record<string, unknown>;
+    const base = { time: ev.created_at, fromHistory: true };
+    switch (ev.kind) {
+      case "user_prompt":
+        messages.push({ ...base, id: ev.seq * 4, role: "user", text: String(payload.text ?? "") });
+        break;
+      case "assistant_message":
+        messages.push({ ...base, id: ev.seq * 4, role: "assistant", text: String(payload.text ?? "") });
+        break;
+      case "thought":
+        messages.push({ ...base, id: ev.seq * 4, role: "thinking", text: String(payload.text ?? "") });
+        break;
+      case "tool_call":
+        messages.push(...toolCallItems(ev));
+        break;
+      case "permission_resolved": {
+        const decision = payload.decision as { outcome?: string; option_id?: string } | undefined;
+        const outcome =
+          decision?.outcome === "selected" ? decision.option_id : "cancelled";
+        const title = String(payload.title ?? "");
+        messages.push({
+          ...base,
+          id: ev.seq * 4,
+          role: "system",
+          text: payload.auto_approved
+            ? i18next.t("acp:permissions.autoApproved", { title })
+            : i18next.t("acp:permissions.manuallyResolved", { title, outcome }),
+        });
+        break;
+      }
+      case "notice":
+        messages.push({ ...base, id: ev.seq * 4, role: "system", text: String(payload.message ?? "") });
+        break;
+      case "error":
+        messages.push({ ...base, id: ev.seq * 4, role: "error", text: String(payload.message ?? "") });
+        break;
+      case "turn_end": {
+        const reason = String(payload.stop_reason ?? "end_turn");
+        if (reason !== "end_turn") messages.push({ ...base, id: ev.seq * 4, role: "status", text: reason });
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  const thoughtItem: ChatItem | null = stream?.thought
+    ? { id: STREAM_THOUGHT_ID, role: "thinking", text: stream.thought, time: Date.now() }
+    : null;
+  const textItem: ChatItem | null = stream?.text
+    ? { id: STREAM_TEXT_ID, role: "assistant", text: stream.text, time: Date.now() }
+    : null;
+  // While the answer streams, the turn's reasoning is already complete text;
+  // it streams itself only until the first answer chunk arrives.
+  if (thoughtItem && textItem) messages.push(thoughtItem);
+  return { messages, streaming: textItem ?? thoughtItem };
+}

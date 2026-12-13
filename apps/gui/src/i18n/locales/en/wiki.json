@@ -61,6 +61,12 @@
   "reading": {
     "editMeta": "Edit title and tags",
     "editMetaDescription": "The title, aliases and tags belong to the entry; its body is edited in the cells.",
+    "editTags": "Edit tags",
+    "editAliases": "Edit aliases",
+    "addTagPlaceholder": "Add tag, press Enter",
+    "addAliasPlaceholder": "Add alias, press Enter",
+    "addMorePlaceholder": "Add…",
+    "removePropertyItem": "Remove {{item}}",
     "modeAria": "View switch",
     "readMode": "Reading mode",
     "editMode": "Editing mode",
