@@ -1051,10 +1051,15 @@ pub struct AppState {
     /// Monotonic tokens used to discard stale async snapshot/detail replies.
     pub bibliography_snapshot_token: u64,
     pub bibliography_detail_token: u64,
+    /// Wiki knowledge-base browser overlay state and request tokens.
+    pub wiki_browser: crate::widgets::wiki_browser::WikiBrowserState,
+    pub wiki_list_token: u64,
+    pub wiki_detail_token: u64,
     /// Model config popup visibility.
     pub model_config_visible: bool,
     /// HPC (Slurm) site panel state and visibility.
     pub hpc_panel: crate::widgets::hpc_panel_widget::HpcPanelState,
+    pub acp_panel: crate::widgets::acp_panel_widget::AcpPanelState,
     /// VFS browser overlay (browse + preview + file management).
     pub vfs_browser: crate::widgets::vfs_browser::VfsBrowserState,
     pub embedding_config_visible: bool,

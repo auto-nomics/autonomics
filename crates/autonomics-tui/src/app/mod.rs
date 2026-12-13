@@ -25,6 +25,7 @@ use crate::widgets::agent_workspace::AgentWorkspace;
 /// Lines scrolled by a half-page motion (PageDown / PageUp in browse mode).
 const HALF_PAGE: usize = 12;
 
+mod acp_panel;
 mod agent_config;
 mod agents;
 mod bibliography;
@@ -45,6 +46,7 @@ mod render;
 mod runtime_events;
 mod terminal;
 mod vfs_browser;
+mod wiki_browser;
 mod workspace;
 
 pub struct App {

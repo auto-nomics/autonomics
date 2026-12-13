@@ -19,6 +19,7 @@
     "moreCommands": "{{count}} more commands",
     "moreWiki": "{{count}} more knowledge base entries",
     "clearScopeAria": "{{scope}}, show everything",
+    "createEntry": "Create entry \"{{title}}\"",
     "editorCategory": "editor",
     "editorSplitCategory": "editor (split)",
     "scopes": {
@@ -35,7 +36,8 @@
     },
     "badges": {
       "currentTab": "Current Tab",
-      "split": "Split"
+      "split": "Split",
+      "doesNotExist": "New"
     },
     "categories": {
       "view": "View",
@@ -91,6 +93,7 @@
     "openBibliography": "Open bibliography",
     "openWiki": "Open knowledge base",
     "openWikiGraph": "Open knowledge graph",
+    "newWikiEntry": "New wiki entry",
     "openAgents": "Show agent overview",
     "openAcp": "Open external ACP sidebar",
     "openAcpHarnesses": "Configure external ACP harnesses",

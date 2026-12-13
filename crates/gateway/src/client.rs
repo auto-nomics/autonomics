@@ -39,6 +39,7 @@ pub enum FrameInner {
     Agent { agent: String, event: AgentEvent },
     Host(HostEventView),
     Notice(GatewayNotice),
+    Acp(acp::AcpGatewayEvent),
 }
 
 #[derive(serde::Deserialize)]
@@ -704,6 +705,64 @@ impl GatewayClient {
             .await
     }
 
+    // ── wiki ─────────────────────────────────────────────────────
+
+    /// List live wiki entry summaries ordered by descending mtime.
+    pub async fn wiki_list_entries(
+        &self,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<WikiEntrySummary>> {
+        #[derive(Deserialize)]
+        struct Response {
+            #[serde(default)]
+            entries: Vec<WikiEntrySummary>,
+        }
+
+        let limit_str = limit.clamp(1, 200).to_string();
+        let offset_str = offset.to_string();
+        let response: Response = self
+            .get_with_query(
+                "/wiki/entries",
+                &[
+                    ("limit", limit_str.as_str()),
+                    ("offset", offset_str.as_str()),
+                ],
+            )
+            .await?;
+        Ok(response.entries)
+    }
+
+    /// Fetch a single wiki entry including its Markdown body.
+    pub async fn wiki_get_entry(&self, entry_id: &str) -> Result<WikiEntryDetail> {
+        self.get(&format!("/wiki/entries/{}", encode_segment(entry_id)))
+            .await
+    }
+
+    /// Fetch resolved outgoing and incoming wiki links for an entry.
+    pub async fn wiki_entry_links(&self, entry_id: &str) -> Result<WikiEntryLinks> {
+        self.get(&format!("/wiki/entries/{}/links", encode_segment(entry_id)))
+            .await
+    }
+
+    /// Run daemon-side BM25 search across wiki entries.
+    pub async fn wiki_search(&self, query: &str, limit: usize) -> Result<Vec<WikiSearchHit>> {
+        #[derive(Deserialize)]
+        struct Response {
+            #[serde(default)]
+            results: Vec<WikiSearchHit>,
+        }
+
+        let limit_str = limit.clamp(1, 50).to_string();
+        let response: Response = self
+            .get_with_query(
+                "/wiki/search",
+                &[("q", query), ("limit", limit_str.as_str())],
+            )
+            .await?;
+        Ok(response.results)
+    }
+
     // ── compute targets and HPC jobs ─────────────────────────────
 
     /// Operator compute-registry status: targets, data sources, selection.
@@ -997,6 +1056,158 @@ impl GatewayClient {
         )
         .await
     }
+
+    pub async fn acp_presets(&self) -> Result<Vec<acp::HarnessPreset>> {
+        self.get("/api/v1/acp/presets").await
+    }
+
+    pub async fn acp_harnesses(&self) -> Result<Vec<acp::HarnessConfig>> {
+        self.get("/api/v1/acp/harnesses").await
+    }
+
+    pub async fn acp_discover_harnesses(&self) -> Result<acp::DiscoverHarnessesResult> {
+        self.request(
+            reqwest::Method::POST,
+            "/api/v1/acp/harnesses/discover",
+            None::<&serde_json::Value>,
+        )
+        .await
+    }
+
+    pub async fn acp_create_harness(
+        &self,
+        input: &acp::HarnessInput,
+    ) -> Result<acp::HarnessConfig> {
+        self.request(reqwest::Method::POST, "/api/v1/acp/harnesses", Some(input))
+            .await
+    }
+
+    pub async fn acp_update_harness(
+        &self,
+        id: &str,
+        input: &acp::HarnessInput,
+    ) -> Result<acp::HarnessConfig> {
+        self.request(
+            reqwest::Method::PUT,
+            &format!("/api/v1/acp/harnesses/{id}"),
+            Some(input),
+        )
+        .await
+    }
+
+    pub async fn acp_delete_harness(&self, id: &str) -> Result<()> {
+        let response = self
+            .http
+            .delete(self.url(&format!("/api/v1/acp/harnesses/{id}")))
+            .send()
+            .await?;
+        if !response.status().is_success() {
+            return Err(ClientError::Api {
+                status: response.status().as_u16(),
+                message: response.status().to_string(),
+            });
+        }
+        Ok(())
+    }
+
+    pub async fn acp_probe_harness(&self, id: &str) -> Result<acp::ProbeResult> {
+        self.request(
+            reqwest::Method::POST,
+            &format!("/api/v1/acp/harnesses/{id}/probe"),
+            None::<&serde_json::Value>,
+        )
+        .await
+    }
+
+    pub async fn acp_sessions(&self) -> Result<Vec<acp::SessionSummary>> {
+        self.get("/api/v1/acp/sessions").await
+    }
+
+    pub async fn acp_create_session(
+        &self,
+        req: &acp::CreateSessionRequest,
+    ) -> Result<acp::SessionDetail> {
+        self.request(reqwest::Method::POST, "/api/v1/acp/sessions", Some(req))
+            .await
+    }
+
+    pub async fn acp_session(&self, id: &str) -> Result<acp::SessionDetail> {
+        self.get(&format!("/api/v1/acp/sessions/{id}")).await
+    }
+
+    pub async fn acp_send_prompt(&self, id: &str, text: &str) -> Result<()> {
+        let body = serde_json::json!({ "text": text });
+        let _: serde_json::Value = self
+            .request(
+                reqwest::Method::POST,
+                &format!("/api/v1/acp/sessions/{id}/prompt"),
+                Some(&body),
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub async fn acp_cancel_turn(&self, id: &str) -> Result<()> {
+        let response = self
+            .http
+            .post(self.url(&format!("/api/v1/acp/sessions/{id}/cancel")))
+            .send()
+            .await?;
+        if !response.status().is_success() {
+            return Err(ClientError::Api {
+                status: response.status().as_u16(),
+                message: response.status().to_string(),
+            });
+        }
+        Ok(())
+    }
+
+    pub async fn acp_stop_session(&self, id: &str) -> Result<acp::SessionSummary> {
+        self.request(
+            reqwest::Method::POST,
+            &format!("/api/v1/acp/sessions/{id}/stop"),
+            None::<&serde_json::Value>,
+        )
+        .await
+    }
+
+    pub async fn acp_delete_session(&self, id: &str) -> Result<()> {
+        let response = self
+            .http
+            .delete(self.url(&format!("/api/v1/acp/sessions/{id}")))
+            .send()
+            .await?;
+        if !response.status().is_success() {
+            return Err(ClientError::Api {
+                status: response.status().as_u16(),
+                message: response.status().to_string(),
+            });
+        }
+        Ok(())
+    }
+
+    pub async fn acp_respond_permission(
+        &self,
+        session_id: &str,
+        request_id: &str,
+        decision: &acp::PermissionDecision,
+    ) -> Result<()> {
+        let response = self
+            .http
+            .post(self.url(&format!(
+                "/api/v1/acp/sessions/{session_id}/permissions/{request_id}"
+            )))
+            .json(decision)
+            .send()
+            .await?;
+        if !response.status().is_success() {
+            return Err(ClientError::Api {
+                status: response.status().as_u16(),
+                message: response.status().to_string(),
+            });
+        }
+        Ok(())
+    }
 }
 
 /// Percent-encode a path segment so agent paths containing `/` survive
@@ -1019,6 +1230,7 @@ pub enum ParsedFrame {
     Agent { agent: String, event: AgentEvent },
     Host(HostEventView),
     Notice(GatewayNotice),
+    Acp(acp::AcpGatewayEvent),
     Lag { missed: u64, resume_seq: u64 },
 }
 
@@ -1036,6 +1248,7 @@ pub fn parse_frame(event: &eventsource_stream::Event) -> Option<(u64, ParsedFram
         }
         "host" => ParsedFrame::Host(serde_json::from_str(&event.data).ok()?),
         "notice" => ParsedFrame::Notice(serde_json::from_str(&event.data).ok()?),
+        "acp" => ParsedFrame::Acp(serde_json::from_str(&event.data).ok()?),
         "lag" => {
             let lag: LagFrame = serde_json::from_str(&event.data).ok()?;
             ParsedFrame::Lag {
@@ -1103,6 +1316,7 @@ impl EventPump {
                                 }
                                 ParsedFrame::Host(view) => FrameInner::Host(view),
                                 ParsedFrame::Notice(notice) => FrameInner::Notice(notice),
+                                ParsedFrame::Acp(ev) => FrameInner::Acp(ev),
                             };
                             last_seq = seq;
                             if tx.send(GatewayFrame::Sequenced { seq, inner }).is_err() {

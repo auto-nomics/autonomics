@@ -320,6 +320,9 @@ tui.commandPalette.vfsBrowser:
 tui.commandPalette.viewDag:
   en: "View DAG"
   zh: "查看 DAG"
+tui.commandPalette.wikiBrowser:
+  en: "Wiki entries"
+  zh: "查看词条 (Wiki)"
 tui.confirm.or:
   en: " or "
   zh: " 或 "
@@ -767,6 +770,9 @@ tui.leader.toggleTheme:
 tui.leader.view:
   en: "view"
   zh: "视图"
+tui.leader.wiki:
+  en: "Wiki"
+  zh: "词条"
 tui.leader.window:
   en: "window"
   zh: "窗口"
@@ -1229,6 +1235,81 @@ tui.vfs.deleted:
 tui.vfs.renamed:
   en: "已重命名为 %{dst}"
   zh: "已重命名为 %{dst}"
+tui.wiki.aliases:
+  en: "Aliases"
+  zh: "别名"
+tui.wiki.emptyContent:
+  en: "(empty entry)"
+  zh: "（暂无正文）"
+tui.wiki.emptyList:
+  en: "No wiki entries found."
+  zh: "未找到词条。"
+tui.wiki.entriesCount:
+  en: "%{count} entries"
+  zh: "%{count} 条词条"
+tui.wiki.focusEntries:
+  en: "entries"
+  zh: "列表"
+tui.wiki.focusReader:
+  en: "reader"
+  zh: "正文"
+tui.wiki.focusSearch:
+  en: "search"
+  zh: "搜索"
+tui.wiki.hints:
+  en: "/ search · Tab pane · h/l tab · j/k move · r refresh · q close"
+  zh: "/ 搜索 · Tab 切换区 · h/l 标签 · j/k 滚动 · r 刷新 · q 关闭"
+tui.wiki.hintsWithBack:
+  en: "/ search · Tab pane · h/l tab · Enter open · Bksp back · q close"
+  zh: "/ 搜索 · Tab 切换区 · h/l 标签 · Enter 打开 · Bksp 返回 · q 关闭"
+tui.wiki.inLinks:
+  en: "Backlinks (%{count})"
+  zh: "反向链接 (%{count})"
+tui.wiki.listTitle:
+  en: " Entries (%{count}) "
+  zh: " 词条 (%{count}) "
+tui.wiki.loadedCount:
+  en: "%{count} entries loaded"
+  zh: "已加载 %{count} 条词条"
+tui.wiki.loading:
+  en: "Loading wiki entries…"
+  zh: "正在加载词条…"
+tui.wiki.loadingEntry:
+  en: "Loading entry…"
+  zh: "正在加载词条内容…"
+tui.wiki.noEntrySelected:
+  en: "Select an entry to read."
+  zh: "请选择一条词条查看。"
+tui.wiki.noLinks:
+  en: "No outgoing or incoming links."
+  zh: "暂无关联词条。"
+tui.wiki.outLinks:
+  en: "Outgoing links (%{count})"
+  zh: "出链 (%{count})"
+tui.wiki.searchPlaceholder:
+  en: "/ search title, tags, or press Enter for full-text…"
+  zh: "/ 搜索标题、标签，回车全文检索…"
+tui.wiki.searchTitle:
+  en: " Search "
+  zh: " 搜索 "
+tui.wiki.tabContent:
+  en: "Content"
+  zh: "正文"
+tui.wiki.tabLinks:
+  en: "Links"
+  zh: "链接"
+tui.wiki.tags:
+  en: "Tags"
+  zh: "标签"
+tui.wiki.title:
+  en: " Wiki "
+  zh: " 词条 "
+tui.wiki.tooSmall:
+  en: "wiki browser needs 48x12 (have %{width}x%{height})"
+  zh: "词条浏览需要至少 48x12 终端尺寸（当前 %{width}x%{height}）"
+tui.wiki.updated:
+  en: "Updated"
+  zh: "更新于"
 tui.workspace.agentUnavailableTitle:
   en: "Agent unavailable"
   zh: "Agent 不可用"

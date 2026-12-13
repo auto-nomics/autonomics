@@ -831,6 +831,20 @@ export function CellDocument({ entry, onOpenEntry, onMissingLink, onTaskAnchor, 
       closeEdit();
     }
   }
+  /** Shift+Enter: save the open Markdown cell, then select the cell below it, which stays out of its editor. */
+  async function saveAndNext() {
+    const open = editingIndex.current;
+    if (open === null || !editOpen.current || writing.current || uploading) return;
+    const text = draftRef.current.trim();
+    if (!text) { toast.error("cell 不能为空"); return; }
+    if (!(await update(open, draftRef.current))) return;
+    closeEdit();
+    // A cell written for the first time stays where it was written, so the next one is the cell below.
+    if (open + 1 >= shown.length) { setActiveIndex(open); return; }
+    setActiveIndex(open + 1);
+    const below = shown[open + 1]?.id;
+    if (below) rootRef.current?.querySelector(`[data-cell-id="${CSS.escape(below)}"]`)?.scrollIntoView({ block: "nearest" });
+  }
   async function saveQuizzes(index: number, quizzes: Quiz[]): Promise<boolean> {
     const [first, ...rest] = quizzes;
     if (!first) return false;
@@ -1022,12 +1036,12 @@ export function CellDocument({ entry, onOpenEntry, onMissingLink, onTaskAnchor, 
                 <div className="flex min-h-64 flex-col">
                   <VditorEditor key={cell.id || `new-${index}`} entryId={entry.id} initialContent={draft}
                     getContent={() => draftRef.current} onChange={editDraft} onUploadsChange={setUploading}
-                    onUploaded={meta => void addUploaded(meta)} />
+                    onUploaded={meta => void addUploaded(meta)} onSaveNext={() => void saveAndNext()} />
                   <div className="flex justify-end gap-2 border-t px-3 py-2">
                     {/* Cancelling is allowed during an upload: the draft is dropped, markers included. */}
                     <Button size="sm" variant="ghost" disabled={saving}
                       onClick={closeEdit}>取消</Button>
-                    <Button size="sm" disabled={saving || uploading || !draft.trim()} onClick={() => void commitEdit()}>保存 cell</Button>
+                    <Button size="sm" title="Shift+Enter" disabled={saving || uploading || !draft.trim()} onClick={() => void commitEdit()}>保存 cell</Button>
                   </div>
                 </div>
               </CellFrame>

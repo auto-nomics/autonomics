@@ -17,7 +17,6 @@ import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
 import {
-  createEntry,
   formatTime,
   getEntry,
   searchEntries,
@@ -26,6 +25,7 @@ import {
   purgeEntry,
   restoreEntry,
 } from "./wiki-api";
+import { createWikiEntry } from "./wiki-new-entry";
 import type { EntrySummary, RecycleItem } from "./wiki-types";
 import {
   bumpWikiRevision,
@@ -96,16 +96,7 @@ export function WikiSidebarView({ onOpenGraph, onCloseGraph, graphActive, graph 
   async function createNew() {
     setCreating(true);
     try {
-      const base = `Untitled ${new Date().toLocaleString()}`;
-      const created = await createEntry({
-        title: base,
-        content: `# ${base}\n\n`,
-        tags: [],
-      });
-      bumpWikiRevision();
-      openWikiEntry(created.id, { title: base });
-    } catch (error) {
-      toast.error((error as Error).message);
+      await createWikiEntry();
     } finally {
       setCreating(false);
     }

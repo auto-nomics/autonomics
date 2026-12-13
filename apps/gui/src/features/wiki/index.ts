@@ -10,3 +10,4 @@ export {
   useWikiSearchOpen,
 } from "./wiki-state";
 export { WikiTaskBoard, useWikiTaskNotices } from "./task-board";
+export { createWikiEntry } from "./wiki-new-entry";

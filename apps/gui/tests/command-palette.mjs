@@ -252,6 +252,40 @@ try {
   await dialog.waitFor({ state: "detached" });
   await page.locator('section[data-bottom-panel]').waitFor();
 
+  // 7b. Wiki scope: a typed name that matches nothing offers "新建词条「…」",
+  // which creates the entry (POST) and opens it as a tab.
+  // '#' switches the palette to wiki scope, then the name is typed after it.
+  await page.keyboard.press("Control+k");
+  await dialog.waitFor();
+  await input.fill("#");
+  await dialog.getByRole("button", { name: /知识库.*显示全部/ }).waitFor();
+  await input.pressSequentially("Organoid Passaging");
+  const createRow = dialog.getByRole("option", { name: /新建词条「Organoid Passaging」/ });
+  await createRow.waitFor();
+  const postedTitles = [];
+  await page.route(`${origin}/api/v1/wiki/entries`, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const body = route.request().postDataJSON();
+    postedTitles.push(body.title);
+    const id = `wiki-new-${postedTitles.length}`;
+    WIKI_ENTRIES.push({ id, title: body.title, alias: [], tags: [], mtime: 1, content: body.content });
+    return route.fulfill({ json: { id, title: body.title } });
+  });
+  await createRow.click();
+  await dialog.waitFor({ state: "detached" });
+  await page.getByRole("tab", { name: /Organoid Passaging/ }).waitFor();
+  assert.deepEqual(postedTitles, ["Organoid Passaging"], "create row should POST the typed title");
+
+  // 7c. The static "新建词条" command creates an untitled entry and opens it.
+  await page.keyboard.press("Control+Shift+P");
+  await dialog.waitFor();
+  await dialog.locator('[data-slot="command-input"]').fill("新建词条");
+  await dialog.getByRole("option", { name: /新建词条/ }).waitFor();
+  await page.keyboard.press("Enter");
+  await dialog.waitFor({ state: "detached" });
+  await page.getByRole("tab", { name: /未命名词条/ }).waitFor();
+  assert.deepEqual(postedTitles.slice(1).map((title) => title.startsWith("未命名词条")), [true], "static command should create an untitled entry");
+
   // 8. Wiki sidebar search button opens unified palette scoped to Wiki.
   await page.getByRole("button", { name: "知识库", exact: true }).click();
   await page.getByRole("button", { name: "检索(Ctrl+K)", exact: true }).click();

@@ -19,6 +19,7 @@
     "moreCommands": "还有 {{count}} 条命令",
     "moreWiki": "还有 {{count}} 条知识库词条",
     "clearScopeAria": "{{scope}}，点击显示全部",
+    "createEntry": "新建词条「{{title}}」",
     "editorCategory": "editor",
     "editorSplitCategory": "editor (split)",
     "scopes": {
@@ -35,7 +36,8 @@
     },
     "badges": {
       "currentTab": "当前标签",
-      "split": "分屏"
+      "split": "分屏",
+      "doesNotExist": "尚不存在"
     },
     "categories": {
       "view": "视图",
@@ -91,6 +93,7 @@
     "openBibliography": "打开文献库",
     "openWiki": "打开知识库",
     "openWikiGraph": "打开知识图谱",
+    "newWikiEntry": "新建词条",
     "openAgents": "显示 Agent 概览",
     "openAcp": "打开外部 ACP 面板",
     "openAcpHarnesses": "配置外部 ACP Harness",

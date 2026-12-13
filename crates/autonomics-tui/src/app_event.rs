@@ -101,6 +101,24 @@ pub(crate) enum AppEvent {
         article_id: String,
         result: std::result::Result<gateway::proto::BibliographyArticleDetail, String>,
     },
+    /// Wiki entry list or BM25 search results arrived.
+    WikiEntriesLoaded {
+        token: u64,
+        query: String,
+        result: std::result::Result<Vec<gateway::proto::WikiEntrySummary>, String>,
+    },
+    /// One selected wiki entry's Markdown content and links arrived.
+    WikiEntryLoaded {
+        token: u64,
+        entry_id: String,
+        result: std::result::Result<
+            (
+                gateway::proto::WikiEntryDetail,
+                gateway::proto::WikiEntryLinks,
+            ),
+            String,
+        >,
+    },
     /// Per-agent model info arrived (render-path cache fill; render itself
     /// must never issue HTTP). The string is the `provider:model` spec.
     ModelInfoLoaded {
@@ -175,4 +193,20 @@ pub(crate) enum AppEvent {
     VfsMountsLoaded(std::result::Result<Vec<(String, bool)>, String>),
     /// A VFS mutation finished (status message or error).
     VfsMutationDone(std::result::Result<String, String>),
+    AcpOverviewLoaded(
+        std::result::Result<
+            (
+                Vec<acp::HarnessPreset>,
+                Vec<acp::HarnessConfig>,
+                Vec<acp::SessionSummary>,
+            ),
+            String,
+        >,
+    ),
+    AcpSessionLoaded(std::result::Result<acp::SessionDetail, String>),
+    AcpActionDone(std::result::Result<String, String>),
+    AcpProbeDone {
+        harness_id: String,
+        result: std::result::Result<acp::ProbeResult, String>,
+    },
 }

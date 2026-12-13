@@ -1339,6 +1339,7 @@ dependencies = [
 name = "autonomics-tui"
 version = "0.1.0"
 dependencies = [
+ "acp",
  "agentik-core",
  "agentik-sdk",
  "agentik-types",

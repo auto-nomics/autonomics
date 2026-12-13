@@ -21,6 +21,7 @@ agentik-core = { path = "../agentik-core" }
 agentik-sdk = { path = "../agentik-sdk" }
 agentik-types = { path = "../agentik-types" }
 gateway = { path = "../gateway" }
+acp = { path = "../acp" }
 bib-base = { path = "../bib-base" }
 vfs = { path = "../vfs" }
 dag-core = { path = "../dag-core" }

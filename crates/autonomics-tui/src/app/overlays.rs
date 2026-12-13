@@ -42,10 +42,13 @@ pub(super) enum Overlay {
     ModelConfig,
     /// HPC (Slurm) site config + job monitor panel.
     HpcPanel,
+    AcpPanel,
     /// Embedding model config form.
     EmbeddingConfig,
     /// Bibliography browser.
     Bibliography,
+    /// Wiki knowledge-base browser.
+    WikiBrowser,
     /// VFS browser (files, mounts, container outputs).
     VfsBrowser,
     /// Interactive DAG view.
@@ -89,8 +92,10 @@ impl AppState {
             (AgentConfig, self.agent_config.visible),
             (ModelConfig, self.model_config_visible),
             (HpcPanel, self.hpc_panel.visible),
+            (AcpPanel, self.acp_panel.visible),
             (EmbeddingConfig, self.embedding_config_visible),
             (Bibliography, self.bibliography_visible),
+            (WikiBrowser, self.wiki_browser.visible),
             (VfsBrowser, self.vfs_browser.visible),
             (DagView, self.dag_view_visible),
             (FlowView, self.flow_view_visible),
@@ -125,6 +130,7 @@ mod tests {
         state.hpc_panel.visible = true;
         state.embedding_config_visible = true;
         state.bibliography_visible = true;
+        state.wiki_browser.visible = true;
         state.vfs_browser.visible = true;
         state.flow_view_visible = true;
         state.dag_view_visible = true;
@@ -158,7 +164,7 @@ mod tests {
         let mut state = AppState::default();
         all_visible(&mut state);
         let stack = state.overlay_stack();
-        assert_eq!(stack.len(), 18, "every overlay variant must be listed");
+        assert_eq!(stack.len(), 19, "every overlay variant must be listed");
         let unique: std::collections::HashSet<_> = stack.iter().collect();
         assert_eq!(unique.len(), stack.len(), "no duplicates in the stack");
     }

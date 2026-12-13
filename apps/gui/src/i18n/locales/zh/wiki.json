@@ -155,6 +155,7 @@
     "missingDescription": "「{{title}}」尚未创建。创建并打开它,或返回继续阅读?",
     "create": "创建",
     "createdToast": "已创建「{{title}}」",
+    "untitled": "未命名词条 {{time}}",
     "panelAria": "链接与历史",
     "attachments": "附件",
     "history": "历史"

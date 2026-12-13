@@ -6,6 +6,7 @@ import { resetWorkbenchViewLocations, toggleSecondarySidebar } from "./view-layo
  * are registered by the shell (owner "shell-runtime") instead.
  */
 
+import { createWikiEntry } from "@/features/wiki";
 import { cycleThemeMode } from "@/lib/theme";
 import { openPalette, registerCommands } from "./command-registry";
 import {
@@ -54,7 +55,8 @@ registerCommands("shell", [
     setContainer("wiki");
     setContainerView("wiki", "browse");
   } },
-  { id: "workbench.open-wiki-graph", title: i18n.t("workbench:commands.openWikiGraph"), category: "go", keywords: "wiki graph 知识图谱 关系", run: () => { setContainerView("wiki", "graph"); setContainer("wiki"); setSidebarCollapsed(false); } },
+  { id: "wiki.new-entry", title: i18n.t("workbench:commands.newWikiEntry"), category: "go", keywords: "wiki new entry create note page knowledge 词条 新建 创建 笔记 知识库", run: () => { void createWikiEntry(); } },
+  { id: "workbench.open-wiki-graph",title: i18n.t("workbench:commands.openWikiGraph"), category: "go", keywords: "wiki graph 知识图谱 关系", run: () => { setContainerView("wiki", "graph"); setContainer("wiki"); setSidebarCollapsed(false); } },
   { id: "workbench.open-agents", title: i18n.t("workbench:commands.openAgents"), category: "go", keywords: "agents overview chat", run: () => {
     setContainer("agents");
     setContainerView("agents", "overview");

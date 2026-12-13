@@ -48,6 +48,7 @@ pub enum CommandAction {
     ModelConfig,
     /// Open the HPC (Slurm) site config + job monitor panel.
     HpcPanel,
+    AcpPanel,
     /// Open the VFS browser overlay (files, mounts, container outputs).
     VfsBrowser,
     EmbeddingConfig,
@@ -57,6 +58,8 @@ pub enum CommandAction {
     ViewDag,
     /// Open the bibliography library browser in a popup.
     BibliographyPanel,
+    /// Open the wiki knowledge-base entry browser in a popup.
+    WikiBrowser,
     /// Open the agent resume picker.
     ResumeAgent,
     /// Close the active agent leaf and terminate its background process.
@@ -362,6 +365,12 @@ fn default_commands() -> Vec<Command> {
             action: CommandAction::HpcPanel,
         },
         Command {
+            title: "External ACP Harnesses & Sessions".into(),
+            keywords: "acp harness session claude codex antigravity dsh probe".into(),
+            category: t!("tui.commandPalette.catSystem").to_string(),
+            action: CommandAction::AcpPanel,
+        },
+        Command {
             title: t!("tui.commandPalette.vfsBrowser").to_string(),
             keywords:
                 "vfs files browse mounts container outputs upload downloads rename delete mkdir"
@@ -392,6 +401,12 @@ fn default_commands() -> Vec<Command> {
             keywords: "bib bibliography literature papers articles fulltext collections".into(),
             category: t!("tui.commandPalette.catResearch").to_string(),
             action: CommandAction::BibliographyPanel,
+        },
+        Command {
+            title: t!("tui.commandPalette.wikiBrowser").to_string(),
+            keywords: "wiki entry entries knowledge notes links backlinks 词条 知识库".into(),
+            category: t!("tui.commandPalette.catResearch").to_string(),
+            action: CommandAction::WikiBrowser,
         },
         Command {
             title: t!("tui.commandPalette.searchHistory").to_string(),

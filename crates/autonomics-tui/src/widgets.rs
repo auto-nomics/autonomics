@@ -1,3 +1,4 @@
+pub mod acp_panel_widget;
 pub mod agent_config_widget;
 pub mod agent_effort_picker;
 pub mod agent_leaf;
@@ -24,3 +25,4 @@ pub mod tasks_popup;
 pub mod toast;
 pub mod tree_picker;
 pub mod vfs_browser;
+pub mod wiki_browser;

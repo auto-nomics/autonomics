@@ -24,6 +24,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { getEntry, listEntries, searchEntries } from "@/features/wiki/wiki-api";
+import { createWikiEntry } from "@/features/wiki";
 import type { EntrySummary, SearchHit } from "@/features/wiki/wiki-types";
 import { editorKind } from "./editor-registry";
 import {
@@ -55,6 +56,7 @@ import {
 import {
   FooterKey,
   PaletteCommandRow,
+  PaletteCreateEntryRow,
   PaletteEmptyState,
   PaletteLoadingSkeleton,
   PaletteSectionHeader,
@@ -364,6 +366,12 @@ function CommandPaletteContent({ initialMode }: { initialMode: PaletteMode }) {
     }));
   }, [scope, hasTextQuery, hasTagFilter, wikiResults, recentWiki, parsedQuery.tokens]);
 
+  // In wiki scope a typed name is also a title the user may want to create,
+  // whether or not the search found it.
+  const createEntryTitle =
+    scope === "wiki" && hasTextQuery ? parsedQuery.text : null;
+  const CREATE_ENTRY_ID = "wiki:create";
+
   // Section caps for interleaved `"all"` view.
   const visibleTabs = useMemo(() => {
     if (scope === "tabs" || expanded.tabs) return tabItems;
@@ -393,6 +401,7 @@ function CommandPaletteContent({ initialMode }: { initialMode: PaletteMode }) {
     if (hiddenTabsCount > 0) ids.push("more:tabs");
     for (const item of visibleCommands) ids.push(item.id);
     if (hiddenCommandsCount > 0) ids.push("more:commands");
+    if (createEntryTitle !== null) ids.push(CREATE_ENTRY_ID);
     for (const item of visibleWiki) ids.push(item.id);
     if (hiddenWikiCount > 0) ids.push("more:wiki");
     return ids;
@@ -401,6 +410,7 @@ function CommandPaletteContent({ initialMode }: { initialMode: PaletteMode }) {
     hiddenTabsCount,
     visibleCommands,
     hiddenCommandsCount,
+    createEntryTitle,
     visibleWiki,
     hiddenWikiCount,
   ]);
@@ -478,13 +488,17 @@ function CommandPaletteContent({ initialMode }: { initialMode: PaletteMode }) {
     setSelectedTags([]);
   }, []);
 
-  const totalMatches = tabItems.length + commandItems.length + wikiItems.length;
+  const totalMatches = tabItems.length + commandItems.length + wikiItems.length + (createEntryTitle !== null ? 1 : 0);
   const showWikiSkeleton =
     (scope === "wiki" || (scope === "all" && hasTagFilter)) &&
     (wikiLoading || (!recentLoaded && isQueryEmpty)) &&
-    visibleWiki.length === 0;
+    visibleWiki.length === 0 &&
+    createEntryTitle === null;
   const hasAnyRows =
-    visibleTabs.length > 0 || visibleCommands.length > 0 || visibleWiki.length > 0;
+    visibleTabs.length > 0 ||
+    visibleCommands.length > 0 ||
+    visibleWiki.length > 0 ||
+    createEntryTitle !== null;
 
   const placeholder =
     scope === "commands"
@@ -696,7 +710,7 @@ function CommandPaletteContent({ initialMode }: { initialMode: PaletteMode }) {
                   </>
                 ) : null}
 
-                {visibleWiki.length > 0 ? (
+                {visibleWiki.length > 0 || createEntryTitle !== null ? (
                   <>
                     <PaletteSectionHeader
                       label={
@@ -706,6 +720,14 @@ function CommandPaletteContent({ initialMode }: { initialMode: PaletteMode }) {
                       }
                       count={wikiItems.length}
                     />
+                    {createEntryTitle !== null ? (
+                      <PaletteCreateEntryRow
+                        title={createEntryTitle}
+                        onSelect={() =>
+                          runAndClose(() => void createWikiEntry(createEntryTitle))
+                        }
+                      />
+                    ) : null}
                     {visibleWiki.map((item) => (
                       <PaletteWikiRow
                         key={item.id}

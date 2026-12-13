@@ -10,6 +10,7 @@ import {
   Bot,
   Clipboard,
   Compass,
+  FilePlus2,
   FileText,
   LayoutGrid,
   NotebookText,
@@ -343,6 +344,33 @@ export type PaletteWikiItem = {
   entry: EntrySummary;
   titleRanges: MatchRange[];
 };
+
+/** "Create entry「<query>」": offered in wiki scope so a search that finds
+ *  nothing (or anything) can be turned into a new entry without retyping. */
+export function PaletteCreateEntryRow({
+  title,
+  onSelect,
+}: {
+  title: string;
+  onSelect: () => void;
+}) {
+  const { t } = useTranslation("workbench");
+  return (
+    <CommandItem value="wiki:create" shape="palette-row" onSelect={onSelect}>
+      <div className="flex h-5 w-4 shrink-0 items-center justify-center text-muted-foreground/85">
+        <FilePlus2 className="size-3.5" aria-hidden="true" />
+      </div>
+      <div className="flex min-w-0 flex-1 items-center justify-between gap-2.5 overflow-hidden">
+        <span className="truncate text-[13.5px] font-semibold tracking-[-0.01em] text-foreground">
+          {t("palette.createEntry", { title })}
+        </span>
+        <span className="shrink-0 rounded-[6px] border border-border/60 bg-background/55 px-1.5 py-px text-[9.5px] font-medium leading-normal text-muted-foreground/90">
+          {t("palette.badges.doesNotExist")}
+        </span>
+      </div>
+    </CommandItem>
+  );
+}
 
 export function PaletteWikiRow({
   item,
