@@ -71,10 +71,10 @@ Ratatui TUI（瘦客户端）   ──REST/SSE──▶  gateway 守护进程（
 | 领域 | 主要 crate | 提供什么 |
 | --- | --- | --- |
 | 模型编排 | `agentik-sdk`、`agentik-types`、`agentik-proc`、`agentik-core`、`agentik-network`、`runtime` | 流式 LLM 客户端、工具 schema 与调用、持久记忆、智能体 kind 与 profile、仅委派的多智能体拓扑，以及同步转异步的宿主。 |
-| 知识 | `wiki`、`manuscript-core`、`manuscript-engine`、`writing-types` | 带 cell、检索、附件与智能体工具的 wiki；引文从文献库解析的 LaTeX 手稿。 |
-| 文献 | `arxiv`、`biorxiv`、`openalex`、`crossref`、`embase`、`europepmc`、`semantic-scholar`、`bib-types`、`bib-base` | 统一文献检索与发现、文献库、全文存储与抽取，以及 BibTeX/RIS/Markdown/CSL 导出。 |
+| 知识 | `wiki`、`manuscript-core`、`manuscript-engine` | 带 cell、检索、附件与智能体工具的 wiki；引文从文献库解析的 LaTeX 手稿。 |
+| 文献 | `arxiv`、`openalex`、`crossref`、`semantic-scholar`、`europepmc`、`bib-types`、`bib-base` | 统一文献检索与发现（PubMed、arXiv、bioRxiv、OpenAlex、Crossref、Semantic Scholar、Europe PMC）、文献库、全文存储与抽取，以及 BibTeX/RIS/Markdown/CSL 导出。 |
 | 数据基础设施 | `vfs`、`resource-downloader`、`text-embedding` | 基于 OpenDAL 的 VFS、allowlist 下载与本地文本嵌入。 |
-| 科研数据客户端 | `eutils`、`allen-brain`、`cellxgene`、`hca`、`hcl`、`scea`、`scp`、`hubmap`、`tabula-sapiens`、`tisch`、`htan`、`kpmp`、`nemo`、`opengwas`、`gwascatalog-sdk`、`opentargets`、`chembl`、`uniprot`、`string-sdk`、`enrichr-sdk`、`kegg`、`reactome`、`ensembl`、`rcsb`、`alphafold`、`interpro`、`pubchem`、`protocolio`、`clinicaltrials` | PubMed/Entrez/GEO、Allen Brain Cell Types、NeMO Analytics、CZ CELLxGENE Discover、Human Cell Atlas、Human Cell Landscape、Single Cell Expression Atlas、Broad Single Cell Portal、HuBMap、Tabula Sapiens、TISCH2、Human Tumor Atlas Network、Kidney Precision Medicine Project、OpenGWAS、GWAS Catalog、Open Targets、ChEMBL、UniProt、STRING、Enrichr、KEGG、Reactome、Ensembl、RCSB、AlphaFold、InterPro、PubChem、protocols.io 与 ClinicalTrials.gov 的 SDK 与智能体工具。 |
+| 科研数据客户端 | `eutils`、`opengwas`、`gwascatalog-sdk`、`opentargets`、`chembl`、`string-sdk`、`kegg`、`rcsb` | PubMed/Entrez/GEO、OpenGWAS、GWAS Catalog、Open Targets、ChEMBL、STRING、KEGG 与 RCSB PDB 的 SDK 与智能体工具。 |
 | 界面 | `apps/autonomics`、`gateway`、`api-server`、`headless`、`apps/gui`、`acp` | 常驻 gateway 守护进程、流式终端对话、无头 CLI 执行、`/api/v1` HTTP API、桌面/Web GUI，以及供外部编辑器使用的 ACP 端点。 |
 
 ## 工作空间结构
@@ -93,7 +93,7 @@ autonomics/
 │   ├── runtime/                  RuntimeHost 与共享智能体基础设施
 │   ├── vfs/                      基于 OpenDAL 的虚拟文件系统与 vbash 工具
 │   ├── bib-*, wiki/              文献库与 wiki
-│   ├── manuscript-*, writing-types, research-protocol
+│   ├── manuscript-*, research-protocol
 │   ├── text-embedding/           本地嵌入 provider
 │   └── ...                       科研 API SDK 与支撑 crate
 ├── tools/                        Zotero 全文抽取器及其测试 fixture
@@ -222,7 +222,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 - [文献检索路线图](docs/literature-search-roadmap_zh.md)及 P1–P5 设计文档 `docs/literature-search-*`。
 - [Zotero 对齐](docs/zotero-alignment.md)、[标注](docs/zotero-annotations.md)、[集合](docs/zotero-collections.md)、[阅读模式](docs/zotero-reading-mode.md)。
 - [PMC 全文存储](docs/pmc-fulltext-storage.md)。
-- [手稿工作区](docs/engineering/manuscript-workspace.md)与[写作系统设计](docs/writing-system-design.md)。
+- [手稿工作区](docs/engineering/manuscript-workspace.md)。
 
 ### 科研工作流
 

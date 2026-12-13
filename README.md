@@ -71,10 +71,10 @@ Skills are reusable procedures in ordinary wiki entries. Agents discover them wi
 | Area | Main crates | What it provides |
 | --- | --- | --- |
 | Model orchestration | `agentik-sdk`, `agentik-types`, `agentik-proc`, `agentik-core`, `agentik-network`, `runtime` | Streaming LLM clients, tool schemas and calls, persistent memory, agent kinds and profiles, delegation-only multi-agent topology, and a sync-to-async host. |
-| Knowledge | `wiki`, `manuscript-core`, `manuscript-engine`, `writing-types` | Cell-based wiki with search, attachments, and agent tools; LaTeX manuscripts with citations resolved from the literature library. |
-| Literature | `arxiv`, `biorxiv`, `openalex`, `crossref`, `embase`, `europepmc`, `semantic-scholar`, `bib-types`, `bib-base` | Unified literature search and discovery, a bibliography library, full-text storage and extraction, and BibTeX/RIS/Markdown/CSL export. |
+| Knowledge | `wiki`, `manuscript-core`, `manuscript-engine` | Cell-based wiki with search, attachments, and agent tools; LaTeX manuscripts with citations resolved from the literature library. |
+| Literature | `arxiv`, `openalex`, `crossref`, `semantic-scholar`, `europepmc`, `bib-types`, `bib-base` | Unified literature search and discovery (PubMed, arXiv, bioRxiv, OpenAlex, Crossref, Semantic Scholar, Europe PMC), a bibliography library, full-text storage and extraction, and BibTeX/RIS/Markdown/CSL export. |
 | Data infrastructure | `vfs`, `resource-downloader`, `text-embedding` | OpenDAL-backed VFS, allowlisted downloads, and local text embeddings. |
-| Scientific data clients | `eutils`, `allen-brain`, `cellxgene`, `hca`, `hcl`, `scea`, `scp`, `hubmap`, `tabula-sapiens`, `tisch`, `htan`, `kpmp`, `nemo`, `opengwas`, `gwascatalog-sdk`, `opentargets`, `chembl`, `uniprot`, `string-sdk`, `enrichr-sdk`, `kegg`, `reactome`, `ensembl`, `rcsb`, `alphafold`, `interpro`, `pubchem`, `protocolio`, `clinicaltrials` | SDKs and agent tools for PubMed/Entrez/GEO, Allen Brain Cell Types, NeMO Analytics, CZ CELLxGENE Discover, Human Cell Atlas, Human Cell Landscape, Single Cell Expression Atlas, Broad Single Cell Portal, HuBMap, Tabula Sapiens, TISCH2, Human Tumor Atlas Network, Kidney Precision Medicine Project, OpenGWAS, GWAS Catalog, Open Targets, ChEMBL, UniProt, STRING, Enrichr, KEGG, Reactome, Ensembl, RCSB, AlphaFold, InterPro, PubChem, protocols.io, and ClinicalTrials.gov. |
+| Scientific data clients | `eutils`, `opengwas`, `gwascatalog-sdk`, `opentargets`, `chembl`, `string-sdk`, `kegg`, `rcsb` | SDKs and agent tools for PubMed/Entrez/GEO, OpenGWAS, GWAS Catalog, Open Targets, ChEMBL, STRING, KEGG, and RCSB PDB. |
 | Interfaces | `apps/autonomics`, `gateway`, `api-server`, `headless`, `apps/gui`, `acp` | Resident gateway daemon, streaming terminal chat, headless CLI execution, the `/api/v1` HTTP API, the desktop/web GUI, and an ACP endpoint for external editors. |
 
 ## Workspace Layout
@@ -93,7 +93,7 @@ autonomics/
 │   ├── runtime/                  RuntimeHost and shared agent infrastructure
 │   ├── vfs/                      OpenDAL-backed virtual file system and vbash tools
 │   ├── bib-*, wiki/              Literature library and wiki
-│   ├── manuscript-*, writing-types, research-protocol
+│   ├── manuscript-*, research-protocol
 │   ├── text-embedding/           Local embedding providers
 │   └── ...                       Scientific API SDKs and supporting crates
 ├── tools/                        Zotero full-text extractor and its test fixtures
@@ -222,7 +222,7 @@ Many topic guides have Chinese editions (`*_zh.md`) alongside the English origin
 - [Literature search roadmap](docs/literature-search-roadmap_zh.md) and the P1–P5 design notes `docs/literature-search-*` (Chinese).
 - [Zotero alignment](docs/zotero-alignment.md), [annotations](docs/zotero-annotations.md), [collections](docs/zotero-collections.md), [reading mode](docs/zotero-reading-mode.md).
 - [PMC full-text storage](docs/pmc-fulltext-storage.md).
-- [Manuscript workspace](docs/engineering/manuscript-workspace.md) (Chinese) and the [writing-system design](docs/writing-system-design.md) (Chinese).
+- [Manuscript workspace](docs/engineering/manuscript-workspace.md) (Chinese).
 
 ### Research workflow
 
