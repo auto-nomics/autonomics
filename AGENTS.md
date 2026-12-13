@@ -2,9 +2,9 @@
 
 ## Project Structure
 
-Autonomics is a Rust workspace with a React/TypeScript interface. The CLI lives in `apps/autonomics/`, the compute worker in `apps/autonomics-worker/`, and the Tauri shell in `apps/gui/src-tauri/`. Put GUI feature code in `apps/gui/src/features/` and static assets in `apps/gui/public/`.
+Autonomics is a Rust workspace with a React/TypeScript interface. The CLI lives in `apps/autonomics/` and the Tauri shell in `apps/gui/src-tauri/`. Put GUI feature code in `apps/gui/src/features/` and static assets in `apps/gui/public/`.
 
-Shared Rust code lives in `crates/`, including the runtime, gateway, and analysis nodes under `crates/node-bundles/`. Statistical algorithms live in `stat_crates/`. Use `fixtures/` for shared test inputs and each crate’s `tests/` directory for integration tests.
+Shared Rust code lives in `crates/`, including the runtime, gateway, bibliography, wiki, and VFS. Use each crate’s `tests/` directory for integration tests.
 
 ## Build and Local Development
 
@@ -23,7 +23,7 @@ In TypeScript, use two spaces, PascalCase component names, and kebab-case filena
 
 ## Testing
 
-Run the affected crate’s tests, for example `cargo test --locked -p dag-core`. Keep unit tests beside their implementation and name integration suites for the behavior they cover, such as `deseq2_migration.rs`. Run ignored tests when their external services, data, or credentials are available. CI specifies no numeric coverage threshold.
+Run the affected crate’s tests, for example `cargo test --locked -p bib-base`. Keep unit tests beside their implementation and name integration suites for the behavior they cover, such as `library_transfer.rs`. Run ignored tests when their external services, data, or credentials are available. CI specifies no numeric coverage threshold.
 
 GUI browser tests use Playwright and descriptive filenames under `apps/gui/tests/`. For bibliography search, run `npx playwright install chromium` and `npm run test:bib-search` from `apps/gui/`.
 

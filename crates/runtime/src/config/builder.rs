@@ -4,7 +4,6 @@ use std::path::PathBuf;
 
 use bib_base::BibHttpOptions;
 
-use super::rsi::PluginRsiConfig;
 use super::runtime::RuntimeConfig;
 
 // ---------------------------------------------------------------------------
@@ -21,7 +20,6 @@ pub struct RuntimeConfigBuilder {
     pub(crate) name: Option<String>,
     pub(crate) data_dir: Option<PathBuf>,
     pub(crate) state_dir: Option<PathBuf>,
-    pub(crate) dag_history_db: Option<PathBuf>,
     pub(crate) bib_db_path: Option<PathBuf>,
     pub(crate) app_db_path: Option<PathBuf>,
     pub(crate) agent_db: Option<PathBuf>,
@@ -32,7 +30,6 @@ pub struct RuntimeConfigBuilder {
     pub(crate) opengwas_cache_dir: Option<PathBuf>,
     pub(crate) agent_identity: Option<String>,
     pub(crate) system_prompt: Option<String>,
-    pub(crate) enable_dag_history: Option<bool>,
     pub(crate) enable_bibliography: Option<bool>,
     pub(crate) enable_writing: Option<bool>,
     pub(crate) enable_opengwas: Option<bool>,
@@ -53,12 +50,7 @@ pub struct RuntimeConfigBuilder {
     pub(crate) embedding: Option<text_embedding::EmbeddingConfig>,
     pub(crate) agent_idle_ttl: Option<std::time::Duration>,
     pub(crate) bib_http: Option<BibHttpOptions>,
-    pub(crate) plugin_rsi: Option<PluginRsiConfig>,
-    pub(crate) slurm: Option<super::slurm::SlurmConfig>,
     pub(crate) downloader: Option<resource_downloader::DownloaderConfig>,
-    pub(crate) ssh_multiplex: Option<bool>,
-    pub(crate) ssh_control_persist: Option<String>,
-    pub(crate) ssh_credential_vault: Option<std::path::PathBuf>,
 }
 
 impl RuntimeConfigBuilder {
@@ -78,16 +70,9 @@ impl RuntimeConfigBuilder {
         self
     }
 
-    /// Directory for agent-internal state (DAG history DB, etc.).
+    /// Directory for agent-internal state.
     pub fn state_dir(mut self, dir: impl Into<PathBuf>) -> Self {
         self.state_dir = Some(dir.into());
-        self
-    }
-
-    /// Explicit path to the DAG history SQLite database (overrides
-    /// `state_dir/dag-history.db`).
-    pub fn dag_history_db(mut self, path: impl Into<PathBuf>) -> Self {
-        self.dag_history_db = Some(path.into());
         self
     }
 
@@ -148,12 +133,6 @@ impl RuntimeConfigBuilder {
     /// Custom system prompt section. Pass `None` to use the built-in default.
     pub fn system_prompt(mut self, prompt: Option<String>) -> Self {
         self.system_prompt = prompt;
-        self
-    }
-
-    /// Enable or disable DAG history persistence.
-    pub fn enable_dag_history(mut self, enabled: bool) -> Self {
-        self.enable_dag_history = Some(enabled);
         self
     }
 
@@ -262,37 +241,6 @@ impl RuntimeConfigBuilder {
     /// [`RuntimeConfig::resolve`].
     pub fn bib_http(mut self, opts: BibHttpOptions) -> Self {
         self.bib_http = Some(opts);
-        self
-    }
-
-    /// Configure the RSI plugin subsystem.
-    pub fn plugin_rsi(mut self, config: PluginRsiConfig) -> Self {
-        self.plugin_rsi = Some(config);
-        self
-    }
-
-    /// Configure the Slurm (HPC) integration.
-    pub fn slurm(mut self, config: super::slurm::SlurmConfig) -> Self {
-        self.slurm = Some(config);
-        self
-    }
-
-    /// Reuse authenticated SSH master connections across every SSH
-    /// channel. See [`RuntimeConfig::ssh_multiplex`].
-    pub fn ssh_multiplex(mut self, enabled: bool) -> Self {
-        self.ssh_multiplex = Some(enabled);
-        self
-    }
-
-    /// Idle-master lifetime for SSH multiplexing.
-    pub fn ssh_control_persist(mut self, duration: impl Into<String>) -> Self {
-        self.ssh_control_persist = Some(duration.into());
-        self
-    }
-
-    /// Sealed SSH credential vault for password/OTP clusters.
-    pub fn ssh_credential_vault(mut self, path: impl Into<std::path::PathBuf>) -> Self {
-        self.ssh_credential_vault = Some(path.into());
         self
     }
 

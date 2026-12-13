@@ -1053,29 +1053,11 @@ pub struct AppState {
     pub bibliography_detail_token: u64,
     /// Model config popup visibility.
     pub model_config_visible: bool,
-    /// HPC (Slurm) site panel state and visibility.
-    pub hpc_panel: crate::widgets::hpc_panel_widget::HpcPanelState,
     /// VFS browser overlay (browse + preview + file management).
     pub vfs_browser: crate::widgets::vfs_browser::VfsBrowserState,
     pub embedding_config_visible: bool,
     /// Per-agent runtime config popup state.
     pub agent_config: crate::widgets::agent_config_widget::AgentConfigState,
-    /// Interactive DAG view visibility.
-    pub dag_view_visible: bool,
-    /// Latest structured DAG snapshot. `None` while the first load is running.
-    pub dag_snapshot: Option<dag_core::dag::DagTuiSnapshot>,
-    /// Selection/viewport state for [`crate::widgets::dag_view::DagTuiWidget`].
-    pub dag_view_state: crate::widgets::dag_view::DagViewState,
-    /// Last DAG snapshot load error, shown inside the DAG overlay.
-    pub dag_view_error: Option<String>,
-    /// Stage-model flow overlay visibility (Ctrl+G).
-    pub flow_view_visible: bool,
-    /// Latest flow view (authored flow + last run summary), if loaded.
-    pub flow_view: Option<data_engine::flow::FlowView>,
-    /// Last flow view load error.
-    pub flow_view_error: Option<String>,
-    /// Scroll offset of the flow overlay.
-    pub flow_view_scroll: usize,
     /// Global display preferences (collapse thinking/tool blocks).
     pub display_settings: DisplaySettings,
     /// Active default model as `provider:model`. Resolved and built by the

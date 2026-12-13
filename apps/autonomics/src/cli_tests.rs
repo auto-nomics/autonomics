@@ -17,19 +17,6 @@ fn bare_invocation_has_no_command() {
 }
 
 #[test]
-fn prepare_parses_with_and_without_check() {
-    let Command::Prepare(args) = parse(&["prepare"]).unwrap().command.unwrap() else {
-        panic!("prepare subcommand");
-    };
-    assert!(!args.check);
-
-    let Command::Prepare(args) = parse(&["prepare", "--check"]).unwrap().command.unwrap() else {
-        panic!("prepare --check subcommand");
-    };
-    assert!(args.check);
-}
-
-#[test]
 fn tui_parses_its_flags() {
     let Command::Tui(args) = parse(&["tui", "--nocapture"]).unwrap().command.unwrap() else {
         panic!("tui subcommand");
@@ -83,6 +70,19 @@ fn serve_start_is_not_a_subcommand() {
         error.to_string().to_lowercase().contains("unrecognized"),
         "{error}"
     );
+}
+
+#[test]
+fn removed_provisioning_subcommands_are_rejected() {
+    // `prepare`, `panels`, `cache`, `vault`, `compute` and the hidden
+    // `askpass` bridge went away with the data-analysis stack.
+    for name in ["prepare", "panels", "cache", "vault", "compute", "askpass"] {
+        let error = parse(&[name]).unwrap_err();
+        assert!(
+            error.to_string().to_lowercase().contains("unrecognized"),
+            "{name}: {error}"
+        );
+    }
 }
 
 #[test]

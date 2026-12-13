@@ -266,8 +266,8 @@ impl RcsbClient {
 
     /// Download at most `max_bytes` from a text structure endpoint.
     ///
-    /// This is for previews. File-producing DAG nodes use
-    /// [`Self::structure_bytes`] instead and retain the complete artifact.
+    /// This is for previews. Use [`Self::structure_bytes`] instead when
+    /// the complete artifact is needed.
     pub async fn structure_preview(
         &self,
         entry_id: &str,

@@ -10,17 +10,10 @@ description = "Pure multi-agent topology routing state machine"
 agentik-sdk = { path = "../agentik-sdk" }
 petgraph.workspace = true
 serde = { workspace = true }
-serde_json = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
-runtime = { path = "../runtime" }
-agentik-core = { path = "../agentik-core" }
-tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
-clap = { version = "4", features = ["derive"] }
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-arc-swap = { workspace = true }
-uuid = { version = "1.12", features = ["v4", "serde"] }
+serde_json = { workspace = true }
 
 [lints]
 workspace = true

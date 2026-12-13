@@ -11,6 +11,20 @@ use vfs::{
     VfsManifest,
 };
 
+/// The `filename*=` encoding the server applies (RFC 8187: unreserved
+/// characters stay, every other byte becomes `%XX`).
+fn percent_encode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for &byte in value.as_bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
 fn request(method: &str, uri: &str, body: Option<String>) -> Request<Body> {
     let mut builder = Request::builder().method(method).uri(uri);
     if body.is_some() {
@@ -1253,14 +1267,22 @@ async fn bib_upload_accepts_large_files_with_long_unicode_filenames() {
                 .await
                 .unwrap();
             assert_eq!(download.status(), StatusCode::OK);
+            // A header value is ASCII: the name travels percent-encoded in
+            // `filename*=` and must decode back to the original, while the
+            // plain `filename=` fallback stays ASCII.
+            let disposition = download.headers()["content-disposition"]
+                .to_str()
+                .expect("content disposition is ASCII");
             assert!(
-                download.headers()["content-disposition"]
-                    .as_bytes()
-                    .windows(filename.len())
-                    .any(|part| part == filename.as_bytes()),
-                "{}",
-                String::from_utf8_lossy(download.headers()["content-disposition"].as_bytes())
+                disposition.contains(&format!("filename*=UTF-8''{}", percent_encode(&filename))),
+                "{disposition}"
             );
+            let fallback = disposition
+                .split("filename=\"")
+                .nth(1)
+                .and_then(|rest| rest.split('"').next())
+                .expect("filename= fallback");
+            assert!(fallback.is_ascii(), "{disposition}");
             assert_eq!(
                 download
                     .into_body()
@@ -1562,7 +1584,8 @@ async fn bib_attachment_routes_resolve_a_citekey_like_the_article_route() {
         .await
         .unwrap();
     assert_eq!(create.status(), StatusCode::CREATED);
-    let created: serde_json::Value =
+    // Parsing validates the import response shape; only `current` is read.
+    let _created: serde_json::Value =
         serde_json::from_slice(&create.into_body().collect().await.unwrap().to_bytes()).unwrap();
     // Imported / saved records carry a stable citekey that differs from the id.
     let path_id = "doi%3A10.1000%2Fcitekey-reader";

@@ -421,10 +421,10 @@ mod status_derivation_tests {
         let (s, ev) = derive_agent_status(&AgentEvent::ToolCallBackground {
             target_agent: None,
             seq: 1,
-            name: "run_dag".into(),
+            name: "literature_search".into(),
         });
         assert_eq!(s, Some(AgentLifecycleStatus::ToolRunning));
-        assert_eq!(ev.as_deref(), Some("run_dag"));
+        assert_eq!(ev.as_deref(), Some("literature_search"));
     }
 
     /// A finished tool does not move the status — the session emits the

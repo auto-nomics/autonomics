@@ -1,6 +1,6 @@
 //! Evidence-channel payload: typed citations flowing on DAG file edges.
 //!
-//! Contract: a [`dag_core`] `FileRef` whose `format == [`FORMAT`]` carries the
+//! Contract: an evidence `FileRef` whose `format == [`FORMAT`]` carries the
 //! UTF-8 JSON encoding of [`EvidenceSet`]. Producers must attach a sha256
 //! content hash to the `FileRef` fingerprint so downstream nodes get
 //! content-addressed incremental identity.

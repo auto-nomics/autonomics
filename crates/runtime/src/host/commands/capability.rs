@@ -17,12 +17,6 @@ pub(in crate::host) fn capability_from_kind(
 
     if matches!(kind, AgentKind::Researcher | AgentKind::Omni) {
         tags.push("research".into());
-        tags.push("analysis".into());
-        tags.push("dag-analysis".into());
-        tags.push("data-analysis".into());
-        tags.push("dag-execution".into());
-        expertise.push("research-analysis".into());
-        expertise.push("dag-workflow-analysis".into());
         expertise.push("scientific-interpretation".into());
     }
 
@@ -71,10 +65,6 @@ pub(in crate::host) fn capability_from_kind(
         tags.push("kegg".into());
         expertise.push("pathway-analysis".into());
     }
-    if kind.enable_dag_history() {
-        tags.push("pipeline".into());
-        expertise.push("dag-execution".into());
-    }
     if kind.enable_wiki_read() {
         tags.push("wiki".into());
         expertise.push("knowledge-lookup".into());
@@ -87,16 +77,6 @@ pub(in crate::host) fn capability_from_kind(
         expertise.push("knowledge-management".into());
         expertise.push("wiki-curation".into());
         expertise.push("documentation".into());
-    }
-    if kind.enable_plugin_rsi() {
-        tags.push("plugin".into());
-        tags.push("node".into());
-        tags.push("node-development".into());
-        tags.push("plugin-validation".into());
-        expertise.push("plugin-development".into());
-        expertise.push("node-development".into());
-        expertise.push("plugin-lifecycle".into());
-        expertise.push("plugin-validation".into());
     }
     if kind.enable_browser() {
         tags.push("browser".into());

@@ -1,10 +1,9 @@
 /**
- * Agent inspector: overview card, DAG minimap, plan, view toggles and
+ * Agent inspector: overview card, browser monitor, plan, view toggles and
  * actions. Relocated verbatim (layout-wise) from the retired AgentView;
  * it now lives as the second column of the auxiliary agent pane.
  */
 
-import { DagMinimap } from "@/features/system/dag-minimap";
 import { BrowserMonitor } from "./browser-monitor";
 import { Fragment } from "react";
 import { useTranslation } from "react-i18next";
@@ -38,10 +37,9 @@ export type AgentInspectorProps = {
   messages?: ChatItem[];
   usage: { input: number; output: number; cache: number } | null;
   display: DisplaySettings;
-  /** Whether the inspector panel is visibly open (gates the minimap). */
+  /** Whether the inspector panel is visibly open. */
   inspectorOpen: boolean;
   onToggleDisplay: (key: keyof DisplaySettings) => void;
-  onOpenFlow: () => void;
   onOpenCopy: () => void;
   onOpenHistory: () => void;
   onRefreshHistory: () => void;
@@ -78,16 +76,6 @@ export function AgentInspector(props: AgentInspectorProps) {
             )}
           </div>
         </Card>
-      </section>
-
-      <section>
-        <div className="mb-1.5 flex items-center justify-between">
-          <h2 className="text-[10px] font-medium tracking-widest text-muted-foreground uppercase">{t("inspector.dagFlow")}</h2>
-          <div className="flex gap-1">
-            <Button size="xs" variant="ghost" disabled={!activeAgent} onClick={props.onOpenFlow}>{t("inspector.flow")}</Button>
-          </div>
-        </div>
-        {inspectorOpen && activeAgent ? <DagMinimap key={activeAgent} activeAgent={activeAgent} /> : <div className="rounded-md border border-dashed p-2 text-xs text-muted-foreground">{t("inspector.noAgentSelected")}</div>}
       </section>
 
       <section>

@@ -169,11 +169,6 @@ impl From<runtime::HostEvent> for HostEventView {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum GatewayNotice {
-    /// The operator changed the ordinary compute registry — a target/data
-    /// source was saved or the selection policy moved. Live agents receive
-    /// the refreshed policy through the compute context provider; runs in
-    /// flight keep their original pinned target.
-    ComputeChanged { target_id: String },
     /// The daemon-wide default model slot changed (set-default, ChatGPT
     /// login/refresh rebuilding an openai model). `spec` is the new
     /// `provider:model` string; `reason` names the trigger.
@@ -472,7 +467,7 @@ pub struct SpawnAgentRequest {
     /// Parent path as a string, e.g. `/root`.
     pub parent_path: String,
     /// Agent kind to instantiate: `researcher`, `developer`, `browser`,
-    /// `curator`, or `hpc-ops`.
+    /// `omni`, or `curator`.
     pub profile: String,
     /// Optional per-agent runtime overrides (used by the resume flow to
     /// restore the persisted settings).
@@ -797,155 +792,6 @@ mod tests {
         let back: GatewayNotice = serde_json::from_str(&json).unwrap();
         assert!(matches!(back, GatewayNotice::ModelChanged { .. }));
     }
-}
-
-// ── Plugins ──────────────────────────────────────────────────────────
-
-/// `GET /api/v1/plugins` — the manifest plugin families installed under
-/// the daemon's plugins root. Built-in node bundles are compiled into the
-/// binary and are not plugin families; a dedicated node-listing endpoint
-/// covers them.
-#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
-pub struct PluginListView {
-    /// The plugins root the daemon's node registry actually scanned at
-    /// startup (env-pinned by the startup sync, else the loader default).
-    pub root: String,
-    pub plugins: Vec<PluginView>,
-}
-
-/// One installed plugin family.
-#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
-pub struct PluginView {
-    /// Family name from the manifest (the directory name while the
-    /// manifest is unparseable).
-    pub name: String,
-    /// Daemon-owned lifecycle state from the plugin manifest.
-    pub status: String,
-    /// Image reference `host/path@sha256:…` (absent when the manifest
-    /// failed to parse).
-    pub image: Option<String>,
-    /// Node kinds this family declares.
-    pub kinds: Vec<String>,
-    /// Catalog panel bindings shared by the family's nodes.
-    pub panels: Vec<PluginPanelView>,
-    /// Installation source declared in `plugins.toml` — the declaration
-    /// the startup sync re-materializes from, so it survives restarts
-    /// (absent for families materialized without a declaration).
-    pub source: Option<PluginSourceView>,
-    /// Whether every declared kind is present in the live node registry
-    /// (the daemon registered the family at startup). False after
-    /// on-disk drift until the next restart.
-    pub registered: bool,
-}
-
-/// One catalog panel binding: mount contract plus the dataset repo that
-/// satisfies it.
-#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
-pub struct PluginPanelView {
-    pub binding: String,
-    pub mount: String,
-    /// Hugging Face dataset repository `owner/name`.
-    pub bundle: String,
-}
-
-/// Installation source from `plugins.toml` — exactly one of git(+rev) or
-/// path per entry.
-#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
-pub struct PluginSourceView {
-    pub git: Option<String>,
-    /// Pinned commit SHA for git sources (tags/branches are rejected by
-    /// the sync layer).
-    pub rev: Option<String>,
-    /// Local directory installed as a symlink: an immutable snapshot for a
-    /// managed install, a development workspace otherwise.
-    pub path: Option<String>,
-    /// Content commit for a daemon-owned local snapshot.
-    pub local_commit: Option<String>,
-    /// Immutable tree digest for a daemon-owned local snapshot.
-    pub local_digest: Option<String>,
-}
-
-/// `GET /api/v1/plugins/environments` — the host-approved, digest-pinned
-/// base images available to plugin RSI.
-#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
-pub struct PluginEnvironmentListView {
-    pub environments: Vec<PluginEnvironmentView>,
-}
-
-/// One approved plugin environment.
-#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
-pub struct PluginEnvironmentView {
-    /// Stable environment id selected by the approving user.
-    pub id: String,
-    /// Digest-pinned image reference.
-    pub reference: String,
-    /// Interpreters the environment guarantees, such as `sh` or `Rscript`.
-    pub interpreters: Vec<String>,
-}
-
-/// Docker Hub repository search results.
-#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
-pub struct DockerHubSearchView {
-    pub repositories: Vec<DockerHubRepositoryView>,
-}
-
-/// One Docker Hub repository discovered by a read-only search.
-#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
-pub struct DockerHubRepositoryView {
-    pub repository: String,
-    pub description: String,
-    pub official: bool,
-    pub stars: i64,
-    pub pulls: i64,
-}
-
-/// A Docker Hub tag resolved to an immutable manifest digest.
-#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
-pub struct DockerHubTagView {
-    pub repository: String,
-    pub tag: String,
-    pub digest: String,
-    pub size_bytes: i64,
-    pub last_pushed: String,
-    /// Digest-pinned reference suitable for environment approval.
-    pub reference: String,
-}
-
-/// User-approved addition to the plugin environment allow list.
-#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
-pub struct ApprovePluginEnvironmentRequest {
-    pub repository: String,
-    pub tag: String,
-    pub environment_id: String,
-    pub interpreters: Vec<String>,
-    /// Frontend consent marker. The current approval stub allows every image
-    /// request; the next PR will enforce this field and persist an audit record.
-    #[serde(default = "default_true")]
-    pub approved: bool,
-}
-
-fn default_true() -> bool {
-    true
-}
-
-/// `POST /api/v1/plugins/{name}/install` — pin a finished plugin from
-/// exactly one of a git commit or a host directory.
-#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
-pub struct InstallPluginRequest {
-    /// Pin a git commit.
-    pub git: Option<GitPluginSourceRequest>,
-    /// Freeze a host directory into an immutable snapshot. A git checkout
-    /// must be clean.
-    pub directory: Option<String>,
-}
-
-/// A git remote pinned to one commit.
-#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
-pub struct GitPluginSourceRequest {
-    /// Git remote: `https://`, `ssh://`, `git@host:` or `file://`.
-    pub remote: String,
-    /// Full 40-hex commit SHA to pin. Tags and branches are refused.
-    pub commit: String,
 }
 
 /// `/vfs/mounts` reply: the declarative mount table.

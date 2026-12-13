@@ -30,12 +30,9 @@ mod agents;
 mod bibliography;
 mod chat;
 mod commands;
-mod dag_view;
 mod embedding_config;
 mod event_loop;
-mod flow_view;
 mod history;
-mod hpc_panel;
 mod keyboard;
 mod leader;
 mod model_config;
@@ -64,7 +61,7 @@ pub struct App {
     clipboard_lease: Option<crate::clipboard_copy::ClipboardLease>,
     /// Internal event channel for decoupled communication.
     app_event_rx: tokio::sync::mpsc::UnboundedReceiver<crate::app_event::AppEvent>,
-    /// Sender half exposed for subsystems (file search, plugins, etc.)
+    /// Sender half exposed for subsystems (file search, etc.)
     pub(crate) app_event_tx: crate::app_event_sender::AppEventSender,
     /// Cached per-agent model info `(name, context_length)` for the render
     /// path. Render must never issue HTTP — entries are prefetched on

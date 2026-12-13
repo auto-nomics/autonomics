@@ -20,6 +20,6 @@ fn registrations_exclude_migrated_search() {
         !tools
             .iter()
             .any(|tool| tool.definition.name == "gwascatalog_search"),
-        "gwascatalog_search must not be registered; use source_gwascatalog_search"
+        "gwascatalog_search must not be registered"
     );
 }

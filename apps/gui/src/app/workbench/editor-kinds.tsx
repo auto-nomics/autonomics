@@ -1,5 +1,5 @@
 /**
- * Editor kinds. Bibliography/config/dag are adapted feature views; the
+ * Editor kinds. Bibliography/config are adapted feature views; the
  * agent and wiki-entry kinds are native workbench editors:
  *
  * - `agent:{path}` — the shell portals that agent's workspace into its
@@ -9,9 +9,9 @@
  *   bridge so wiki UI can open tabs without importing the workbench.
  */
 
-import { lazy, Suspense, useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import i18n from "@/i18n";
-import { ArrowLeft, ArrowRight, Bot, Compass, FileText, FolderCode, Library, ListChecks, Network, NotebookText, Rss, Server, Settings, SlidersHorizontal, Terminal } from "lucide-react";
+import { ArrowLeft, ArrowRight, Bot, Compass, FileText, Library, ListChecks, Network, NotebookText, Rss, Settings, SlidersHorizontal, Terminal } from "lucide-react";
 import { AcpHarnessesView, AcpSessionView, registerAcpOpeners } from "@/features/acp";
 import type { BibliographyWorkspace } from "@/features/bibliography";
 import { BibliographyView } from "@/features/bibliography";
@@ -28,11 +28,9 @@ import {
 import { findWikiDocument } from "@/features/wiki/wiki-document";
 import { getEntryDemoDiagnostics } from "@/features/wiki/demo-diagnostics";
 import { boundedContextText, editorContextSnapshot } from "./editor-context-snapshots";
-import { PluginManager } from "@/features/plugins/plugin-manager";
 import { VfsFileEditorBody } from "@/features/vfs";
-import { ConfigView, FlowView } from "@/features/system";
-import { HpcJobsEditorView } from "@/features/hpc";
 import { leafName } from "@/features/agent";
+import { ConfigView } from "@/features/system";
 import { registerEditorKind, editorKind, type EditorContext } from "./editor-registry";
 import { registerReaderEditorKind } from "./editors/reader-editor";
 import { registerAttachmentViewerEditorKind } from "./editors/attachment-viewer-editor";
@@ -56,7 +54,7 @@ import { useActiveEditorContext } from "./active-editor-context";
 import { useWorkbenchRuntime } from "./runtime-context";
 
 // ---------------------------------------------------------------------------
-// Bibliography / config / dag (adapted feature views)
+// Bibliography / config (adapted feature views)
 // ---------------------------------------------------------------------------
 
 function BibliographyEditorBody({ editor }: EditorContext) {
@@ -114,20 +112,11 @@ function BibliographyEditorBody({ editor }: EditorContext) {
   );
 }
 
-function ConfigEditorBody({ initialTab }: { initialTab?: string }) {
+function ConfigEditorBody() {
   const runtime = useWorkbenchRuntime();
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-3">
-      <ConfigView activeAgent={runtime.activeAgent} initialTab={initialTab} />
-    </div>
-  );
-}
-
-function FlowEditorBody({ editor }: EditorContext) {
-  const agentPath = String(editor.params.agentPath ?? "");
-  return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <FlowView key={agentPath} activeAgent={agentPath} />
+      <ConfigView activeAgent={runtime.activeAgent} />
     </div>
   );
 }
@@ -288,30 +277,10 @@ function WikiEntryEditorBody({ editor, tab }: EditorContext) {
 let registered = false;
 
 /** Idempotent registration; imported by the shell for side effects. */
-const LazyCanvasEditor = lazy(() => import("@/features/canvas/canvas-editor").then(module => ({ default: module.CanvasEditor })));
-function CanvasEditorBody(context: EditorContext) {
-  return <Suspense fallback={<p role="status" className="p-4 text-sm text-muted-foreground">{i18n.t("workbench:editorKinds.loadCanvas")}</p>}><LazyCanvasEditor {...context} /></Suspense>;
-}
 
 export function registerWorkbenchEditorKinds(): void {
   if (registered) return;
   registered = true;
-
-  registerEditorKind({
-    kind: "canvas", title: editor => (editor.state as { title?: string } | null)?.title || i18n.t("workbench:editorKinds.untitledCanvas"),
-    body: CanvasEditorBody, mount: "keep-alive", hideMode: "visibility",
-    resource: editor => `canvas:${editor.params.canvasId}`,
-    agentContext: editor => ({
-      project_id: String(editor.params.projectId ?? ""), figure_id: String(editor.params.canvasId),
-      observed_revision: (editor.state as { revision?: number } | null)?.revision ?? 0,
-      follow_up_inputs: JSON.stringify({ read: { action: "read", project_id: String(editor.params.projectId ?? ""), figure_id: String(editor.params.canvasId) } }),
-      figureContract: "This canvas is associated with an illustrator specialist. The user's message is the editing instruction. Read the saved figure and revision, including open object annotations and sketch markups, before proposing changes. When dirty=true wait for canvas autosave, then read its current revision. Apply edits directly to the canvas using the current expected_revision. Continue with the returned revision. Preserve unrelated objects and provenance, and inspect the current canvas PNG. Read the selected IDs from selectedObjectIds/selectedObjects, which are bounded JSON strings; when selectionReady=false or selectedObjectsTruncated=true do not infer missing selection. Use only sketch markup IDs as markup_ids; object annotations are a separate review channel.",
-      inspectedSvgPath: (editor.state as { inspectedSvgPath?: string | null } | null)?.inspectedSvgPath ?? null, svgPathContract: "inspectedSvgPath is bounded JSON from the live canvas. panel_visible=false means a previous inspection, not a current selection. Use it when the user refers to the path. Re-read current revision and SVG sha256/part_id before editing. Use bioicons parts/geometry/edit_parts to directly update that saved SVG; preserve other paths, objects and provenance. Continue with the returned revision and inspect the canvas PNG. Path IDs are graphical, not biological identities.", canvasId: String(editor.params.canvasId), projectId: String(editor.params.projectId ?? ""), revision: (editor.state as { revision?: number } | null)?.revision ?? 0, dirty: (editor.state as { dirty?: boolean } | null)?.dirty ?? false, selectedObjectIds: (editor.state as { selectedObjectIds?: string } | null)?.selectedObjectIds ?? "[]", selectedObjects: (editor.state as { selectedObjects?: string } | null)?.selectedObjects ?? "[]", selectionReady: (editor.state as { selectionReady?: boolean } | null)?.selectionReady ?? false, selectedObjectsTotal: (editor.state as { selectedObjectsTotal?: number } | null)?.selectedObjectsTotal ?? 0, selectedObjectsTruncated: (editor.state as { selectedObjectsTruncated?: boolean } | null)?.selectedObjectsTruncated ?? false, selectionContract: "selectedObjects is bounded JSON from the live canvas; wait for selectionReady=true, including unsaved changes when dirty=true. When truncated, ask for a narrower selection before whole-selection edits; reading the scene cannot recover omitted selection IDs. When dirty, wait for canvas autosave and read the current scene/revision before editing. inset_region/inset_callout are annotations, not scientific components/relations; unverified_inset_reference needs ownership reconciliation.", title: (editor.state as { title?: string } | null)?.title ?? "", objectCount: (editor.state as { objectCount?: number } | null)?.objectCount ?? 0 }),
-    confirmLeave: editor => {
-      const state = editor.state as { dirty?: boolean; saving?: boolean } | null;
-      return Boolean(state?.saving) || Boolean(state?.dirty) && !window.confirm(i18n.t("workbench:editorKinds.canvasDirty"));
-    },
-  });
 
   // Wiki opener bridge: feature code calls openWikiEntry, we open tabs.
   registerWikiOpener((entryId, options) => {
@@ -408,17 +377,6 @@ export function registerWorkbenchEditorKinds(): void {
   registerBibRecordOpener((spec) => {
     openBibliographyRecordEditor(spec.articleId);
   });
-  // Plugin management. Developing a plugin is the agent's job, so this tab
-  // only lists, installs, rolls back and uninstalls; nothing is left dirty.
-  registerEditorKind({
-    kind: "plugin-projects",
-    agentContext: (editor) => editorContextSnapshot(editor.id) ?? { scope: "" },
-    title: () => i18n.t("workbench:views.projects"),
-    name: () => "Plugins",
-    icon: () => FolderCode,
-    body: PluginManager,
-    mount: "keep-alive",
-  });
   registerEditorKind({
     kind: "vfs-file",
     agentContext: (editor) => editorContextSnapshot(editor.id) ?? { path: String(editor.params.path ?? ""), scope: "文件标识（内容尚未加载）" },
@@ -442,37 +400,12 @@ export function registerWorkbenchEditorKinds(): void {
     body: () => <ConfigEditorBody />,
     mount: "keep-alive",
   });
-  registerEditorKind({
-    kind: "hpc-compute",
-    title: () => i18n.t("workbench:editorKinds.computeTargets"),
-    name: () => "Compute targets",
-    icon: () => Server,
-    body: () => <ConfigEditorBody initialTab="compute" />,
-    mount: "keep-alive",
-  });
-  registerEditorKind({
-    kind: "hpc-jobs",
-    title: () => i18n.t("workbench:editorKinds.hpcJobs"),
-    name: () => "HPC jobs",
-    icon: () => ListChecks,
-    body: () => <HpcJobsEditorView />,
-    mount: "keep-alive",
-  });
   // Reader editor kind lives in editors/reader-editor.tsx (registers its
   // opener bridge too).
   registerReaderEditorKind();
   // Non-PDF attachments (images, tables, media, arbitrary files) open in the
   // attachment viewer kind.
   registerAttachmentViewerEditorKind();
-
-  registerEditorKind({
-    kind: "flow",
-    title: (editor) => `Flow · ${leafName(String(editor.params.agentPath ?? ""))}`,
-    name: (editor) => `Agent Flow (${String(editor.params.agentPath ?? "")})`,
-    icon: () => Network,
-    body: FlowEditorBody,
-    mount: "keep-alive",
-  });
 
   // Independent external ACP harnesses & sessions
   registerAcpOpeners({

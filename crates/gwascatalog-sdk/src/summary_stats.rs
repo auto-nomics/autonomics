@@ -7,9 +7,8 @@
 //! <https://www.ebi.ac.uk/gwas/docs/methods/summary-statistics>, which names
 //! the FTP mirror as the sanctioned access path (no replacement API yet).
 //! The agent-facing tools no longer call these methods; they list the study's
-//! files on the FTP mirror instead (see `tools::summary_associations`). The
-//! DAG node `source_gwascatalog_summary_associations` was migrated to the
-//! FTP path too. The methods stay for callers pinning
+//! files on the FTP mirror instead (see `tools::download`). The methods stay
+//! for callers pinning
 //! `ENDPOINT_GWASCATALOG_SS_URL` at a live mirror.
 //!
 //! All endpoints are read-only (`GET`). Responses use HAL format with

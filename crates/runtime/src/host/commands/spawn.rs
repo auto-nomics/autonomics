@@ -268,9 +268,6 @@ mod spawn_tests {
             let model_tools = toolset.model_tools();
             for name in [
                 "js",
-                "dag_shell",
-                "flow_schema",
-                "run_flow",
                 "bib_resolve_citekeys",
                 "wiki_search",
                 "wiki_create",

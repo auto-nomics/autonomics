@@ -48,10 +48,6 @@ export default defineConfig({
           const license = fs.readFileSync(path.resolve(import.meta.dirname, "node_modules/monaco-editor/LICENSE"), "utf8");
           output.code = `/*!\n${license}\n*/\n` + output.code;
         }
-        if (output.type === "chunk" && Object.keys(output.modules).some(id => id.includes("/node_modules/@xterm/"))) {
-          const licenses = ["xterm", "addon-fit"].map(name => fs.readFileSync(path.resolve(import.meta.dirname, `node_modules/@xterm/${name}/LICENSE`), "utf8"));
-          output.code = `/*!\n${licenses.join("\n\n")}\n*/\n` + output.code;
-        }
         if (output.type === "chunk" && Object.keys(output.modules).some(id => id.includes("/node_modules/vditor/"))) {
           const license = fs.readFileSync(path.resolve(import.meta.dirname, "node_modules/vditor/LICENSE"), "utf8");
           output.code = `/*! Vditor\n${license}\n*/\n` + output.code;
@@ -64,7 +60,7 @@ export default defineConfig({
       "@": path.resolve(import.meta.dirname, "./src"),
     },
   },
-  optimizeDeps: { include: ["zod", "sucrase"] },
+  optimizeDeps: { include: ["sucrase"] },
   clearScreen: false,
   server: {
     allowedHosts: true,

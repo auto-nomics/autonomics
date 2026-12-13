@@ -32,7 +32,6 @@ try {
   const writes = { mkdirs: [], saves: [], deletes: [], moves: [], uploads: [] };
 
   await page.route(`${origin}/api/session`, r => r.fulfill({ json: {} }));
-  const deletedTargetIds = ['old-ht'];
   await page.route('**/api/v1/**', async route => {
     const url = new URL(route.request().url());
     const path = url.pathname.replace('/api/v1', '');
@@ -42,17 +41,6 @@ try {
       { path: '/', backend: 'default', source: '/', read_only: false },
       { path: '/data/ldsc', domain: 'ht', backend: 'default', source: 'ldsc', read_only: true },
     ], count: 2 } });
-    if (path === '/compute') return route.fulfill({ json: {
-      deployment: {},
-      state: { version: 2, deleted_target_ids: deletedTargetIds, policy: { target_id: 'local' }, targets: [
-        { id: 'local', name: '本地工作区', enabled: true, backend: { type: 'local' } },
-        { id: 'ht', name: 'ht 集群', enabled: true, backend: { type: 'ssh', settings: {} },
-          data_domains: [{ id: 'ht', ssh_aliases: ['ht'], remote_root: '/srv/share', vfs_prefix: '/data/ldsc' }] },
-        { id: 'old-ht', name: 'ht 集群', enabled: true, backend: { type: 'ssh', settings: {} },
-          data_domains: [{ id: 'old-ht', ssh_aliases: ['ht'], remote_root: '/srv/old', vfs_prefix: '/data/retired' }] },
-      ], data_sources: [] },
-      mounts: [], runs: [],
-    } });
     if (path === '/vfs/list') {
       const dir = url.searchParams.get('path') ?? '/';
       listed.push(dir);
@@ -115,27 +103,10 @@ try {
   await sidebar.waitFor();
   await page.getByRole('tree', { name: 'VFS 目录树' }).waitFor();
   await page.locator('[data-vfs-path="/notes.md"]').waitFor();
-  // Bootstrap fetches the local root plus each remote group root.
-  assert.deepEqual([...listed].sort(), ['/', '/data/ldsc'], `bootstrap listings, got ${JSON.stringify(listed)}`);
-
-  // ── Compute-target groups ──────────────────────────────────────────
-  const localHeader = page.locator('[data-vfs-group="local"]');
-  await localHeader.waitFor();
-  assert.equal(await localHeader.getAttribute('data-vfs-group-backend'), 'local');
-  const htHeader = page.locator('[data-vfs-group="ht"]');
-  await htHeader.waitFor();
-  assert.equal(await htHeader.getAttribute('data-vfs-group-backend'), 'ssh');
-  // The remote group's subtree is live under its own header.
-  await page.locator('[data-vfs-path="/data/ldsc/readme.txt"]').waitFor();
-  // Collapsing a group hides its slice.
-  await htHeader.click();
-  assert.equal(await page.locator('[data-vfs-path="/data/ldsc/readme.txt"]').count(), 0);
-  await htHeader.click();
-  await page.locator('[data-vfs-path="/data/ldsc/readme.txt"]').waitFor();
-
-  const groupIndent = await page.locator('[data-vfs-path="/data/ldsc/readme.txt"]')
-    .evaluate(row => getComputedStyle(row).paddingLeft);
-  assert.equal(groupIndent, '16px', 'entries directly inside a mount group indent one level');
+  // Bootstrap fetches only the root; the rest of the tree is lazy.
+  assert.deepEqual([...listed].sort(), ['/'], `bootstrap listings, got ${JSON.stringify(listed)}`);
+  // No compute-target grouping: one plain tree under the root.
+  assert.equal(await page.locator('[data-vfs-group]').count(), 0);
 
   // ── Lazy expand + read-only badge ─────────────────────────────────
   await page.locator('[data-vfs-path="/data"]').click();
@@ -195,20 +166,12 @@ try {
 
   // ── Read-only mount file shows the badge ──────────────────────────
   await page.locator('[data-vfs-path="/data/ldsc"]').click();
-  await htHeader.locator("..").locator('[data-vfs-path="/data/ldsc/readme.txt"]').click();
+  await page.locator('[data-vfs-path="/data/ldsc/readme.txt"]').click();
   await page.locator('[data-vfs-file-path="ht://readme.txt"]').waitFor();
   await page.locator('header', { has: page.locator('[data-vfs-file-path="ht://readme.txt"]') })
     .getByText('只读挂载', { exact: true }).waitFor();
 
-  assert.equal(await page.locator('[data-vfs-group="old-ht"]').count(), 0);
-  assert.ok(!listed.includes('/data/retired'));
-  deletedTargetIds.push('ht');
-  const remoteListings = listed.filter((path) => path === '/data/ldsc').length;
-  await page.evaluate(() => window.dispatchEvent(new Event('autonomics:compute-changed')));
-  await htHeader.waitFor({ state: 'hidden' });
-  await page.locator('[data-vfs-path="/notes.md"]').waitFor();
-  assert.equal(listed.filter((path) => path === '/data/ldsc').length, remoteListings);
-  assert.equal(await sidebar.getAttribute('data-vfs-active-dir'), '/');
+  assert.equal(await sidebar.getAttribute('data-vfs-active-dir'), '/data/ldsc');
 
   assert.equal(errors.length, 0, `page errors: ${errors.join('; ')}`);
   console.log('vfs-browser: all assertions passed');

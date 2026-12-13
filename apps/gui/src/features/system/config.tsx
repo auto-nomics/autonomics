@@ -19,7 +19,6 @@ import { Separator } from "@/components/ui/separator";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
-import { ComputeEditorView } from "@/features/hpc";
 import { GeminiOAuthPanel } from "./gemini-oauth-panel";
 import { GroupDraft, ModelGroupsEditor } from "./model-groups";
 import { selectedGroup } from "./selection";
@@ -357,7 +356,6 @@ export function ConfigView({ activeAgent, initialTab = "models" }: { activeAgent
           <TabsList className="h-auto max-w-full flex-wrap justify-start gap-1 p-1">
             <TabsTrigger className="px-3 py-1.5" value="models"><Cpu /> {t("config.tabs.models")}</TabsTrigger>
             <TabsTrigger className="px-3 py-1.5" value="agent"><Bot /> {t("config.tabs.agentRuntime")}</TabsTrigger>
-            <TabsTrigger className="px-3 py-1.5" value="compute"><Cpu /> {t("config.tabs.computeTargets")}</TabsTrigger>
             <TabsTrigger className="px-3 py-1.5" value="settings"><Settings2 /> {t("config.tabs.settings")}</TabsTrigger>
           </TabsList>
 
@@ -582,7 +580,6 @@ export function ConfigView({ activeAgent, initialTab = "models" }: { activeAgent
             })}
           </TabsContent>
 
-          <TabsContent value="compute"><ComputeEditorView embedded /></TabsContent>
           <TabsContent value="agent" className="grid gap-4">
             <Card className="p-4">
               <div className="flex items-center justify-between">

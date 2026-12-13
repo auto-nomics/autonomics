@@ -193,8 +193,6 @@
     "model": "Model",
     "status": "Status",
     "tokens": "Tokens",
-    "dagFlow": "DAG / Flow",
-    "flow": "Flow",
     "noAgentSelected": "No agent selected",
     "browser": "Browser",
     "plan": "Plan",

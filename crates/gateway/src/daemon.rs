@@ -25,7 +25,6 @@ use tokio_util::sync::CancellationToken;
 use crate::driver::{self, ContextCache};
 use crate::hub::EventHub;
 use crate::hub::spawn_model_event_bridge;
-use crate::server::DockerHubClient;
 use crate::server::{GatewayState, router_with_bib};
 
 pub const GATEWAY_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -194,7 +193,6 @@ pub async fn run_daemon(
         control: host.control(),
         infra: host.infra(),
         acp: acp_manager.clone(),
-        dockerhub: Arc::new(DockerHubClient::default()),
         models: models.clone(),
         model_slot: model_slot.clone(),
         addr: addr_slot.clone(),
@@ -208,17 +206,11 @@ pub async fn run_daemon(
     let wiki_shared = state.infra.wiki.clone();
     start_wiki_task_workers(&state);
     crate::hub::spawn_wiki_event_bridge(state.hub.clone(), (*wiki_shared).clone());
-    let visualization_store =
-        visualization::Store::open(config.app_db_path.with_file_name("visualizations.sqlite"))
-            .map_err(|error| {
-                DaemonError::Message(format!("open visualization storage: {error}"))
-            })?;
     let router = router_with_bib(
         state,
         gateway_token.clone(),
         bib_shared,
         wiki_shared,
-        visualization_store,
         env_token.clone(),
     );
 
@@ -374,7 +366,7 @@ fn start_wiki_task_workers(state: &GatewayState) {
                     continue;
                 }
                 let delivery = control.deliver_message_tracked(&path,
-                    "Call wiki_task_claim to pull one task. If none is available, stop. For a claimed task, read the referenced Wiki entry, use the quoted passage and its recorded revision, and perform the requested work. Finish by calling wiki_task_complete with the task ID, claim token and a grounded, concise result. If the task carries cell_id and step_id, use the matching cell from wiki_get and the step title; plan_steps also lists the plan at claim time. If the entry changed or you could only complete part of the task, report that explicitly. If you ran a flow, pass its run ID and the flow graph and every output file URI to wiki_task_complete so they are tracked as artifacts.");
+                    "Call wiki_task_claim to pull one task. If none is available, stop. For a claimed task, read the referenced Wiki entry, use the quoted passage and its recorded revision, and perform the requested work. Finish by calling wiki_task_complete with the task ID, claim token and a grounded, concise result. If the task carries cell_id and step_id, use the matching cell from wiki_get and the step title; plan_steps also lists the plan at claim time. If the entry changed or you could only complete part of the task, report that explicitly.");
                 tokio::select! {
                     _ = shutdown.cancelled() => break,
                     response = delivery => {

@@ -211,6 +211,8 @@ impl BibShared {
         let openalex = openalex_client_from_env();
         let crossref = crossref_client_from_env();
         let s2 = s2_client_from_env();
+        // `mut` is only consumed when the pubmed_local mirror prepends itself.
+        #[cfg_attr(not(feature = "pubmed_local"), allow(unused_mut))]
         let mut gateway = LiteratureGateway::with_all_shared_clients(
             eutils.clone(),
             arxiv.clone(),

@@ -13,14 +13,11 @@ use std::path::PathBuf;
 /// Defaults to `$HOME/.autonomics/data` (absolute, independent of CWD).
 pub(crate) const DEFAULT_DATA_DIR: &str = ".autonomics/data";
 
-/// Default directory for agent-internal databases (DAG history).
+/// Default directory for agent-internal databases.
 ///
 /// Override via builder `.state_dir(…)` or env `AUTONOMICS_STATE_DIR`.
 /// Defaults to `~/.autonomics` (absolute, independent of CWD).
 pub(crate) const DEFAULT_STATE_DIR: &str = ".autonomics";
-
-/// Default DAG history SQLite filename (relative to `state_dir`).
-pub(crate) const DEFAULT_DAG_HISTORY_DB: &str = "dag-history.db";
 
 /// Default agent persistence database filename (relative to `state_dir`).
 pub(crate) const DEFAULT_AGENT_DB: &str = "agent.db";
@@ -112,20 +109,4 @@ pub(crate) fn env_path(var: &str) -> Option<PathBuf> {
     std::env::var_os(var)
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
-}
-
-/// The system-fixed SSH credential-vault file name inside the state dir.
-pub const SSH_VAULT_FILE: &str = "ssh-vault";
-
-/// The system-fixed credential-vault location used by the CLI: resolves
-/// the state directory exactly like the daemon (`AUTONOMICS_STATE_DIR`
-/// override, else `~/.autonomics`) and appends [`SSH_VAULT_FILE`].
-pub fn fixed_ssh_vault_path() -> Option<std::path::PathBuf> {
-    let state_dir = std::env::var_os(ENV_STATE_DIR)
-        .map(std::path::PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .map(|home| std::path::PathBuf::from(home).join(DEFAULT_STATE_DIR))
-        })?;
-    Some(state_dir.join(SSH_VAULT_FILE))
 }

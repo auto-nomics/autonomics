@@ -1,4 +1,3 @@
-// System views: runtime configuration and DAG topology.
+// System views: runtime configuration.
 export { ConfigView } from "./config";
 export { selectedGroup } from "./selection";
-export { FlowView } from "./flow";

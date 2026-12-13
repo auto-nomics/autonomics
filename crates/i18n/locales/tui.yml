@@ -230,9 +230,6 @@ tui.commandPalette.catClipboard:
 tui.commandPalette.catConfig:
   en: "config"
   zh: "配置"
-tui.commandPalette.catData:
-  en: "data"
-  zh: "数据"
 tui.commandPalette.catModel:
   en: "model"
   zh: "模型"
@@ -254,9 +251,6 @@ tui.commandPalette.closeAgent:
 tui.commandPalette.compactConversation:
   en: "Compact conversation"
   zh: "压缩对话"
-tui.commandPalette.computeDashboard:
-  en: "Compute Dashboard"
-  zh: "算力面板"
 tui.commandPalette.copyMessage:
   en: "Copy message"
   zh: "复制消息"
@@ -317,9 +311,6 @@ tui.commandPalette.toggleToolResults:
 tui.commandPalette.vfsBrowser:
   en: "VFS browser"
   zh: "VFS 浏览器"
-tui.commandPalette.viewDag:
-  en: "View DAG"
-  zh: "查看 DAG"
 tui.confirm.or:
   en: " or "
   zh: " 或 "
@@ -335,45 +326,6 @@ tui.confirm.toCancel:
 tui.confirm.toConfirmComma:
   en: " to confirm, "
   zh: " 确认,"
-tui.dag.cachedMark:
-  en: "cached"
-  zh: "已缓存"
-tui.dag.dirtyMark:
-  en: "dirty *"
-  zh: "脏 *"
-tui.dag.footer:
-  en: "  ←→ dataflow · ↑↓ siblings · Tab next · R refresh · Esc close"
-  zh: "  ←→ 数据流 · ↑↓ 同级 · Tab 下一个 · R 刷新 · Esc 关闭"
-tui.dag.footerCached:
-  en: " · cached"
-  zh: " · 已缓存"
-tui.dag.footerDirty:
-  en: " · dirty"
-  zh: " · 脏"
-tui.dag.footerFixture:
-  en: " · Space fixture"
-  zh: " · Space fixture"
-tui.dag.layoutFailed:
-  en: "DAG layout failed"
-  zh: "DAG 布局失败"
-tui.dag.noNodes:
-  en: "No DAG nodes. Ask the agent to add one."
-  zh: "无 DAG 节点。让 agent 添加一个。"
-tui.dag.stats:
-  en: " %{nodes} nodes · %{edges} edges · %{running} running · %{failed} failed "
-  zh: " %{nodes} 节点 · %{edges} 边 · %{running} 运行中 · %{failed} 失败 "
-tui.dag.title:
-  en: " DAG "
-  zh: " DAG "
-tui.dagView.loading:
-  en: "Loading DAG snapshot…"
-  zh: "正在加载 DAG 快照…"
-tui.dagView.noActiveAgent:
-  en: "No active agent. The DAG view is scoped to an agent session."
-  zh: "无活动 agent。DAG 视图限定在 agent 会话内。"
-tui.dagView.title:
-  en: " Data DAG "
-  zh: " 数据 DAG "
 tui.deleteConfirm.historyErased:
   en: " All conversation history will be erased."
   zh: " 所有对话历史将被清除。"
@@ -431,9 +383,6 @@ tui.events.agentConfigSaved:
 tui.events.catalogueRefreshed:
   en: "Catalogue refreshed"
   zh: "目录已刷新"
-tui.events.connectionRecovery:
-  en: "Connection recovery"
-  zh: "连接恢复"
 tui.events.copyFailed:
   en: "Copy failed"
   zh: "复制失败"
@@ -443,228 +392,15 @@ tui.events.copyFailedDetail:
 tui.events.customModelDeleted:
   en: "Custom model deleted"
   zh: "自定义模型已删除"
-tui.events.enrollment:
-  en: "Enrollment"
-  zh: "注册"
 tui.events.modelCount:
   en: "%{provider}: %{count} models"
   zh: "%{provider}: %{count} 个模型"
 tui.events.modelSwapFailed:
   en: "Model swap failed"
   zh: "模型切换失败"
-tui.events.mountRow:
-  en: "%{id} → %{prefix} (%{root})"
-  zh: "%{id} → %{prefix} (%{root})"
-tui.events.operationFailed:
-  en: "%{operation} failed: %{error}"
-  zh: "%{operation}失败: %{error}"
-tui.events.operationUnknown:
-  en: "%{operation} status unknown. Reload the snapshot before retrying."
-  zh: "%{operation}状态未知。重试前请先重载快照。"
-tui.events.repairError:
-  en: "[error] %{error}"
-  zh: "[错误] %{error}"
 tui.events.runtimeSettingsUpdated:
   en: "%{agent}: runtime settings updated"
   zh: "%{agent}: 运行时设置已更新"
-tui.events.targetsError:
-  en: "targets: %{error}"
-  zh: "targets: %{error}"
-tui.flow.ignoredSuffix:
-  en: " · %{count} ignored"
-  zh: " · 忽略 %{count}"
-tui.flow.lastRun:
-  en: "last run: "
-  zh: "上次运行: "
-tui.flow.loadFailed:
-  en: "flow load failed: %{error}"
-  zh: "flow 加载失败: %{error}"
-tui.flow.loading:
-  en: "loading flow…"
-  zh: "正在加载 flow…"
-tui.flow.summary:
-  en: "    %{total} total · %{ok} ok · %{failed} failed · %{skipped} skipped · %{reused} reused%{ignored}"
-  zh: "    共 %{total} · 成功 %{ok} · 失败 %{failed} · 跳过 %{skipped} · 复用 %{reused}%{ignored}"
-tui.hpc.checkError:
-  en: "%{id}: %{error}"
-  zh: "%{id}: %{error}"
-tui.hpc.checkFailed:
-  en: "check failed"
-  zh: "检查失败"
-tui.hpc.checkPassed:
-  en: "%{id}: configuration check passed"
-  zh: "%{id}: 配置检查通过"
-tui.hpc.checking:
-  en: "Checking %{id}…"
-  zh: "正在检查 %{id}…"
-tui.hpc.dataSource:
-  en: "Data source: /data/%{source}"
-  zh: "数据源: /data/%{source}"
-tui.hpc.defaultTag:
-  en: "(default)"
-  zh: "(默认)"
-tui.hpc.deleteCancelled:
-  en: "Delete cancelled"
-  zh: "已取消删除"
-tui.hpc.deleteConfirm:
-  en: "Delete %{name}? y or Ctrl+X confirms; any other key cancels"
-  zh: "删除 %{name}?y 或 Ctrl+X 确认;其他键取消"
-tui.hpc.detailsTitle:
-  en: " Target details "
-  zh: " 目标详情 "
-tui.hpc.disabledTag:
-  en: " · disabled"
-  zh: " · 已禁用"
-tui.hpc.editBuffer:
-  en: "    edit: %{buffer}_  (Enter commit · Esc cancel)"
-  zh: "    编辑: %{buffer}_  (Enter 提交 · Esc 取消)"
-tui.hpc.editTitle:
-  en: " Edit target "
-  zh: " 编辑目标 "
-tui.hpc.endpointsLocal:
-  en: "    endpoints: (local, none frozen)"
-  zh: "    端点: (本地,未冻结)"
-tui.hpc.enrollTitle:
-  en: " Enroll compute target "
-  zh: " 注册算力目标 "
-tui.hpc.enrollmentProgress:
-  en: " Enrollment progress "
-  zh: " 注册进度 "
-tui.hpc.errChooseBackend:
-  en: "Choose SSH or Slurm"
-  zh: "请选择 SSH 或 Slurm"
-tui.hpc.errDataAliasNeedsRoot:
-  en: "A data SSH alias requires a shared directory absolute path"
-  zh: "数据 SSH 别名需要共享目录的绝对路径"
-tui.hpc.errIdChars:
-  en: "ID must contain 1–64 letters, digits, underscores or dashes"
-  zh: "ID 须为 1–64 个字母、数字、下划线或连字符"
-tui.hpc.errIdExists:
-  en: "Target ID already exists"
-  zh: "目标 ID 已存在"
-tui.hpc.errNameRequired:
-  en: "Target name is required"
-  zh: "目标名称必填"
-tui.hpc.errRuntimeJson:
-  en: "Container runtime JSON is required"
-  zh: "容器运行时 JSON 必填"
-tui.hpc.errRuntimeType:
-  en: "%{kind} requires a %{runtime} container runtime"
-  zh: "%{kind} 需要 %{runtime} 容器运行时"
-tui.hpc.errSshHostRequired:
-  en: "SSH host is required"
-  zh: "SSH 主机必填"
-tui.hpc.fBackend:
-  en: "Backend"
-  zh: "后端"
-tui.hpc.fEnabled:
-  en: "Enabled"
-  zh: "启用"
-tui.hpc.fSharedDir:
-  en: "Shared directory (absolute)"
-  zh: "共享目录 (绝对路径)"
-tui.hpc.fWorkerPath:
-  en: "Remote worker path"
-  zh: "远程 worker 路径"
-tui.hpc.fDeployPackage:
-  en: "Gateway worker package"
-  zh: "网关 worker 包"
-tui.hpc.fSelectAfterEnroll:
-  en: "Select after enrollment"
-  zh: "注册后选择"
-tui.hpc.fContainerRuntime:
-  en: "Container runtime JSON"
-  zh: "容器运行时 JSON"
-tui.hpc.fId:
-  en: "ID"
-  zh: "ID"
-tui.hpc.fName:
-  en: "Name"
-  zh: "名称"
-tui.hpc.footerDefault:
-  en: "Tab switch · r reload gateway snapshot · Esc close"
-  zh: "Tab 切换 · r 重载网关快照 · Esc 关闭"
-tui.hpc.footerTargets:
-  en: "Enter select target · Tab switch · r reload gateway snapshot · Esc close"
-  zh: "Enter 选择目标 · Tab 切换 · r 重载网关快照 · Esc 关闭"
-tui.hpc.hintEditing:
-  en: "Tab/↑↓ field · Enter edit/toggle · Ctrl+S save · Esc cancel"
-  zh: "Tab/↑↓ 字段 · Enter 编辑/切换 · Ctrl+S 保存 · Esc 取消"
-tui.hpc.hintEvents:
-  en: "Esc return to form or details"
-  zh: "Esc 返回表单或详情"
-tui.hpc.hintJobs:
-  en: "Tab switch · ↑↓ jobs · r reload gateway snapshot · Esc close"
-  zh: "Tab 切换 · ↑↓ 作业 · r 重载网关快照 · Esc 关闭"
-tui.hpc.hintOperation:
-  en: "Esc close panel · operation continues"
-  zh: "Esc 关闭面板 · 操作继续进行"
-tui.hpc.hintTargets:
-  en: "Tab switch · ↑↓ move · n enroll · e edit · c check · R readiness · x select · w repair · Ctrl+X delete · r reload · Esc close"
-  zh: "Tab 切换 · ↑↓ 移动 · n 注册 · e 编辑 · c 检查 · R 就绪 · x 选择 · w 修复 · Ctrl+X 删除 · r 重载 · Esc 关闭"
-tui.hpc.idBackendFixed:
-  en: "ID and backend are fixed for existing targets"
-  zh: "已有目标的 ID 与后端不可修改"
-tui.hpc.jobsTitle:
-  en: " Jobs "
-  zh: " 作业 "
-tui.hpc.loading:
-  en: "Loading…"
-  zh: "加载中…"
-tui.hpc.noJobs:
-  en: "No monitored HPC jobs. Submissions from agents appear here."
-  zh: "暂无受监控的 HPC 作业。agent 提交的作业会显示在这里。"
-tui.hpc.noTargets:
-  en: "No enrolled compute targets."
-  zh: "尚未注册算力目标。"
-tui.hpc.pressNToAdd:
-  en: "Press n to add a target"
-  zh: "按 n 添加目标"
-tui.hpc.recoveryEvents:
-  en: " Connection recovery events "
-  zh: " 连接恢复事件 "
-tui.hpc.repairEvent:
-  en: "[%{stage}] %{message}"
-  zh: "[%{stage}] %{message}"
-tui.hpc.saveFailed:
-  en: "save failed: %{error}"
-  zh: "保存失败: %{error}"
-tui.hpc.saveTargetHint:
-  en: "s save target"
-  zh: "s 保存目标"
-tui.hpc.selectRemoteToRepair:
-  en: "Select a remote target to repair its worker"
-  zh: "选择一个远程目标以修复其 worker"
-tui.hpc.selectToEdit:
-  en: "Select a Slurm compute target to edit its settings."
-  zh: "选择一个 Slurm 算力目标以编辑其设置。"
-tui.hpc.selectedTag:
-  en: " · SELECTED"
-  zh: " · 已选择"
-tui.hpc.stateWithBlockers:
-  en: "%{state}: %{blockers}"
-  zh: "%{state}: %{blockers}"
-tui.hpc.tabConfig:
-  en: "Compute settings"
-  zh: "算力设置"
-tui.hpc.tabJobs:
-  en: "Jobs"
-  zh: "作业"
-tui.hpc.tabTargets:
-  en: "Targets"
-  zh: "目标"
-tui.hpc.targetLabel:
-  en: "Target: %{id}"
-  zh: "目标: %{id}"
-tui.hpc.targetsTitle:
-  en: " Compute targets "
-  zh: " 算力目标 "
-tui.hpc.title:
-  en: " Compute Dashboard "
-  zh: " 算力面板 "
-tui.hpc.vfsPartitions:
-  en: "VFS mount partitions:"
-  zh: "VFS 挂载分区:"
 tui.leader.agent:
   en: "agent"
   zh: "agent"
@@ -704,15 +440,9 @@ tui.leader.commandPalette:
 tui.leader.compactContext:
   en: "Compact context"
   zh: "压缩上下文"
-tui.leader.computeDashboard:
-  en: "Compute Dashboard"
-  zh: "算力面板"
 tui.leader.copyMessage:
   en: "Copy message"
   zh: "复制消息"
-tui.leader.dag:
-  en: "DAG"
-  zh: "DAG"
 tui.leader.delete:
   en: "Delete"
   zh: "删除"

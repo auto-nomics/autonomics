@@ -1,6 +1,6 @@
 //! Runtime host: process-level shared infrastructure + per-agent handles.
 //!
-//! [`RuntimeHost`] owns heavy shared resources (DataEngine, storage, file
+//! [`RuntimeHost`] owns heavy shared resources (storage, file
 //! system) that are created **once** per process. It also owns a persistent
 //! [`AgentNetwork`] for multi-agent topology routing.
 //!
@@ -20,7 +20,7 @@
 //! - [`delegation`] — the delegation ledger
 //! - [`persistence`] — durable projections of host state
 //! - [`status`] — `AgentEvent → AgentLifecycleStatus` projection
-//! - [`vfs_setup`] — VFS manifest, mounts, and catalog wiring
+//! - [`vfs_setup`] — VFS manifest and lifecycle-managed mounts
 //! - [`bundles`] — the user data-bundle registry
 //! - [`gc`] — background GC / distiller loops
 
@@ -33,19 +33,15 @@ use agentik_network::AgentNetwork;
 use agentik_sdk::model::Model;
 use agentik_sdk::types::AgentEvent;
 use arc_swap::ArcSwapOption;
-use data_engine::runtime::DataEngineClient;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
 use crate::config::RuntimeConfig;
 use crate::error::Result;
 
 mod agent_handle;
-mod bundles;
 mod commands;
 mod delegation;
 mod events;
-mod gc;
-pub(crate) mod hpc_placement;
 mod persistence;
 mod relay;
 pub(crate) mod shared_infra;
@@ -513,15 +509,6 @@ impl RuntimeHost {
     /// only inter-agent channel.
     pub fn network(&self) -> &AgentNetwork {
         &self.network
-    }
-
-    /// Get a client for the named agent's isolated DataEngine session.
-    ///
-    /// Interactive UI views share the same session identity as the agent, so
-    /// this is a read-only projection of exactly the DAG that agent's tools
-    /// mutate—not a separate global graph.
-    pub fn data_engine_client(&self, session_id: &str) -> DataEngineClient {
-        self.infra.engine_manager.client_for_agent(session_id)
     }
 }
 

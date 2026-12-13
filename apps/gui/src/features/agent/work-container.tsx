@@ -63,9 +63,7 @@ function classifyTool(name: string): ToolCategory {
     lower === "exec" ||
     lower === "run_command" ||
     lower === "execute_command" ||
-    lower === "terminal" ||
-    lower === "run_dag" ||
-    /^(hpc_|slurm_)/.test(lower)
+    lower === "terminal"
   ) {
     return "command";
   }

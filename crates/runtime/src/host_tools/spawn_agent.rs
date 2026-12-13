@@ -10,22 +10,21 @@ use crate::control::HostControl;
     description = "Spawn a new child agent and register it with the host. \
                    The child's path is automatically derived from your path \
                    (e.g. spawning 'worker' becomes /root/you/worker). \
-                   Use profile_segment='researcher' for data analysis, DAG \
-                   execution, and interpretation. Use profile_segment='developer' \
-                   only to implement, validate, install, or repair a plugin/node. \
+                   Use profile_segment='researcher' for literature retrieval, \
+                   database lookups, and interpretation. Use profile_segment='developer' \
+                   for software engineering help. \
                    Use profile_segment='browser' for web navigation, extraction, \
                    and form interaction — the child gets a private browser \
                    session with browser_* tools. Use profile_segment='curator' \
                    to create or restructure wiki knowledge entries — the child \
-                   is the only role holding wiki write tools. Use illustrator for editable scientific figures and catalogue artwork. Do not use \
-                   developer as an execution service for research data; omit \
+                   is the only role holding the dedicated bibliography tools. Omit \
                    profile_segment to reuse your own role."
 )]
 pub(super) struct SpawnAgentInput {
     /// Short name for the new agent (a path segment, e.g. `worker`, `analyst`).
     /// Must be lowercase `[a-z0-9_]`, 1-32 chars.
     pub(super) agent_name: String,
-    /// Role to instantiate: `researcher`, `developer`, `browser`, `curator`, `illustrator`, \
+    /// Role to instantiate: `researcher`, `developer`, `browser`, `curator`, `omni`, \
     /// or omitted to reuse your own role.
     profile_segment: Option<String>,
 }

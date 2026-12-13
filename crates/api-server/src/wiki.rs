@@ -897,14 +897,24 @@ async fn detach_attachment(
     ))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::IntoParams)]
 struct TaskQuery {
+    /// Only completed tasks.
     completed_only: Option<bool>,
+    /// Only tasks filed to this plan cell.
     cell_id: Option<uuid::Uuid>,
+    /// Only tasks of this entry.
     entry_id: Option<uuid::Uuid>,
+    /// Page offset.
     offset: Option<i64>,
 }
 
+#[utoipa::path(method(get), path = "/api/v1/wiki/tasks", tag = "wiki-tasks",
+    operation_id = "wiki_list_tasks",
+    summary = "List tasks",
+    params(TaskQuery),
+    responses((status = 200, description = "Task list", body = crate::wiki_openapi::TaskListResponse, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 503, description = "Wiki task board unavailable", body = ApiError, content_type = "application/json")),
+)]
 async fn list_tasks(
     State(handle): State<Arc<WikiHandle>>,
     Query(query): Query<TaskQuery>,
@@ -930,6 +940,12 @@ async fn list_tasks(
     Ok(Json(json!({ "tasks": tasks })))
 }
 
+#[utoipa::path(method(post), path = "/api/v1/wiki/tasks", tag = "wiki-tasks",
+    operation_id = "wiki_create_task",
+    summary = "Create task",
+    request_body(content = wiki::task_board::NewTask, content_type = "application/json"),
+    responses((status = 200, description = "Created task", body = crate::wiki_openapi::TaskCreatedResponse, content_type = "application/json"), (status = 400, description = "Invalid input", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 409, description = "The entry changed or is no longer available; reload it and select the passage again", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki task board unavailable", body = ApiError, content_type = "application/json")),
+)]
 async fn create_task(
     State(handle): State<Arc<WikiHandle>>,
     Json(mut task): Json<wiki::task_board::NewTask>,
@@ -988,8 +1004,8 @@ fn cells_json(
 
 /// A cell as the client sends it: an existing cell keeps its `id`, a new one
 /// has none and is assigned one.
-#[derive(Deserialize)]
-struct CellBodyIn {
+#[derive(Deserialize, utoipa::ToSchema)]
+pub(crate) struct CellBodyIn {
     id: Option<String>,
     kind: String,
     body: serde_json::Value,
@@ -1000,6 +1016,12 @@ struct CellBodyIn {
 
 /// The cells of an entry, in order. An entry that has none yet reports its
 /// whole body as a single Markdown cell, so every entry reads the same way.
+#[utoipa::path(method(get), path = "/api/v1/wiki/entries/{id}/cells", tag = "wiki-cells",
+    operation_id = "wiki_get_cells",
+    summary = "The cells of an entry, in order",
+    params(("id" = String, Path, description = "Entry id")),
+    responses((status = 200, description = "Cells", body = crate::wiki_openapi::CellsResponse, content_type = "application/json"), (status = 400, description = "Invalid input", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry not found", body = ApiError, content_type = "application/json")),
+)]
 async fn get_cells(State(handle): State<Arc<WikiHandle>>, Path(id): Path<String>) -> ApiResult {
     let id = parse_uuid(&id, "entry")?;
     let entry = handle.get_entry(id).await.map_err(api_err)?;
@@ -1018,6 +1040,13 @@ async fn get_cells(State(handle): State<Arc<WikiHandle>>, Path(id): Path<String>
 
 /// Replace every cell of an entry. The entry body becomes the cells joined
 /// in order, so search, links and version history keep working on it.
+#[utoipa::path(method(put), path = "/api/v1/wiki/entries/{id}/cells", tag = "wiki-cells",
+    operation_id = "wiki_put_cells",
+    summary = "Replace every cell of an entry",
+    params(("id" = String, Path, description = "Entry id")),
+    request_body(content = crate::wiki::PutCellsBody, content_type = "application/json"),
+    responses((status = 200, description = "Saved cells", body = crate::wiki_openapi::CellsResponse, content_type = "application/json"), (status = 400, description = "Invalid input", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry or cell kind not found", body = ApiError, content_type = "application/json"), (status = 409, description = "Stale mtime; someone else saved first", body = ApiError, content_type = "application/json")),
+)]
 async fn put_cells(
     State(handle): State<Arc<WikiHandle>>,
     Path(id): Path<String>,
@@ -1058,19 +1087,27 @@ async fn put_cells(
     cells_json(&entry, &cells)
 }
 
-#[derive(Deserialize)]
-struct PutCellsBody {
+#[derive(Deserialize, utoipa::ToSchema)]
+pub(crate) struct PutCellsBody {
     /// The `mtime` the caller read; a mismatch means someone else saved first.
     mtime: i64,
     cells: Vec<CellBodyIn>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::IntoParams)]
 struct ArtifactQuery {
+    /// Only artifacts of this entry.
     entry_id: Option<uuid::Uuid>,
+    /// Only artifacts filed to this cell.
     cell_id: Option<uuid::Uuid>,
 }
 
+#[utoipa::path(method(get), path = "/api/v1/wiki/artifacts", tag = "wiki-tasks",
+    operation_id = "wiki_list_artifacts",
+    summary = "List artifacts",
+    params(ArtifactQuery),
+    responses((status = 200, description = "Artifact list", body = crate::wiki_openapi::ArtifactListResponse, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 503, description = "Wiki task board unavailable", body = ApiError, content_type = "application/json")),
+)]
 async fn list_artifacts(
     State(handle): State<Arc<WikiHandle>>,
     Query(query): Query<ArtifactQuery>,
@@ -1083,6 +1120,12 @@ async fn list_artifacts(
     Ok(Json(json!({ "artifacts": artifacts })))
 }
 
+#[utoipa::path(method(post), path = "/api/v1/wiki/artifacts", tag = "wiki-tasks",
+    operation_id = "wiki_create_artifact",
+    summary = "Create artifact",
+    request_body(content = wiki::task_board::NewArtifact, content_type = "application/json"),
+    responses((status = 200, description = "Created artifact", body = crate::wiki_openapi::ArtifactCreatedResponse, content_type = "application/json"), (status = 400, description = "Invalid input", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 503, description = "Wiki task board unavailable", body = ApiError, content_type = "application/json")),
+)]
 async fn create_artifact(
     State(handle): State<Arc<WikiHandle>>,
     Json(mut artifact): Json<wiki::task_board::NewArtifact>,

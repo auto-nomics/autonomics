@@ -16,20 +16,10 @@ autonomics-tui = { path = "../../crates/autonomics-tui" }
 crossterm = { version = "0.29.0", features = ["event-stream"] }
 ratatui = "0.30.0"
 gateway = { path = "../../crates/gateway" }
-runtime = { path = "../../crates/runtime" }
-rpassword.workspace = true
 agentik-core = { path = "../../crates/agentik-core" }
 agentik-types = { path = "../../crates/agentik-types" }
-plugin = { path = "../../crates/plugin" }
-text-embedding = { path = "../../crates/text-embedding" }
-plugin-rsi = { path = "../../crates/plugin-rsi" }
-data-catalog = { path = "../../crates/data-catalog" }
-container-runtime = { path = "../../crates/container-runtime" }
 tokio-util = { version = "0.7", features = ["rt"] }
 headless = { path = "../../crates/headless" }
-dag-core = { path = "../../crates/dag-core" }
-nodes-io = { path = "../../crates/node-bundles/nodes-io" }
-opengwas = { path = "../../crates/opengwas" }
 bib-base = { path = "../../crates/bib-base" }
 vfs = { path = "../../crates/vfs" }
 chrono = { workspace = true }

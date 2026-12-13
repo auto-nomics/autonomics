@@ -3,22 +3,20 @@
 Autonomics addresses files by filesystem domain. Canonical public addresses use
 `<domain>://path`, for example `local://work/input.tsv` or
 `ht://share/input.tsv`. A domain identifies a filesystem partition declared by
-a mount; compute targets declare which domains they can access in place. A
-compute target name and a filesystem domain name need not be identical.
+a mount.
 
-`local` names the coordinator's mounted local namespace. It does not mean the
-current worker's host filesystem. Bare host paths and `file://` retain their
-existing host-path meaning at DAG boundaries. `vfs:///...` remains a legacy
-address for the composite mount namespace; new published references use domain
-URIs. The examples below using `vfs://` also document this compatibility form.
-Existing three-slash domain addresses remain readable and canonicalize to the
-two-slash form. `ht://share/input.tsv` means path `/share/input.tsv` in domain
-`ht`; `share` is a path component, not a hostname. The domain root is `ht://`.
-At DataFusion's URL boundary, use `vfs::uri::datafusion_uri(address)`; engine
-file nodes apply this adapter automatically so standard URL parsing preserves
-the first path component and existing percent escapes.
+`local` names the mounted local namespace. It does not mean the current
+process's host filesystem. Bare host paths and `file://` retain their existing
+host-path meaning. `vfs:///...` remains a legacy address for the composite
+mount namespace; new published references use domain URIs. The examples below
+using `vfs://` also document this compatibility form. Existing three-slash
+domain addresses remain readable and canonicalize to the two-slash form.
+`ht://share/input.tsv` means path `/share/input.tsv` in domain `ht`; `share` is
+a path component, not a hostname. The domain root is `ht://`. At DataFusion's
+URL boundary, use `vfs::uri::datafusion_uri(address)` so standard URL parsing
+preserves the first path component and existing percent escapes.
 
-Historical compute/source identifiers may contain capitals or underscores.
+Historical source identifiers may contain capitals or underscores.
 Their filesystem addresses use lowercase with underscores replaced by dashes
 (for example source `Csu` at `/data/Csu` publishes `csu://...`). A leading digit
 or reserved scheme gets a `source-` prefix. Saved target revisions and mount
@@ -40,12 +38,10 @@ submounts. Backend/source paths are metadata, not addresses to pass to file
 tools. Old unnamed remote mounts can only publish legacy `vfs://` references;
 runtime manifest migration assigns domains before normal operation.
 
-The agent's dynamic compute context publishes actual filesystem-domain roots
-independently of compute target names and refreshes when that mapping changes,
-even without a compute policy revision. `compute_status` includes canonical
-mount addresses. Plugin/environment workspaces and browser download results
+The agent's dynamic context publishes actual filesystem-domain roots and
+refreshes when that mapping changes. Workspaces and browser download results
 publish `local://` addresses as well. Legacy inputs remain readable, and native
-host paths keep their separate execution semantics.
+host paths keep their separate semantics.
 
 ## Domain addresses
 
@@ -68,19 +64,16 @@ domain = "ht"
 
 `ht://share/input.tsv` resolves to `/data/cluster/share/input.tsv` in the
 virtual namespace and `/shared/share/input.tsv` on that SSH backend. The same
-address is supported by file operations, DataFusion, node inputs, and artifact
-exports. Domain stores enforce the same principal, permissions, read-only
-policy, and replacement locks as the composite VFS store.
-Domain addresses are also accepted for Wiki/deck blob prefixes, deck asset
-inputs, and mounted plugin workspace selectors. Blob keys remain relative to
-their configured area.
+address is supported by file operations and DataFusion. Domain stores
+enforce the same principal, permissions, read-only policy, and replacement
+locks as the composite VFS store. Domain addresses are also accepted for Wiki
+blob prefixes. Blob keys remain relative to their configured area.
 
 Names must be lowercase URI schemes beginning with a letter, followed by
-letters, digits, `+`, `.`, or `-`. `vfs`, `file`, `http`, and `https` are reserved; remote compute
-domains also cannot claim `local`. Each primary domain is unique. A permission
+letters, digits, `+`, `.`, or `-`. `vfs`, `file`, `http`, and `https` are reserved;
+remote domains also cannot claim `local`. Each primary domain is unique. A permission
 submount may inherit its parent's domain only when it preserves the backend
-and object key. Named retained-output mounts must preserve the primary
-projection of their remote retained directory.
+and object key.
 
 Canonical paths percent-encode non-unreserved UTF-8 bytes, including literal
 percent signs. For example the object key `space name/doi%3Ax.txt` becomes
@@ -103,19 +96,14 @@ not reassign names or overwrite that backup.
 `FileRef` readers infer placement from a domain URI and reject a conflicting
 explicit `domain` field. Old records without a domain retain compatibility;
 mounted legacy references restored from the file cache are upgraded using the
-current mount table. Node execution canonicalizes File, FileSet, and nested
-channel artifact outputs before publication. Content hashes remain unchanged.
+current mount table.
 The VFS listing/stat API exposes `uri` alongside the legacy virtual `path`, and
 mount metadata exposes `domain`.
 
-With a mounted storage context, FileSet exact-path and glob selectors compare
-resolved virtual paths, so existing `vfs://` selectors can match canonical
-domain references while preserving the selected reference and its metadata.
-Workflow caches hash and revalidate domain-addressed outputs through VFS;
-they never treat a domain URI as a host filesystem path. Typed remote directory
-outputs keep their coordinator domain address in the dispatch envelope and are
-rebound to an isolated worker directory only for execution, then published back
-through the coordinator's checked mount table.
+With a mounted storage context, path selectors compare resolved virtual
+paths, so existing `vfs://` selectors can match canonical domain references
+while preserving the selected reference and its metadata. Domain addresses are
+never treated as host filesystem paths.
 
 ## Live SSH acceptance
 
@@ -130,8 +118,7 @@ AUTONOMICS_VFS_TEST_SSH_ALIAS=ht cargo test -p vfs --test domain_ssh -- --ignore
 ```
 
 Set `AUTONOMICS_VFS_TEST_PYTHON` when the remote Python 3 executable has a
-nondefault name. The test does not change the deployed VFS manifest or submit
-compute jobs.
+nondefault name. The test does not change the deployed VFS manifest.
 
 ## Concurrent writes
 
@@ -213,207 +200,6 @@ local://data/local/gwas/foo.parquet
 ```
 
 Credentials remain runtime configuration in `vfs.toml`.
-
-## Unified catalog mounts
-
-A `[catalog]` section in `vfs.toml` selects a Hugging Face registry repository.
-The runtime resolves packages into the shared panel cache and adds these
-read-only local mounts:
-
-```text
-/catalog                                  catalog index and version manifests
-/datasets/<id>@sha256-<digest>            immutable version
-/bundles/<id>                             current stable alias
-```
-
-Static mounts already present in `vfs.toml` win over generated aliases, making
-the catalog overlay non-breaking. Full package build and publication commands
-are documented in [Unified Data Catalog](data-catalog.md).
-
-## Current LDSC mounts
-
-The local converted panels are mounted under:
-
-```toml
-[[backend]]
-id = "ldsc-local"
-type = "local"
-root = "/"
-
-[[mount]]
-path = "/data/ldsc"
-backend = "ldsc-local"
-source = "/mnt/projects/autonomics_projects/autonomics/reference/ldsc_data/parquet"
-read_only = true
-
-[[mount]]
-path = "/data/ukbb"
-backend = "ldsc-local"
-source = "/mnt/disk3/ld_score"
-read_only = true
-```
-
-The LDSC nodes use these VFS paths:
-
-```text
-vfs:///data/ldsc/1000g_eur.parquet
-vfs:///data/ldsc/1000g_eur_m.parquet
-vfs:///data/ldsc/baselineLD_v2_2_eur.parquet
-vfs:///data/ldsc/baselineLD_v2_2_eur_m.parquet
-vfs:///data/ukbb/UKBB.EUR.ldscore.parquet/
-```
-
-## Current MAGMA and MiXeR data mounts
-
-Reference-data directories are mounted, while downloads, logs, and generated
-results remain outside VFS:
-
-```toml
-[[backend]]
-id = "magma-local"
-type = "local"
-root = "/"
-
-[[mount]]
-path = "/data/magma/inputs"
-backend = "magma-local"
-source = "/mnt/data/magma/data"
-read_only = true
-
-[[mount]]
-path = "/data/magma/genes"
-backend = "magma-local"
-source = "/mnt/data/magma/resources/genes"
-read_only = true
-
-[[mount]]
-path = "/data/magma/references"
-backend = "magma-local"
-source = "/mnt/data/magma/resources/references"
-read_only = true
-
-[[mount]]
-path = "/data/mixer/resources"
-backend = "magma-local"
-source = "/data/mixer/resources"
-read_only = true
-```
-
-MAGMA tooling addresses its inputs through that virtual namespace. The reference
-root contains prebuilt 1000 Genomes bundles for AFR, AMR, EAS, EUR, and SAS:
-
-```text
-vfs:///data/magma/references/g1000_<population>/bundle.json
-vfs:///data/magma/references/g1000_<population>/g1000_<population>
-```
-
-The second path is a PLINK prefix; `.bed`, `.bim`, and `.fam` are resolved and
-read through the same VFS mount. `<population>` accepts `AFR`, `AMR`, `EAS`,
-`EUR`, and `SAS`.
-
-Each reference panel is a versioned panel bundle. A bundle
-directory contains `bundle.json`, the PLINK prefix, and a precomputed gene
-annotation generated from that exact panel:
-
-```text
-vfs:///data/magma/references/g1000_eas/bundle.json
-vfs:///data/magma/references/g1000_eas/annotations/g1000_eas.NCBI37.3.window35.genes.annot
-```
-
-New bundles can be prepared with:
-
-```bash
-scripts/build_magma_panel_bundle.sh \
-  /mnt/data/magma/resources/references/g1000_eas \
-  /mnt/data/magma/resources/genes/NCBI37.3.gene.loc
-```
-
-The converted gene-location tables are also available under the MAGMA gene
-mount:
-
-```text
-vfs:///data/magma/genes/parquet/NCBI37.3.gene_loc.parquet
-vfs:///data/magma/genes/parquet/NCBI38.gene_loc.parquet
-```
-
-The legacy `/data/mixer/resources` layout remains available for host-side
-diagnostics. Production MiXeR and SuSiE nodes no longer execute from this
-mount:
-
-```text
-vfs:///data/mixer/resources/g1000_eur/bundle.json
-vfs:///data/mixer/resources/g1000_eur/engine/precimed/mixer.py
-vfs:///data/mixer/resources/g1000_eur/ld_mixer/1000G.EUR.chr@
-```
-The production `wjixiang/catalog-mixer-g1000-eur` catalog package carries the EUR/GRCh37 BIM,
-signed-LD, and tag-SNP payloads. The rsID-addressed MiXeR runtime uses the
-derived `wjixiang/catalog-mixer-g1000-eur-rsid` package, while SuSiE-RSS continues to use the
-coordinate-addressed signed-LD package. The MiXeR and SuSiE-RSS OCI images
-carry their official engines and pinned runtimes; DAG specs never reference
-raw panel paths.
-
-`susie_rss` reuses the cataloged `wjixiang/catalog-mixer-g1000-eur` package for signed
-Pearson-r LD lookup. The wrapper owns the panel binding and does not expose raw
-engine or panel paths in DAG specs.
-
-## KEGG data mount
-
-The local KEGG Parquet export is mounted read-only:
-
-```toml
-[[backend]]
-id = "kegg-local"
-type = "local"
-root = "/"
-
-[[mount]]
-path = "/data/kegg_data"
-backend = "kegg-local"
-source = "/mnt/disk3/kegg_scraper/data/kegg_data"
-read_only = true
-```
-
-`magma_kegg_align` reads the NCBI gene-location Parquet plus these KEGG tables:
-
-```text
-vfs:///data/kegg_data/entity_gene.parquet
-vfs:///data/kegg_data/link_pathway_ko.parquet
-vfs:///data/kegg_data/entity_pathway.parquet
-vfs:///data/kegg_data/link_genome_pathway.parquet
-```
-
-## GO data mount
-
-The GO graph, GAF/GPI tables, and NCBI human `gene2go` mapping are mounted
-read-only under `/data/go_data`:
-
-```toml
-[[backend]]
-id = "go-local"
-type = "local"
-root = "/"
-
-[[mount]]
-path = "/data/go_data"
-backend = "go-local"
-source = "/mnt/data/go_data"
-read_only = true
-```
-
-Important tables and MAGMA-ready gene-set files include:
-
-```text
-vfs:///data/go_data/gene2go_human.parquet
-vfs:///data/go_data/ontology_nodes.parquet
-vfs:///data/go_data/ontology_edges.parquet
-vfs:///data/go_data/magma_go_sets.NCBI37.3.propagated.10_1000.txt
-vfs:///data/go_data/magma_go_sets.NCBI38.propagated.10_1000.txt
-```
-
-The `gene2go_human.parquet` table contains 446,675 human NCBI GeneID-to-GO rows.
-The MAGMA-ready files remove `NOT` qualifiers, propagate annotations through GO
-`is_a` and `part_of` edges, intersect with each MAGMA gene universe, and retain
-sets containing 10-1000 genes.
 
 ## Central resource downloader
 

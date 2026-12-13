@@ -1,6 +1,6 @@
 //! # AgentNetwork — persistent mutable topology routing engine.
 //!
-//! Lives as long as [`RuntimeHost`](runtime::RuntimeHost) — it is created
+//! Lives as long as `RuntimeHost` (runtime crate) — it is created
 //! once and mutated in-place as agents are added/removed.
 //!
 //! ## Edge semantics

@@ -649,43 +649,6 @@ export function watchBibCollections(onChange: () => void): () => void {
   return () => { stopped = true; };
 }
 
-/** One enrollment request; never replay a deployment after a dropped stream. */
-export async function gatewayEnrollment<T>(
-  request: unknown,
-  onProgress: (event: { stage: string; message: string; uploaded_bytes?: number; total_bytes?: number }) => void,
-): Promise<T> {
-  if (isTauri) {
-    const { Channel } = await import("@tauri-apps/api/core");
-    const channel = new Channel<Parameters<typeof onProgress>[0]>();
-    channel.onmessage = onProgress;
-    return tauriInvoke<T>("enroll_compute", { request, onProgress: channel });
-  }
-  const response = await fetch(webApiPath("/compute/enroll/stream"), {
-    method: "POST", credentials: "same-origin",
-    headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
-    body: JSON.stringify(request),
-  });
-  if (!response.ok) {
-    const payload = await response.json().catch(() => null);
-    throw new GatewayHttpError(response.status, payload?.error ?? i18n.t("workbench:gateway.enrollFailed", { status: response.status }));
-  }
-  if (!response.body) throw new Error(i18n.t("workbench:gateway.noStream"));
-  const { readSseJson } = await import("./gateway-stream");
-  try {
-  for await (const raw of readSseJson(response.body)) {
-    const event = raw as { type: string; stage: string; message: string; state: T; uploaded_bytes?: number; total_bytes?: number };
-    if (event.type === "progress") onProgress(event);
-    else if (event.type === "result") return event.state;
-    else if (event.type === "error") throw new GatewayHttpError(400, event.message);
-    else throw new Error(i18n.t("workbench:gateway.unrecognizedProgress"));
-  }
-  } catch (error) {
-    if (error instanceof GatewayHttpError) throw error;
-    throw new Error(i18n.t("workbench:gateway.progressDisconnected"));
-  }
-  throw new Error(i18n.t("workbench:gateway.progressDisconnected"));
-}
-
 /** Load an immutable compiler artifact through the authenticated transport. */
 export async function fetchManuscriptArtifact(projectId: string, buildId: string, kind: "pdf" = "pdf"): Promise<Uint8Array> {
   if (isTauri) {

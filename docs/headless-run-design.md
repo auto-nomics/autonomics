@@ -8,7 +8,6 @@
 会话循环、工具体系本身是 UI 无关的,但全部初始化逻辑绑在 ratatui `App` 的生命周期里
 (`crates/autonomics-tui/src/app/mod.rs:79`),导致:
 
-- benchmark(ReproBioBench)只能用纯 DAG 适配器绕过 agent(`token_count: 0`);
 - 脚本 / CI / 定时任务无法复用 agent 能力;
 - 与 BioMNI 调研中 "typed, auditable harness" 的核心主张不匹配——评测需要无人值守运行。
 
@@ -19,7 +18,7 @@
 
 - 多轮交互式 REPL(codex 同样把交互留给 TUI,exec 只做单 turn + resume);
 - 多 agent 网络编排(现有 `AgentNetwork` + `TerminationSpec` 的暴露留到后期);
-- 审批/沙箱策略层(autonomics 当前无此层;工具经容器执行已有隔离);
+- 审批/沙箱策略层(autonomics 当前无此层);
 - app-server 式 RPC 协议层(理由见 §1.2)。
 
 ## 1. 从 codex exec 借鉴的设计
@@ -186,8 +185,7 @@ cancelled}` + 退出码 2。
 - 超时:`tokio::time::timeout` 包住事件循环;触发 → `handle.cancel()`(协作式
   取消,agent 会发 `TurnAborted`)→ 宽限期(默认 30s)排空事件 →
   `shutdown_all_agents_and_wait`;
-- 宽限期内若仍未退出,直接 drop host 强制回收(容器工具由 container-runtime 层
-  自行清理,与 TUI 的 Ctrl+C 路径一致)。
+- 宽限期内若仍未退出,直接取消远端 turn 并退出,与 TUI 的 Ctrl+C 路径一致。
 
 ## 7. 会话恢复
 
@@ -244,7 +242,5 @@ agentik-core storage 已按 agent name 自动恢复并做 WAL replay
    per-run 隔离待未来 isolated gateway backend 重新设计。
 3. 结构化输出:agentik-sdk 的模型能力位未见 `supports_structured_output`;
    `--output-schema` 是否降级为 prompt 约定 + 本地 JSON 校验,待确认 SDK 能力。
-4. headless 下容器工具的资源约束(并发容器数、单容器超时)是否需要 CLI 覆盖,
-   还是完全沿用 profile 配置。
-5. TUI 的 HTTP API(`api-server`)在 headless 模式默认不启动,是否需要
+4. TUI 的 HTTP API(`api-server`)在 headless 模式默认不启动,是否需要
    `--http` 开关供外部观测。

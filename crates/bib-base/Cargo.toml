@@ -59,11 +59,6 @@ vfs = { path = "../vfs" }
 # `buildtime_bindgen` regenerates bindings from the installed headers.
 duckdb = { version = "1.20000", default-features = false, features = ["buildtime_bindgen"], optional = true }
 
-# DAG evidence-channel nodes (see `src/nodes/`); pulls no node-registry
-# features beyond the factory/node traits.
-dag-core = { path = "../dag-core" }
-arrow-array.workspace = true
-arrow-schema.workspace = true
 
 [lints]
 workspace = true
@@ -72,10 +67,8 @@ workspace = true
 # Enables live-API end-to-end tests (require network connectivity).
 e2e = []
 # Local PubMed DuckDB mirror (read-only, ~74 GB): registers a
-# `pubmed_local` literature source and the high-throughput DAG nodes.
+# `pubmed_local` literature source.
 pubmed_local = ["dep:duckdb"]
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["net", "io-util"] }
-# Test-only: constructing a `NodeCtx` needs a DataFusion runtime env.
-datafusion.workspace = true

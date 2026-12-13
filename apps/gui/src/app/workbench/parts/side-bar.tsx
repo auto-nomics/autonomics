@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 import { useTheme } from "@/hooks/use-theme";
 import { cycleThemeMode, type ThemeMode } from "@/lib/theme";
 import { Button } from "@/components/ui/button";
-import { openEditor, setContainer, useWorkbenchState, type ContainerId } from "../workbench-store";
+import { useWorkbenchState, type ContainerId } from "../workbench-store";
 import { openPalette } from "../command-registry";
 import { togglePanel } from "../workbench-store";
 import { isTauri } from "@/lib/is-tauri";
@@ -24,8 +24,8 @@ import { WindowControls } from "./window-controls";
 import "../builtin-views";
 import { workbenchView, useWorkbenchViews } from "../view-registry";
 import { moveWorkbenchView, useViewLayout, workbenchViewLocation } from "../view-layout";
-import { startViewDrag, viewDropTarget } from "../view-drag";
 import { ViewLocationMenu } from "../view-location-menu";
+import { viewDropTarget } from "../view-drag";
 
 
 
@@ -151,7 +151,6 @@ export function SideBar(props: {
             </div>
           </div>
           <SideBarContent container={container} mobile={props.mobile} onSpawn={props.onSpawn} />
-          <Button variant="ghost" className="justify-start" onClick={() => { setContainer("projects"); openEditor({ kind: "plugin-projects" }); }}>{t("sidebar.plugins")}</Button>
           <MobileDrawerFooter onLogout={props.onLogout} />
         </aside>
       </>
@@ -177,8 +176,8 @@ function SideBarContent({ container, mobile, onSpawn }: { container: ContainerId
   );
   return (
     <>
-      {!hideBibliographyHeader && container !== "wiki" && container !== "agents" && container !== "acp" && container !== "projects" && container !== "vfs" && <div className="flex h-10 shrink-0 items-center gap-2 border-b px-3">
-        <span draggable={container === "canvases"} onDragStart={event => { if (container === "canvases") startViewDrag(event, container); }} className="truncate text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+      {!hideBibliographyHeader && container !== "wiki" && container !== "agents" && container !== "acp" && container !== "vfs" && <div className="flex h-10 shrink-0 items-center gap-2 border-b px-3">
+        <span className="truncate text-xs font-semibold tracking-wide text-muted-foreground uppercase">
           {workbenchView(container)?.title}
         </span>
         <span className="flex-1" />

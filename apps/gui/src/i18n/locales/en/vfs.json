@@ -28,9 +28,6 @@
     "readOnlyBadge": "Read-only mount",
     "loading": "Loading…",
     "empty": "(empty)",
-    "backendLocal": "Local",
-    "groupTitle": "{{name}} · {{backend}}",
-    "groupTitleReadOnly": "{{name}} · {{backend}} · read-only",
     "newFolderPrompt": "Create a new folder under {{dir}}:",
     "newFilePrompt": "Create a new file under {{dir}}:",
     "newFolder": "New folder",
@@ -43,9 +40,6 @@
     "browserLabel": "VFS file browser",
     "readOnlyNotice": "{{dir}} is on a read-only mount; browsing and download only.",
     "treeLabel": "VFS directory tree"
-  },
-  "tree": {
-    "localTarget": "Local"
   },
   "api": {
     "uploadFailed": "Upload failed ({{status}})",

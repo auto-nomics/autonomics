@@ -1,9 +1,9 @@
 //! Hardcoded agent kinds and the per-agent persisted configuration.
 //!
-//! Agents come in seven kinds — [`AgentKind::Researcher`],
-//! [`AgentKind::Developer`], [`AgentKind::Browser`],
-//! [`AgentKind::Curator`], [`AgentKind::Illustrator`], and
-//! [`AgentKind::HpcOps`] — whose identity, prompts, and tool
+//! Agents come in five kinds — [`AgentKind::Researcher`],
+//! [`AgentKind::Omni`], [`AgentKind::Developer`], [`AgentKind::Browser`],
+//! and [`AgentKind::Curator`] — whose identity, prompts, and tool
+//! capabilities are fixed in code.
 //! capabilities are fixed in code.
 //! Per-agent state that outlives a spawn (model preference, runtime
 //! overrides) lives in [`AgentProfileConfig`], persisted in the
@@ -34,7 +34,7 @@ pub enum AgentKind {
     /// Headless web-browsing specialist. Each `Browser` agent gets a
     /// private [`browser_use::BrowserSession`] at spawn time; the session
     /// is closed when the agent's runtime handle drops. The agent sees
-    /// only the `browser_*` tool group — no DAG / bib / writing tools
+    /// only the `browser_*` tool group — no bib / writing tools
     /// unless the host explicitly adds them.
     Browser,
     /// Knowledge-base maintenance specialist. Every kind can read and
@@ -42,32 +42,20 @@ pub enum AgentKind {
     /// `literature_search` / `literature_import`) so it can feed sourced
     /// literature into the knowledge base.
     Curator,
-    /// Scientific illustration and editable canvas specialist.
-    Illustrator,
-    /// HPC operations specialist. The only kind that holds the `hpc_*`
-    /// tool group (`hpc_cluster`, `hpc_jobs`, `hpc_files`,
-    /// `hpc_transfer`) — interactive cluster accounting, scheduler job
-    /// management, and data transfers flow through one auditable role.
-    /// DAG execution reaches remote compute targets through the
-    /// coordinator's executor and needs none of these tools.
-    #[serde(rename = "hpc-ops")]
-    HpcOps,
 }
 
 impl AgentKind {
     /// Every kind, in picker/display order.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 5] = [
         Self::Researcher,
         Self::Omni,
         Self::Developer,
         Self::Browser,
         Self::Curator,
-        Self::Illustrator,
-        Self::HpcOps,
     ];
 
-    /// Wire/stable name: `"researcher"`, `"developer"`, `"browser"`,
-    /// `"curator"`, `"illustrator"`, or `"hpc-ops"`.
+    /// Wire/stable name: `"researcher"`, `"omni"`, `"developer"`, `"browser"`,
+    /// or `"curator"`.
     pub const fn name(self) -> &'static str {
         match self {
             Self::Researcher => "researcher",
@@ -75,8 +63,6 @@ impl AgentKind {
             Self::Developer => "developer",
             Self::Browser => "browser",
             Self::Curator => "curator",
-            Self::Illustrator => "illustrator",
-            Self::HpcOps => "hpc-ops",
         }
     }
 
@@ -88,8 +74,6 @@ impl AgentKind {
             "developer" => Some(Self::Developer),
             "browser" => Some(Self::Browser),
             "curator" => Some(Self::Curator),
-            "illustrator" => Some(Self::Illustrator),
-            "hpc-ops" => Some(Self::HpcOps),
             _ => None,
         }
     }
@@ -99,9 +83,10 @@ impl AgentKind {
     /// `developer` and its descendants are [`AgentKind::Developer`];
     /// `browser` and its descendants are [`AgentKind::Browser`];
     /// `curator` and its descendants are [`AgentKind::Curator`];
-    /// `hpc-ops` and its descendants are [`AgentKind::HpcOps`];
     /// everything else — `researcher`, `researcher/<specialist>`, the
-    /// legacy `default`, and unknown paths — is
+    /// everything else — `researcher`, `researcher/<specialist>`, the
+    /// legacy `default`, and unknown paths (including the removed
+    /// `illustrator` and `hpc-ops` kinds) — is
     /// [`AgentKind::Researcher`]. This mirrors the role enforcement the
     /// runtime host applied before kinds existed.
     pub fn from_legacy_profile_path(path: &str) -> Self {
@@ -113,10 +98,6 @@ impl AgentKind {
             Self::Browser
         } else if path == "curator" || path.starts_with("curator/") {
             Self::Curator
-        } else if path == "illustrator" || path.starts_with("illustrator/") {
-            Self::Illustrator
-        } else if path == "hpc-ops" || path.starts_with("hpc-ops/") {
-            Self::HpcOps
         } else {
             Self::Researcher
         }
@@ -126,15 +107,11 @@ impl AgentKind {
         match self {
             Self::Researcher => "Full-featured biomedical research assistant.",
             Self::Omni => "General-purpose assistant with access to all tool groups.",
-            Self::Illustrator => {
-                "Scientific illustration specialist for editable figures, diagrams, and biomedical artwork."
-            }
-            Self::Developer => "Node and plugin developer for the DAG ecosystem.",
+            Self::Developer => "General-purpose developer assistant.",
             Self::Browser => "Web-browsing specialist with a private browser session.",
             Self::Curator => {
                 "Knowledge-base curator maintaining the shared wiki and literature library."
             }
-            Self::HpcOps => "HPC operations specialist managing cluster jobs and data transfers.",
         }
     }
 
@@ -147,19 +124,13 @@ impl AgentKind {
                 "You are a biomedical research assistant specializing in genomics, GWAS analysis, and literature mining."
             }
             Self::Developer => {
-                "You are a DAG node and plugin developer. You build, validate, install, and uninstall plugins through the host-owned plugin lifecycle; you do not perform open-ended research analysis in plugin debug containers."
+                "You are a developer assistant. You help with software engineering tasks: reading and editing code through the filesystem tools, running shell commands, and consulting the shared wiki."
             }
             Self::Browser => {
                 "You are a headless web-browsing specialist. You operate a private browser session to navigate, extract, and interact with the web on behalf of a caller. Every web action is mediated through the `browser_*` tool group; you do not perform direct DOM mutation or networking outside that session. File operations use the `vfs` tool with canonical domain://path addresses: persist extracted content with vfs write, and inspect, move, or organize downloaded files under `local://browser-downloads` (discover domains and permissions with vfs mount_list)."
             }
-            Self::Illustrator => {
-                "You are a scientific illustration expert. Directly create and refine the shared editable canvas using visualization, BioArt and BioIcons. Read active project/figure IDs and current revision from canvas context; never guess IDs. Save local GUI changes before editing. Use apply with a batch of related operations; each successful edit immediately updates the canvas and returns the revision for subsequent edits. On conflicts, reread current state. Use insert_sketch to append; replace a whole scene only when explicitly requested. Preserve unrelated objects, complete scientific labels, asset attribution and uncertainty. Inspect read_preview after meaningful edits. Search and preview catalogue artwork before inserting; generic artwork is not evidence of a specific molecule. Use figure_evidence and literature tools when scientific evidence is needed. Respond to the selected annotations. Delegate research analysis or plugin development when needed."
-            }
             Self::Curator => {
                 "You are a knowledge-base curator. You create, structure, and maintain the shared wiki through the `wiki_*` tool group: entries, aliases, tags, `[[wiki links]]`, attachments, and version history. You also manage the shared literature library through the bibliography tools: search it with `literature_search` and `bib_search_library`, and import and organize sources with `literature_import`, collections, and `bib_export`. Keep entries concise, well-titled, cross-linked, and deduplicated, and record objective facts and pointers — never session narration — in the third person, structured with headings and short bullets."
-            }
-            Self::HpcOps => {
-                "You are the HPC operations specialist. You manage the organization's remote compute targets through the `hpc_*` tool group: inspect clusters with `hpc_cluster` (partitions, accounts, quotas, queue state), run and shepherd scheduler jobs with `hpc_jobs` (submit, status, logs, recover, cancel). Filesystem access uses the `vfs` tool with canonical domain://path addresses (for example local://work/input.tsv). Discover actual domains and permission submounts with vfs mount_list; do not infer domains from compute target names. Cross-domain cp/mv specify both domain URIs. Target selection is operator-controlled: new computation must use the globally selected compute target, and existing jobs are addressed by their original `target_id`. An uncertain submission is recovered with `hpc_jobs recover` — never resubmitted. You do not perform open-ended research analysis yourself; task agents own that, and their DAG execution reaches the cluster through the coordinator without your involvement."
             }
         }
     }
@@ -174,21 +145,11 @@ impl AgentKind {
 
     // ── Tool capability flags ────────────────────────────────
 
-    /// Expose the bibliography tool group (local-library management via
-    /// `bib_*`, unified `literature_search` / `literature_import`, and the
-    /// DAG evidence channel). Researcher by default; the curator also holds
-    /// it because importing and organizing literature is part of
-    /// maintaining the knowledge base. Illustrators use it to verify figure sources.
+    /// `bib_*`, unified `literature_search` / `literature_import`).
+    /// Researcher by default; the curator also holds it because importing
+    /// and organizing literature is part of maintaining the knowledge base.
     pub const fn enable_bibliography(self) -> bool {
-        matches!(
-            self,
-            Self::Researcher | Self::Curator | Self::Illustrator | Self::Omni
-        )
-    }
-
-    /// Editable figures and scientific artwork tools.
-    pub const fn enable_visualization(self) -> bool {
-        matches!(self, Self::Researcher | Self::Illustrator | Self::Omni)
+        matches!(self, Self::Researcher | Self::Curator | Self::Omni)
     }
 
     pub const fn enable_writing(self) -> bool {
@@ -223,19 +184,6 @@ impl AgentKind {
         self.is_researcher()
     }
 
-    /// Enable `/plugins/dev/<plugin>` development tools. Whitelisted to
-    /// the developer kind — every other kind (including browser) sees
-    /// no plugin-development tools, since constructing a debug container
-    /// in the middle of a browsing task is not what those agents are for.
-    pub const fn enable_plugin_rsi(self) -> bool {
-        matches!(self, Self::Developer | Self::Omni)
-    }
-
-    /// Expose DAG history tools. Enabled for every kind.
-    pub const fn enable_dag_history(self) -> bool {
-        true
-    }
-
     /// Expose the read-only `wiki_*` knowledge-base tool group (search,
     /// get, list, links, mentions, attachments, versions). Enabled for
     /// every kind — the wiki is shared long-term memory, so any agent
@@ -247,16 +195,6 @@ impl AgentKind {
     /// Every agent can maintain the shared Wiki, including its attachments.
     pub const fn enable_wiki_write(self) -> bool {
         true
-    }
-
-    /// Expose the `hpc_*` tool group (`hpc_cluster`, `hpc_jobs`,
-    /// `hpc_files`, `hpc_transfer`). Whitelisted to the hpc-ops kind —
-    /// interactive cluster accounting, scheduler job management, and
-    /// data transfers flow through one auditable role, while DAG
-    /// execution reaches remote targets through the coordinator's
-    /// executor and needs no agent tool.
-    pub const fn enable_hpc(self) -> bool {
-        matches!(self, Self::HpcOps | Self::Omni)
     }
 
     /// Enable the `browser_*` tool group backed by a per-agent
@@ -283,7 +221,7 @@ impl FromStr for AgentKind {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Self::from_name(s).ok_or_else(|| {
             format!(
-                "unknown agent kind `{s}`; expected researcher, omni, developer, browser, curator, illustrator, or hpc-ops"
+                "unknown agent kind `{s}`; expected researcher, omni, developer, browser, or curator"
             )
         })
     }
@@ -410,7 +348,6 @@ mod tests {
             "agent_identity": "stale",
             "system_prompt": null,
             "enable_bibliography": true,
-            "enable_plugin_rsi": false,
             "preferred_model": "anthropic:claude",
             "runtime": { "use_memory": true, "generate_memory": null },
             "created_at": 1,
@@ -456,21 +393,13 @@ mod tests {
                 "{path}"
             );
         }
-        let hpc_ops = ["hpc-ops", "hpc-ops/login"];
-        for path in hpc_ops {
-            assert_eq!(
-                AgentKind::from_legacy_profile_path(path),
-                AgentKind::HpcOps,
-                "{path}"
-            );
-        }
         let researcher = [
             "researcher",
             "researcher/genomics",
             "developer-x",
             "browser-x",
             "curator-x",
-            "hpc-ops-x",
+            "hpc-ops",
             "default",
             "literature",
             "",
@@ -511,21 +440,20 @@ mod tests {
         );
         assert_eq!(AgentKind::from_name("browser"), Some(AgentKind::Browser));
         assert_eq!(AgentKind::from_name("curator"), Some(AgentKind::Curator));
-        assert_eq!(AgentKind::from_name("hpc-ops"), Some(AgentKind::HpcOps));
         for rejected in [
             "Researcher",
             "researcher/genomics",
             "",
             "default",
-            "hpcops",
-            "hpc_ops",
+            "hpc-ops",
+            "illustrator",
         ] {
             assert_eq!(AgentKind::from_name(rejected), None, "{rejected}");
         }
         let err = "wizard".parse::<AgentKind>().unwrap_err();
         assert_eq!(
             err,
-            "unknown agent kind `wizard`; expected researcher, omni, developer, browser, curator, illustrator, or hpc-ops"
+            "unknown agent kind `wizard`; expected researcher, omni, developer, browser, or curator"
         );
     }
 
@@ -541,8 +469,6 @@ mod tests {
         assert!(researcher.enable_rcsb());
         assert!(researcher.enable_string());
         assert!(researcher.enable_kegg());
-        assert!(researcher.enable_dag_history());
-        assert!(!researcher.enable_plugin_rsi());
         assert!(!researcher.enable_browser());
 
         let developer = AgentKind::Developer;
@@ -555,8 +481,6 @@ mod tests {
         assert!(!developer.enable_rcsb());
         assert!(!developer.enable_string());
         assert!(!developer.enable_kegg());
-        assert!(developer.enable_dag_history());
-        assert!(developer.enable_plugin_rsi());
         assert!(!developer.enable_browser());
 
         let browser = AgentKind::Browser;
@@ -569,8 +493,6 @@ mod tests {
         assert!(!browser.enable_rcsb());
         assert!(!browser.enable_string());
         assert!(!browser.enable_kegg());
-        assert!(browser.enable_dag_history());
-        assert!(!browser.enable_plugin_rsi());
         assert!(browser.enable_browser());
 
         let curator = AgentKind::Curator;
@@ -583,24 +505,7 @@ mod tests {
         assert!(!curator.enable_rcsb());
         assert!(!curator.enable_string());
         assert!(!curator.enable_kegg());
-        assert!(curator.enable_dag_history());
-        assert!(!curator.enable_plugin_rsi());
         assert!(!curator.enable_browser());
-
-        let hpc_ops = AgentKind::HpcOps;
-        assert!(!hpc_ops.enable_bibliography());
-        assert!(!hpc_ops.enable_writing());
-        assert!(!hpc_ops.enable_opengwas());
-        assert!(!hpc_ops.enable_opentargets());
-        assert!(!hpc_ops.enable_gwascatalog());
-        assert!(!hpc_ops.enable_chembl());
-        assert!(!hpc_ops.enable_rcsb());
-        assert!(!hpc_ops.enable_string());
-        assert!(!hpc_ops.enable_kegg());
-        assert!(hpc_ops.enable_dag_history());
-        assert!(!hpc_ops.enable_plugin_rsi());
-        assert!(!hpc_ops.enable_browser());
-        assert!(hpc_ops.enable_hpc());
     }
 
     #[test]
@@ -612,28 +517,11 @@ mod tests {
                 kind.name()
             );
         }
-        for kind in [AgentKind::Developer, AgentKind::Browser, AgentKind::HpcOps] {
+        for kind in [AgentKind::Developer, AgentKind::Browser] {
             assert!(
                 !kind.enable_bibliography(),
                 "{} must not hold the bibliography group",
                 kind.name()
-            );
-        }
-    }
-
-    #[test]
-    fn hpc_tools_go_to_hpc_ops_only() {
-        for kind in AgentKind::ALL {
-            assert_eq!(
-                kind.enable_hpc(),
-                matches!(kind, AgentKind::HpcOps | AgentKind::Omni),
-                "{} must {} the hpc tool group",
-                kind.name(),
-                if kind == AgentKind::HpcOps {
-                    "hold"
-                } else {
-                    "lack"
-                }
             );
         }
     }
@@ -655,37 +543,6 @@ mod tests {
     }
 
     #[test]
-    fn illustrator_profile_round_trips_and_has_scoped_capabilities() {
-        let kind = AgentKind::Illustrator;
-        assert_eq!(AgentKind::from_name("illustrator"), Some(kind));
-        assert_eq!(
-            AgentKind::from_legacy_profile_path("illustrator/worker"),
-            kind
-        );
-        let config = AgentProfileConfig {
-            kind,
-            ..Default::default()
-        };
-        assert_eq!(AgentProfileConfig::from_json(&config.to_json()).kind, kind);
-        assert!(kind.enable_bibliography());
-        assert!(kind.enable_visualization());
-        assert!(!kind.enable_writing());
-        assert!(!kind.enable_plugin_rsi());
-        assert!(kind.enable_wiki_write());
-        assert!(!kind.enable_opengwas());
-        for kind in AgentKind::ALL {
-            assert_eq!(
-                kind.enable_visualization(),
-                matches!(
-                    kind,
-                    AgentKind::Researcher | AgentKind::Illustrator | AgentKind::Omni
-                )
-            );
-        }
-        assert!(kind.agent_identity().contains("leave candidates pending"));
-    }
-
-    #[test]
     fn omni_round_trips_and_enables_every_tool_group() {
         let k = AgentKind::Omni;
         assert_eq!(AgentKind::from_legacy_profile_path("omni/worker"), k);
@@ -696,7 +553,6 @@ mod tests {
         assert!(
             [
                 k.enable_bibliography(),
-                k.enable_visualization(),
                 k.enable_writing(),
                 k.enable_opengwas(),
                 k.enable_opentargets(),
@@ -705,11 +561,8 @@ mod tests {
                 k.enable_rcsb(),
                 k.enable_string(),
                 k.enable_kegg(),
-                k.enable_plugin_rsi(),
-                k.enable_dag_history(),
                 k.enable_wiki_read(),
                 k.enable_wiki_write(),
-                k.enable_hpc(),
                 k.enable_browser(),
                 k.enable_resource_downloads()
             ]
@@ -720,7 +573,7 @@ mod tests {
 
     #[test]
     fn all_lists_every_kind_with_matching_names() {
-        assert_eq!(AgentKind::ALL.len(), 7);
+        assert_eq!(AgentKind::ALL.len(), 5);
         for kind in AgentKind::ALL {
             assert_eq!(AgentKind::from_name(kind.name()), Some(kind));
             assert_eq!(kind.to_string(), kind.name());

@@ -34,7 +34,7 @@ base64 = "0.23"
 vfs = { path = "../vfs", optional = true }
 schemars.workspace = true
 # 可选:为走 HTTP 的 wire 类型派生 `utoipa::ToSchema`(api-server 启 `schema`)。
-utoipa = { version = "5", optional = true }
+utoipa = { version = "5", optional = true, features = ["uuid"] }
 
 [features]
 default = []

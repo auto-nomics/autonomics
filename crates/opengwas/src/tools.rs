@@ -65,7 +65,8 @@ mod deregistration_tests {
     #[test]
     fn only_download_files_remains_registered() {
         let storage = Arc::new(vfs::OpendalFileStorage::new_temp());
-        let client = Arc::new(crate::OpengwasClient::new(None).unwrap());
+        // The registration surface does not depend on authentication.
+        let client = Arc::new(crate::OpengwasClient::new_no_auth().unwrap());
         let names: Vec<_> = opengwas_registrations(client, storage)
             .into_iter()
             .map(|registration| registration.definition.name)

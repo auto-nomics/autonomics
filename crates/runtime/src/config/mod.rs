@@ -9,7 +9,6 @@
 //! ## Module layout (one configuration unit per submodule)
 //!
 //! - [`defaults`] — hard-coded default paths/filenames and env-var names.
-//! - [`rsi`] — plugin RSI + environment-development configuration.
 //! - [`runtime`] — the resolved [`RuntimeConfig`] and env/default resolution.
 //! - [`builder`] — the [`RuntimeConfigBuilder`] overlay.
 //! - [`prompt`] — system-prompt sections and [`build_system_prompt`].
@@ -43,22 +42,17 @@
 mod builder;
 mod defaults;
 mod prompt;
-mod rsi;
 mod runtime;
-pub(crate) mod slurm;
 
 pub use builder::RuntimeConfigBuilder;
 pub use defaults::{
     ENV_ACP_DB, ENV_APP_DB, ENV_BIB_DB, ENV_BROWSER_DOWNLOAD_DIR, ENV_DATA_DIR,
     ENV_GENERATE_MEMORY, ENV_HTTP_CONNECT_TIMEOUT_SECS, ENV_HTTP_PROXY,
     ENV_HTTP_REQUEST_TIMEOUT_SECS, ENV_HTTP_USER_AGENT, ENV_KNOWLEDGE_DB, ENV_OPENGWAS_CACHE_DIR,
-    ENV_OPENGWAS_TOKEN, ENV_STATE_DIR, ENV_USE_MEMORY, ENV_WIKI_DB, SSH_VAULT_FILE,
-    fixed_ssh_vault_path,
+    ENV_OPENGWAS_TOKEN, ENV_STATE_DIR, ENV_USE_MEMORY, ENV_WIKI_DB,
 };
 pub use prompt::{PromptCapabilities, build_system_prompt, default_system_prompt};
-pub use rsi::{EnvironmentDevConfig, PluginRsiConfig};
 pub use runtime::RuntimeConfig;
-pub use slurm::SlurmConfig;
 
 #[cfg(test)]
 mod tests;

@@ -25,9 +25,7 @@ pub(super) struct DelegateToInput {
     /// Name of the target agent: a direct child's short name (e.g. \
     /// "worker") or full path (e.g. "/root/you/worker").
     pub(super) agent_name: String,
-    /// The task to send. For node/plugin development, include the requested \
-    /// interface, acceptance criteria, and synthetic fixture instead of real \
-    /// research data.
+    /// The task to send.
     task: String,
 }
 

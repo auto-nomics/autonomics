@@ -385,6 +385,8 @@ pub struct Build {
     pub synctex: bool,
 }
 
+// The module predates the lint: later helpers are shared by the tests below.
+#[allow(clippy::items_after_test_module)]
 #[cfg(test)]
 mod tests {
     use super::*;

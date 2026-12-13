@@ -563,8 +563,6 @@ async fn swagger_docs_expose_the_gateway_api() {
         "/api/v1/agents/{name}/shutdown",
         "/api/v1/agents/{name}/model",
         "/api/v1/agents/{name}/config",
-        "/api/v1/agents/{name}/dag",
-        "/api/v1/agents/{name}/flow",
         "/api/v1/agents/{name}/context",
         "/api/v1/agents/{agent_id}/sessions/{session_id}/history",
         "/api/v1/agents/{agent_id}/sessions/{session_id}/plan",
@@ -585,13 +583,6 @@ async fn swagger_docs_expose_the_gateway_api() {
         "/api/v1/model-config/gemini/refresh",
         "/api/v1/model-config/providers/{name}/catalog",
         "/api/v1/settings",
-        "/api/v1/plugins",
-        "/api/v1/plugins/{name}/install",
-        "/api/v1/plugins/environments",
-        "/api/v1/plugins/environments/dockerhub",
-        "/api/v1/plugins/environments/dockerhub/tag",
-        "/api/v1/plugins/environments/approve",
-        "/api/v1/plugins/environments/{id}",
         "/api/v1/events",
         "/api/v1/vfs/list",
         "/api/v1/vfs/stat",
@@ -602,8 +593,6 @@ async fn swagger_docs_expose_the_gateway_api() {
         "/api/v1/vfs/entry",
         "/api/v1/vfs/move",
         "/api/v1/vfs/copy",
-        "/api/v1/plugins/{name}/uninstall",
-        "/api/v1/plugins/{name}/rollback",
     ];
     for path in expected_paths {
         assert!(
@@ -999,74 +988,6 @@ async fn model_groups_round_trip_and_refuse_deletion_while_selected() {
     daemon.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn deleting_compute_target_keeps_history_and_requires_another_active_target() {
-    let daemon = start_mock_gateway("ok").await;
-    let client = daemon.client();
-    let initial = client.compute_status().await.unwrap();
-    assert!(
-        serde_json::to_value(initial.state)
-            .unwrap()
-            .get("revision")
-            .is_none()
-    );
-    let _saved = client.save_compute_target_json(&serde_json::json!({"id":"other","name":"Other","enabled":true,"backend":{"type":"local"}})).await.unwrap();
-    let _selected = client
-        .select_compute_target_by_id("other".into())
-        .await
-        .unwrap();
-    assert!(client.delete_compute_target("other").await.is_err());
-    let _selected = client
-        .select_compute_target_by_id("local".into())
-        .await
-        .unwrap();
-    let deleted = client.delete_compute_target("other").await.unwrap();
-    assert!(deleted.deleted_target_ids.contains("other"));
-    assert!(deleted.targets.iter().any(|target| target.id == "other"));
-    assert!(
-        client
-            .select_compute_target_by_id("other".into())
-            .await
-            .is_err()
-    );
-    daemon.stop().await;
-}
-
-// ── HPC site config ─────────────────────────────────────────────────────
-
-/// GET serves the effective snapshot; PUT persists the profile atomically,
-/// flags `pending_restart`, and leaves the live config untouched until a
-/// restart. Invalid values are rejected without writing.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn hpc_config_round_trip_marks_pending_restart() {
-    let gateway_daemon = start_mock_gateway("ok").await;
-    let client = gateway_daemon.client();
-    let before = client.hpc_config().await.unwrap();
-    assert_eq!(before["target_id"], "local");
-    assert_eq!(before["editable"], false);
-    let bad = client
-        .update_hpc_config(
-            &serde_json::json!({"target_id":"local","config":{"ssh_host":"example"}}),
-        )
-        .await;
-    assert!(bad.is_err(), "a local target cannot be edited as Slurm");
-    gateway_daemon.stop().await;
-}
-
-/// Unknown profile fields fail closed — a typo must not silently disable a
-/// production setting.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn hpc_config_rejects_unknown_fields() {
-    let gateway_daemon = start_mock_gateway("ok").await;
-    let client = gateway_daemon.client();
-    let err = client
-        .update_hpc_config(&serde_json::json!({"nonsense_field": 1}))
-        .await;
-    assert!(err.is_err(), "unknown profile fields must be rejected");
-
-    gateway_daemon.stop().await;
-}
-
 // ── VFS browser endpoints ─────────────────────────────────────────────
 
 /// Read-side VFS endpoints over the wire: list, stat, mounts, text and
@@ -1303,7 +1224,7 @@ async fn vfs_read_endpoints_list_stat_stream_and_bound_text() {
 
 /// Write-side VFS endpoints over the wire: mkdir → upload → conflict
 /// save → download byte-parity → move → delete, plus the read-only
-/// 403 (via the /plugins/active identity mount when present).
+/// 403 (via a read-only mount).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn vfs_write_endpoints_manage_files_and_refuse_read_only_mounts() {
     let gateway_daemon = start_mock_gateway("x").await;
@@ -1426,7 +1347,7 @@ async fn vfs_write_endpoints_manage_files_and_refuse_read_only_mounts() {
     assert_eq!(root.status(), 400);
 
     // Read-only mounts reject every mutation. The harness manifest
-    // always carries a read-only mount (e.g. /plugins/active); if the
+    // always carries a read-only mount; if the
     // layout ever changes, fall back to any read_only entry from
     // /vfs/mounts.
     let mounts: serde_json::Value = auth(http.get(format!("{base}/api/v1/vfs/mounts")))
@@ -1473,260 +1394,6 @@ async fn vfs_write_endpoints_manage_files_and_refuse_read_only_mounts() {
     }
 
     gateway_daemon.stop().await;
-}
-
-/// Plugin management over the wire against a real RuntimeHost rsi: a host
-/// directory is frozen into a snapshot, listed, replaced, rolled back and
-/// uninstalled — and the development routes are gone.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn plugin_management_installs_rolls_back_and_uninstalls() {
-    let gateway_daemon = start_mock_gateway("x").await;
-    let base = format!("http://{}", gateway_daemon.addr);
-    let http = reqwest::Client::new();
-    let token = &gateway_daemon.token;
-    let auth = |request: reqwest::RequestBuilder| request.bearer_auth(token);
-
-    // A finished plugin tree: the agent scaffold, detached from its store.
-    let scratch = tempfile::tempdir().unwrap();
-    let store = plugin_rsi::PluginStore::open_with_layout(
-        plugin_rsi::PluginStateLayout::v2(scratch.path()),
-        "main",
-        "test",
-        "test@example.com",
-    );
-    let mut catalog = plugin_rsi::EnvironmentCatalog::default();
-    catalog.insert(
-        "alpine",
-        plugin_rsi::Environment {
-            reference: "docker.io/library/alpine@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".into(),
-            interpreters: vec!["sh".into()],
-        },
-    );
-    store
-        .create_scaffolded("wire-plugin", "alpine", "wire fixture", &catalog)
-        .unwrap();
-    let source = tempfile::tempdir().unwrap();
-    let directory = source.path().join("wire-plugin");
-    copy_plugin_tree(&store.root().join("wire-plugin"), &directory);
-    let directory = directory.display().to_string();
-
-    // Exactly one source is required.
-    let ambiguous = auth(http.post(format!("{base}/api/v1/plugins/wire-plugin/install")))
-        .json(&serde_json::json!({}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(ambiguous.status(), 400);
-
-    // Install freezes a snapshot: nothing lands in the development root.
-    let installed = auth(http.post(format!("{base}/api/v1/plugins/wire-plugin/install")))
-        .json(&serde_json::json!({ "directory": directory }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(installed.status(), 200, "install: {installed:?}");
-    let installed: serde_json::Value = installed.json().await.unwrap();
-    let kinds = installed["kinds"].as_array().unwrap();
-    assert_eq!(kinds.len(), 1);
-    let first = installed["source"]["path"].as_str().unwrap().to_string();
-
-    let listed = || {
-        let base = base.clone();
-        let token = token.clone();
-        async move {
-            let plugins = reqwest::Client::new()
-                .get(format!("{base}/api/v1/plugins"))
-                .bearer_auth(token)
-                .send()
-                .await
-                .unwrap()
-                .json::<serde_json::Value>()
-                .await
-                .unwrap();
-            plugins["plugins"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|plugin| plugin["name"] == "wire-plugin")
-                .cloned()
-        }
-    };
-    let wire = listed().await.expect("managed plugin is listed");
-    assert!(wire["source"]["path"].as_str().unwrap().starts_with('/'));
-
-    // A second install replaces the first and becomes undoable.
-    std::fs::write(
-        std::path::Path::new(&directory).join("scripts/demo.sh"),
-        "#!/bin/sh\necho replaced\n",
-    )
-    .unwrap();
-    let replaced = auth(http.post(format!("{base}/api/v1/plugins/wire-plugin/install")))
-        .json(&serde_json::json!({ "directory": directory }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(replaced.status(), 200);
-    let rolled_back = auth(http.post(format!("{base}/api/v1/plugins/wire-plugin/rollback")))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(rolled_back.status(), 200);
-    let rolled_back: serde_json::Value = rolled_back.json().await.unwrap();
-    assert_eq!(rolled_back["source"]["path"].as_str().unwrap(), first);
-
-    let uninstalled = auth(http.post(format!("{base}/api/v1/plugins/wire-plugin/uninstall")))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(uninstalled.status(), 200);
-    assert!(listed().await.is_none(), "uninstalled plugin is gone");
-    let again = auth(http.post(format!("{base}/api/v1/plugins/wire-plugin/uninstall")))
-        .send()
-        .await
-        .unwrap();
-    let again_status = again.status();
-    let again_body = again.text().await.unwrap();
-    assert_eq!(again_status, 404, "second uninstall: {again_body}");
-
-    // The user-facing development surface no longer exists.
-    for (method, path) in [
-        ("GET", "/api/v1/plugin-projects"),
-        ("POST", "/api/v1/plugin-projects"),
-        ("GET", "/api/v1/plugin-projects/wire-plugin/files"),
-        ("POST", "/api/v1/plugin-projects/wire-plugin/validate"),
-        ("POST", "/api/v1/plugin-projects/wire-plugin/activate"),
-        ("GET", "/api/v1/plugin-projects/wire-plugin/dev-session"),
-        ("GET", "/api/v1/plugin-projects/wire-plugin/terminal"),
-        ("POST", "/api/v1/plugins/wire-plugin/fork"),
-    ] {
-        let request = match method {
-            "GET" => http.get(format!("{base}{path}")),
-            _ => http.post(format!("{base}{path}")),
-        };
-        let response = auth(request).send().await.unwrap();
-        assert_eq!(response.status(), 404, "{method} {path}");
-    }
-
-    gateway_daemon.stop().await;
-}
-
-fn copy_plugin_tree(source: &std::path::Path, destination: &std::path::Path) {
-    if source.file_name().is_some_and(|name| name == ".git") {
-        return;
-    }
-    std::fs::create_dir_all(destination).unwrap();
-    for entry in std::fs::read_dir(source).unwrap() {
-        let entry = entry.unwrap();
-        if entry.file_type().unwrap().is_dir() {
-            copy_plugin_tree(&entry.path(), &destination.join(entry.file_name()));
-        } else {
-            std::fs::copy(entry.path(), destination.join(entry.file_name())).unwrap();
-        }
-    }
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn visualization_projects_require_auth_and_persist_revisions() {
-    use serde_json::{Value, json};
-    let gateway = start_mock_gateway("ok").await;
-    let http = reqwest::Client::new();
-    let base = format!("http://{}/api/v1/visualization", gateway.addr);
-    let queued = http
-        .get(format!("{base}/proposal-preview-requests"))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(queued.status(), reqwest::StatusCode::UNAUTHORIZED);
-    let queued: Value = http
-        .get(format!("{base}/proposal-preview-requests"))
-        .bearer_auth(&gateway.token)
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(queued, json!([]));
-    let response = http.get(format!("{base}/projects")).send().await.unwrap();
-    assert_eq!(response.status(), reqwest::StatusCode::UNAUTHORIZED);
-    let response = http
-        .post(format!("{base}/projects"))
-        .bearer_auth(&gateway.token)
-        .json(&json!({"id":"study","title":"Study"}))
-        .send()
-        .await
-        .unwrap();
-    assert!(response.status().is_success());
-    let figure: Value = http
-        .post(format!("{base}/projects/study/figures"))
-        .bearer_auth(&gateway.token)
-        .json(&json!({"title":"Cell","format":"excalidraw/v2","document":{"elements":[]}}))
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    let url = format!(
-        "{base}/projects/study/figures/{}",
-        figure["id"].as_str().unwrap()
-    );
-    let updated: Value = http.post(format!("{url}/operations")).bearer_auth(&gateway.token)
-        .json(&json!({"expected_revision":1,"operations":[{"op":"add","element":{"id":"cell","type":"ellipse"}}]}))
-        .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
-    assert_eq!(updated["revision"], 2);
-    let stale = http
-        .post(format!("{url}/operations"))
-        .bearer_auth(&gateway.token)
-        .json(&json!({"expected_revision":1,"operations":[]}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(stale.status(), reqwest::StatusCode::CONFLICT);
-    let scene: Value = http
-        .get(&url)
-        .bearer_auth(&gateway.token)
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(scene["scene"]["document"]["elements"][0]["id"], "cell");
-    let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==";
-    http.put(format!("{url}/revisions/2/preview"))
-        .bearer_auth(&gateway.token)
-        .json(&json!({"dataURL":png}))
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap();
-    let preview: Value = http
-        .get(format!("{url}/revisions/2/preview"))
-        .bearer_auth(&gateway.token)
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(preview["dataURL"], png);
-    let stale_preview = http
-        .put(format!("{url}/revisions/1/preview"))
-        .bearer_auth(&gateway.token)
-        .json(&json!({"dataURL":png}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(stale_preview.status(), reqwest::StatusCode::CONFLICT);
-    gateway.stop().await;
 }
 
 /// A committed wiki write surfaces on the one shared SSE stream as a

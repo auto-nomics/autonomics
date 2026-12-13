@@ -14,31 +14,17 @@ use agentik_core::profile::{AgentKind, AgentProfileConfig};
 use agentik_core::storage::AgentStorage;
 use arc_swap::{ArcSwap, ArcSwapOption};
 use browser_use::{BrowserOptions, BrowserSession};
-use container_runtime::ContainerExecutionInfra;
-use data_engine::dag::DagHistory;
-use data_engine::dag::execution as dag_execution;
-use data_engine::data_engine::DataEngine;
-use data_engine::runtime::DataEngineManager;
-use environment_manager::{
-    EnvironmentDevInfra, EnvironmentRegistry, ImageRegistryConfig, PodmanImagePublisher,
-    SharedImagePublisher,
-};
 use rcsb::RcsbClient;
 use resource_downloader::DownloadManager;
 use vfs::OpendalFileStorage;
 use wiki::service::WikiHandle;
 
-use crate::config::{PromptCapabilities, RuntimeConfig};
+use crate::config::RuntimeConfig;
 use crate::error::{Error, Result};
 
-use super::bundles::build_bundle_registry;
-use super::gc::{
-    spawn_container_gc, spawn_dag_task_gc, spawn_environment_distiller, spawn_plugin_distiller,
-};
 use super::vfs_setup::{
-    BROWSER_DOWNLOAD_VFS_PATH, agent_vfs_principal, browser_download_root, build_vfs_with_catalog,
+    BROWSER_DOWNLOAD_VFS_PATH, agent_vfs_principal, browser_download_root, build_vfs,
 };
-
 /// Cache of per-agent [`BrowserSession`]s.
 ///
 /// Each browser-kind agent owns a strong `Arc<BrowserSession>` through the
@@ -68,37 +54,14 @@ impl BrowserPool {
         self.by_path.get(path).is_some_and(|w| w.strong_count() > 0)
     }
 }
-
 /// Process-level shared infrastructure created once and reused by all agents.
 ///
 /// Cloning is cheap — every field is `Arc`-backed.
 #[derive(Clone)]
 pub struct SharedInfra {
-    /// Ordinary compute-target registry. `None` when no catalog exists and
-    /// no target is enrolled; executors then fall back to `config.slurm`.
-    pub compute: Arc<crate::compute::ComputeRegistry>,
-    /// Per-agent session manager — each agent gets its own DAG actor task,
-    /// fully isolated from other agents. Heavy infrastructure (NodeRegistry,
-    /// DagHistory, RuntimeEnv) is shared via `Arc`.
-    pub engine_manager: Arc<DataEngineManager>,
     pub file_storage: Arc<OpendalFileStorage>,
-    /// Operator-enabled ordinary account tools, shared across agent restarts.
-    hpc_notifications: Arc<crate::hpc_monitor::NotificationRouter>,
     /// Unix-style virtual filesystem mounted under `vfs://`.
     pub vfs: Arc<vfs::MountedObjectStore>,
-    /// Remote catalog access plus the local package cache. `None` when the
-    /// catalog is absent or disabled.
-    pub catalog: Option<Arc<crate::catalog_tools::CatalogState>>,
-    /// Process-wide Podman connection and immutable panel cache shared by
-    /// all DAG sessions.
-    pub container_execution: Arc<ContainerExecutionInfra>,
-    /// Unified plugin request, development, publication, and registration.
-    pub rsi: Arc<plugin_rsi::PluginInfra>,
-    /// Shared catalog of digest-pinned container environments.
-    pub environment_registry: EnvironmentRegistry,
-    /// Environment (image) development subsystem; `None` when disabled in
-    /// configuration, in which case agents receive no environment tools.
-    pub environment_dev: Option<Arc<EnvironmentDevInfra>>,
     pub storage: Arc<dyn AgentStorage>,
     /// Process-wide RCSB PDB HTTP client shared by every enabled agent.
     pub rcsb: Arc<RcsbClient>,
@@ -114,7 +77,6 @@ pub struct SharedInfra {
     /// `file_storage` 的 `wiki-attachments` 虚拟目录)。无条件启用:
     /// 每个 agent 挂读组工具,REST 端点始终可用。
     pub wiki: Arc<WikiHandle>,
-    pub visualization_db: std::path::PathBuf,
     /// The tokio runtime handle (for spawning agent tasks).
     pub runtime_handle: tokio::runtime::Handle,
     /// Optional host control for agent tools. Set by RuntimeHost when
@@ -134,8 +96,6 @@ pub struct SharedInfra {
     /// template and tweaks it (today: nothing — per-agent overrides
     /// belong on `AgentProfileConfig` once we have a use case).
     pub(super) browser_options_template: BrowserOptions,
-    /// The resolved startup Slurm configuration snapshot.
-    pub slurm_config: crate::config::SlurmConfig,
     /// The resolved configuration's state directory.
     pub state_dir: std::path::PathBuf,
 }
@@ -143,148 +103,15 @@ pub struct SharedInfra {
 impl SharedInfra {
     /// Open all shared resources from a global [`RuntimeConfig`].
     ///
-    /// The config's `data_dir`, `state_dir`, `agent_db`, and feature flags
-    /// for DAG history are consumed here. Per-agent settings
-    /// (identity, prompts, tool flags) are **not** read — those are passed
-    /// to [`RuntimeHost::spawn_agent`](super::RuntimeHost::spawn_agent)
+    /// The config's `data_dir`, `state_dir`, `agent_db` are consumed here.
+    /// Per-agent settings (identity, prompts, tool flags) are **not** read —
+    /// those are passed to [`RuntimeHost::spawn_agent`](super::RuntimeHost::spawn_agent)
     /// instead.
     pub async fn open(config: &RuntimeConfig) -> Result<Self> {
         tracing::info!("SharedInfra::open: starting");
 
-        // A selected ordinary compute target controls placement for
-        // new runs once a catalog exists; environment changes cannot
-        // retarget historical work.
-        let resolved_config = crate::compute::startup_config(config).map_err(Error::Other)?;
-        let config = &resolved_config;
-
-        // Sealed SSH credential vault for password/OTP-only clusters: unlock
-        // once and serve askpass answers over a same-user unix socket. The
-        // passphrase is deliberately never persisted. A configured vault
-        // that exists but cannot be unlocked fails startup loudly; a vault
-        // that does not exist yet is created automatically (empty) when a
-        // passphrase is available, so initialization needs no manual file
-        // ceremony — `autonomics vault set` fills it afterwards.
-        // The vault location is either an explicit configuration or the
-        // system-fixed state-dir path: when a vault simply exists there,
-        // the daemon claims it with zero configuration (`autonomics
-        // vault set` wrote it). A fixed path that does not exist stays
-        // silent — no vault, no noise.
-        let fixed_vault = config.state_dir.join(crate::config::SSH_VAULT_FILE);
-        let vault_path = config
-            .ssh_credential_vault
-            .clone()
-            .unwrap_or_else(|| fixed_vault.clone());
-        let vault_explicit = config.ssh_credential_vault.is_some() || fixed_vault.is_file();
-        // Process-wide SSH channel multiplexing: paid once at startup, used
-        // by every transport (execution, file access, scheduler tools).
-        // Include auto-discovered vaults as well as explicitly configured ones.
-        // Vault-backed OTP authentication must reuse the authenticated master:
-        // a second connection may otherwise replay a just-consumed TOTP code.
-        if (config.ssh_multiplex || vault_explicit) && !vfs::ssh_channel::is_configured() {
-            vfs::ssh_channel::configure(
-                &config.state_dir.join("ssh-control"),
-                &config.ssh_control_persist,
-            )
-            .map_err(|error| Error::Other(format!("ssh multiplexing setup: {error}")))?;
-            tracing::info!(
-                vault_detected = vault_explicit,
-                control_dir = %config.state_dir.join("ssh-control").display(),
-                persist = %config.ssh_control_persist,
-                "SSH connection multiplexing enabled"
-            );
-        }
-
-        if vault_explicit {
-            let vault_path = &vault_path;
-            let unlocked = match std::fs::read(vault_path) {
-                Ok(sealed) => {
-                    // The passphrase arrives via the environment — the
-                    // interactive `serve` launcher prompts for it and hands
-                    // it over; unattended launches must export it.
-                    let passphrase = std::env::var("AUTONOMICS_SSH_PASSPHRASE").map_err(|_| {
-                        Error::Other(
-                            "ssh_credential_vault exists but AUTONOMICS_SSH_PASSPHRASE is unset; \
-                             run `autonomics serve` interactively to unlock, or export the \
-                             variable for unattended launches"
-                                .into(),
-                        )
-                    })?;
-                    Some(
-                        vfs::credential::CredentialVault::open(&sealed, &passphrase)
-                            .map_err(|error| Error::Other(format!("ssh vault unlock: {error}")))?,
-                    )
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    match std::env::var("AUTONOMICS_SSH_PASSPHRASE") {
-                        Ok(passphrase) if !passphrase.is_empty() => {
-                            let empty = vfs::credential::CredentialVault::default();
-                            let bytes = empty.seal(&passphrase).map_err(|error| {
-                                Error::Other(format!("ssh vault creation: {error}"))
-                            })?;
-                            std::fs::write(vault_path, &bytes).map_err(|error| {
-                                Error::Other(format!("ssh vault creation: {error}"))
-                            })?;
-                            #[cfg(unix)]
-                            {
-                                use std::os::unix::fs::PermissionsExt;
-                                let _ = std::fs::set_permissions(
-                                    vault_path,
-                                    std::fs::Permissions::from_mode(0o600),
-                                );
-                            }
-                            tracing::info!(
-                                "created an empty ssh credential vault at {}",
-                                vault_path.display()
-                            );
-                            Some(empty)
-                        }
-                        _ => {
-                            tracing::warn!(
-                                "ssh_credential_vault is configured but the file is missing and \
-                                 AUTONOMICS_SSH_PASSPHRASE is unset; create it with \
-                                 `autonomics vault set` — credential injection stays off"
-                            );
-                            None
-                        }
-                    }
-                }
-                Err(error) => {
-                    return Err(Error::Other(format!("ssh vault read: {error}")));
-                }
-            };
-            if let Some(vault) = unlocked {
-                let control = config.state_dir.join("ssh-control");
-                std::fs::create_dir_all(&control)
-                    .map_err(|error| Error::Other(format!("ssh control dir: {error}")))?;
-                let socket = control.join("vault.sock");
-                let serving = socket.clone();
-                tokio::spawn(async move {
-                    if let Err(error) = vfs::credential::serve_vault(vault, serving).await {
-                        tracing::warn!(%error, "ssh credential vault agent stopped");
-                    }
-                });
-                vfs::ssh_channel::configure_vault_agent(&socket);
-            }
-        }
-
-        let environments = EnvironmentRegistry::open(
-            config.state_dir.join("plugin-environments.toml"),
-            config.plugin_rsi.environments.clone(),
-        )
-        .map_err(|error| Error::Other(error.to_string()))?;
-        let rsi = open_plugin_rsi(config, &environments)?;
-
         let state_dir = &config.state_dir;
-        if ![
-            "compute/registry.json",
-            "compute/catalog.json",
-            "vfs.toml",
-            "containers",
-            "containers-overlay",
-        ]
-        .iter()
-        .any(|relative| state_dir.join(relative).exists())
-        {
+        if !state_dir.join("vfs.toml").exists() {
             std::fs::create_dir_all(state_dir).map_err(|error| Error::Other(error.to_string()))?;
             std::fs::OpenOptions::new()
                 .create(true)
@@ -296,45 +123,18 @@ impl SharedInfra {
             std::fs::create_dir_all(state_dir.join("data"))
                 .map_err(|error| Error::Other(error.to_string()))?;
         }
-        let (vfs, catalog_service, file_storage, catalog_bundles) =
-            open_vfs_and_storage(config, &rsi, &environments).await?;
-        let base_containers = open_container_execution(config).await?;
-        let hpc_monitor = crate::hpc_monitor::MonitorHub::empty();
-        let compute = crate::compute::ComputeRegistry::open(
-            config,
-            file_storage.clone(),
+        let vfs = Arc::new(build_vfs(config)?);
+        tracing::info!(
+            mounts = ?vfs.mount_paths(),
+            "SharedInfra::open: VFS mounted"
+        );
+        // Attach the mount table to the agent-facing `OpendalFileStorage` so
+        // the `vfs` tools see mounted paths rather than only the bare
+        // `data_dir` local FS.
+        let file_storage = Arc::new(OpendalFileStorage::with_mounts(
+            &config.data_dir,
             vfs.clone(),
-            &base_containers,
-            hpc_monitor.clone(),
-        )
-        .map_err(Error::Other)?;
-        let mut containers = base_containers;
-        containers.runtime = Arc::new(crate::compute::ContainerRouter {
-            registry: compute.clone(),
-            root: containers.config.workspace_root.clone(),
-        });
-        plugin_rsi::PluginDevelopmentToolsetRegistry::global()
-            .configure_runtime(containers.runtime.clone())
-            .map_err(|e| Error::Other(e.to_string()))?;
-        let container_execution = Arc::new(containers);
-        let environment_dev =
-            open_environment_dev(config, &environments, &container_execution).await?;
-        // Reclaim crash residue and expired scratch from previous runs once at
-        // startup, then on the configured interval. Failures are logged and
-        // never block the host.
-        spawn_container_gc(&container_execution);
-        spawn_dag_task_gc(&config.state_dir);
-
-        let engine_manager = build_engine_manager(
-            config,
-            &file_storage,
-            &vfs,
-            &container_execution,
-            catalog_bundles,
-            &rsi,
-            &compute,
-        )
-        .await?;
+        ));
 
         let turso_store = open_agent_storage(config).await?;
         let storage: Arc<dyn AgentStorage> = turso_store.clone();
@@ -359,34 +159,21 @@ impl SharedInfra {
                 .map_err(|error| Error::Other(format!("open resource downloader: {error}")))?,
         );
 
-        let hpc_notifications = crate::hpc_monitor::NotificationRouter::new(storage.clone());
-        hpc_monitor.start(hpc_notifications.clone());
-
         Ok(Self {
-            compute,
-            engine_manager,
             file_storage,
-            hpc_notifications,
             vfs,
-            container_execution,
-            rsi,
-            environment_registry: environments,
-            environment_dev,
-            catalog: catalog_service,
             storage,
             rcsb,
             resource_downloader,
             bib,
             memory,
             wiki,
-            visualization_db: config.app_db_path.with_file_name("visualizations.sqlite"),
             runtime_handle: tokio::runtime::Handle::current(),
             host_control: None,
             default_router: Arc::new(ArcSwap::from_pointee(ArcSwapOption::empty())),
             browsers: Arc::new(tokio::sync::Mutex::new(BrowserPool::default())),
             browser_options_template: browser_options,
-            slurm_config: resolved_config.slurm.clone(),
-            state_dir: resolved_config.state_dir.clone(),
+            state_dir: config.state_dir.clone(),
         })
     }
 
@@ -452,9 +239,6 @@ impl SharedInfra {
             .with_config_json(config_json)
             .with_system_prompt_identity(kind.agent_identity())
             .with_storage(storage.clone());
-        builder = builder.with_context_provider(Arc::new(
-            crate::compute::tools::ComputeContext::new(self.compute.clone()),
-        ));
         builder = builder.with_memory_backend(Arc::clone(&memory));
 
         builder = builder.with_system_prompt_section(crate::config::build_system_prompt(&kind));
@@ -476,8 +260,6 @@ impl SharedInfra {
         let mut agent = builder.build().await?;
         let agent_id = agent.id();
         let internal_tx = agent.internal_event_tx();
-        self.hpc_notifications
-            .register(agent_id, internal_tx.clone());
         let model_handle = agent.model_handle().clone();
         let router_handle = agent.router_handle().clone();
         let route_cell = agent.route_cell();
@@ -509,7 +291,6 @@ impl SharedInfra {
             memory,
         })
     }
-
     /// Look up or create the per-agent [`BrowserSession`] for a browser-kind
     /// agent. Returns the strong `Arc`; the agent's tool list owns it for
     /// the agent's lifetime, and the pool only retains a `Weak` so the
@@ -559,33 +340,16 @@ impl SharedInfra {
             self.file_storage
                 .with_principal(agent_vfs_principal(agent_path.as_str())),
         );
-        // Use the agent's unique hierarchical path (e.g. "/root/researcher/worker1")
-        // as the session key. Two agents must never share a DAG graph, or
-        // add_node / add_edge / run_dag calls from one agent would mutate the
-        // other agent's DAG.
-        let engine_client = self.engine_manager.client_for_agent(agent_path.as_str());
 
         let mut tools = vec![agentik_shell::tools::registration()];
-        tools.push(crate::compute::tools::readiness_registration(
-            self.compute.clone(),
-            self.engine_manager.clone(),
-        ));
-        tools.extend(crate::compute::tools::registrations(self.compute.clone()));
-        if kind.enable_hpc() {
-            tools.extend(crate::compute::tools::hpc_registrations(
-                self.compute.clone(),
-                agent_path.as_str(),
-                self.storage.clone(),
-            ));
-        }
-        // Browser-kind agents get a private BrowserSession allocated on
-        // their first tool assembly; the session Arc is cloned into every
-        // browser_* tool's struct, so the pool only needs to keep a Weak.
         if kind.enable_resource_downloads() {
             tools.extend(resource_downloader::tools::registrations(Arc::clone(
                 &self.resource_downloader,
             )));
         }
+        // Browser-kind agents get a private BrowserSession allocated on
+        // their first tool assembly; the session Arc is cloned into every
+        // browser_* tool's struct, so the pool only needs to keep a Weak.
         if kind.enable_browser() {
             let session = self
                 .browser_session_for(agent_path.as_str(), self.browser_options_template.clone())
@@ -606,19 +370,6 @@ impl SharedInfra {
         }
 
         tools.extend(vfs::vbash_registrations(file_storage.clone()));
-        if kind.enable_plugin_rsi() {
-            tools.extend(plugin_rsi::plugin_development_tool_registrations(
-                agent_path.as_str(),
-            ));
-            if self.environment_dev.is_some() {
-                tools.extend(plugin_rsi::environment_development_tool_registrations(
-                    agent_path.as_str(),
-                ));
-            }
-        }
-        if let Some(catalog) = self.catalog.clone() {
-            tools.extend(crate::catalog_tools::catalog_registrations(catalog));
-        }
 
         if kind.enable_opengwas() {
             match opengwas_tools_with_token(file_storage.clone(), None) {
@@ -650,8 +401,6 @@ impl SharedInfra {
             tools.extend(kegg_tools());
         }
 
-        let engine_client = Arc::new(engine_client);
-        tools.extend(data_engine_tools::registrations(Arc::clone(&engine_client)));
         if kind.enable_bibliography() {
             let bib_shared = self.bib.clone();
             // Highlight anchoring reads/generates the SDT structure through
@@ -676,13 +425,6 @@ impl SharedInfra {
             // plus candidate import back into the library. These share
             // BibShared's clients, session engine and rate-limit windows.
             tools.extend(bib_base::unified_registrations(bib_shared.clone()));
-
-            // Multi-step retrieval pipelines (fetch, citation graph,
-            // recommendations, evidence merge/export) still flow through
-            // the DAG evidence channel — source_literature /
-            // source_literature_fetch / source_literature_citations /
-            // source_s2_recommendations — whose nodes reach BibShared via
-            // its process-wide singleton.
         }
 
         if kind.enable_writing() {
@@ -692,17 +434,6 @@ impl SharedInfra {
                 agent_path.as_str(),
             ));
         }
-
-        tools.extend(visualization_tools::bioart_registrations(
-            self.visualization_db.clone(),
-        ));
-        tools.extend(visualization_tools::bioicons_registrations(
-            self.visualization_db.clone(),
-        ));
-        tools.extend(visualization_tools::registrations(
-            self.visualization_db.clone(),
-        ));
-        tools.extend(visualization_tools::evidence_registrations());
 
         // All agent kinds can read and maintain the shared Wiki.
         if kind.enable_wiki_read() {
@@ -742,260 +473,13 @@ impl SharedInfra {
             kind,
         ));
 
-        Ok(crate::compute::tools::guard_environment_tools(
-            tools,
-            &self.compute,
-        ))
+        Ok(tools)
     }
 }
 
 // ── SharedInfra::open, one section per function ─────────────────────
-// The call order below is the construction order: VFS and plugin
-// state first, then everything downstream of them, heavy stores
-// last. Each function owns its section's inline commentary.
-
-/// Open plugin storage and publication with the host's environment catalog.
-fn open_plugin_rsi(
-    config: &RuntimeConfig,
-    environments: &EnvironmentRegistry,
-) -> Result<Arc<plugin_rsi::PluginInfra>> {
-    let plugin_layout = plugin_rsi::PluginStateLayout::open(&config.state_dir);
-    plugin_layout
-        .ensure_v2_directories()
-        .map_err(|error| crate::error::Error::Other(error.to_string()))?;
-
-    // PluginStore owns `state_dir/plugins.toml` and `state_dir/plugins`;
-    // plugin remains the protocol and checkout tool layer.
-    let gh_publisher = Arc::new(plugin_rsi::GhPublisher::new(
-        config.plugin_rsi.publisher.clone(),
-    ));
-    let plugin_publisher: plugin_rsi::SharedPluginPublisher = gh_publisher.clone();
-    let pull_request_publisher: plugin_rsi::SharedPullRequestPublisher = gh_publisher;
-    let rsi = Arc::new(
-        plugin_rsi::PluginInfra::open_with_environments(
-            &config.state_dir,
-            "main",
-            "Autonomics RSI",
-            "rsi@autonomics.example",
-            environments.clone(),
-            plugin_publisher,
-            pull_request_publisher,
-        )
-        .map_err(|error| crate::error::Error::Other(error.to_string()))?,
-    );
-    let plugin_report = rsi
-        .store()
-        .materialize_registry()
-        .map_err(|error| crate::error::Error::Other(error.to_string()))?;
-    if !plugin_report.outcomes.is_empty() {
-        tracing::info!("plugins: {}", plugin_report.summary());
-    }
-    Ok(rsi)
-}
-
-/// Build the VFS mount table, the agent-facing file storage, and the
-/// plugin toolset registry's view of both. Returns the catalog
-/// bundles too — the DataEngine builder overrides its built-ins with
-/// them.
-async fn open_vfs_and_storage(
-    config: &RuntimeConfig,
-    rsi: &Arc<plugin_rsi::PluginInfra>,
-    environments: &EnvironmentRegistry,
-) -> Result<(
-    Arc<vfs::MountedObjectStore>,
-    Option<Arc<crate::catalog_tools::CatalogState>>,
-    Arc<OpendalFileStorage>,
-    dag_core::BundleRegistry,
-)> {
-    // Build the VFS mount table first so we can attach it to the
-    // agent-facing `OpendalFileStorage`. This makes the `vfs`
-    // tool see mounted paths (otherwise it would only see the
-    // bare `data_dir` local FS).
-    let (vfs, catalog_bundles, catalog_service) = build_vfs_with_catalog(config).await?;
-    let vfs = Arc::new(vfs);
-    let file_storage = Arc::new(OpendalFileStorage::with_mounts(
-        &config.data_dir,
-        vfs.clone(),
-    ));
-    plugin_rsi::PluginDevelopmentToolsetRegistry::global()
-        .configure_infra(rsi.clone())
-        .map_err(|error| crate::error::Error::Other(error.to_string()))?;
-    plugin_rsi::PluginDevelopmentToolsetRegistry::global()
-        .configure_environments(environments.clone())
-        .map_err(|error| crate::error::Error::Other(error.to_string()))?;
-    plugin_rsi::PluginDevelopmentToolsetRegistry::global()
-        .configure_vfs((*file_storage).clone(), rsi.store().root())
-        .map_err(|error| crate::error::Error::Other(error.to_string()))?;
-    Ok((vfs, catalog_service, file_storage, catalog_bundles))
-}
-
-/// The built-in local target always uses coordinator Podman.
-async fn open_container_execution(config: &RuntimeConfig) -> Result<ContainerExecutionInfra> {
-    let containers =
-        ContainerExecutionInfra::for_operator_state_dir(&config.state_dir).map_err(Error::Other)?;
-    let program = &containers.config.program;
-    let version = tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        tokio::process::Command::new(program)
-            .arg("--version")
-            .kill_on_drop(true)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status(),
-    )
-    .await
-    .map_err(|_| {
-        Error::Other(format!(
-            "local target Podman probe timed out for {program:?}"
-        ))
-    })?
-    .map_err(|error| {
-        Error::Other(format!(
-            "local target requires Podman at {program:?}: {error}"
-        ))
-    })?;
-    if !version.success() {
-        return Err(Error::Other(format!(
-            "local target Podman probe failed for {program:?}: {version}"
-        )));
-    }
-    Ok(containers)
-}
-
-/// Open the environment (image) development subsystem when enabled:
-/// a second Podman handle for image builds, the publisher, and the
-/// dev infra wired into the plugin toolset registry.
-async fn open_environment_dev(
-    config: &RuntimeConfig,
-    environments: &EnvironmentRegistry,
-    container_execution: &Arc<ContainerExecutionInfra>,
-) -> Result<Option<Arc<EnvironmentDevInfra>>> {
-    let environment_dev_config = config.plugin_rsi.environment_dev.clone();
-    if !environment_dev_config.enabled {
-        tracing::info!("environment development disabled");
-        return Ok(None);
-    }
-    // Environment (image) development shares the plugin toolset registry.
-    // The builder is a second PodmanRuntime handle: the execution infra
-    // stores its runtime as `Arc<dyn PodmanConnection>`, which cannot be
-    // upcast to the separate `ImageBuildConnection` trait. Both handles
-    // resolve the same CLI from the environment, share the operator's
-    // private storage config (explicit --root/--runroot), and hold no
-    // mutable state. `from_env()` here would silently fall back to the
-    // host-default graphroot (~/.local/share/containers), which broke the
-    // RSI build gate when that path was a dangling symlink.
-    let image_builder: Arc<dyn container_runtime::ImageBuildConnection> = Arc::new(
-        container_runtime::PodmanRuntime::new(container_execution.config.clone()),
-    );
-    let image_publisher: SharedImagePublisher = Arc::new(PodmanImagePublisher::new(
-        ImageRegistryConfig {
-            enabled: true,
-            registry: environment_dev_config.registry.clone(),
-            namespace: environment_dev_config.namespace.clone(),
-        },
-        Arc::clone(&image_builder),
-    ));
-    let environment_dev = Arc::new(
-        EnvironmentDevInfra::open(
-            &config.state_dir,
-            "main",
-            "Autonomics RSI",
-            "rsi@autonomics.example",
-            &environment_dev_config.namespace,
-            environments.clone(),
-            image_publisher,
-        )
-        .map_err(|error| crate::error::Error::Other(error.to_string()))?,
-    );
-    environment_dev.configure_builder(Arc::clone(&image_builder));
-    environment_dev.configure_runner(Arc::clone(&container_execution.runtime));
-    plugin_rsi::PluginDevelopmentToolsetRegistry::global()
-        .configure_environment_dev(Arc::clone(&environment_dev))
-        .map_err(|error| crate::error::Error::Other(error.to_string()))?;
-    spawn_environment_distiller(&environment_dev, &environment_dev_config);
-    Ok(Some(environment_dev))
-}
-
-/// Build the DAG engine — bundle registry, storage mounts, container
-/// execution, optional DAG history — wrap it in the manager, bridge
-/// plugin registry reloads onto it, and start the plugin distiller.
-async fn build_engine_manager(
-    config: &RuntimeConfig,
-    file_storage: &Arc<OpendalFileStorage>,
-    vfs: &Arc<vfs::MountedObjectStore>,
-    container_execution: &Arc<ContainerExecutionInfra>,
-    catalog_bundles: dag_core::BundleRegistry,
-    rsi: &Arc<plugin_rsi::PluginInfra>,
-    compute: &Arc<crate::compute::ComputeRegistry>,
-) -> Result<Arc<DataEngineManager>> {
-    tracing::info!(
-        mounts = ?vfs.mount_paths(),
-        "SharedInfra::open: VFS mounted"
-    );
-    tracing::info!("SharedInfra::open: building DataEngine");
-    let user_bundle_registry = build_bundle_registry(config)?;
-    let bundle_registry = catalog_bundles
-        .with_overriding_bundles(
-            user_bundle_registry
-                .iter()
-                .map(|(_, bundle)| bundle.clone()),
-        )
-        .map_err(|error| Error::Other(error.to_string()))?;
-    let engine_builder = DataEngine::builder()
-        .register_opendal_fs(file_storage.clone())?
-        .with_vfs((**vfs).clone())
-        .with_bundle_registry(bundle_registry)
-        .with_container_execution(Arc::clone(container_execution));
-
-    let mut engine = engine_builder.build();
-    let receipt_root = dag_core::dag_tasks_root_for_state_dir(&config.state_dir);
-    // Each target owns admission across sessions, including local concurrency.
-    engine.set_unlimited_coordinator_concurrency();
-    engine.set_task_executor(Arc::new(crate::compute::ComputeExecutor(compute.clone())));
-
-    // ── DAG history ──────────────────────────────────────────────
-    if config.enable_dag_history {
-        let history_db = config.dag_history_db.clone();
-        let history = open_dag_history(&history_db).await?;
-        tracing::info!(path = %history_db.display(), "DAG history store opened");
-        engine = engine.with_history(history);
-    }
-
-    let engine_manager = Arc::new(DataEngineManager::with_policy_and_roots(
-        engine,
-        container_execution.config.workspace_root.clone(),
-        receipt_root,
-    ));
-    rsi.configure_registry(Arc::new(SharedPluginRegistryControl {
-        manager: Arc::clone(&engine_manager),
-        execution: Arc::clone(container_execution),
-        store: rsi.store(),
-    }));
-    rsi.configure_dev_execution(Arc::clone(container_execution));
-    spawn_plugin_distiller(rsi, &config.plugin_rsi);
-    tracing::info!("SharedInfra::open: DataEngineManager created");
-    Ok(engine_manager)
-}
-
-async fn open_dag_history(history_db: &std::path::Path) -> Result<DagHistory> {
-    if let Some(parent) = history_db
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-    {
-        std::fs::create_dir_all(parent).map_err(|error| {
-            Error::Other(format!(
-                "cannot create DAG history directory {}: {error}",
-                parent.display()
-            ))
-        })?;
-    }
-    DagHistory::open(history_db).await.map_err(|error| {
-        Error::Other(format!(
-            "cannot open required DAG history store {}: {error}",
-            history_db.display()
-        ))
-    })
-}
+// The call order below is the construction order: VFS first, heavy
+// stores last. Each function owns its section's inline commentary.
 
 /// Open the shared agent storage — the one connection later upcast to
 /// both the `AgentStorage` and `MemoryStore` trait objects.
@@ -1141,10 +625,8 @@ impl bib_base::library_tools::CurrentPageSource for BrowserPageSource {
         Ok((url, title, html))
     }
 }
-
-/// Open the bibliography store + literature gateway once and publish
-/// it to the library-backed DAG nodes, so their outputs share the
-/// host's storage view and connection pool.
+/// Open the bibliography store + literature gateway once; every agent
+/// that enables bibliography shares this handle and its connection pool.
 async fn open_bibliography(
     config: &RuntimeConfig,
     file_storage: &Arc<OpendalFileStorage>,
@@ -1163,122 +645,5 @@ async fn open_bibliography(
         .await?
         .with_file_storage(file_storage.clone()),
     );
-    bib_base::nodes::set_shared_bib(bib.clone());
     Ok(bib)
-}
-
-/// Runtime adapter that lets PluginStore refresh node factories without
-/// rebuilding the whole DataEngine.
-#[derive(Clone)]
-struct SharedPluginRegistryControl {
-    manager: Arc<DataEngineManager>,
-    execution: Arc<ContainerExecutionInfra>,
-    store: Arc<plugin_rsi::PluginStore>,
-}
-
-impl plugin_rsi::PluginRegistryControl for SharedPluginRegistryControl {
-    fn installed_node_addresses(&self) -> plugin_rsi::Result<Vec<String>> {
-        Ok(self
-            .manager
-            .list_nodes()
-            .into_iter()
-            .map(|node| node.address)
-            .collect())
-    }
-
-    fn reload_plugin(&self, plugin_name: &str) -> plugin_rsi::Result<()> {
-        plugin_rsi::validate_plugin_name(plugin_name)?;
-        let directory = self.store.runtime_root().join(plugin_name);
-        let plugin = plugin::loader::load_plugin(
-            &directory,
-            Arc::clone(&self.execution.runtime),
-            Arc::clone(&self.execution.panel_cache),
-        )
-        .map_err(|error| plugin_rsi::Error::PluginRegistry(error.to_string()))?;
-        self.manager.reload_plugin(plugin);
-        Ok(())
-    }
-
-    fn uninstall_plugin(&self, plugin_name: &str) -> plugin_rsi::Result<()> {
-        plugin_rsi::validate_plugin_name(plugin_name)?;
-        self.manager.remove_plugin(plugin_name);
-        Ok(())
-    }
-}
-
-/// Resolve the serialized `slurm` settings into the dag-core transport
-/// settings, including the operator SIF manifest when containers are enabled.
-pub(crate) fn slurm_settings(config: &RuntimeConfig) -> Result<dag_execution::SlurmSettings> {
-    let artifact_root = if config.slurm.artifact_root.as_os_str().is_empty() {
-        config.state_dir.join("slurm-artifacts")
-    } else {
-        config.slurm.artifact_root.clone()
-    };
-    let apptainer = config
-        .slurm
-        .apptainer_manifest
-        .as_deref()
-        .map(dag_execution::ApptainerSettings::load)
-        .transpose()
-        .map_err(|error| Error::Other(error.to_string()))?
-        .map(|mut settings| {
-            settings.runtime = config.slurm.sif_runtime;
-            if settings.runtime == dag_core::SifRuntime::SingularityCe {
-                settings.program = config
-                    .slurm
-                    .singularity_executable
-                    .clone()
-                    .unwrap_or_else(|| "/usr/bin/singularity".into());
-            }
-            settings.validate().map(|()| settings)
-        })
-        .transpose()
-        .map_err(|error| Error::Other(error.to_string()))?;
-    if !config.slurm.sif_runtime.is_default() && apptainer.is_none() {
-        return Err(Error::Other(
-            "SingularityCE requires an operator SIF manifest".into(),
-        ));
-    }
-    Ok(dag_execution::SlurmSettings {
-        apptainer,
-        ssh: dag_execution::SshTarget::new(
-            config.slurm.ssh_command.clone(),
-            config.slurm.ssh_host.clone(),
-        )
-        .with_connect_timeout(std::time::Duration::from_secs(
-            config.slurm.ssh_connect_timeout_secs,
-        )),
-        scratch_dir: config.slurm.scratch_remote_dir.clone(),
-        local_artifact_root: artifact_root,
-        partition: config.slurm.partition.clone(),
-        account: config.slurm.account.clone(),
-        gpus: None,
-        qos: None,
-        mem_per_cpu: config.slurm.mem_per_cpu.clone(),
-        default_time: config.slurm.default_time.clone(),
-        poll_interval: std::time::Duration::from_secs(config.slurm.poll_interval_secs),
-    })
-}
-
-#[cfg(test)]
-mod history_open_tests {
-    use super::open_dag_history;
-
-    #[tokio::test]
-    async fn history_open_creates_parent_and_reports_failure() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("nested/history.db");
-        assert!(open_dag_history(&path).await.is_ok());
-        let blocked = directory.path().join("not-a-directory");
-        std::fs::write(&blocked, b"file").unwrap();
-        let error = open_dag_history(&blocked.join("history.db"))
-            .await
-            .err()
-            .expect("must fail");
-        assert!(
-            error
-                .to_string()
-                .contains("cannot create DAG history directory")
-        );
-    }
 }

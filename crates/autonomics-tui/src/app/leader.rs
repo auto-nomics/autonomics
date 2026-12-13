@@ -118,11 +118,6 @@ pub(super) const LEADER_ROOT: &[LeaderNode] = &[
         label: "tui.leader.view",
         children: &[
             LeaderNode::Leaf {
-                key: 'd',
-                label: "tui.leader.dag",
-                action: CommandAction::ViewDag,
-            },
-            LeaderNode::Leaf {
                 key: 'b',
                 label: "tui.leader.bibliography",
                 action: CommandAction::BibliographyPanel,
@@ -153,11 +148,6 @@ pub(super) const LEADER_ROOT: &[LeaderNode] = &[
         key: 'm',
         label: "tui.leader.modelConfig",
         action: CommandAction::ModelConfig,
-    },
-    LeaderNode::Leaf {
-        key: 'P',
-        label: "tui.leader.computeDashboard",
-        action: CommandAction::HpcPanel,
     },
     LeaderNode::Leaf {
         key: 'e',
@@ -331,7 +321,7 @@ mod tests {
         assert_eq!(groups[1].label, "agent");
         assert_eq!(groups[1].children, 6);
         assert_eq!(groups[2].label, "view");
-        assert_eq!(groups[2].children, 6);
+        assert_eq!(groups[2].children, 5);
         // A group prefix lists only leaves.
         let inner = whichkey_rows(&['a']);
         assert!(inner.iter().all(|row| !row.is_group));
@@ -343,6 +333,6 @@ mod tests {
     #[test]
     fn group_children_are_reachable_through_children_of() {
         let children = children_of(&['v']).expect("v is a group");
-        assert!(children.iter().any(|node| node.key() == 'd'));
+        assert!(children.iter().any(|node| node.key() == 'b'));
     }
 }

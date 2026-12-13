@@ -4,8 +4,8 @@ use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityRequirement
 use utoipa::{Modify, OpenApi};
 
 use super::{
-    acp as acp_routes, agents, compute, context, events, hpc_config, hpc_jobs, hydration,
-    lifecycle, model_config, plugin_environments, plugins, settings, storage, vfs,
+    acp as acp_routes, agents, context, events, hydration, lifecycle, model_config, settings,
+    storage, vfs,
 };
 use crate::proto::*;
 
@@ -18,24 +18,6 @@ use crate::proto::*;
     ),
     paths(
         lifecycle::gateway_status,
-        compute::status,
-        compute::readiness,
-        compute::enroll,
-        compute::enroll_stream,
-        compute::repair_worker,
-        compute::repair_worker_stream,
-        compute::target,
-        compute::target_data_source,
-        compute::delete_target,
-        compute::check,
-        compute::select,
-        compute::source,
-        compute::image_evidence,
-        hpc_config::show,
-        hpc_config::update,
-        hpc_jobs::list,
-        hpc_jobs::watch,
-        hpc_jobs::stop_monitor,
         hydration::get_state,
         hydration::get_profiles,
         events::get_events,
@@ -53,9 +35,7 @@ use crate::proto::*;
         model_config::delete_group,
         agents::get_agent_config,
         agents::set_agent_config,
-        agents::get_agent_dag,
         agents::get_agent_browser,
-        agents::get_agent_flow,
         context::request_context_list,
         storage::list_storage_agents,
         storage::rename_storage_agent,
@@ -77,15 +57,6 @@ use crate::proto::*;
         model_config::fetch_catalog,
         settings::get_settings,
         settings::put_setting,
-        plugins::list_plugins,
-        plugins::install_plugin,
-        plugins::uninstall_plugin,
-        plugins::rollback_plugin,
-        plugin_environments::list_environments,
-        plugin_environments::search_docker_hub,
-        plugin_environments::inspect_docker_hub_tag,
-        plugin_environments::approve_environment,
-        plugin_environments::delete_environment,
         vfs::list,
         vfs::stat,
         vfs::mounts,
@@ -154,18 +125,6 @@ use crate::proto::*;
         GeminiTokenState,
         SettingsMap,
         PutSettingRequest,
-        InstallPluginRequest,
-        GitPluginSourceRequest,
-        PluginListView,
-        PluginView,
-        PluginPanelView,
-        PluginSourceView,
-        PluginEnvironmentListView,
-        PluginEnvironmentView,
-        DockerHubSearchView,
-        DockerHubRepositoryView,
-        DockerHubTagView,
-        ApprovePluginEnvironmentRequest,
         vfs::MkdirRequest,
         vfs::TransferRequest,
         vfs::SaveTextRequest,
@@ -203,15 +162,12 @@ use crate::proto::*;
     tags(
         (name = "gateway", description = "Daemon lifecycle and health"),
         (name = "acp", description = "Independent external ACP harnesses and interactive sessions"),
-        (name = "compute", description = "Compute targets and data sources"),
-        (name = "hpc", description = "Slurm settings and existing job monitors"),
         (name = "hydration", description = "Frontend state bootstrap and SSE"),
         (name = "agents", description = "Live agent control"),
         (name = "context", description = "Agent working-context control"),
         (name = "storage", description = "Persisted agents, sessions, and history"),
         (name = "model-config", description = "Model providers, active model, and embedding"),
         (name = "settings", description = "Display settings"),
-        (name = "plugins", description = "Plugin management: list, install, roll back, uninstall"),
         (name = "vfs", description = "Virtual filesystem browse and file management"),
     ),
     modifiers(&BearerSecurityAddon)
@@ -307,29 +263,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn compute_streams_are_documented_as_authenticated_sse() {
-        let doc = serde_json::to_value(ApiDoc::for_server(false)).unwrap();
-        for path in [
-            "/api/v1/compute/enroll/stream",
-            "/api/v1/compute/repair-worker/stream",
-        ] {
-            let operation = &doc["paths"][path]["post"];
-            assert!(operation["responses"]["200"]["content"]["text/event-stream"].is_object());
-            let security = operation["security"].as_array().unwrap();
-            assert!(!security.is_empty());
-            assert!(security.iter().all(|rule| rule != &serde_json::json!({})));
-        }
-    }
-
-    #[test]
     fn wiki_documentation_is_merged_without_operation_id_clashes() {
         let doc = serde_json::to_value(ApiDoc::for_server(true)).unwrap();
         let paths = doc["paths"].as_object().unwrap();
+        // The merge must carry the api-server wiki contract over verbatim;
+        // count against that doc instead of a hardcoded size so the two
+        // cannot drift apart again.
+        let wiki_doc =
+            serde_json::to_value(api_server::wiki_openapi::WikiApiDoc::openapi()).unwrap();
+        let wiki_contract = wiki_doc["paths"].as_object().unwrap();
+        let expected_wiki_operations: usize = wiki_contract
+            .values()
+            .map(|item| {
+                item.as_object()
+                    .unwrap()
+                    .iter()
+                    .filter(|(_, operation)| operation["operationId"].is_string())
+                    .count()
+            })
+            .sum();
         let wiki: Vec<_> = paths
             .iter()
             .filter(|(path, _)| path.starts_with("/api/v1/wiki/"))
             .collect();
-        assert_eq!(wiki.len(), 17, "wiki paths missing from the merged doc");
+        assert_eq!(
+            wiki.len(),
+            wiki_contract.len(),
+            "wiki paths missing from the merged doc"
+        );
         let mut ids = std::collections::BTreeSet::new();
         let mut operations = 0;
         let mut wiki_operations = 0;
@@ -354,7 +315,7 @@ mod tests {
                 assert!(ids.insert(id), "duplicate operationId {id}");
             }
         }
-        assert_eq!(wiki_operations, 22);
+        assert_eq!(wiki_operations, expected_wiki_operations);
         assert!(ids.len() >= operations);
         let tags: Vec<_> = doc["tags"]
             .as_array()
@@ -371,7 +332,9 @@ mod tests {
                 "wiki-versions",
                 "wiki-search",
                 "wiki-links",
-                "wiki-attachments"
+                "wiki-attachments",
+                "wiki-tasks",
+                "wiki-cells"
             ]
         );
     }

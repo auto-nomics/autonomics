@@ -12,9 +12,6 @@
 //! keep using flat paths like `tui::cli::{Command, TuiArgs}`.
 
 mod bib;
-mod cache;
-mod panels;
-mod prepare;
 mod run;
 mod serve;
 mod tui;
@@ -24,9 +21,6 @@ use clap::{Parser, Subcommand};
 pub use bib::{
     BibAction, BibArgs, ExportArgs, InfoArgs, ListArgs, ReextractArgs, RequestsArgs, UploadArgs,
 };
-pub use cache::{CacheAction, CacheArgs, ClearOpengwasArgs, RefreshOpengwasArgs};
-pub use panels::{PanelsAction, PanelsArgs};
-pub use prepare::PrepareArgs;
 pub use run::RunArgs;
 pub use serve::{ServeAction, ServeArgs};
 pub use tui::TuiArgs;
@@ -43,18 +37,6 @@ pub enum Command {
     /// `autonomics serve`).
     Tui(TuiArgs),
 
-    /// Local cache management helpers (refresh, inspect, purge).
-    Cache(CacheArgs),
-
-    /// Provision plugin panel data bundles (see `sync`).
-    Panels(PanelsArgs),
-
-    /// Provision everything the daemon needs before it starts: plugin
-    /// checkouts, the local embedding model, container images, panel
-    /// data bundles. Idempotent and re-runnable; `--check` verifies
-    /// only.
-    Prepare(PrepareArgs),
-
     /// Bibliography management — upload full-text PDFs, list pending requests.
     Bib(BibArgs),
 
@@ -65,30 +47,6 @@ pub enum Command {
     /// after frontends disconnect). See `status` / `stop` / `restart`
     /// actions.
     Serve(ServeArgs),
-
-    /// Manage the sealed SSH credential vault (passwords and OTP secrets
-    /// for clusters that forbid key auth): `set` / `list` / `check`.
-    Vault {
-        /// Words after `vault`, e.g. `set ~/.autonomics/ssh-vault host --otp`.
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
-
-    /// Compute-target management: `enroll` or `check <id>`.
-    Compute {
-        /// Words after `compute`, e.g. `enroll hpc-b --login hpc-b-login …`.
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
-
-    /// Internal: OpenSSH askpass bridge, invoked via SSH_ASKPASS with the
-    /// prompt text as the trailing argument.
-    #[command(hide = true)]
-    Askpass {
-        /// The prompt text OpenSSH shows (`argv[1]` of the askpass call).
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
 }
 
 #[cfg(test)]

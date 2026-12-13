@@ -34,11 +34,7 @@ impl PromptCapabilities for RuntimeConfig {
     }
     fn enable_kegg(&self) -> bool {
         self.enable_kegg
-    }
-    fn enable_dag_history(&self) -> bool {
-        self.enable_dag_history
-    }
-    // `enable_browser` is keyed on the agent *kind*, not the global
+    } // `enable_browser` is keyed on the agent *kind*, not the global
     // runtime config — the `AgentKind` impl of this trait is what
     // actually drives the system-prompt section. Returning `false` here
     // keeps the default-prompt path aligned with the legacy behavior.

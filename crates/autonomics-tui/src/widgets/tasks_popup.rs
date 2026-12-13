@@ -203,7 +203,7 @@ mod tests {
         let mut state = TasksPopupState::default();
         state.open();
         let tasks = vec![
-            task(1, "run_dag", None),
+            task(1, "run_query", None),
             task(2, "delegate_to", Some("worker-a")),
         ];
         state.handle_key(key(KeyCode::Down), &tasks);

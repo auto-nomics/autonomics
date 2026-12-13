@@ -1,5 +1,5 @@
 # Link the system DuckDB for the `pubmed_local` literature-mirror feature
-# (bib-base → nodes-io → data-engine → runtime). The bundled engine build is
+# (bib-base feature `pubmed_local`). The bundled engine build is
 # 5–20× slower on the mirror's hash joins than the distribution build
 # (Arch `pacman -S duckdb`, currently 1.5.6 — same engine as the CLI that
 # maintains the mirror's indexes and FTS). Buildtime bindgen regenerates

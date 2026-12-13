@@ -1,6 +1,6 @@
 //! Turso 后端:工作区既定的嵌入式打开方式 + 手写行解析。
 //!
-//! 与 kms / writing-base / bib-base 同款形态:`Builder::new_local` 打开,
+//! 与 bib-base 同款形态:`Builder::new_local` 打开,
 //! 非内存库启用 `experimental_multiprocess_wal`(daemon 与 TUI 并发持库)
 //! 并设 5 s busy timeout;连接收进 `tokio::sync::Mutex` 串行化访问;多
 //! 语句写路径用显式 BEGIN/COMMIT 包裹,失败 ROLLBACK。行解析手写 ——
@@ -13,7 +13,7 @@
 //!   来源,标签供检索过滤);
 //! - 出边:`entry_links`,由 content 中的 wiki 链接(`[[...]]`)经标题/
 //!   别名解析生成(见 [`crate::markdown`]);悬空目标不入库,自指边跳过;
-//! - 版本快照:`entry_versions`,每次写全量快照(writing-base 同款)。
+//! - 版本快照:`entry_versions`,每次写全量快照。
 //!
 //! 软删除:回收站词条(`deleted_at` 非空)从读取/检索/邻接中隐去,但
 //! 继续占用标题;索引行原样保留,`restore_entry` 即恢复。`purge_entry`
@@ -1853,7 +1853,7 @@ async fn set_out_links(conn: &Connection, from: &str, targets: &[String]) -> Res
 }
 
 /// 追加一条全量版本快照(编号 = 现有最大版本 + 1;created_at 取词条
-/// mtime,写入时刻由调用方语义决定)。writing-base 同款模式。
+/// mtime,写入时刻由调用方语义决定)。
 /// 词条的 cell,按顺序。
 async fn load_entry(conn: &Connection, id: uuid::Uuid) -> Result<KnowledgeEntryData> {
     let mut rows = conn

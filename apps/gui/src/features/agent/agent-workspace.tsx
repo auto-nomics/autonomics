@@ -116,7 +116,6 @@ export type AgentWorkspaceProps = {
   /** Activates a stored identity (switch if live, respawn otherwise)
    *  and makes it the active tab. */
   onResumeAgent: (agent: StoredAgent) => void;
-  onOpenFlow: () => void;
 };
 
 export function AgentWorkspace(props: AgentWorkspaceProps) {

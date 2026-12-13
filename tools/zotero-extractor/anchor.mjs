@@ -40,7 +40,11 @@ export function anchorQuote(structure, quote) {
   return { page: position.pageIndex + 1, rects };
 }
 
-if (typeof process !== 'undefined' && process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {
+// Compare canonical file URLs: `URL.pathname` percent-encodes non-ASCII
+// path segments, so a raw comparison silently fails under a non-ASCII
+// working tree (e.g. a CJK checkout path) and the CLI entry never runs.
+if (typeof process !== 'undefined' && process.argv[1]
+    && import.meta.url === (await import('node:url')).pathToFileURL(process.argv[1]).href) {
   try {
     const chunks = [];
     for await (const chunk of process.stdin) chunks.push(chunk);

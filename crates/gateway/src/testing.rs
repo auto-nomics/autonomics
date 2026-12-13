@@ -22,7 +22,6 @@ use arc_swap::ArcSwapOption;
 use crate::client::GatewayClient;
 use crate::driver::{self, ContextCache};
 use crate::hub::EventHub;
-use crate::server::DockerHubClient;
 use crate::server::{GatewayState, router_with_bib};
 use runtime::{RuntimeConfig, RuntimeHost};
 use tokio_util::sync::CancellationToken;
@@ -71,7 +70,6 @@ pub fn isolate_runtime_paths(config: &mut RuntimeConfig, data_dir: PathBuf, stat
     config.knowledge_db_path = state_dir.join("knowledge.db");
     config.wiki_db_path = state_dir.join("wiki.db");
     config.acp_db_path = state_dir.join("acp.db");
-    config.dag_history_db = state_dir.join("dag_history.db");
     config.bib_db_path = state_dir.join("bib.db");
     config.app_db_path = state_dir.join("app.db");
 }
@@ -316,7 +314,6 @@ async fn start_model_gateway(
         control: host.control(),
         infra: host.infra(),
         acp: acp_manager.clone(),
-        dockerhub: Arc::new(DockerHubClient::default()),
         models,
         model_slot,
         addr: addr_slot.clone(),
@@ -328,15 +325,7 @@ async fn start_model_gateway(
     let bib_shared = state.infra.bib.as_ref().clone();
     let wiki_shared = state.infra.wiki.clone();
     crate::hub::spawn_wiki_event_bridge(state.hub.clone(), (*wiki_shared).clone());
-    let router = router_with_bib(
-        state,
-        token.clone(),
-        bib_shared,
-        wiki_shared,
-        visualization::Store::open(config.app_db_path.with_file_name("visualizations.sqlite"))
-            .unwrap(),
-        None,
-    );
+    let router = router_with_bib(state, token.clone(), bib_shared, wiki_shared, None);
     let server = api_server::server::start(router, "127.0.0.1:0")
         .await
         .unwrap();
@@ -356,6 +345,3 @@ async fn start_model_gateway(
         acp: acp_manager,
     }
 }
-
-mod figure_workflow;
-pub use figure_workflow::{FigureTrace, scripted_figure_model};

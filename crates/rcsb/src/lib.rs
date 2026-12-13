@@ -4,7 +4,6 @@
 //! This crate provides:
 //!
 //! - [`RcsbClient`] for entry/polymer/assembly metadata, search, and structure downloads.
-//! - Arrow-emitting DAG source nodes under [`nodes`].
 //! - Markdown-oriented agent tools under [`tools`].
 //!
 //! ```no_run
@@ -21,7 +20,6 @@
 pub mod client;
 pub mod error;
 pub mod format;
-pub mod nodes;
 pub mod search;
 pub mod tools;
 pub mod types;

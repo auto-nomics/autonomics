@@ -7,27 +7,19 @@ rust-version.workspace = true
 description = "Resident backend gateway: one daemon owning the RuntimeHost, many thin frontends over HTTP+SSE."
 
 [dependencies]
-visualization = { path = "../visualization" }
-data-engine = { path = "../data-engine" }
-data-engine-tools = { path = "../data-engine-tools" }
 agentik-core = { path = "../agentik-core" }
 agentik-sdk = { path = "../agentik-sdk" }
 agentik-types = { path = "../agentik-types", features = ["schema"] }
 runtime = { path = "../runtime" }
 text-embedding = { path = "../text-embedding" }
-plugin-rsi = { path = "../plugin-rsi" }
 api-server = { path = "../api-server" }
 wiki = { path = "../wiki", features = ["vfs"] }
 acp = { path = "../acp", features = ["schema"] }
 bib-base = { path = "../bib-base" }
 bib-types = { path = "../bib-types" }
 vfs = { path = "../vfs" }
-dag-core = { path = "../dag-core" }
-plugin = { path = "../plugin" }
-container-runtime = { path = "../container-runtime" }
 axum = { version = "0.8", features = ["macros", "ws"] }
 tokio.workspace = true
-tokio-stream = "0.1"
 tokio-util = { version = "0.7", features = ["rt"] }
 futures.workspace = true
 libc = "0.2"
@@ -44,9 +36,9 @@ chrono = { workspace = true }
 reqwest = { version = "0.13", features = ["json", "stream"] }
 eventsource-stream = "0.2"
 percent-encoding = "2"
+# Used by the `test-util` in-process harness (non-test code behind the feature).
 tempfile = "3"
 tracing-subscriber = { version = "0.3", features = ["env-filter"], optional = true }
-rmcp = { version = "3.11", features = ["transport-streamable-http-server"] }
 
 [features]
 # Test harness (`gateway::testing`) + mock-model support. Pulls
@@ -58,8 +50,6 @@ test-util = [
 ]
 
 [dev-dependencies]
-rusqlite = "0.40.1"
-async-trait.workspace = true
 # Self-reference so `cargo test -p gateway` enables `test-util` for the
 # integration tests too (workspace-wide runs get it via `headless`).
 gateway = { path = ".", features = ["test-util"] }
@@ -67,15 +57,6 @@ agentik-sdk = { path = "../agentik-sdk", features = ["test-util"] }
 tempfile = "3"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tower = { version = "0.5", features = ["util"] }
-http-body-util = "0.1"
 
 [lints]
 workspace = true
-
-[[example]]
-name = "visualization_workflow"
-required-features = ["test-util"]
-
-[[example]]
-name = "visualization_gateway_live"
-required-features = ["test-util"]

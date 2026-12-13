@@ -61,6 +61,9 @@ function clampPercent(value: number, min: number, max: number, fallback: number)
   return Number.isFinite(value) && value >= min && value <= max ? value : fallback;
 }
 
+/** Editor kinds and sidebar containers removed with the analysis capability. */
+const RETIRED_KINDS = new Set(["canvas", "flow", "hpc-compute", "hpc-jobs", "plugin-projects", "plugin-manager", "plugin-dev", "projects", "canvases"]);
+
 function isContainerId(value: unknown): value is ContainerId {
   return typeof value === "string" && value.length > 0;
 }
@@ -91,7 +94,7 @@ function defaultState(): WorkbenchState {
   return {
     revision: 0,
     sidebar: { collapsed: readLegacySidebarCollapsed(), container: "bibliography", width: 220 },
-    containerViews: { bibliography: "library", wiki: "browse", agents: "list", projects: "files", vfs: "tree" },
+    containerViews: { bibliography: "library", wiki: "browse", agents: "list", vfs: "tree" },
     panel: { visible: false, heightPercent: PANEL_HEIGHT_DEFAULT, tab: "events", unreadNotices: 0 },
     groups: { active: "main", main: { editors: [], activeId: null }, secondary: null, extra: {} },
     editorLayout: { group: "main" },
@@ -206,32 +209,16 @@ function reviveState(raw: unknown): WorkbenchState | null {
     lastContextEditorId: typeof source.lastContextEditorId === "string" ? source.lastContextEditorId : null,
     splitRatio: clampPercent(source.splitRatio ?? NaN, 25, 75, 50),
   };
-  // Fold the former manager and development tabs into one plugin workspace.
-  const pluginKinds = new Set(["plugin-projects", "plugin-manager", "plugin-dev"]);
-  const pluginEditors = allGroups(state.groups).flatMap(([, group]) => group.editors).filter(editor => pluginKinds.has(editor.kind));
-  const focused = getGroup(state.groups, state.groups.active);
-  const preferred = pluginEditors.find(editor => editor.id === focused?.activeId)
-    ?? pluginEditors.find(editor => editor.kind === "plugin-projects") ?? pluginEditors[0];
-  if (preferred) {
-    const id = `plugin-projects:${editorKey({})}`;
-    let inserted = false;
-    for (const [groupId, group] of allGroups(state.groups)) {
-      const editors: EditorRef[] = [];
-      for (const editor of group.editors) {
-        if (!pluginKinds.has(editor.kind)) { editors.push(editor); continue; }
-        if (inserted) continue;
-        editors.push({ ...preferred, id, kind: "plugin-projects", params: preferred.kind === "plugin-dev" ? { name: preferred.params.name } : {} });
-        inserted = true;
-      }
-      const wasPluginActive = pluginEditors.some(editor => editor.id === group.activeId);
-      const activeId = wasPluginActive ? (editors.some(editor => editor.id === id) ? id : editors[0]?.id ?? null) : group.activeId;
-      state.groups = putGroup(state.groups, groupId, { editors, activeId });
-    }
-    if (pluginEditors.some(editor => editor.id === state.lastContextEditorId)) state.lastContextEditorId = id;
-    const pluginGroup = allGroups(state.groups).find(([, group]) => group.editors.some(editor => editor.id === id));
-    if (pluginGroup && pluginEditors.some(editor => editor.id === focused?.activeId)) state.groups.active = pluginGroup[0];
+  // Editors of retired kinds (analysis) and their sidebar containers may
+  // still be present in a saved layout; drop them instead of rendering
+  // tab bodies that no longer exist.
+  for (const [groupId, group] of allGroups(state.groups)) {
+    const editors = group.editors.filter(editor => !RETIRED_KINDS.has(editor.kind));
+    if (editors.length === group.editors.length) continue;
+    const activeId = editors.some(editor => editor.id === group.activeId) ? group.activeId : editors[0]?.id ?? null;
+    state.groups = putGroup(state.groups, groupId, { editors, activeId });
   }
-  for (const [,group] of allGroups(state.groups)) for (const editor of group.editors) if (editor.kind === "canvas") editor.state = { ...(editor.state && typeof editor.state === "object" ? editor.state : {}), inspectedSvgPath: null, selectionReady: false };
+  if (RETIRED_KINDS.has(state.sidebar.container ?? "")) state.sidebar = { ...state.sidebar, container: base.sidebar.container };
   const ids = new Set(allGroups(state.groups).map(([id]) => id));
   state.editorLayout = validLayout(source.editorLayout, ids) ? source.editorLayout : [...ids].slice(1).reduce<EditorLayout>((layout, id) => ({ axis: "horizontal", ratio: state.splitRatio, first: layout, second: { group: id } }), { group: "main" });
   if (!getGroup(state.groups, state.groups.active)) state.groups.active = "main";

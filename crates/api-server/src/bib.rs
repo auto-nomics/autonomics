@@ -115,7 +115,7 @@ pub fn router(shared: BibShared) -> Router {
         )
         .route(
             "/articles/{id}/attachments/{key}/raw",
-            get(download_attachment),
+            get(download_attachment).head(download_attachment),
         )
         .route(
             "/articles/{id}/fulltext",
@@ -1740,6 +1740,38 @@ fn guess_content_type(filename: &str) -> &'static str {
     }
 }
 
+/// `Content-Disposition` for a download, per RFC 6266: an ASCII-only
+/// `filename=` fallback plus a percent-encoded UTF-8 `filename*=`.
+///
+/// A header value must be visible ASCII, so the original name cannot be
+/// interpolated raw: a non-ASCII file name used to fail to parse here and
+/// take the whole download down with it.
+fn attachment_disposition(filename: &str) -> header::HeaderValue {
+    let fallback: String = filename
+        .chars()
+        .map(|c| {
+            if matches!(c, '"' | '\\') || (!c.is_ascii_graphic() && c != ' ') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let mut encoded = String::with_capacity(filename.len());
+    for &byte in filename.as_bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            encoded.push(char::from(byte));
+        } else {
+            use std::fmt::Write as _;
+            let _ = write!(encoded, "%{byte:02X}");
+        }
+    }
+    // Assembled from filtered ASCII and hex escapes only; parsing cannot fail.
+    format!("attachment; filename=\"{fallback}\"; filename*=UTF-8''{encoded}")
+        .parse()
+        .expect("content disposition is ASCII")
+}
+
 #[utoipa::path(method(get), path = "/api/v1/bib/articles/{id}/attachments/{key}", tag = "bibliography-attachments",
     operation_id = "bib_bib_get_attachment",
     summary = "Get attachment",
@@ -1842,9 +1874,7 @@ async fn download_attachment(
     );
     response_headers.insert(
         header::CONTENT_DISPOSITION,
-        format!("attachment; filename=\"{filename}\"; filename*=UTF-8''{filename}")
-            .parse()
-            .expect("valid header"),
+        attachment_disposition(&filename),
     );
     response_headers.insert(
         header::CONTENT_LENGTH,
@@ -2401,9 +2431,7 @@ async fn download_fulltext(
     );
     response_headers.insert(
         header::CONTENT_DISPOSITION,
-        format!("attachment; filename=\"{filename}\"; filename*=UTF-8''{filename}")
-            .parse()
-            .expect("valid filename"),
+        attachment_disposition(filename),
     );
     response_headers.insert(
         header::ACCEPT_RANGES,
@@ -3655,5 +3683,47 @@ mod search_cancellation_tests {
         ));
         assert!(observe.load(Ordering::SeqCst));
         assert!(registry.register("waiting").is_ok());
+    }
+}
+
+#[cfg(test)]
+mod attachment_disposition_tests {
+    use super::attachment_disposition;
+
+    #[test]
+    fn plain_ascii_name_is_carried_verbatim() {
+        let value = attachment_disposition("paper.v2_final.pdf");
+        assert_eq!(
+            value.to_str().unwrap(),
+            "attachment; filename=\"paper.v2_final.pdf\"; filename*=UTF-8''paper.v2_final.pdf"
+        );
+    }
+
+    #[test]
+    fn non_ascii_name_is_percent_encoded_with_an_ascii_fallback() {
+        let value = attachment_disposition("临床流行病学（人卫第6版）.pdf");
+        let text = value.to_str().expect("a header value is ASCII");
+        assert!(text.is_ascii(), "{text}");
+        assert!(text.contains("filename*=UTF-8''%E4%B8%B4%E5%BA%8A"));
+        assert!(
+            !text.contains('（'),
+            "the raw name must not reach the header: {text}"
+        );
+        let fallback = text
+            .split("filename=\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .unwrap();
+        assert!(fallback.ends_with(".pdf"), "{fallback}");
+    }
+
+    #[test]
+    fn quotes_backslashes_and_spaces_are_made_safe() {
+        let value = attachment_disposition("a \"quoted\" \\ name.pdf");
+        assert_eq!(
+            value.to_str().unwrap(),
+            "attachment; filename=\"a _quoted_ _ name.pdf\"; \
+             filename*=UTF-8''a%20%22quoted%22%20%5C%20name.pdf"
+        );
     }
 }

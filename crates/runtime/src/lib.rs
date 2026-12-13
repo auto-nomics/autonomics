@@ -5,14 +5,11 @@
 //! and an agent registry for multiplexed event access. Agents can control
 //! the host via [`HostControl`] tools.
 
-pub mod catalog_tools;
-pub mod compute;
 pub mod config;
 pub mod control;
 pub mod error;
 pub mod host;
 pub mod host_tools;
-pub mod hpc_monitor;
 pub mod instance_lock;
 pub mod manuscript_tools;
 pub mod model_actor;
@@ -20,7 +17,6 @@ pub mod model_bootstrap;
 pub mod model_pool;
 pub mod tools;
 
-pub use config::slurm::SlurmSiteProfile;
 pub use config::{RuntimeConfig, RuntimeConfigBuilder};
 pub use control::{HostCommand, HostControl, HostStatus};
 pub use error::{Error, Result};

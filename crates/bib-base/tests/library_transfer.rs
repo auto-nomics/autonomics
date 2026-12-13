@@ -84,8 +84,13 @@ async fn merge_preserves_attachment_keys_notes_membership_and_checks_revision() 
         )
         .await
         .unwrap();
+    // The upsert assigns the citekey, so revisions must come from the
+    // database records rather than the in-memory drafts.
     let mut expected = HashMap::from([
-        ("target".into(), article_revision(&target)),
+        (
+            "target".into(),
+            article_revision(&bib.get_article("target").await.unwrap().unwrap()),
+        ),
         ("source".into(), "stale".into()),
     ]);
     assert!(
@@ -94,7 +99,10 @@ async fn merge_preserves_attachment_keys_notes_membership_and_checks_revision() 
             .is_err()
     );
     assert!(bib.get_article("source").await.unwrap().is_some());
-    expected.insert("source".into(), article_revision(&source));
+    expected.insert(
+        "source".into(),
+        article_revision(&bib.get_article("source").await.unwrap().unwrap()),
+    );
     let mut chosen = target.clone();
     chosen.abstract_text = source.abstract_text.clone();
     let merged = bib
@@ -176,8 +184,14 @@ async fn merge_override_cannot_replace_identity_and_attachment_changes_abort() {
         .await
         .unwrap();
     let expected = HashMap::from([
-        ("target".into(), article_revision(&target)),
-        ("source".into(), article_revision(&source)),
+        (
+            "target".into(),
+            article_revision(&bib.get_article("target").await.unwrap().unwrap()),
+        ),
+        (
+            "source".into(),
+            article_revision(&bib.get_article("source").await.unwrap().unwrap()),
+        ),
     ]);
     let assets = bib
         .library_merge_asset_revisions(vec!["source".into()])

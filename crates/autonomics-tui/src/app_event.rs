@@ -2,7 +2,7 @@
 //! main TUI loop. Modeled after codex's `AppEvent` + `AppEventSender` pattern.
 //!
 //! Components that don't have direct access to the `App` struct (e.g. future
-//! file search, plugin watchers, background tasks) can push events through
+//! file search, background tasks) can push events through
 //! an `AppEventSender` which the main loop drains each tick.
 
 pub(crate) enum AppEvent {
@@ -47,10 +47,7 @@ pub(crate) enum AppEvent {
         plan: agentik_types::AgentPlan,
     },
     /// An effort override finished applying (async cycle path).
-    EffortApplied {
-        agent: String,
-        label: String,
-    },
+    EffortApplied { agent: String, label: String },
     /// A fresh model catalogue snapshot arrived from the daemon (hydration,
     /// `ReloadCatalog`, or after a provider/catalog change). The handler
     /// rebuilds the config widget's catalog state.
@@ -86,9 +83,6 @@ pub(crate) enum AppEvent {
     GeminiLoginCompleted {
         result: std::result::Result<gateway::proto::GeminiLoginInfo, String>,
     },
-    /// A structured DAG snapshot arrived for the interactive TUI view.
-    DagSnapshotLoaded(std::result::Result<dag_core::dag::DagTuiSnapshot, String>),
-    FlowViewLoaded(std::result::Result<data_engine::flow::FlowView, String>),
     /// A bibliography popup snapshot arrived. The token discards replies from
     /// a superseded refresh/search.
     BibliographySnapshotLoaded {
@@ -110,10 +104,7 @@ pub(crate) enum AppEvent {
     /// A hot model swap was rejected by the daemon (unresolvable spec,
     /// network error, …). The optimistically lit marker cannot speak for
     /// itself without a failure toast, so the user must be told.
-    ModelSwapFailed {
-        agent: String,
-        error: String,
-    },
+    ModelSwapFailed { agent: String, error: String },
     /// A provider row save finished (PUT /model-config/provider).
     ProviderSaved {
         provider_name: String,
@@ -160,13 +151,6 @@ pub(crate) enum AppEvent {
         agent: String,
         context: Option<agentik_types::ContextInfo>,
     },
-    HpcTargetsLoaded(std::result::Result<serde_json::Value, String>),
-    HpcJobsLoaded(serde_json::Value),
-    HpcRepairProgress(String),
-    HpcRepairFinished(std::result::Result<serde_json::Value, String>),
-    /// Site profile persisted via `PUT /hpc/config`.
-    HpcProfileSaved(std::result::Result<serde_json::Value, String>),
-    HpcCheckFinished(std::result::Result<String, String>),
     /// Directory listing from `GET /vfs/list` (cwd + entries).
     VfsListingLoaded(std::result::Result<(String, Vec<vfs::browse::VfsEntry>), String>),
     /// Text preview from `GET /vfs/text`.
