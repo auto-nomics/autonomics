@@ -38,7 +38,8 @@ The executable is written to the workspace's `target/release/autonomics-gui`. Ad
 ## Gateway-hosted web client
 
 `npm run build:gateway` builds the browser-compatible bundle and syncs it to
-`crates/gateway/gui-dist`. The gateway embeds those files with `include_str!`
+`crates/gateway/gui-dist` (gitignored; run it before building the gateway on a
+clean checkout). The gateway embeds those files with `include_str!`
 and serves them automatically when the daemon starts:
 
 ```text

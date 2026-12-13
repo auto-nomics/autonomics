@@ -42,6 +42,17 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2.9.3
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: apps/gui/package-lock.json
+      # crates/gateway embeds crates/gateway/gui-dist via include_str!/include_bytes!,
+      # which is gitignored and must be built before cargo runs.
+      - name: Build GUI bundle and sync into gateway
+        run: |
+          npm ci --prefix apps/gui
+          npm --prefix apps/gui run build:gateway
       - run: cargo clippy --workspace --locked -- -D warnings
 
   # test:
@@ -64,6 +75,15 @@ jobs:
   #     - uses: actions/checkout@v7.0.1
   #     - uses: dtolnay/rust-toolchain@1.96
   #     - uses: Swatinem/rust-cache@v2.9.3
+  #     - uses: actions/setup-node@v7.2.0
+  #       with:
+  #         node-version: '24'
+  #         cache: npm
+  #         cache-dependency-path: apps/gui/package-lock.json
+  #     - name: Build GUI bundle and sync into gateway
+  #       run: |
+  #         npm ci --prefix apps/gui
+  #         npm --prefix apps/gui run build:gateway
   #     - name: Check runner resources before tests
   #       run: |
   #         set -euo pipefail
@@ -107,9 +127,4 @@ jobs:
       - run: npm --prefix apps/gui run test:bib-search
       - run: npm --prefix apps/gui run test:bib-workflow
       - run: npm --prefix apps/gui run test:bib-discovery
-      - run: npm --prefix apps/gui run build
-      # Repo builds embed crates/gateway/gui-dist via include_str!, so the
-      # committed snapshot must match a fresh build of apps/gui. Re-sync and
-      # fail on drift; release.yml rebuilds the bundle itself instead.
-      - run: node apps/gui/scripts/sync-gateway-dist.mjs
-      - run: git diff --exit-code -- crates/gateway/gui-dist
+      - run: npm --prefix apps/gui run build:gateway
