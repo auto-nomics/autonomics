@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
@@ -8,22 +9,26 @@ import {
 } from "react";
 import {
   Archive,
+  Check,
   Columns2,
   Expand,
   FlipHorizontal2,
   GripVertical,
   LayoutGrid,
   LayoutPanelLeft,
+  Minimize2,
   Pencil,
   Plus,
   Scale,
   Trash2,
   Workflow,
+  X,
 } from "lucide-react";
 import { INSERTABLE, cellKind } from "../cell-kinds";
 import { cellSummary, KindIcon } from "../cell-renderers";
 import type { WikiCell } from "../wiki-api";
 import { CanvasCellBoundary } from "./canvas-cell-boundary";
+import type { CellEditActions } from "./canvas-node-shell";
 import {
   countLeaves,
   type DropZone,
@@ -72,13 +77,14 @@ export function CanvasTilingView({
   cellsById,
   focusedCellId,
   editingCellId,
+  maximizedCellId,
   preset,
   readonly,
   canStore,
   canDelete,
   onSelectCell,
   onEditCell,
-  onFullscreenCell,
+  onToggleMaximizeCell,
   onStoreCell,
   onDeleteCell,
   onSwitchToCanvas,
@@ -90,18 +96,20 @@ export function CanvasTilingView({
   onDockPane,
   onAddCell,
   renderCellBody,
+  getEditActions,
 }: {
   tree: TileNode | null;
   cellsById: Map<string, WikiCell>;
   focusedCellId: string | null;
   editingCellId: string | null;
+  maximizedCellId: string | null;
   preset: TilingPreset;
   readonly: boolean;
   canStore: boolean;
   canDelete: boolean;
   onSelectCell: (cellId: string) => void;
   onEditCell: (cellId: string) => void;
-  onFullscreenCell: (cellId: string) => void;
+  onToggleMaximizeCell: (cellId: string) => void;
   onStoreCell: (cellId: string) => void;
   onDeleteCell: (cellId: string) => void;
   onSwitchToCanvas: () => void;
@@ -113,14 +121,110 @@ export function CanvasTilingView({
   onDockPane: (sourceCellId: string, targetCellId: string, zone: DropZone) => void;
   onAddCell: (kind: string) => void;
   renderCellBody: (cell: WikiCell, editingHere: boolean, fillContainer?: boolean) => ReactNode;
+  getEditActions?: (cell: WikiCell) => CellEditActions | undefined;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const paneRectsRef = useRef<Map<string, DOMRect>>(new Map());
+  const prevMaximizedIdRef = useRef<string | null>(maximizedCellId);
+  const activeMaxAnimRef = useRef<Animation | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [resizing, setResizing] = useState(false);
   const [dragState, setDragState] = useState<DragState | null>(null);
 
   const totalPanes = countLeaves(tree);
   const tileableKinds = INSERTABLE.filter((k) => k.name !== "group");
+
+  const capturePaneRects = useCallback(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const panes = stage.querySelectorAll<HTMLElement>("[data-tiling-pane-id]");
+    const next = new Map<string, DOMRect>();
+    for (const pane of panes) {
+      const id = pane.dataset.tilingPaneId;
+      if (id) next.set(id, pane.getBoundingClientRect());
+    }
+    paneRectsRef.current = next;
+  }, []);
+
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const ro = new ResizeObserver(() => {
+      if (!activeMaxAnimRef.current) capturePaneRects();
+    });
+    ro.observe(stage);
+    return () => {
+      ro.disconnect();
+      activeMaxAnimRef.current?.cancel();
+      activeMaxAnimRef.current = null;
+    };
+  }, [capturePaneRects]);
+
+  // Smooth Hyprland-style FLIP morph when toggling pane maximize inside the tiling stage
+  useLayoutEffect(() => {
+    const prevId = prevMaximizedIdRef.current;
+    prevMaximizedIdRef.current = maximizedCellId;
+
+    const stage = stageRef.current;
+    if (!stage) return;
+
+    const targetId = maximizedCellId ?? prevId;
+    if (prevId === maximizedCellId || !targetId) {
+      if (!activeMaxAnimRef.current) capturePaneRects();
+      return;
+    }
+
+    const paneEl = stage.querySelector<HTMLElement>(`[data-tiling-pane-id="${CSS.escape(targetId)}"]`);
+    const fromRect = paneRectsRef.current.get(targetId);
+    if (!paneEl || !fromRect) {
+      capturePaneRects();
+      return;
+    }
+
+    const reduceMotion =
+      typeof window !== "undefined" &&
+      Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+    activeMaxAnimRef.current?.cancel();
+    activeMaxAnimRef.current = null;
+
+    const toRect = paneEl.getBoundingClientRect();
+    paneRectsRef.current.set(targetId, toRect);
+
+    if (reduceMotion || typeof paneEl.animate !== "function" || toRect.width <= 0 || toRect.height <= 0) {
+      return;
+    }
+
+    const dx = fromRect.left - toRect.left;
+    const dy = fromRect.top - toRect.top;
+    const sx = fromRect.width / toRect.width;
+    const sy = fromRect.height / toRect.height;
+
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1 && Math.abs(sx - 1) < 0.005 && Math.abs(sy - 1) < 0.005) {
+      return;
+    }
+
+    const exiting = !maximizedCellId;
+    if (exiting) paneEl.classList.add("is-maximize-exiting");
+    const anim = paneEl.animate(
+      [
+        { transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`, transformOrigin: "top left" },
+        { transform: "none", transformOrigin: "top left" },
+      ],
+      {
+        duration: 220,
+        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+      },
+    );
+    activeMaxAnimRef.current = anim;
+    const cleanup = () => {
+      if (activeMaxAnimRef.current === anim) activeMaxAnimRef.current = null;
+      paneEl.classList.remove("is-maximize-exiting");
+      capturePaneRects();
+    };
+    anim.onfinish = cleanup;
+    anim.oncancel = cleanup;
+  }, [capturePaneRects, maximizedCellId, tree]);
 
   // Close add menu when clicking outside
   useEffect(() => {
@@ -299,8 +403,10 @@ export function CanvasTilingView({
 
     const cell = cellsById.get(node.cellId);
     if (!cell) return null;
-    const isFocused = focusedCellId === cell.id;
+    const isMaximized = maximizedCellId === cell.id;
+    const isFocused = focusedCellId === cell.id || isMaximized;
     const editingHere = editingCellId === cell.id;
+    const editActions = editingHere ? getEditActions?.(cell) : undefined;
     const accent = colorToCss(cell.layout?.color);
     const kindLabel = cellKind(cell.kind).label;
     const summary = cellSummary(cell);
@@ -313,10 +419,12 @@ export function CanvasTilingView({
         data-tiling-pane-id={cell.id}
         data-cell-id={cell.id}
         data-cell-kind={cell.kind}
+        data-maximized={isMaximized ? "true" : undefined}
         className={[
           "wiki-tiling-pane",
           isFocused ? "is-focused" : "",
           editingHere ? "is-editing" : "",
+          isMaximized ? "is-maximized" : "",
           isDragSource ? "is-drag-source" : "",
           accent ? "is-themed" : "",
         ]
@@ -328,24 +436,29 @@ export function CanvasTilingView({
         }}
       >
         <header
-          className={`wiki-tiling-pane-header ${totalPanes >= 2 ? "is-draggable" : ""}`}
+          className={`wiki-tiling-pane-header ${totalPanes >= 2 && !isMaximized ? "is-draggable" : ""}`}
           onMouseDown={(e) => {
             if (!(e.target instanceof Element && e.target.closest("button"))) {
               e.preventDefault();
             }
           }}
           onPointerDown={(e) => {
+            if (isMaximized) return;
             if (e.target instanceof Element && e.target.closest("button")) return;
             startPaneDrag(e, cell);
           }}
           onDoubleClick={(e) => {
             if (e.target instanceof Element && e.target.closest("button")) return;
             e.stopPropagation();
+            if (isMaximized) {
+              onToggleMaximizeCell(cell.id);
+              return;
+            }
             if (!readonly && !editingHere) onEditCell(cell.id);
           }}
         >
           <div className="flex min-w-0 items-center gap-1.5">
-            {totalPanes >= 2 && (
+            {totalPanes >= 2 && !isMaximized && (
               <GripVertical className="size-3 shrink-0 text-muted-foreground/70" aria-hidden="true" />
             )}
             <KindIcon kind={cell.kind} className="size-3.5 shrink-0 text-muted-foreground" />
@@ -353,7 +466,31 @@ export function CanvasTilingView({
             <span className="min-w-0 truncate text-xs font-medium text-foreground">{summary}</span>
           </div>
           <div className="wiki-tiling-pane-actions">
-            {totalPanes >= 2 && (
+            {editActions && (
+              <div className="mr-1 inline-flex items-center gap-1" data-canvas-edit-actions="">
+                <button
+                  type="button"
+                  className="wiki-canvas-node-max-btn"
+                  title="取消编辑"
+                  disabled={editActions.saving}
+                  onClick={editActions.onCancel}
+                >
+                  <X className="size-3" />
+                  <span>取消</span>
+                </button>
+                <button
+                  type="button"
+                  className="wiki-canvas-node-max-btn is-primary"
+                  title="保存 (Shift+Enter)"
+                  disabled={editActions.saveDisabled}
+                  onClick={editActions.onSave}
+                >
+                  <Check className="size-3" />
+                  <span>保存</span>
+                </button>
+              </div>
+            )}
+            {totalPanes >= 2 && !isMaximized && (
               <button
                 type="button"
                 className="wiki-tiling-pane-btn"
@@ -377,12 +514,13 @@ export function CanvasTilingView({
             )}
             <button
               type="button"
-              className="wiki-tiling-pane-btn"
-              title="全屏占满容器 (Shift+3)"
-              aria-label="全屏占满容器"
-              onClick={() => onFullscreenCell(cell.id)}
+              data-canvas-maximize-toggle=""
+              className={`wiki-tiling-pane-btn ${isMaximized ? "is-active" : ""}`}
+              title={isMaximized ? "还原窗口大小 (Ctrl+D / Esc)" : "最大化铺满窗口 (Ctrl+D)"}
+              aria-label={isMaximized ? "还原窗口大小" : "最大化铺满窗口"}
+              onClick={() => onToggleMaximizeCell(cell.id)}
             >
-              <Expand className="size-3.5" />
+              {isMaximized ? <Minimize2 className="size-3.5" /> : <Expand className="size-3.5" />}
             </button>
             {!readonly && canStore && (
               <button
@@ -416,7 +554,7 @@ export function CanvasTilingView({
           onRequestEdit={() => onEditCell(cell.id)}
           className={`wiki-tiling-pane-body ${cell.kind === "agent" ? "is-fill" : ""}`}
         >
-          {renderCellBody(cell, editingHere, cell.kind === "agent")}
+          {renderCellBody(cell, editingHere, cell.kind === "agent" || isMaximized)}
         </CanvasCellBoundary>
 
         {dropZone && (
@@ -551,7 +689,7 @@ export function CanvasTilingView({
       </div>
 
       {/* Main BSP / Master-Stack tiling workspace */}
-      <div className="wiki-tiling-stage">
+      <div ref={stageRef} className="wiki-tiling-stage">
         {tree ? (
           renderNode(tree)
         ) : (

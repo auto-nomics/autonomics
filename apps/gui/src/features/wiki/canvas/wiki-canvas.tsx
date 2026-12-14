@@ -6,9 +6,7 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { Minimize2, Pencil } from "lucide-react";
 import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
 import { setCellDraft } from "../cell-draft";
 import {
   agentOf,
@@ -18,7 +16,6 @@ import {
   type Quiz,
 } from "../cell-kinds";
 import {
-  cellSummary,
   ImageCellEditor,
   ImageCellView,
   KindIcon,
@@ -43,18 +40,12 @@ import {
   type WikiCells,
 } from "../wiki-api";
 import type { WikiEntry } from "../wiki-types";
-import {
-  buildDagLayout,
-  buildGridLayout,
-  buildVerticalLayout,
-  resolveCellRects,
-} from "./auto-layout";
-import { CanvasCellBoundary } from "./canvas-cell-boundary";
-import { CanvasChrome, type ArrangeMode } from "./canvas-chrome";
+import { resolveCellRects } from "./auto-layout";
+import { CanvasChrome } from "./canvas-chrome";
 import { CanvasEdgesLayer } from "./canvas-edges-layer";
 import { CanvasFloatingMenu } from "./canvas-floating-menu";
 import { CanvasHistory } from "./canvas-history";
-import { CanvasNodeShell, type ResizeHandle } from "./canvas-node-shell";
+import { CanvasNodeShell, type CellEditActions, type ResizeHandle } from "./canvas-node-shell";
 import {
   buildPresetTree,
   dockLeaf,
@@ -98,6 +89,8 @@ import {
 
 const VIEWPORT_STORAGE_PREFIX = "autonomics:wiki-canvas-vp:";
 const TILING_STORAGE_PREFIX = "autonomics:wiki-canvas-tiling:";
+const MAXIMIZE_GAP = 10;
+const MAXIMIZE_TOP_GAP = 32;
 
 type CanvasViewMode = "canvas" | "tiling";
 
@@ -214,7 +207,11 @@ export function WikiCanvas({
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [editingCellId, setEditingCellId] = useState<string | null>(null);
   const [editingEdgeId, setEditingEdgeId] = useState<string | null>(null);
-  const [fullscreenCellId, setFullscreenCellId] = useState<string | null>(null);
+  const [maximizedCellId, setMaximizedCellId] = useState<string | null>(null);
+  const preMaximizeViewportRef = useRef<ViewportState | null>(null);
+  const maximizeAnchorRef = useRef<{ cellId: string; cx: number; cy: number } | null>(null);
+  const pointerInsideRef = useRef(false);
+  const hoveredCellIdRef = useRef<string | null>(null);
   const [draft, setDraft] = useState("");
   const [uploading, setUploading] = useState(false);
   const draftRef = useRef("");
@@ -476,7 +473,9 @@ export function WikiCanvas({
       setSelectedEdgeId(null);
       setEditingCellId(null);
       setEditingEdgeId(null);
-      setFullscreenCellId(null);
+      setMaximizedCellId(null);
+      preMaximizeViewportRef.current = null;
+      maximizeAnchorRef.current = null;
       setConnectionDropMenu(null);
       const savedTiling = loadSavedTiling(entry.id);
       setViewMode(savedTiling?.mode ?? "canvas");
@@ -851,7 +850,10 @@ export function WikiCanvas({
       if (saved) {
         setSelectedIds(new Set([newId]));
         setSelectedEdgeId(null);
-        if (options?.openEditor !== false && (kind === "md" || kind === "note" || kind === "group")) {
+        if (
+          options?.openEditor !== false &&
+          (kind === "md" || kind === "note" || kind === "group" || (kind === "agent" && options?.body === undefined))
+        ) {
           if (kind === "md" || kind === "note") {
             editOpenRef.current = true;
             const initialText = String(options?.body ?? "");
@@ -937,6 +939,67 @@ export function WikiCanvas({
     [createCellAt, editingCellId, entry.id, nodeRects],
   );
 
+  // Hyprland-style window maximize: focus the cell at 1:1 scale and expand it in-place
+  // to fill the canvas window without unmounting its content or mutating saved layout.
+  const enterMaximize = useCallback(
+    (cellId: string) => {
+      const target = visibleCells.find((c) => c.id === cellId);
+      if (!target || target.kind === "group") return;
+      setSelectedIds(new Set([cellId]));
+      setSelectedEdgeId(null);
+      setConnectionDropMenu(null);
+      setEditingEdgeId(null);
+
+      if (viewMode === "canvas") {
+        const rect = nodeRects.get(cellId);
+        if (rect) {
+          const cx = rect.x + rect.width / 2;
+          const cy = rect.y + rect.height / 2;
+          if (!maximizedCellId) {
+            preMaximizeViewportRef.current = { ...targetVpRef.current };
+          }
+          maximizeAnchorRef.current = { cellId, cx, cy };
+          targetVpRef.current = { x: cx, y: cy, zoom: 0 };
+          zoomCenterRef.current = null;
+          scheduleCameraFrame();
+        }
+      }
+      setMaximizedCellId(cellId);
+      wrapperRef.current?.focus({ preventScroll: true });
+    },
+    [maximizedCellId, nodeRects, scheduleCameraFrame, viewMode, visibleCells],
+  );
+
+  const exitMaximize = useCallback(
+    (options?: { restoreViewport?: boolean; focusWrapper?: boolean }) => {
+      const shouldRestore = options?.restoreViewport !== false;
+      const shouldFocus = options?.focusWrapper !== false;
+      setMaximizedCellId(null);
+      maximizeAnchorRef.current = null;
+      if (shouldRestore && viewMode === "canvas" && preMaximizeViewportRef.current) {
+        targetVpRef.current = { ...preMaximizeViewportRef.current };
+        zoomCenterRef.current = null;
+        scheduleCameraFrame();
+      }
+      preMaximizeViewportRef.current = null;
+      if (shouldFocus) {
+        wrapperRef.current?.focus({ preventScroll: true });
+      }
+    },
+    [scheduleCameraFrame, viewMode],
+  );
+
+  const toggleMaximize = useCallback(
+    (cellId: string) => {
+      if (maximizedCellId === cellId) {
+        exitMaximize();
+      } else {
+        enterMaximize(cellId);
+      }
+    },
+    [enterMaximize, exitMaximize, maximizedCellId],
+  );
+
   // Store / restore / delete cells
   const storeCell = useCallback(
     (cellId: string) => {
@@ -948,7 +1011,7 @@ export function WikiCanvas({
         return;
       }
       if (editingCellId === cellId) closeEdit();
-      if (fullscreenCellId === cellId) setFullscreenCellId(null);
+      if (maximizedCellId === cellId) exitMaximize({ focusWrapper: false });
       const target = flow.find((c) => c.id === cellId);
       if (!target) return;
       const nextFlow = flow.filter((c) => c.id !== cellId);
@@ -956,7 +1019,7 @@ export function WikiCanvas({
       setSelectedIds(new Set());
       void writeCells([...nextFlow.map(outgoingCell), ...nextStored.map(outgoingCell)]);
     },
-    [closeEdit, editingCellId, writeCells],
+    [closeEdit, editingCellId, exitMaximize, maximizedCellId, writeCells],
   );
 
   const restoreStoredCell = useCallback(
@@ -1027,11 +1090,11 @@ export function WikiCanvas({
       return;
     }
     if (editingCellId && selectedIds.has(editingCellId)) closeEdit();
-    if (fullscreenCellId && selectedIds.has(fullscreenCellId)) setFullscreenCellId(null);
+    if (maximizedCellId && selectedIds.has(maximizedCellId)) exitMaximize({ focusWrapper: false });
     setSelectedIds(new Set());
     const stored = current.cells.filter((c) => c.stored);
     void writeCells([...remaining.map(outgoingCell), ...stored.map(outgoingCell)]);
-  }, [closeEdit, editingCellId, queueCanvasPatch, readonly, selectedEdgeId, selectedIds, snapshotOf, writeCells]);
+  }, [closeEdit, editingCellId, exitMaximize, maximizedCellId, queueCanvasPatch, readonly, selectedEdgeId, selectedIds, snapshotOf, writeCells]);
 
   const deleteCellById = useCallback(
     (cellId: string) => {
@@ -1045,7 +1108,7 @@ export function WikiCanvas({
         return;
       }
       if (editingCellId === cellId) closeEdit();
-      if (fullscreenCellId === cellId) setFullscreenCellId(null);
+      if (maximizedCellId === cellId) exitMaximize({ focusWrapper: false });
       setSelectedIds((prev) => {
         if (!prev.has(cellId)) return prev;
         const next = new Set(prev);
@@ -1055,7 +1118,7 @@ export function WikiCanvas({
       const stored = current.cells.filter((c) => c.stored);
       void writeCells([...remaining.map(outgoingCell), ...stored.map(outgoingCell)]);
     },
-    [closeEdit, editingCellId, fullscreenCellId, readonly, writeCells],
+    [closeEdit, editingCellId, exitMaximize, maximizedCellId, readonly, writeCells],
   );
 
   // Convert note <-> md
@@ -1121,41 +1184,6 @@ export function WikiCanvas({
     [queueCanvasPatch, snapshotOf],
   );
 
-  // Auto-arrange
-  const handleArrange = useCallback(
-    (mode: ArrangeMode) => {
-      if (!doc) return;
-      const nextMap =
-        mode === "vertical"
-          ? buildVerticalLayout(doc.cells, measuredHeightsRef.current)
-          : mode === "grid"
-            ? buildGridLayout(doc.cells, measuredHeightsRef.current, 3)
-            : buildDagLayout(doc.cells, edges, measuredHeightsRef.current);
-
-      const updates = new Map<string, Partial<CellLayout>>();
-      nextMap.forEach((l, id) => updates.set(id, l));
-      applyLocalLayouts(updates, true, true);
-
-      const boxes: BBox[] = [];
-      nextMap.forEach((l, id) => {
-        const cell = doc.cells.find((c) => c.id === id);
-        if (!cell) return;
-        const def = defaultNodeDimensions(cell.kind);
-        boxes.push(
-          rectToBBox({
-            x: l.x ?? 0,
-            y: l.y ?? 0,
-            width: l.width ?? def.width,
-            height: l.height ?? measuredHeightsRef.current.get(id) ?? def.height,
-          }),
-        );
-      });
-      const union = unionBBoxes(boxes);
-      if (union) zoomToBBox(union);
-    },
-    [applyLocalLayouts, doc, edges, zoomToBBox],
-  );
-
   // Zoom helpers
   const zoomBy = useCallback(
     (delta: number, centerDom?: Point) => {
@@ -1185,16 +1213,20 @@ export function WikiCanvas({
   }, [nodeRects, selectedIds, zoomToBBox]);
 
   // Wheel handler: intercept wheel/scroll inside any interactive cell boundary
-  // (focused/editing cards, tiling mode, and fullscreen overlay); unfocused cards
-  // and empty canvas pan/zoom the canvas normally.
+  // (focused/editing/maximized cards and tiling mode); unfocused cards and
+  // empty canvas pan/zoom the canvas normally unless a card is maximized.
   const handleWheel = useCallback(
     (event: WheelEvent) => {
       const wrapper = wrapperRef.current;
       if (!wrapper || isDragging || viewMode === "tiling") return;
       const targetEl = event.target instanceof Element ? event.target : null;
-      if (targetEl?.closest("[data-canvas-interactive='true'], .wiki-canvas-fullscreen, .wiki-tiling-view")) {
+      if (targetEl?.closest("[data-canvas-interactive='true'], .wiki-tiling-view")) {
         event.stopPropagation();
         if (event.ctrlKey || event.metaKey) event.preventDefault();
+        return;
+      }
+      if (maximizedCellId) {
+        event.preventDefault();
         return;
       }
       const isZoomGesture = event.ctrlKey || event.metaKey || isHoldingSpace;
@@ -1228,7 +1260,7 @@ export function WikiCanvas({
         scheduleCameraFrame();
       }
     },
-    [isDragging, isHoldingSpace, scheduleCameraFrame, viewMode, zoomBy],
+    [isDragging, isHoldingSpace, maximizedCellId, scheduleCameraFrame, viewMode, zoomBy],
   );
 
   useEffect(() => {
@@ -1238,78 +1270,131 @@ export function WikiCanvas({
     return () => el.removeEventListener("wheel", handleWheel);
   }, [handleWheel]);
 
-  // Global keyboard shortcuts (Space pan, Undo/Redo, Shift+1/2/3, Delete, Arrow nudge)
+  // Global keyboard shortcuts (Space pan, Undo/Redo, Ctrl+A/S/D, Delete, Arrow nudge)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const wrapper = wrapperRef.current;
       if (!wrapper) return;
+      if (wrapper.closest("[hidden], [inert], [aria-hidden='true']")) return;
       const focusedInside =
         document.activeElement === wrapper ||
         (document.activeElement instanceof Node && wrapper.contains(document.activeElement));
+      const hoveredWrapper = pointerInsideRef.current || wrapper.matches(":hover");
+      const activeInCanvas = focusedInside || hoveredWrapper;
+      const editableActive = isEditableTarget(e.target) || isEditableTarget(document.activeElement);
       const mod = e.ctrlKey || e.metaKey;
-      const isShift3 = e.shiftKey && !mod && !e.altKey && (e.code === "Digit3" || e.key === "#");
+      const keyLower = e.key.toLowerCase();
+      const isFitAllKey = mod && !e.shiftKey && !e.altKey && (e.code === "KeyA" || keyLower === "a");
+      const isFocusCellKey = mod && !e.shiftKey && !e.altKey && (e.code === "KeyS" || keyLower === "s");
+      const isMaximizeKey = mod && !e.shiftKey && !e.altKey && (e.code === "KeyD" || keyLower === "d");
 
-      if (e.key === "Escape" && fullscreenCellId && !editingCellId && !isEditableTarget(e.target)) {
+      const getHoveredCellId = (): string | null => {
+        const matches = Array.from(
+          wrapper.querySelectorAll<HTMLElement>(".wiki-canvas-node:hover, .wiki-tiling-pane:hover"),
+        );
+        if (matches.length > 0) {
+          const nonGroup = [...matches].reverse().find((el) => el.dataset.cellKind !== "group");
+          const picked = nonGroup ?? matches[matches.length - 1];
+          return picked?.dataset.cellId ?? null;
+        }
+        return wrapper.matches(":hover") ? null : hoveredCellIdRef.current;
+      };
+
+      if (e.key === "Escape" && maximizedCellId && !editingCellId && !editableActive) {
         e.preventDefault();
-        setFullscreenCellId(null);
-        wrapper.focus({ preventScroll: true });
+        exitMaximize();
         return;
       }
 
       if (
-        isShift3 &&
+        isMaximizeKey &&
         !e.repeat &&
-        fullscreenCellId &&
-        !editingCellId &&
-        !isEditableTarget(e.target) &&
-        (focusedInside || document.activeElement === document.body || !document.activeElement)
+        maximizedCellId &&
+        !editableActive &&
+        (activeInCanvas || document.activeElement === document.body || !document.activeElement)
       ) {
         e.preventDefault();
-        setFullscreenCellId(null);
-        wrapper.focus({ preventScroll: true });
+        exitMaximize();
         return;
       }
 
-      if (e.key === " " && !e.repeat && focusedInside && viewMode === "canvas" && !fullscreenCellId && !editingCellId && !editingEdgeId && !isEditableTarget(e.target)) {
+      if (
+        isMaximizeKey &&
+        !e.repeat &&
+        !maximizedCellId &&
+        !editingEdgeId &&
+        !editableActive &&
+        activeInCanvas
+      ) {
+        const hoveredId = getHoveredCellId();
+        const hoveredTarget = hoveredId ? visibleCells.find((c) => c.id === hoveredId && c.kind !== "group") : null;
+        const fallbackId = selectedIds.size === 1 ? Array.from(selectedIds)[0] : editingCellId;
+        const target =
+          hoveredTarget ??
+          (fallbackId ? visibleCells.find((c) => c.id === fallbackId && c.kind !== "group") : null);
+        if (target) {
+          e.preventDefault();
+          enterMaximize(target.id);
+          return;
+        }
+      }
+
+      if (
+        (isFitAllKey || isFocusCellKey) &&
+        !e.repeat &&
+        viewMode === "canvas" &&
+        !maximizedCellId &&
+        !editingEdgeId &&
+        !editableActive &&
+        activeInCanvas
+      ) {
+        if (isFitAllKey) {
+          e.preventDefault();
+          zoomToFitAll();
+          return;
+        }
+        const hoveredId = getHoveredCellId();
+        if (hoveredId && !(selectedIds.size > 1 && selectedIds.has(hoveredId))) {
+          const hoveredRect = nodeRects.get(hoveredId);
+          if (hoveredRect) {
+            e.preventDefault();
+            setSelectedIds(new Set([hoveredId]));
+            setSelectedEdgeId(null);
+            zoomToBBox(rectToBBox(hoveredRect));
+            return;
+          }
+        }
+        if (selectedIds.size > 0) {
+          e.preventDefault();
+          zoomToSelection();
+          return;
+        }
+      }
+
+      if (e.key === " " && !e.repeat && focusedInside && viewMode === "canvas" && !maximizedCellId && !editingCellId && !editingEdgeId && !editableActive) {
         e.preventDefault();
         setIsHoldingSpace(true);
         return;
       }
 
-      if (!focusedInside || fullscreenCellId || editingCellId || editingEdgeId || isEditableTarget(e.target)) return;
+      if (!focusedInside || maximizedCellId || editingCellId || editingEdgeId || editableActive) return;
 
-      if (!mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "t") {
+      if (!mod && !e.altKey && !e.shiftKey && keyLower === "t") {
         e.preventDefault();
         setViewMode((prev) => (prev === "canvas" ? "tiling" : "canvas"));
         return;
       }
-      if (isShift3 && !e.repeat && selectedIds.size === 1) {
-        const onlyId = Array.from(selectedIds)[0];
-        const target = visibleCells.find((c) => c.id === onlyId);
-        if (target && target.kind !== "group") {
-          e.preventDefault();
-          setFullscreenCellId(target.id);
-          wrapper.focus({ preventScroll: true });
-          return;
-        }
-      }
       if (viewMode === "tiling") return;
-      if (mod && e.key.toLowerCase() === "z" && !e.shiftKey) {
+      if (mod && keyLower === "z" && !e.shiftKey) {
         e.preventDefault();
         handleUndo();
-      } else if (mod && ((e.key.toLowerCase() === "z" && e.shiftKey) || e.key.toLowerCase() === "y")) {
+      } else if (mod && ((keyLower === "z" && e.shiftKey) || keyLower === "y")) {
         e.preventDefault();
         handleRedo();
-      } else if (mod && e.key.toLowerCase() === "a") {
+      } else if (mod && e.shiftKey && !e.altKey && keyLower === "a") {
         e.preventDefault();
         setSelectedIds(new Set(visibleCells.map((c) => c.id).filter(Boolean)));
         setSelectedEdgeId(null);
-      } else if (e.shiftKey && (e.code === "Digit1" || e.key === "!")) {
-        e.preventDefault();
-        zoomToFitAll();
-      } else if (e.shiftKey && (e.code === "Digit2" || e.key === "@")) {
-        e.preventDefault();
-        zoomToSelection();
       } else if (e.key === "Escape") {
         setSelectedIds(new Set());
         setSelectedEdgeId(null);
@@ -1350,14 +1435,17 @@ export function WikiCanvas({
     deleteSelection,
     editingCellId,
     editingEdgeId,
-    fullscreenCellId,
+    enterMaximize,
+    exitMaximize,
     handleRedo,
     handleUndo,
+    maximizedCellId,
     nodeRects,
     readonly,
     selectedIds,
     viewMode,
     visibleCells,
+    zoomToBBox,
     zoomToFitAll,
     zoomToSelection,
   ]);
@@ -1432,7 +1520,11 @@ export function WikiCanvas({
         return;
       }
       const targetEl = e.target instanceof Element ? e.target : null;
-      if (targetEl?.closest("[data-canvas-interactive='true'], .wiki-canvas-fullscreen")) {
+      if (targetEl?.closest("[data-canvas-interactive='true']")) {
+        return;
+      }
+      if (maximizedCellId) {
+        exitMaximize();
         return;
       }
 
@@ -1508,24 +1600,28 @@ export function WikiCanvas({
       window.addEventListener("pointercancel", onUp);
       window.addEventListener("blur", onUp);
     },
-    [beginDragSelectionGuard, editingEdgeId, isHoldingSpace, nodeRects, screenToWorld, selectedIds, startPanDrag, visibleCells],
+    [beginDragSelectionGuard, editingEdgeId, exitMaximize, isHoldingSpace, maximizedCellId, nodeRects, screenToWorld, selectedIds, startPanDrag, visibleCells],
   );
 
   // Double click on empty canvas creates a quick annotation card right under the cursor
   const handleCanvasDoubleClick = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
-      if (readonly || e.target !== e.currentTarget) return;
+      if (readonly || maximizedCellId || e.target !== e.currentTarget) return;
       const world = screenToWorld(e.clientX, e.clientY);
       const def = defaultNodeDimensions("note");
       void createCellAt("note", { x: world.x - def.width / 2, y: world.y - def.height / 2 }, { openEditor: true });
     },
-    [createCellAt, readonly, screenToWorld],
+    [createCellAt, maximizedCellId, readonly, screenToWorld],
   );
 
   // Node drag (only invoked from explicit sibling shell handles — label, unselected
   // content shield, collapsed bar, or group surface — never from inside CanvasCellBoundary)
   const handleNodePointerDown = useCallback(
     (e: ReactPointerEvent, cell: WikiCell) => {
+      if (maximizedCellId === cell.id) {
+        e.stopPropagation();
+        return;
+      }
       if (e.target instanceof Node && !e.currentTarget.contains(e.target)) {
         e.stopPropagation();
         return;
@@ -1682,6 +1778,7 @@ export function WikiCanvas({
       beginDragSelectionGuard,
       editingCellId,
       isHoldingSpace,
+      maximizedCellId,
       nodeRects,
       readonly,
       screenToWorld,
@@ -1949,13 +2046,39 @@ export function WikiCanvas({
     [edges, selectedEdgeId],
   );
 
-  const fullscreenCell = useMemo(
-    () => (fullscreenCellId ? visibleCells.find((c) => c.id === fullscreenCellId) ?? null : null),
-    [fullscreenCellId, visibleCells],
+  const maximizedCell = useMemo(
+    () => (maximizedCellId ? visibleCells.find((c) => c.id === maximizedCellId) ?? null : null),
+    [maximizedCellId, visibleCells],
   );
 
+  const maximizedNodeRect = useMemo<Rect | null>(() => {
+    if (!maximizedCell || viewMode !== "canvas") return null;
+    const anchor =
+      maximizeAnchorRef.current && maximizeAnchorRef.current.cellId === maximizedCell.id
+        ? maximizeAnchorRef.current
+        : null;
+    const baseRect = nodeRects.get(maximizedCell.id);
+    const cx = anchor?.cx ?? (baseRect ? baseRect.x + baseRect.width / 2 : vpRef.current.x);
+    const cy = anchor?.cy ?? (baseRect ? baseRect.y + baseRect.height / 2 : vpRef.current.y);
+    const maxW = Math.max(MIN_NODE_WIDTH, Math.round(wrapperSize.width - MAXIMIZE_GAP * 2));
+    const maxH = Math.max(MIN_NODE_HEIGHT, Math.round(wrapperSize.height - MAXIMIZE_TOP_GAP - MAXIMIZE_GAP));
+    return {
+      x: cx - maxW / 2,
+      y: cy - wrapperSize.height / 2 + MAXIMIZE_TOP_GAP,
+      width: maxW,
+      height: maxH,
+    };
+  }, [maximizedCell, nodeRects, viewMode, wrapperSize.height, wrapperSize.width]);
+
+  const maxNodeZ = useMemo(
+    () => visibleCells.reduce((acc, c, idx) => Math.max(acc, c.layout?.z_index ?? idx + 1), 0),
+    [visibleCells],
+  );
+  const backdropZ = Math.max(9000, maxNodeZ + 10);
+  const maximizedZ = Math.max(9500, maxNodeZ + 20);
+
   const floatingMenuAnchor = useMemo<Point | null>(() => {
-    if (isDragging || editingCellId || editingEdgeId || fullscreenCell) return null;
+    if (isDragging || editingCellId || editingEdgeId || maximizedCell) return null;
     if (selectedEdge) {
       const fr = nodeRects.get(selectedEdge.from_cell_id);
       const tr = nodeRects.get(selectedEdge.to_cell_id);
@@ -1983,8 +2106,8 @@ export function WikiCanvas({
   }, [
     editingCellId,
     editingEdgeId,
-    fullscreenCell,
     isDragging,
+    maximizedCell,
     nodeRects,
     selectedCellsList,
     selectedEdge,
@@ -2015,16 +2138,21 @@ export function WikiCanvas({
 
   const renderedCells = useMemo(() => {
     return visibleCells.filter((cell, idx) => {
-      if (fullscreenCellId && cell.id === fullscreenCellId) return false;
       const key = cellKey(cell, idx);
-      if (cell.kind === "agent" || cell.kind === "demo" || editingCellId === cell.id || selectedIds.has(cell.id)) {
+      if (
+        cell.kind === "agent" ||
+        cell.kind === "demo" ||
+        editingCellId === cell.id ||
+        maximizedCellId === cell.id ||
+        selectedIds.has(cell.id)
+      ) {
         return true;
       }
       const r = nodeRects.get(key);
       if (!r) return true;
       return bboxIntersects(viewportWorldBBox, rectToBBox(r));
     });
-  }, [editingCellId, fullscreenCellId, nodeRects, selectedIds, viewportWorldBBox, visibleCells]);
+  }, [editingCellId, maximizedCellId, nodeRects, selectedIds, viewportWorldBBox, visibleCells]);
 
   // Save quiz list (splitting multiple quizzes into adjacent cards on canvas)
   const saveQuizzes = useCallback(
@@ -2171,10 +2299,11 @@ export function WikiCanvas({
       );
     }
 
-    // `md` and `note` share the full Markdown / Vditor editing experience
+    // `md` and `note` share the full Markdown / Vditor editing experience;
+    // Save / Cancel actions hang in the unified top cell chrome bar.
     if (editingHere) {
       return (
-        <div className="flex min-h-48 flex-col">
+        <div className={isFullscreen ? "flex min-h-0 flex-1 flex-col" : "flex min-h-48 flex-col"}>
           <VditorEditor
             key={cell.id}
             entryId={entry.id}
@@ -2189,19 +2318,6 @@ export function WikiCanvas({
             onUploaded={(meta) => void handleEditorUploadedImage(meta)}
             onSaveNext={() => void commitTextEdit()}
           />
-          <div className="flex justify-end gap-2 border-t px-2 pt-2">
-            <Button size="sm" variant="ghost" disabled={saving} onClick={closeEdit}>
-              取消
-            </Button>
-            <Button
-              size="sm"
-              title="Shift+Enter"
-              disabled={saving || uploading || !draft.trim()}
-              onClick={() => void commitTextEdit()}
-            >
-              保存卡片
-            </Button>
-          </div>
         </div>
       );
     }
@@ -2223,6 +2339,18 @@ export function WikiCanvas({
     );
   };
 
+  const textEditActions: CellEditActions = {
+    saving,
+    saveDisabled: saving || uploading || !draft.trim(),
+    onCancel: closeEdit,
+    onSave: () => void commitTextEdit(),
+  };
+
+  const getCellEditActions = (cell: WikiCell): CellEditActions | undefined =>
+    editingCellId === cell.id && (cell.kind === "md" || cell.kind === "note")
+      ? textEditActions
+      : undefined;
+
   if (error) {
     return (
       <div className="flex flex-1 items-center justify-center p-6">
@@ -2239,16 +2367,30 @@ export function WikiCanvas({
       tabIndex={-1}
       aria-label="词条画布容器"
       aria-busy={saving}
+      data-maximized-cell-id={maximizedCell?.id ?? undefined}
       className={[
         "wiki-canvas-wrapper",
         isDragging ? "is-dragging" : "",
         isHoldingSpace ? "is-panning" : "",
         zoomedOut ? "mod-zoomed-out" : "",
         readonly ? "mod-readonly" : "",
+        maximizedCell ? "has-maximized-node" : "",
       ]
         .filter(Boolean)
         .join(" ")}
       style={{ "--wiki-zoom-multiplier": String(zoomMultiplier) } as React.CSSProperties}
+      onPointerEnter={() => {
+        pointerInsideRef.current = true;
+      }}
+      onPointerMove={(e) => {
+        pointerInsideRef.current = true;
+        const cellEl = e.target instanceof Element ? e.target.closest<HTMLElement>("[data-cell-id]") : null;
+        hoveredCellIdRef.current = cellEl?.dataset.cellId ?? null;
+      }}
+      onPointerLeave={() => {
+        pointerInsideRef.current = false;
+        hoveredCellIdRef.current = null;
+      }}
       onPointerDown={viewMode === "canvas" ? handleCanvasPointerDown : undefined}
       onDoubleClick={viewMode === "canvas" ? handleCanvasDoubleClick : undefined}
       onContextMenu={viewMode === "canvas" ? (e) => e.preventDefault() : undefined}
@@ -2258,7 +2400,8 @@ export function WikiCanvas({
           tree={tileTree}
           cellsById={tileableCellsById}
           focusedCellId={focusedTileCellId}
-          editingCellId={fullscreenCellId ? null : editingCellId}
+          editingCellId={editingCellId}
+          maximizedCellId={maximizedCell?.id ?? null}
           preset={tilingPreset}
           readonly={readonly}
           canStore={visibleCells.length > 1}
@@ -2268,14 +2411,13 @@ export function WikiCanvas({
             setSelectedEdgeId(null);
           }}
           onEditCell={startEditCell}
-          onFullscreenCell={(cellId) => {
-            setSelectedIds(new Set([cellId]));
-            setSelectedEdgeId(null);
-            setFullscreenCellId(cellId);
-          }}
+          onToggleMaximizeCell={toggleMaximize}
           onStoreCell={storeCell}
           onDeleteCell={deleteCellById}
-          onSwitchToCanvas={() => setViewMode("canvas")}
+          onSwitchToCanvas={() => {
+            if (maximizedCellId) exitMaximize({ restoreViewport: false, focusWrapper: false });
+            setViewMode("canvas");
+          }}
           onChangePreset={handleChangeTilingPreset}
           onResizeSplit={handleResizeTileSplit}
           onToggleSplitDirection={handleToggleTileSplitDirection}
@@ -2284,6 +2426,7 @@ export function WikiCanvas({
           onDockPane={handleDockTilePane}
           onAddCell={handleDockAddClick}
           renderCellBody={renderCellBody}
+          getEditActions={getCellEditActions}
         />
       ) : (
         <>
@@ -2335,27 +2478,49 @@ export function WikiCanvas({
           onCancelEditLabel={() => setEditingEdgeId(null)}
         />
 
+        {/* Dimmed Hyprland-style backdrop behind the maximized node */}
+        {maximizedCell && (
+          <div
+            className="wiki-canvas-maximize-backdrop"
+            style={{
+              transform: `translate(${viewport.x - (wrapperSize.width / 2 + 48) / scale}px, ${viewport.y - (wrapperSize.height / 2 + 48) / scale}px)`,
+              width: `${(wrapperSize.width + 96) / scale}px`,
+              height: `${(wrapperSize.height + 96) / scale}px`,
+              zIndex: backdropZ,
+            }}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              exitMaximize();
+            }}
+            onClick={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+          />
+        )}
+
         {/* Visible & virtualized cell cards */}
         {renderedCells.map((cell, idx) => {
           const key = cellKey(cell, idx);
           const rect = nodeRects.get(key) ?? { x: 0, y: 0, width: 768, height: 220 };
           const selected = selectedIds.has(cell.id);
-          const focused = selectedIds.size === 1 && selected;
-          const editingHere = editingCellId === cell.id && fullscreenCellId !== cell.id;
+          const isMaximized = maximizedCell?.id === cell.id;
+          const focused = (selectedIds.size === 1 && selected) || isMaximized;
+          const editingHere = editingCellId === cell.id;
           return (
             <CanvasNodeShell
               key={key}
               cell={cell}
               rect={rect}
-              zIndex={cell.layout?.z_index ?? idx + 1}
+              zIndex={isMaximized ? maximizedZ : (cell.layout?.z_index ?? idx + 1)}
               selected={selected}
               focused={focused}
               editing={editingHere}
+              maximized={isMaximized}
+              maximizedRect={isMaximized ? maximizedNodeRect : null}
               dragging={draggingNodeIds.has(cell.id)}
               isPanning={isHoldingSpace}
               zoomedOut={zoomedOut}
               readonly={readonly}
-              alwaysKeepLoaded={cell.kind === "agent" || cell.kind === "demo" || editingHere}
+              alwaysKeepLoaded={cell.kind === "agent" || cell.kind === "demo" || editingHere || isMaximized}
               onMeasuredHeight={handleMeasuredHeight}
               onPointerDownNode={handleNodePointerDown}
               onRequestPan={startPanDrag}
@@ -2367,18 +2532,14 @@ export function WikiCanvas({
                 void updateCellBody(targetCell.id, { label });
                 if (editingCellId === targetCell.id) closeEdit();
               }}
-              onFullscreenNode={
+              onToggleMaximize={
                 cell.kind === "group"
                   ? undefined
-                  : (targetCell) => {
-                      setSelectedIds(new Set([targetCell.id]));
-                      setSelectedEdgeId(null);
-                      setFullscreenCellId(targetCell.id);
-                      wrapperRef.current?.focus({ preventScroll: true });
-                    }
+                  : (targetCell) => toggleMaximize(targetCell.id)
               }
+              editActions={getCellEditActions(cell)}
             >
-              {renderCellBody(cell, editingHere)}
+              {renderCellBody(cell, editingHere, isMaximized)}
             </CanvasNodeShell>
           );
         })}
@@ -2484,12 +2645,7 @@ export function WikiCanvas({
           onDeleteSelection={deleteSelection}
           onGroupSelection={handleGroupSelection}
           onZoomToSelection={zoomToSelection}
-          onFullscreenCell={(cellId) => {
-            setSelectedIds(new Set([cellId]));
-            setSelectedEdgeId(null);
-            setFullscreenCellId(cellId);
-            wrapperRef.current?.focus({ preventScroll: true });
-          }}
+          onMaximizeCell={(cellId) => enterMaximize(cellId)}
           onEditEdgeLabel={(edgeId) => setEditingEdgeId(edgeId)}
           onSwapEdgeEnds={(edge) => {
             // Cycle: -> (none/arrow) -> <-> (arrow/arrow) -> -- (none/none) -> <- (arrow/none)
@@ -2545,7 +2701,6 @@ export function WikiCanvas({
           closeEdit();
           setEditingEdgeId(null);
         }}
-        onArrange={handleArrange}
         onEnterTiling={() => {
           setConnectionDropMenu(null);
           setEditingEdgeId(null);
@@ -2562,69 +2717,6 @@ export function WikiCanvas({
         </div>
       )}
         </>
-      )}
-
-      {/* Fullscreen cell overlay filling the entire canvas container */}
-      {fullscreenCell && (
-        <div
-          className="wiki-canvas-fullscreen"
-          data-fullscreen-cell-id={fullscreenCell.id}
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={(e) => e.stopPropagation()}
-          onDoubleClick={(e) => e.stopPropagation()}
-        >
-          <div className="wiki-canvas-fullscreen-header">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <KindIcon kind={fullscreenCell.kind} className="size-3.5 shrink-0 text-muted-foreground" />
-              <span className="shrink-0 text-[11px] font-medium text-muted-foreground">
-                {cellKind(fullscreenCell.kind).label}
-              </span>
-              <span className="min-w-0 truncate text-xs font-medium text-foreground">
-                {cellSummary(fullscreenCell)}
-              </span>
-            </div>
-            <span className="h-3.5 w-px shrink-0 bg-border" aria-hidden="true" />
-            <div className="flex shrink-0 items-center gap-1">
-              {!readonly && editingCellId !== fullscreenCell.id && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  className="h-6 gap-1 rounded-full px-2 text-[11px]"
-                  onClick={() => startEditCell(fullscreenCell.id)}
-                >
-                  <Pencil className="size-3" />
-                  <span>编辑</span>
-                </Button>
-              )}
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                className="h-6 gap-1 rounded-full px-2 text-[11px]"
-                title="退出全屏 (Shift+3 / Esc)"
-                onClick={() => {
-                  setFullscreenCellId(null);
-                  wrapperRef.current?.focus({ preventScroll: true });
-                }}
-              >
-                <Minimize2 className="size-3" />
-                <span>退出全屏</span>
-              </Button>
-            </div>
-          </div>
-          <CanvasCellBoundary
-            interactive
-            editing={editingCellId === fullscreenCell.id}
-            readonly={readonly}
-            onRequestEdit={() => startEditCell(fullscreenCell.id)}
-            className={`wiki-canvas-fullscreen-body ${
-              fullscreenCell.kind === "agent" ? "is-fill" : ""
-            }`}
-          >
-            {renderCellBody(fullscreenCell, editingCellId === fullscreenCell.id, true)}
-          </CanvasCellBoundary>
-        </div>
       )}
     </div>
   );

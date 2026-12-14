@@ -1,5 +1,12 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { Expand, StickyNote } from "lucide-react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
+import { Check, Expand, Minimize2, Pencil, StickyNote, X } from "lucide-react";
 import type { WikiCell } from "../wiki-api";
 import { cellKind, groupOf } from "../cell-kinds";
 import { cellSummary, KindIcon } from "../cell-renderers";
@@ -9,8 +16,17 @@ import { colorToCss, type Rect } from "./types";
 
 export type ResizeHandle = "top" | "right" | "bottom" | "left" | "topright" | "bottomright" | "bottomleft" | "topleft";
 
+export type CellEditActions = {
+  saving: boolean;
+  saveDisabled: boolean;
+  onCancel: () => void;
+  onSave: () => void;
+};
+
 const EDGE_HANDLES: ConcreteSide[] = ["top", "right", "bottom", "left"];
 const CORNER_HANDLES: ResizeHandle[] = ["topright", "bottomright", "bottomleft", "topleft"];
+const MAXIMIZE_DURATION_MS = 240;
+const MAXIMIZE_EASING = "cubic-bezier(0.22, 1, 0.36, 1)";
 
 export function CanvasNodeShell({
   cell,
@@ -19,6 +35,8 @@ export function CanvasNodeShell({
   selected,
   focused,
   editing,
+  maximized = false,
+  maximizedRect = null,
   dragging,
   isPanning = false,
   zoomedOut,
@@ -33,7 +51,8 @@ export function CanvasNodeShell({
   onResizeDoubleClick,
   onConnectionPointerDown,
   onCommitGroupLabel,
-  onFullscreenNode,
+  onToggleMaximize,
+  editActions,
 }: {
   cell: WikiCell;
   rect: Rect;
@@ -41,6 +60,8 @@ export function CanvasNodeShell({
   selected: boolean;
   focused: boolean;
   editing: boolean;
+  maximized?: boolean;
+  maximizedRect?: Rect | null;
   dragging: boolean;
   isPanning?: boolean;
   zoomedOut: boolean;
@@ -55,20 +76,28 @@ export function CanvasNodeShell({
   onResizeDoubleClick: (e: React.MouseEvent, cell: WikiCell, handle: ResizeHandle) => void;
   onConnectionPointerDown: (e: ReactPointerEvent, cell: WikiCell, side: ConcreteSide) => void;
   onCommitGroupLabel?: (cell: WikiCell, label: string) => void;
-  onFullscreenNode?: (cell: WikiCell) => void;
+  onToggleMaximize?: (cell: WikiCell) => void;
+  editActions?: CellEditActions;
 }) {
   const nodeRef = useRef<HTMLDivElement>(null);
   const isGroup = cell.kind === "group";
   const isNote = cell.kind === "note";
-  const collapsed = Boolean(cell.layout?.collapsed) && !editing && !isGroup;
-  const fixedHeight = typeof cell.layout?.height === "number" && !collapsed;
-  const interactive = !isGroup && (focused || editing);
+  const collapsed = Boolean(cell.layout?.collapsed) && !editing && !maximized && !isGroup;
+  const fixedHeight = (typeof cell.layout?.height === "number" && !collapsed) || maximized;
+  const interactive = !isGroup && (focused || editing || maximized);
+  const effectiveRect = maximized && maximizedRect ? maximizedRect : rect;
 
   // Group label inline editing
   const groupLabel = isGroup ? groupOf(cell).label : "";
   const [editingGroupLabel, setEditingGroupLabel] = useState(false);
   const [groupDraft, setGroupDraft] = useState(groupLabel);
   const groupInputRef = useRef<HTMLInputElement>(null);
+
+  // Track geometry for smooth Hyprland-style maximize / restore morphing
+  const prevMaximizedRef = useRef(maximized);
+  const prevRectRef = useRef<Rect>(effectiveRect);
+  const isAnimatingMaximizeRef = useRef(false);
+  const activeAnimRef = useRef<Animation | null>(null);
 
   useEffect(() => {
     setGroupDraft(groupLabel);
@@ -87,11 +116,138 @@ export function CanvasNodeShell({
     }
   }, [editingGroupLabel]);
 
+  // Cancel any in-flight maximize animation on unmount
+  useEffect(() => {
+    return () => {
+      activeAnimRef.current?.cancel();
+      activeAnimRef.current = null;
+    };
+  }, []);
+
+  // Hyprland-style smooth in-place morph animation when toggling maximize
+  useLayoutEffect(() => {
+    const el = nodeRef.current;
+    const wasMaximized = prevMaximizedRef.current;
+    prevMaximizedRef.current = maximized;
+
+    if (!el) {
+      prevRectRef.current = effectiveRect;
+      return;
+    }
+
+    if (wasMaximized === maximized) {
+      if (!isAnimatingMaximizeRef.current) {
+        const measuredH = fixedHeight || isGroup ? effectiveRect.height : el.offsetHeight || effectiveRect.height;
+        prevRectRef.current = {
+          x: effectiveRect.x,
+          y: effectiveRect.y,
+          width: effectiveRect.width,
+          height: measuredH,
+        };
+      }
+      return;
+    }
+
+    // Determine start rect (respecting mid-flight reversal if toggled rapidly)
+    let fromRect = prevRectRef.current;
+    if (activeAnimRef.current) {
+      try {
+        const cs = window.getComputedStyle(el);
+        const matrix = new DOMMatrixReadOnly(cs.transform);
+        const curW = Number.parseFloat(cs.width);
+        const curH = Number.parseFloat(cs.height);
+        if (Number.isFinite(curW) && Number.isFinite(curH) && curW > 0 && curH > 0) {
+          fromRect = {
+            x: Number.isFinite(matrix.m41) ? matrix.m41 : fromRect.x,
+            y: Number.isFinite(matrix.m42) ? matrix.m42 : fromRect.y,
+            width: curW,
+            height: curH,
+          };
+        }
+      } catch {
+        // fallback to last recorded rect
+      }
+      activeAnimRef.current.cancel();
+      activeAnimRef.current = null;
+    }
+
+    const toHeight =
+      maximized || fixedHeight || isGroup
+        ? effectiveRect.height
+        : el.offsetHeight > 0
+          ? el.offsetHeight
+          : effectiveRect.height;
+    const toRect: Rect = {
+      x: effectiveRect.x,
+      y: effectiveRect.y,
+      width: effectiveRect.width,
+      height: toHeight,
+    };
+    prevRectRef.current = toRect;
+
+    const reduceMotion =
+      typeof window !== "undefined" &&
+      Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+    if (reduceMotion || typeof el.animate !== "function") {
+      el.classList.remove("is-maximize-exiting");
+      isAnimatingMaximizeRef.current = false;
+      return;
+    }
+
+    isAnimatingMaximizeRef.current = true;
+    if (!maximized) {
+      el.classList.add("is-maximize-exiting");
+    } else {
+      el.classList.remove("is-maximize-exiting");
+    }
+
+    const anim = el.animate(
+      [
+        {
+          transform: `translate(${fromRect.x}px, ${fromRect.y}px)`,
+          width: `${fromRect.width}px`,
+          height: `${fromRect.height}px`,
+        },
+        {
+          transform: `translate(${toRect.x}px, ${toRect.y}px)`,
+          width: `${toRect.width}px`,
+          height: `${toRect.height}px`,
+        },
+      ],
+      {
+        duration: MAXIMIZE_DURATION_MS,
+        easing: MAXIMIZE_EASING,
+      },
+    );
+    activeAnimRef.current = anim;
+
+    const finish = () => {
+      if (activeAnimRef.current === anim) {
+        activeAnimRef.current = null;
+      }
+      isAnimatingMaximizeRef.current = false;
+      el.classList.remove("is-maximize-exiting");
+      if (!maximized && !fixedHeight && !isGroup && cell.id) {
+        const finalH = Math.round(el.offsetHeight);
+        if (finalH > 0) onMeasuredHeight(cell.id, finalH);
+      }
+    };
+    anim.onfinish = finish;
+    anim.oncancel = () => {
+      if (activeAnimRef.current === anim) {
+        activeAnimRef.current = null;
+      }
+      isAnimatingMaximizeRef.current = false;
+      el.classList.remove("is-maximize-exiting");
+    };
+  }, [cell.id, effectiveRect, fixedHeight, isGroup, maximized, onMeasuredHeight]);
+
   // Report natural auto-height so edges, snapping, and layout stay accurate.
   useEffect(() => {
     const el = nodeRef.current;
-    if (!el || fixedHeight || isGroup || !cell.id) return;
+    if (!el || fixedHeight || maximized || isGroup || !cell.id) return;
     const ro = new ResizeObserver((entries) => {
+      if (isAnimatingMaximizeRef.current) return;
       for (const entry of entries) {
         const h = Math.round(entry.borderBoxSize?.[0]?.blockSize ?? el.offsetHeight);
         if (h > 0) onMeasuredHeight(cell.id, h);
@@ -99,11 +255,11 @@ export function CanvasNodeShell({
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [cell.id, fixedHeight, isGroup, onMeasuredHeight]);
+  }, [cell.id, fixedHeight, isGroup, maximized, onMeasuredHeight]);
 
-  // LOD placeholder when zoomed far out (keep images, groups, focused/editing, and alwaysKeepLoaded mounted)
+  // LOD placeholder when zoomed far out (keep images, groups, focused/editing/maximized, and alwaysKeepLoaded mounted)
   const showLodPlaceholder =
-    zoomedOut && !editing && !focused && !isGroup && cell.kind !== "image" && !collapsed;
+    zoomedOut && !editing && !focused && !maximized && !isGroup && cell.kind !== "image" && !collapsed;
 
   const accent = colorToCss(cell.layout?.color);
   const computedZ = isGroup ? -Math.max(1, Math.round(rect.width * rect.height)) : zIndex;
@@ -120,13 +276,15 @@ export function CanvasNodeShell({
       ref={nodeRef}
       data-cell-id={cell.id}
       data-cell-kind={cell.kind}
+      data-maximized={maximized ? "true" : undefined}
       className={[
         "wiki-canvas-node",
         isGroup ? "is-group" : "",
         isNote ? "is-note" : "",
         selected ? "is-selected" : "",
-        focused ? "is-focused" : "",
+        focused || maximized ? "is-focused" : "",
         editing ? "is-editing" : "",
+        maximized ? "is-maximized" : "",
         dragging ? "is-dragging" : "",
         collapsed ? "is-collapsed" : "",
         accent ? "is-themed" : "",
@@ -134,9 +292,9 @@ export function CanvasNodeShell({
         .filter(Boolean)
         .join(" ")}
       style={{
-        transform: `translate(${rect.x}px, ${rect.y}px)`,
-        width: `${rect.width}px`,
-        ...(fixedHeight || isGroup ? { height: `${rect.height}px` } : {}),
+        transform: `translate(${effectiveRect.x}px, ${effectiveRect.y}px)`,
+        width: `${effectiveRect.width}px`,
+        ...(fixedHeight || isGroup ? { height: `${effectiveRect.height}px` } : {}),
         zIndex: computedZ,
         ...(accent ? ({ "--wiki-canvas-node-color": accent } as React.CSSProperties) : {}),
       }}
@@ -188,27 +346,140 @@ export function CanvasNodeShell({
         </div>
       ) : (
         <div
-          className="wiki-canvas-node-label"
+          className={`wiki-canvas-node-label ${editing && editActions ? "has-edit-actions" : ""}`}
           onMouseDown={(e) => e.preventDefault()}
-          onPointerDown={(e) => onPointerDownNode(e, cell)}
-          onDoubleClick={handleShellDoubleClick}
+          onPointerDown={(e) => {
+            if (maximized || editing) {
+              e.stopPropagation();
+              return;
+            }
+            onPointerDownNode(e, cell);
+          }}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            if (maximized) {
+              onToggleMaximize?.(cell);
+              return;
+            }
+            if (editing) return;
+            handleShellDoubleClick(e);
+          }}
         >
-          <KindIcon kind={cell.kind} className="size-3 shrink-0" />
-          <span className="truncate">{kindLabel}</span>
-          {onFullscreenNode && (
-            <button
-              type="button"
-              className="wiki-canvas-node-expand-btn"
-              title="全屏占满容器 (Shift+3)"
-              aria-label="全屏占满容器"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.stopPropagation();
-                onFullscreenNode(cell);
-              }}
-            >
-              <Expand className="size-3" />
-            </button>
+          {maximized || (editing && editActions) ? (
+            <>
+              <div className="flex min-w-0 items-center gap-1.5">
+                <KindIcon kind={cell.kind} className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="shrink-0 font-medium text-muted-foreground">{kindLabel}</span>
+                {maximized && (
+                  <span className="min-w-0 truncate text-xs font-medium text-foreground">{summary}</span>
+                )}
+              </div>
+              <div className="flex shrink-0 items-center gap-1" data-canvas-edit-actions={editing && editActions ? "" : undefined}>
+                {editing && editActions && (
+                  <>
+                    <button
+                      type="button"
+                      className="wiki-canvas-node-max-btn"
+                      title="取消编辑"
+                      disabled={editActions.saving}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        editActions.onCancel();
+                      }}
+                    >
+                      <X className="size-3" />
+                      <span>取消</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="wiki-canvas-node-max-btn is-primary"
+                      title="保存 (Shift+Enter)"
+                      disabled={editActions.saveDisabled}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        editActions.onSave();
+                      }}
+                    >
+                      <Check className="size-3" />
+                      <span>保存</span>
+                    </button>
+                  </>
+                )}
+                {maximized && !readonly && !editing && (
+                  <button
+                    type="button"
+                    className="wiki-canvas-node-max-btn"
+                    title="编辑卡片"
+                    aria-label="编辑卡片"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onRequestEdit(cell);
+                    }}
+                  >
+                    <Pencil className="size-3" />
+                    <span>编辑</span>
+                  </button>
+                )}
+                {onToggleMaximize && (
+                  maximized ? (
+                    <button
+                      type="button"
+                      data-canvas-maximize-toggle=""
+                      className="wiki-canvas-node-max-btn is-primary"
+                      title="还原窗口大小 (Ctrl+D / Esc)"
+                      aria-label="还原窗口大小"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleMaximize(cell);
+                      }}
+                    >
+                      <Minimize2 className="size-3" />
+                      <span>还原</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      data-canvas-maximize-toggle=""
+                      className="wiki-canvas-node-expand-btn"
+                      title="最大化铺满窗口 (Ctrl+D)"
+                      aria-label="最大化铺满窗口"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleMaximize(cell);
+                      }}
+                    >
+                      <Expand className="size-3" />
+                    </button>
+                  )
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <KindIcon kind={cell.kind} className="size-3 shrink-0" />
+              <span className="truncate">{kindLabel}</span>
+              {onToggleMaximize && (
+                <button
+                  type="button"
+                  data-canvas-maximize-toggle=""
+                  className="wiki-canvas-node-expand-btn"
+                  title="最大化铺满窗口 (Ctrl+D)"
+                  aria-label="最大化铺满窗口"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleMaximize(cell);
+                  }}
+                >
+                  <Expand className="size-3" />
+                </button>
+              )}
+            </>
           )}
         </div>
       )}
@@ -219,6 +490,10 @@ export function CanvasNodeShell({
       <div
         className="wiki-canvas-node-container"
         onPointerDown={(e) => {
+          if (maximized) {
+            e.stopPropagation();
+            return;
+          }
           if (e.target !== e.currentTarget) return;
           if (isGroup && !selected && !focused) return;
           onPointerDownNode(e, cell);
@@ -247,7 +522,13 @@ export function CanvasNodeShell({
               <div
                 className="wiki-canvas-note-badge"
                 onMouseDown={(e) => e.preventDefault()}
-                onPointerDown={(e) => onPointerDownNode(e, cell)}
+                onPointerDown={(e) => {
+                  if (maximized) {
+                    e.stopPropagation();
+                    return;
+                  }
+                  onPointerDownNode(e, cell);
+                }}
               >
                 <StickyNote className="size-3" />
                 <span>批注</span>
@@ -268,12 +549,12 @@ export function CanvasNodeShell({
                 interactive={interactive}
                 editing={editing}
                 readonly={readonly}
-                isPanning={isPanning}
-                onRequestPan={onRequestPan}
+                isPanning={maximized ? false : isPanning}
+                onRequestPan={maximized ? undefined : onRequestPan}
                 onRequestEdit={() => onRequestEdit(cell)}
                 className={`wiki-canvas-node-content ${fixedHeight ? "is-fixed-height" : ""} ${
-                  showLodPlaceholder && alwaysKeepLoaded ? "hidden" : ""
-                }`}
+                  maximized && cell.kind === "agent" ? "is-fill" : ""
+                } ${showLodPlaceholder && alwaysKeepLoaded ? "hidden" : ""}`}
               >
                 {children}
               </CanvasCellBoundary>
@@ -293,7 +574,7 @@ export function CanvasNodeShell({
       </div>
 
       {/* Edge & corner resize handles + 4 connection ports */}
-      {!readonly && !editing && (
+      {!readonly && !editing && !maximized && (
         <div className="wiki-canvas-node-handles">
           {EDGE_HANDLES.map((side) => (
             <div

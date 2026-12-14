@@ -32,7 +32,7 @@ export function CanvasFloatingMenu({
   onDeleteSelection,
   onGroupSelection,
   onZoomToSelection,
-  onFullscreenCell,
+  onMaximizeCell,
   onEditEdgeLabel,
   onSwapEdgeEnds,
   onCycleEdgeStyle,
@@ -52,7 +52,7 @@ export function CanvasFloatingMenu({
   onDeleteSelection: () => void;
   onGroupSelection: () => void;
   onZoomToSelection: () => void;
-  onFullscreenCell: (cellId: string) => void;
+  onMaximizeCell: (cellId: string) => void;
   onEditEdgeLabel: (edgeId: string) => void;
   onSwapEdgeEnds: (edge: CanvasEdge) => void;
   onCycleEdgeStyle: (edge: CanvasEdge) => void;
@@ -181,7 +181,7 @@ export function CanvasFloatingMenu({
             <button
               type="button"
               className="wiki-canvas-menu-btn"
-              title="聚焦选中内容 (Shift+2)"
+              title="聚焦选中内容 (Ctrl+S)"
               onClick={onZoomToSelection}
             >
               <Maximize2 className="size-3.5" />
@@ -189,10 +189,11 @@ export function CanvasFloatingMenu({
             {singleCell && singleCell.kind !== "group" && (
               <button
                 type="button"
+                data-canvas-maximize-toggle=""
                 className="wiki-canvas-menu-btn"
-                title="全屏占满容器 (Shift+3)"
-                aria-label="全屏占满容器"
-                onClick={() => onFullscreenCell(singleCell.id)}
+                title="最大化铺满窗口 (Ctrl+D)"
+                aria-label="最大化铺满窗口"
+                onClick={() => onMaximizeCell(singleCell.id)}
               >
                 <Expand className="size-3.5" />
               </button>

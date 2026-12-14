@@ -2,24 +2,19 @@ import { useState } from "react";
 import {
   Columns2,
   Grid3X3,
-  LayoutGrid,
   Lock,
   Magnet,
   Maximize,
   Minus,
-  Network,
   Plus,
   Redo2,
   RotateCcw,
-  Rows3,
   Settings,
   Undo2,
   Unlock,
 } from "lucide-react";
 import { INSERTABLE } from "../cell-kinds";
 import { KindIcon } from "../cell-renderers";
-
-export type ArrangeMode = "vertical" | "grid" | "dag";
 
 export function CanvasChrome({
   zoomPercent,
@@ -37,7 +32,6 @@ export function CanvasChrome({
   onToggleSnapGrid,
   onToggleSnapObjects,
   onToggleReadonly,
-  onArrange,
   onEnterTiling,
   onAddCellClick,
   onAddCellDragStart,
@@ -57,13 +51,11 @@ export function CanvasChrome({
   onToggleSnapGrid: () => void;
   onToggleSnapObjects: () => void;
   onToggleReadonly: () => void;
-  onArrange: (mode: ArrangeMode) => void;
   onEnterTiling: () => void;
   onAddCellClick: (kind: string) => void;
   onAddCellDragStart: (e: React.PointerEvent, kind: string) => void;
 }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [arrangeOpen, setArrangeOpen] = useState(false);
 
   return (
     <>
@@ -92,10 +84,7 @@ export function CanvasChrome({
               aria-label="画布设置"
               onClick={() => {
                 if (readonly) onToggleReadonly();
-                else {
-                  setArrangeOpen(false);
-                  setSettingsOpen((v) => !v);
-                }
+                else setSettingsOpen((v) => !v);
               }}
             >
               {readonly ? <Lock className="size-4" /> : <Settings className="size-4" />}
@@ -126,60 +115,6 @@ export function CanvasChrome({
               </div>
             )}
           </div>
-
-          {!readonly && (
-            <div className="relative">
-              <button
-                type="button"
-                className={`wiki-canvas-control-btn ${arrangeOpen ? "is-active" : ""}`}
-                title="一键整理画布排布"
-                aria-label="整理排布"
-                onClick={() => {
-                  setSettingsOpen(false);
-                  setArrangeOpen((v) => !v);
-                }}
-              >
-                <LayoutGrid className="size-4" />
-              </button>
-              {arrangeOpen && (
-                <div className="wiki-canvas-popover">
-                  <button
-                    type="button"
-                    className="wiki-canvas-popover-item"
-                    onClick={() => {
-                      onArrange("vertical");
-                      setArrangeOpen(false);
-                    }}
-                  >
-                    <Rows3 className="size-3.5" />
-                    <span>整理为纵向流</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="wiki-canvas-popover-item"
-                    onClick={() => {
-                      onArrange("grid");
-                      setArrangeOpen(false);
-                    }}
-                  >
-                    <LayoutGrid className="size-3.5" />
-                    <span>整理为三列网格</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="wiki-canvas-popover-item"
-                    onClick={() => {
-                      onArrange("dag");
-                      setArrangeOpen(false);
-                    }}
-                  >
-                    <Network className="size-3.5" />
-                    <span>按连线拓扑分层</span>
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
         </div>
 
         <div className="wiki-canvas-control-group">
@@ -198,7 +133,7 @@ export function CanvasChrome({
           <button
             type="button"
             className="wiki-canvas-control-btn"
-            title="适配全图 (Shift+1)"
+            title="适配全图 (Ctrl+A)"
             aria-label="适配全图"
             onClick={onZoomToFit}
           >
