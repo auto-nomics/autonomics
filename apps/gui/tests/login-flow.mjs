@@ -20,7 +20,6 @@ const origin = 'http://127.0.0.1:1426';
 const state = {
   last_seq: 0,
   active_model_spec: null,
-  profiles: [],
   agents: [],
   contexts: {},
   display_settings: {
@@ -103,10 +102,6 @@ try {
     }
     if (path.endsWith('/state')) {
       await route.fulfill({ json: state });
-      return;
-    }
-    if (path.endsWith('/profiles')) {
-      await route.fulfill({ json: [] });
       return;
     }
     if (path.endsWith('/events')) {

@@ -40,17 +40,6 @@ pub(crate) async fn spawn_agent(
         .parent_path
         .parse()
         .map_err(|e| format!("invalid parent_path `{}`: {e}", req.parent_path))?;
-    let kind = agentik_core::AgentKind::from_name(&req.profile).ok_or_else(|| {
-        let roles = agentik_core::AgentKind::ALL
-            .iter()
-            .map(|k| k.name())
-            .collect::<Vec<_>>()
-            .join(", ");
-        GatewayError::Status(
-            StatusCode::BAD_REQUEST,
-            format!("unknown agent kind `{}`; expected {roles}", req.profile),
-        )
-    })?;
     // Model override: a `provider:model` spec or a `group:<id>`
     // selection. Unresolvable specs degrade to the daemon default,
     // matching the TUI's spawn behavior today.
@@ -78,7 +67,7 @@ pub(crate) async fn spawn_agent(
     };
     // Carry the requested spec (and any resume-flow runtime overrides) into
     // the per-agent config so `agents.config_json` persists them for restarts.
-    let mut config = agentik_core::AgentProfileConfig::new(kind);
+    let mut config = agentik_core::AgentConfig::default();
     config.preferred_model = req.model_spec.clone();
     config.runtime = req.runtime.unwrap_or_default();
     let path = state
@@ -183,12 +172,10 @@ pub(crate) async fn branch_agent(
             }
         },
     };
-    // The branch is of the same kind and preferences as its parent.
+    // The branch inherits its parent's preferences.
     let mut config = stored_record
-        .map(|record| agentik_core::AgentProfileConfig::from_json(&record.config_json))
-        .unwrap_or_else(|| {
-            agentik_core::AgentProfileConfig::new(agentik_core::AgentKind::Researcher)
-        });
+        .map(|record| agentik_core::AgentConfig::from_json(&record.config_json))
+        .unwrap_or_default();
     // The model override follows the spawn endpoint's rules.
     let model_override = match config.preferred_model.take() {
         Some(spec) if !spec.is_empty() => {
@@ -294,7 +281,7 @@ pub(crate) async fn get_agent_model(
             .ok_or_else(|| {
                 GatewayError::Status(StatusCode::NOT_FOUND, format!("agent `{name}` not found"))
             })?;
-        let config = agentik_core::AgentProfileConfig::from_json(&record.config_json);
+        let config = agentik_core::AgentConfig::from_json(&record.config_json);
         let (model, group) = match config.preferred_model.as_deref() {
             Some(spec) => {
                 let binding = state
@@ -379,7 +366,7 @@ pub(crate) async fn set_agent_model(
         .ok_or_else(|| {
             GatewayError::Status(StatusCode::NOT_FOUND, format!("agent `{name}` not found"))
         })?;
-    let mut config = agentik_core::AgentProfileConfig::from_json(&record.config_json);
+    let mut config = agentik_core::AgentConfig::from_json(&record.config_json);
     config.preferred_model = Some(req.spec);
     record.config_json = config.to_json();
     record.last_active = chrono::Utc::now().timestamp_millis();
@@ -457,7 +444,7 @@ pub(crate) async fn get_agent_config(
         .ok_or_else(|| {
             GatewayError::Status(StatusCode::NOT_FOUND, format!("agent `{name}` not found"))
         })?;
-    let config = agentik_core::AgentProfileConfig::from_json(&record.config_json);
+    let config = agentik_core::AgentConfig::from_json(&record.config_json);
     let mut effective = state.infra.memory.runtime_config();
     if let Some(enabled) = config.runtime.use_memory {
         effective.use_memory = enabled;
@@ -490,10 +477,9 @@ pub(crate) async fn set_agent_config(
             GatewayError::Status(StatusCode::NOT_FOUND, format!("agent `{name}` not found"))
         })?;
     let runtime = req.runtime;
-    // Round-trip through the tolerant parse so legacy full-profile rows are
-    // canonicalized to the new shape on write; kind and preferred_model
-    // survive.
-    let mut config = agentik_core::AgentProfileConfig::from_json(&record.config_json);
+    // Round-trip through the tolerant parse so legacy profile rows are
+    // canonicalized to the current shape on write; preferred_model survives.
+    let mut config = agentik_core::AgentConfig::from_json(&record.config_json);
     config.runtime = runtime.clone();
     record.config_json = config.to_json();
     record.last_active = chrono::Utc::now().timestamp_millis();

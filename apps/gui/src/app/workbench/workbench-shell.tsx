@@ -200,7 +200,7 @@ export function WorkbenchShell({ runtime }: { runtime: AgentRuntime }) {
 
   // Runtime-dependent commands (owner "shell-runtime").
   useEffect(() => registerCommands("shell-runtime", [
-    { id: "agent.new", title: t("commands.newAgent"), category: "agent", keywords: "spawn create start profile", run: () => setSpawnOpen(true) },
+    { id: "agent.new", title: t("commands.newAgent"), category: "agent", keywords: "spawn create start agent", run: () => setSpawnOpen(true) },
     { id: "agent.cancel", title: t("commands.cancelAgent"), category: "agent", keywords: "stop abort interrupt", run: cancel },
     { id: "agent.compact", title: t("commands.compactConversation"), category: "agent", keywords: "compress summarize context", run: compact },
     { id: "agent.model", title: t("commands.selectModel"), category: "config", keywords: "model provider api key activate", run: () => openEditor({ kind: "config" }) },

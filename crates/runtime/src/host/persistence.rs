@@ -148,7 +148,7 @@ mod agent_persistence_tests {
     use super::*;
     use crate::HostEvent;
     use crate::config::RuntimeConfig;
-    use agentik_core::profile::{AgentKind, AgentProfileConfig};
+    use agentik_core::AgentConfig;
     use agentik_sdk::model::Model;
     use agentik_sdk::types::{AgentEvent, ContentBlock};
     use arc_swap::ArcSwapOption;
@@ -210,7 +210,7 @@ mod agent_persistence_tests {
             .unwrap()
             .join("worker")
             .unwrap();
-        let spawn_config = AgentProfileConfig::new(AgentKind::Researcher);
+        let spawn_config = AgentConfig::new();
         let spawn_path = path.clone();
         let spawn_control = host.control();
         let spawn = tokio::spawn(async move {
@@ -237,7 +237,7 @@ mod agent_persistence_tests {
         // Delegation needs a live caller — register the parent agent
         // (/root/researcher) so it can delegate to its direct child.
         let parent_path = path.parent().unwrap();
-        let parent_config = AgentProfileConfig::new(AgentKind::Researcher);
+        let parent_config = AgentConfig::new();
         let parent_handle = host
             .spawn_agent(
                 &parent_path,
@@ -247,10 +247,9 @@ mod agent_persistence_tests {
             )
             .await
             .unwrap();
-        let parent_info = super::super::commands::capability_from_kind(
+        let parent_info = super::super::commands::agent_capability(
             parent_handle.path.name(),
             parent_handle.path.as_str(),
-            parent_config.kind,
         );
         host.register_agent(parent_handle, parent_info);
 

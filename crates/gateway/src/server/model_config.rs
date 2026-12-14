@@ -234,7 +234,7 @@ async fn group_references(state: &GatewayState, spec: &str) -> GatewayResult<Vec
         .await
         .map_err(|e| GatewayError::Status(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     {
-        let config = agentik_core::AgentProfileConfig::from_json(&record.config_json);
+        let config = agentik_core::AgentConfig::from_json(&record.config_json);
         if config.preferred_model.as_deref() == Some(spec) {
             references.push(format!("agent `{}`", record.name));
         }

@@ -327,33 +327,17 @@ impl HostControl {
         .unwrap_or(Err("host command channel closed".into()))
     }
 
-    /// Spawn and register an agent from the caller's kind (or an explicit
-    /// role segment). Used by the LLM-facing `spawn_agent` tool.
+    /// Spawn and register a child agent under `caller_path`. Used by the
+    /// LLM-facing `spawn_agent` tool.
     pub async fn spawn_agent(
         &self,
         name: &str,
         caller_path: &agentik_types::AgentPath,
-        caller_kind: agentik_core::AgentKind,
-        profile_segment: Option<&str>,
     ) -> Result<String, String> {
-        let kind = match profile_segment {
-            None => caller_kind,
-            Some(seg) => match agentik_core::AgentKind::from_name(seg) {
-                Some(kind) => kind,
-                None => {
-                    let roles = agentik_core::AgentKind::ALL
-                        .iter()
-                        .map(|k| k.name())
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    return Err(format!("Unknown role '{seg}'. Use {roles}."));
-                }
-            },
-        };
         self.ask(|tx| HostCommand::Spawn {
             name: name.into(),
             caller_path: caller_path.clone(),
-            config: Box::new(agentik_core::AgentProfileConfig::new(kind)),
+            config: Box::new(agentik_core::AgentConfig::new()),
             model_override: None,
             operator: false,
             fork: None,
@@ -371,7 +355,7 @@ impl HostControl {
         &self,
         name: &str,
         caller_path: &agentik_types::AgentPath,
-        config: agentik_core::AgentProfileConfig,
+        config: agentik_core::AgentConfig,
         model_override: Option<ModelBinding>,
     ) -> Result<String, String> {
         self.ask(|tx| HostCommand::Spawn {
@@ -395,7 +379,7 @@ impl HostControl {
         &self,
         name: &str,
         caller_path: &agentik_types::AgentPath,
-        config: agentik_core::AgentProfileConfig,
+        config: agentik_core::AgentConfig,
         model_override: Option<ModelBinding>,
         fork: ForkRequest,
     ) -> Result<String, String> {
@@ -493,14 +477,13 @@ pub const BRANCH_NAME_TAKEN: &str = "that agent already has a conversation of it
 pub enum HostCommand {
     /// Spawn and register an agent. Reply: Ok(path_string) or Err(msg).
     /// `caller_path` is the parent agent's path; the child's path is
-    /// derived as `caller_path.join(name)`. `config` carries the agent
-    /// kind plus per-agent model/runtime preferences. `operator` marks
-    /// frontend/operator-initiated spawns (focus may steal) versus
-    /// agent-tool child spawns (registry-only).
+    /// derived as `caller_path.join(name)`. `config` carries per-agent
+    /// model/runtime preferences. `operator` marks frontend/operator-initiated
+    /// spawns (focus may steal) versus agent-tool child spawns (registry-only).
     Spawn {
         name: String,
         caller_path: agentik_types::AgentPath,
-        config: Box<agentik_core::AgentProfileConfig>,
+        config: Box<agentik_core::AgentConfig>,
         model_override: Option<ModelBinding>,
         operator: bool,
         /// Start the new agent from a copy of the caller's conversation, up
@@ -655,8 +638,6 @@ pub struct AgentModelInfo {
 pub struct HostStatus {
     /// All registered (running) agents with their capabilities.
     pub agents: Vec<AgentInfo>,
-    /// Available profiles (blueprints that can be spawned).
-    pub profiles: Vec<AgentInfo>,
     /// All topology node names.
     pub nodes: Vec<String>,
     /// Total edge count.

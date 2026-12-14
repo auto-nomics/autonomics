@@ -1,8 +1,8 @@
 /**
- * Live browser monitor for browser-kind agents: polls
- * `GET /agents/{agent}/browser` and renders the active tab's viewport
- * screenshot plus the tab strip. Non-browser agents (or a dropped
- * session) show a quiet placeholder instead of an error.
+ * Live browser monitor: polls `GET /agents/{agent}/browser` and renders the
+ * active tab's viewport screenshot plus the tab strip. Agents whose deferred
+ * browser session has not started yet (or dropped) show a quiet placeholder
+ * instead of an error.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";

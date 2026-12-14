@@ -1,6 +1,6 @@
 # Headless 运行模式设计(初步)
 
-状态:**gateway 单一路径**(2026-09 起)——`autonomics run` 经 gateway daemon 执行(`crates/headless::gateway_runner::run_via_gateway`,RunEvent 契约与退出码不变)。**进程内 `run_task` 与 `--ephemeral`/per-run VFS mounts 已整体移除**(双路径维护成本高于其价值;benchmark 隔离待未来一次性 isolated gateway backend,见 §3.1)。CLI:`autonomics run`(--name / --json / -o / --profile / --model / --timeout / --manifest);退出码 0/1/2/3。每个 agent 只有一条持久上下文,按 `--name` 恢复;agent 内的 --session/--list-sessions 已随多会话模型移除,历史经存储 API 只读访问。RunEvent 与 manifest 通过 `run_id` 关联;Ctrl+C 与输出管道断连会协作取消远端 turn。剩余:P2 的 --output-schema、多 turn stdin 脚本,P3 的多 agent 网络运行,以及一次性 isolated gateway backend。参考实现:codex-rs `exec` 子命令(`/mnt/disk3/codex/codex-rs/exec`)。
+状态:**gateway 单一路径**(2026-09 起)——`autonomics run` 经 gateway daemon 执行(`crates/headless::gateway_runner::run_via_gateway`,RunEvent 契约与退出码不变)。**进程内 `run_task` 与 `--ephemeral`/per-run VFS mounts 已整体移除**(双路径维护成本高于其价值;benchmark 隔离待未来一次性 isolated gateway backend,见 §3.1)。CLI:`autonomics run`(--name / --json / -o / --model / --timeout / --manifest);退出码 0/1/2/3(agent profile 系统已移除,统一为单一 agent 模板)。每个 agent 只有一条持久上下文,按 `--name` 恢复;agent 内的 --session/--list-sessions 已随多会话模型移除,历史经存储 API 只读访问。RunEvent 与 manifest 通过 `run_id` 关联;Ctrl+C 与输出管道断连会协作取消远端 turn。剩余:P2 的 --output-schema、多 turn stdin 脚本,P3 的多 agent 网络运行,以及一次性 isolated gateway backend。参考实现:codex-rs `exec` 子命令(`/mnt/disk3/codex/codex-rs/exec`)。
 
 ## 0. 背景与目标
 
@@ -111,7 +111,6 @@ autonomics run [OPTIONS] [PROMPT]
                                      管道 stdin 与参数并存时,stdin 附加为 <stdin> 块
   --json                             stdout 输出 JSONL 事件流(§4)
   -o, --output-last-message <FILE>   最终消息写入文件(turn 失败也写出)
-  --profile <PATH>                   agent profile;缺省用默认 profile
   --name <NAME>                      Agent name segment;路径为 /root/<NAME>;
                                      按 agent 身份自动恢复其唯一持久上下文
   --model <NAME>                     覆盖模型(仅本次运行;默认仍读 settings 表)
@@ -127,7 +126,7 @@ autonomics run [OPTIONS] [PROMPT]
 | 0 | turn `Completed` | 不重试 |
 | 1 | turn `Failed`(agent 层错误) | 不重试(属被测系统能力范畴) |
 | 2 | 超时 / 取消 | 可重试(基础设施性失败) |
-| 3 | 启动错误(host 打不开、profile 不存在、模型不可用) | 可重试(配置修复后) |
+| 3 | 启动错误(host 打不开、模型不可用) | 可重试(配置修复后) |
 
 区分 1 与 2/3 是有意为之:评测场景下,agent 自己失败是测量结果,环境失败才是噪声。
 
@@ -149,7 +148,7 @@ gateway backend**:以独立 state_dir 拉起临时 daemon,以 gateway 参数形�
 
 | RunEvent | 来源(AgentEvent) | payload 要点 |
 |---|---|---|
-| `run.started` | — | 首事件:{run_id, agent_id, session_id, profile, model} |
+| `run.started` | — | 首事件:{run_id, agent_id, model} |
 | `turn.started` | `TurnStarted` | {turn_id} |
 | `item.started` / `item.completed` | `ToolCall` → `ToolResult` | 一次工具调用合并为单 item 生命周期:{id, tool, input, result?, ok?} |
 | `item.delta` | `TextDelta` / `ThinkingDelta` | 仅 `--json` 透传;人读模式在 stderr 流式渲染 |
@@ -206,10 +205,11 @@ agentik-core storage 已按 agent name 自动恢复并做 WAL replay
 
 ```json
 {
+  "schema": 2,
   "run_id": "...",
   "prompt_hash": "sha256:...",
-  "profile": "...", "model": "...",
-  "session_id": "...",
+  "model": "...",
+  "agent_path": "/root/...",
   "status": "completed | failed | cancelled",
   "usage": {"input_tokens": 0, "output_tokens": 0, "...": 0},
   "telemetry": {"total_tokens": 0, "total_tool_use": 0, "time_consume_ms": 0, "...": 0},

@@ -137,7 +137,6 @@ try {
       });
     }
     if (path === "/storage/agents") return route.fulfill({ json: [] });
-    if (path === "/profiles") return route.fulfill({ json: ["researcher"] });
     if (path === "/gateway/status") return route.fulfill({ json: { running: true } });
     if (path === "/acp/overview") return route.fulfill({ json: { harnesses: [], presets: [], sessions: [] } });
     return route.fulfill({ status: 404, json: { error: `not mocked: ${path}` } });

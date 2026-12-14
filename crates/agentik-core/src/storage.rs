@@ -49,10 +49,10 @@ pub struct TimestampedMessage {
 /// One row in the `agents` registry table.
 ///
 /// `config_json` holds the serialized per-agent configuration
-/// ([`crate::profile::AgentProfileConfig`]) as an opaque JSON value to
+/// ([`crate::agent_config::AgentConfig`]) as an opaque JSON value to
 /// avoid a circular dependency between `agentik-core` and the `runtime`
-/// crate. Rows written before the agent-kind refactor hold a full
-/// serialized profile; `AgentProfileConfig::from_json` parses both shapes.
+/// crate. Legacy rows may carry old profile fields; `AgentConfig::from_json`
+/// ignores unknown keys.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AgentRecord {
     pub id: Uuid,
@@ -108,9 +108,10 @@ pub enum PersistOp {
 
 /// Optional per-agent settings layered on the daemon-wide runtime defaults.
 ///
-/// `None` means "inherit". The structure is deliberately shared by profiles,
-/// the TUI, the gateway wire protocol, and headless embedders; new per-agent
-/// settings should be added here rather than to a frontend-specific type.
+/// `None` means "inherit". The structure is deliberately shared by
+/// [`crate::AgentConfig`], the TUI, the gateway wire protocol, and headless
+/// embedders; new per-agent settings should be added here rather than to a
+/// frontend-specific type.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentRuntimeOverrides {

@@ -2,7 +2,6 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
-use agentik_core::AgentKind;
 use agentik_sdk::types::AgentEvent;
 use agentik_sdk::types::messages::Message;
 use agentik_types::ContextInfo;
@@ -124,10 +123,7 @@ impl App {
             })
             .map_err(|e| color_eyre::eyre::eyre!("failed to connect to the gateway daemon: {e}"))?;
 
-        let mut state = AppState {
-            profiles: snapshot.profiles.clone(),
-            ..Default::default()
-        };
+        let mut state = AppState::default();
 
         // Active default model: spec + display tuple (provider:model spec,
         // context) from the catalog rows.
@@ -167,9 +163,6 @@ impl App {
                 pending_tab_state: Default::default(),
             });
         }
-
-        // Sync profiles to the command palette and picker.
-        state.command_palette.set_profiles(&state.profiles);
 
         let (app_event_tx, app_event_rx) = tokio::sync::mpsc::unbounded_channel();
         let runtime_handle = runtime.handle().clone();

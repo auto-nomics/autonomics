@@ -9,30 +9,20 @@ use crate::control::HostControl;
     name = "spawn_agent",
     description = "Spawn a new child agent and register it with the host. \
                    The child's path is automatically derived from your path \
-                   (e.g. spawning 'worker' becomes /root/you/worker). \
-                   Use profile_segment='researcher' for literature retrieval, \
-                   database lookups, and interpretation. Use profile_segment='developer' \
-                   for software engineering help. \
-                   Use profile_segment='browser' for web navigation, extraction, \
-                   and form interaction — the child gets a private browser \
-                   session with browser_* tools. Use profile_segment='curator' \
-                   to create or restructure wiki knowledge entries — the child \
-                   is the only role holding the dedicated bibliography tools. Omit \
-                   profile_segment to reuse your own role."
+                   (e.g. spawning 'worker' becomes /root/you/worker). Every \
+                   agent shares the same full tool set, including literature, \
+                   biomedical databases, wiki, filesystem, shell, and on-demand \
+                   browser tools."
 )]
 pub(super) struct SpawnAgentInput {
     /// Short name for the new agent (a path segment, e.g. `worker`, `analyst`).
     /// Must be lowercase `[a-z0-9_]`, 1-32 chars.
     pub(super) agent_name: String,
-    /// Role to instantiate: `researcher`, `developer`, `browser`, `curator`, `omni`, \
-    /// or omitted to reuse your own role.
-    profile_segment: Option<String>,
 }
 
 pub(super) struct SpawnAgentTool {
     pub(super) control: HostControl,
     pub(super) caller_path: agentik_types::AgentPath,
-    pub(super) caller_kind: agentik_core::AgentKind,
 }
 
 #[async_trait]
@@ -45,12 +35,7 @@ impl ToolFunction for SpawnAgentTool {
     ) -> Result<ToolResult, agentik_core::tools::ToolError> {
         match self
             .control
-            .spawn_agent(
-                &input.agent_name,
-                &self.caller_path,
-                self.caller_kind,
-                input.profile_segment.as_deref(),
-            )
+            .spawn_agent(&input.agent_name, &self.caller_path)
             .await
         {
             Ok(path) => Ok(ToolResult::success(format!(

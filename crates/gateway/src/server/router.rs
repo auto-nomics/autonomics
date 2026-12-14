@@ -26,7 +26,6 @@ pub fn api_router(state: GatewayState) -> Router {
         .route("/gateway/status", get(lifecycle::gateway_status))
         // ── hydration ──
         .route("/state", get(hydration::get_state))
-        .route("/profiles", get(hydration::get_profiles))
         .route("/events", get(events::get_events))
         // ── agents (live) ──
         .route(

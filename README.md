@@ -70,7 +70,7 @@ Skills are reusable procedures in ordinary wiki entries. Agents discover them wi
 
 | Area | Main crates | What it provides |
 | --- | --- | --- |
-| Model orchestration | `agentik-sdk`, `agentik-types`, `agentik-proc`, `agentik-core`, `agentik-network`, `runtime` | Streaming LLM clients, tool schemas and calls, persistent memory, agent kinds and profiles, delegation-only multi-agent topology, and a sync-to-async host. |
+| Model orchestration | `agentik-sdk`, `agentik-types`, `agentik-proc`, `agentik-core`, `agentik-network`, `runtime` | Streaming LLM clients, tool schemas and calls, persistent memory, unified agent template and per-agent config, delegation-only multi-agent topology, and a sync-to-async host. |
 | Knowledge | `wiki`, `manuscript-core`, `manuscript-engine` | Cell-based wiki with search, attachments, and agent tools; LaTeX manuscripts with citations resolved from the literature library. |
 | Literature | `arxiv`, `openalex`, `crossref`, `semantic-scholar`, `europepmc`, `bib-types`, `bib-base` | Unified literature search and discovery (PubMed, arXiv, bioRxiv, OpenAlex, Crossref, Semantic Scholar, Europe PMC), a bibliography library, full-text storage and extraction, and BibTeX/RIS/Markdown/CSL export. |
 | Data infrastructure | `vfs`, `resource-downloader`, `text-embedding` | OpenDAL-backed VFS, allowlisted downloads, and local text embeddings. |

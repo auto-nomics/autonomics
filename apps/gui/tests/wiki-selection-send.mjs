@@ -19,7 +19,6 @@ const origin = 'http://127.0.0.1:1434';
 const state = {
   last_seq: 0,
   active_model_spec: null,
-  profiles: [],
   agents: [{ path: '/root/alpha', agent_id: 'a1', status: 'Idle' }],
   contexts: { '/root/alpha': { id: 's1', title: 'Alpha main', created_at: 2, last_active: 3 } },
   display_settings: {
@@ -170,7 +169,7 @@ try {
       await route.fulfill({ json: state });
       return;
     }
-    if (path.endsWith('/profiles') || path.endsWith('/acp/presets') || path.endsWith('/acp/harnesses') || path.endsWith('/acp/sessions')) {
+    if (path.endsWith('/acp/presets') || path.endsWith('/acp/harnesses') || path.endsWith('/acp/sessions')) {
       await route.fulfill({ json: [] });
       return;
     }

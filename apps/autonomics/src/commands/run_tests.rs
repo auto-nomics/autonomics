@@ -6,7 +6,6 @@ fn test_args(prompt: Option<&str>) -> RunArgs {
         name: "test_agent".to_string(),
         json: false,
         output_last_message: None,
-        profile: None,
         agent_config: None,
         no_memory: false,
         model: None,

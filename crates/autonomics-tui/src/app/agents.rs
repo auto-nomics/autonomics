@@ -4,21 +4,17 @@ use super::*;
 use i18n::t;
 
 impl App {
-    /// Spawn a new agent from a profile asynchronously.
+    /// Spawn a new agent asynchronously from the unified template.
     ///
     /// Because the event loop is already inside `runtime.block_on(...)`, we
     /// can't call `block_on` again. Instead, we spawn the creation as a
     /// background task and send the result back via the app event channel.
     /// The `AgentSpawned` event is handled in `handle_app_event`.
-    pub(super) fn spawn_agent_from_profile(
-        &mut self,
-        kind: agentik_core::AgentKind,
-        agent_name: &str,
-    ) {
+    pub(super) fn spawn_agent(&mut self, agent_name: &str) {
         let target_path = agentik_types::AgentPath::root()
             .join(agent_name)
             .unwrap_or_else(|_| agentik_types::AgentPath::root());
-        self.spawn_agent_at_path(agentik_core::AgentProfileConfig::new(kind), target_path);
+        self.spawn_agent_at_path(agentik_core::AgentConfig::new(), target_path);
     }
 
     /// Spawn an agent at its persisted hierarchical path. Tool-spawned
@@ -26,15 +22,11 @@ impl App {
     /// leaf name would create a different runtime identity.
     pub(super) fn spawn_agent_at_path(
         &mut self,
-        config: agentik_core::AgentProfileConfig,
+        config: agentik_core::AgentConfig,
         target_path: agentik_types::AgentPath,
     ) {
         let agent_name = target_path.name();
-        tracing::info!(
-            kind = config.kind.name(),
-            agent = %target_path,
-            "spawn_agent_at_path called"
-        );
+        tracing::info!(agent = %target_path, "spawn_agent_at_path called");
         // Mark this spawn as user-initiated so the matching
         // `AgentRegistered` event can steal focus to the new leaf.
         // (Host-spawned agents don't set this and remain non-stealing.)
@@ -50,25 +42,19 @@ impl App {
         }
 
         let client = self.client.clone();
-        let kind = config.kind;
         let runtime = config.runtime.clone();
         let agent_name_owned = agent_name.to_string();
         let parent_path = target_path
             .parent()
             .unwrap_or_else(agentik_types::AgentPath::root);
         let model_spec = config.preferred_model.clone();
-        let kind_name_owned = kind.name().to_string();
         let tx = self.app_event_tx.clone();
 
         tracing::debug!(has_override = model_spec.is_some(), "model spec passed");
         self.spawn_client_task(
             &format!("spawn_agent::{agent_name_owned}"),
             move || async move {
-                tracing::debug!(
-                    kind = kind_name_owned,
-                    agent = %agent_name_owned,
-                    "async spawn task started"
-                );
+                tracing::debug!(agent = %agent_name_owned, "async spawn task started");
                 // The daemon resolves the spec (falling back to its
                 // default model when unresolvable) and registers the
                 // agent; the AgentRegistered host frame follows on the
@@ -77,7 +63,6 @@ impl App {
                     .spawn_agent(
                         &agent_name_owned,
                         parent_path.as_str(),
-                        kind.name(),
                         Some(runtime),
                         model_spec.as_deref(),
                     )
@@ -85,25 +70,19 @@ impl App {
                     .map_err(|e| e.to_string());
                 let event = match result {
                     Ok(name) => {
-                        tracing::info!(kind = %kind_name_owned, agent = %name, "agent spawned and registered with daemon");
-                        crate::app_event::AppEvent::AgentSpawned {
-                            profile_name: kind_name_owned.clone(),
-                            result: Ok(name),
-                        }
+                        tracing::info!(agent = %name, "agent spawned and registered with daemon");
+                        crate::app_event::AppEvent::AgentSpawned { result: Ok(name) }
                     }
                     Err(e) => {
-                        tracing::error!(kind = %kind_name_owned, error = %e, "agent spawn failed");
-                        crate::app_event::AppEvent::AgentSpawned {
-                            profile_name: kind_name_owned,
-                            result: Err(e),
-                        }
+                        tracing::error!(error = %e, "agent spawn failed");
+                        crate::app_event::AppEvent::AgentSpawned { result: Err(e) }
                     }
                 };
                 tx.send(event);
             },
         );
 
-        tracing::info!(kind = kind.name(), agent = %target_path, "spawning agent...");
+        tracing::info!(agent = %target_path, "spawning agent...");
     }
 
     /// Build the unified popup's identity rows: every live agent (from

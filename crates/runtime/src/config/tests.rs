@@ -119,126 +119,43 @@ fn system_prompt_fallback() {
         cfg.system_prompt_or_default()
             .contains("Protein Association (STRING)")
     );
-
-    let cfg = RuntimeConfig::builder().enable_string(false).build();
-    assert!(
-        !cfg.system_prompt_or_default()
-            .contains("Protein Association (STRING)")
-    );
 }
 
 #[test]
-fn system_prompt_dynamic_sections() {
-    // All sections enabled (default config).
-    let cfg = RuntimeConfig::default();
-    let prompt = build_system_prompt(&cfg);
-    assert!(prompt.contains("Literature & Evidence"));
-    assert!(prompt.contains("OpenGWAS API"));
-    assert!(prompt.contains("Open Targets Platform"));
-    assert!(prompt.contains("GWAS Catalog (EBI)"));
-    assert!(prompt.contains("Structural Biology (RCSB PDB)"));
-    assert!(prompt.contains("Protein Association (STRING)"));
-    // Minimal config — no external service tools.
-    let cfg = RuntimeConfig::builder()
-        .enable_bibliography(false)
-        .enable_opengwas(false)
-        .enable_opentargets(false)
-        .enable_gwascatalog(false)
-        .enable_string(false)
-        .enable_chembl(false)
-        .enable_rcsb(false)
-        .build();
-    let prompt = build_system_prompt(&cfg);
-    assert!(!prompt.contains("Literature & Evidence"));
-    assert!(!prompt.contains("OpenGWAS API"));
-    assert!(!prompt.contains("Open Targets Platform"));
-    assert!(!prompt.contains("GWAS Catalog (EBI)"));
-    assert!(!prompt.contains("Drug & Bioactivity Data (ChEMBL)"));
-    assert!(!prompt.contains("Structural Biology (RCSB PDB)"));
-    assert!(!prompt.contains("Protein Association (STRING)"));
-    // These are always present:
-    assert!(prompt.contains("Core Competencies"));
-    assert!(prompt.contains("### Filesystem domains"));
-    assert!(prompt.contains("## Guidelines"));
-}
-
-#[test]
-fn system_prompt_advertises_central_downloads_for_researcher_only() {
-    use agentik_core::AgentKind;
-
-    assert!(build_system_prompt(&AgentKind::Researcher).contains("Central Resource Downloads"));
-    for kind in [AgentKind::Developer, AgentKind::Browser] {
-        assert!(!build_system_prompt(&kind).contains("Central Resource Downloads"));
+fn unified_system_prompt_advertises_all_tool_groups() {
+    let prompt = system_prompt();
+    for expected in [
+        "Core Competencies",
+        "### Literature & Evidence",
+        "literature_search",
+        "OpenGWAS API",
+        "Open Targets Platform",
+        "GWAS Catalog (EBI)",
+        "Drug & Bioactivity Data (ChEMBL)",
+        "Structural Biology (RCSB PDB)",
+        "Protein Association (STRING)",
+        "Central Resource Downloads",
+        "### Knowledge Base (Read)",
+        "### Knowledge Base (Curation)",
+        "wiki_search",
+        "wiki_create",
+        "wiki_attach_demo",
+        "wiki_patch_demo",
+        "wiki_restore_version",
+        "### Filesystem domains",
+        "Web Browsing",
+        "browser_navigate",
+        "browser_screenshot",
+        "browser_evaluate",
+        "browser_download",
+        "browser_wait_for_download",
+        "local://browser-downloads",
+        "## Guidelines",
+    ] {
+        assert!(prompt.contains(expected), "missing section `{expected}`");
     }
-}
-
-#[test]
-fn system_prompt_advertises_literature_for_researcher_and_curator_only() {
-    use agentik_core::AgentKind;
-
-    for kind in [AgentKind::Researcher, AgentKind::Curator, AgentKind::Omni] {
-        let prompt = build_system_prompt(&kind);
-        assert!(
-            prompt.contains("### Literature & Evidence"),
-            "{} must advertise the literature group",
-            kind.name()
-        );
-        assert!(
-            prompt.contains("literature_search"),
-            "{} must name the unified retrieval tool",
-            kind.name()
-        );
-    }
-    for kind in [AgentKind::Developer, AgentKind::Browser] {
-        let prompt = build_system_prompt(&kind);
-        assert!(
-            !prompt.contains("### Literature & Evidence"),
-            "{} must not advertise the literature group",
-            kind.name()
-        );
-    }
-}
-
-#[test]
-fn system_prompt_advertises_wiki_read_and_write_for_every_kind() {
-    for kind in agentik_core::AgentKind::ALL {
-        let prompt = build_system_prompt(&kind);
-        for capability in [
-            "### Knowledge Base (Read)",
-            "### Knowledge Base (Curation)",
-            "wiki_search",
-            "wiki_create",
-            "wiki_attach_demo",
-            "wiki_patch_demo",
-            "wiki_restore_version",
-        ] {
-            assert!(
-                prompt.contains(capability),
-                "{} lacks {capability}",
-                kind.name()
-            );
-        }
-    }
-}
-
-#[test]
-fn system_prompt_advertises_browser_for_browser_kind_only() {
-    use agentik_core::AgentKind;
-
-    let browser_prompt = build_system_prompt(&AgentKind::Browser);
-    assert!(browser_prompt.contains("Web Browsing"));
-    assert!(browser_prompt.contains("browser_navigate"));
-    assert!(browser_prompt.contains("browser_screenshot"));
-    assert!(browser_prompt.contains("browser_evaluate"));
-    assert!(browser_prompt.contains("browser_download"));
-    assert!(browser_prompt.contains("browser_wait_for_download"));
-    assert!(browser_prompt.contains("/browser-downloads"));
-    assert!(browser_prompt.contains("Collaboration Boundary"));
-    // Browser agents are not researchers; those sections must be absent so
-    // the prompt does not waste context advertising tools they lack.
-    // context advertising tools they don't have.
-    assert!(!browser_prompt.contains("Literature & Evidence"));
-    assert!(!browser_prompt.contains("Researcher / Developer Collaboration"));
+    assert!(!prompt.contains("Collaboration Boundary"));
+    assert!(!prompt.contains("Researcher / Developer Collaboration"));
 }
 
 #[test]

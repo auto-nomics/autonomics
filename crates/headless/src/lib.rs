@@ -38,7 +38,6 @@ pub mod processor;
 
 use std::collections::VecDeque;
 
-use agentik_core::AgentKind;
 use agentik_types::{AgentEvent, CompactEvent, TurnExecutionStatus};
 use serde_json::Value;
 use thiserror::Error;
@@ -56,8 +55,6 @@ pub struct RunSummary {
     pub run_id: Uuid,
     pub outcome: processor::Outcome,
     pub agent_path: String,
-    /// Resolved agent kind name the agent ran with.
-    pub profile: String,
     pub last_message: Option<String>,
     pub wall_time_secs: f64,
     /// Cumulative usage across all turns, when any was reported.
@@ -76,25 +73,12 @@ pub struct RunSummary {
 pub enum RunError {
     #[error("gateway error: {0}")]
     Gateway(String),
-    #[error("no agent profile available (requested: {requested:?})")]
-    NoProfile { requested: Option<String> },
     #[error("agent spawn failed: {message}")]
     Spawn { message: String },
     #[error("prompt delivery failed: {message}")]
     Send { message: String },
     #[error("run cancelled")]
     Cancelled,
-}
-
-/// Resolve the agent kind to run: a strict kind-name match when requested,
-/// else the default (Researcher).
-fn resolve_kind(requested: Option<&str>) -> Result<AgentKind, RunError> {
-    match requested {
-        None => Ok(AgentKind::Researcher),
-        Some(name) => AgentKind::from_name(name).ok_or(RunError::NoProfile {
-            requested: Some(name.to_string()),
-        }),
-    }
 }
 
 /// Terminal state extracted from the authoritative turn event.

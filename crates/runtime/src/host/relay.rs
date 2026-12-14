@@ -5,7 +5,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use agentik_core::memory::MemoryBackend;
-use agentik_core::profile::AgentKind;
 use agentik_sdk::model::Model;
 use arc_swap::ArcSwapOption;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};

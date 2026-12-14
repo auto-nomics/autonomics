@@ -3,11 +3,9 @@
 
 use std::sync::Arc;
 
-use agentik_core::profile::AgentKind;
 use agentik_core::storage::AgentStorage;
 
 use super::super::RuntimeHost;
-use super::capability_from_kind;
 use crate::control::{AgentExecutionHistory, HostStatus};
 
 impl RuntimeHost {
@@ -53,10 +51,6 @@ impl RuntimeHost {
                 .values()
                 .map(|e| self.snapshot_info(e))
                 .collect(),
-            profiles: AgentKind::ALL
-                .iter()
-                .map(|k| capability_from_kind(k.name(), k.name(), *k))
-                .collect(),
             nodes: g.node_names().into_iter().map(String::from).collect(),
             edge_count: g.edge_count(),
             is_cyclic: g.is_cyclic(),
@@ -69,8 +63,7 @@ impl RuntimeHost {
         let _ = reply_tx.send(status);
     }
 
-    /// `HostCommand::GetAgentInfo` — running agents first, then the
-    /// hardcoded agent kinds as a fallback.
+    /// `HostCommand::GetAgentInfo` — look up a running agent in the live registry.
     pub(super) fn handle_get_agent_info(
         &mut self,
         name: String,
@@ -79,10 +72,7 @@ impl RuntimeHost {
         let resolved = self.resolve_agent(&name);
         let info = resolved
             .as_ref()
-            .and_then(|key| self.agents.get(key).map(|e| self.snapshot_info(e)))
-            .or_else(|| {
-                AgentKind::from_name(&name).map(|k| capability_from_kind(k.name(), k.name(), k))
-            });
+            .and_then(|key| self.agents.get(key).map(|e| self.snapshot_info(e)));
         let _ = reply_tx.send(info);
     }
 
@@ -122,11 +112,7 @@ impl RuntimeHost {
         );
     }
 
-    /// Route a task description to the best-matching agent.
-    /// Considers the caller's direct children (live agents) plus the
-    /// hardcoded agent kinds as spawnable profiles. Live children get a
-    /// small bonus score since they're immediately available for
-    /// delegation.
+    /// Route a task description to the best-matching direct child agent.
     pub(super) fn route_task(
         &self,
         description: &str,
@@ -172,7 +158,7 @@ impl RuntimeHost {
         // Score live agents — only the caller's direct children are
         // visible (and delegable), so everything else is filtered out.
         let caller = agentik_types::AgentPath::try_from(caller_path).ok();
-        let mut candidates: Vec<crate::control::RouteCandidate> = self
+        let candidates: Vec<crate::control::RouteCandidate> = self
             .agents
             .values()
             .filter(|e| {
@@ -183,14 +169,6 @@ impl RuntimeHost {
             })
             .map(|e| score_info(&e.info, true))
             .collect();
-
-        // Score the hardcoded kinds as spawnable candidates. The caller can
-        // never be its own child, so no self-exclusion is needed.
-        candidates.extend(
-            AgentKind::ALL
-                .iter()
-                .map(|k| score_info(&capability_from_kind(k.name(), k.name(), *k), false)),
-        );
 
         let mut candidates: Vec<_> = candidates.into_iter().filter(|c| c.score > 0.0).collect();
 
@@ -316,10 +294,10 @@ mod routing_tests {
         assert_eq!(names, ["/root/a/child"], "grandchild and sibling excluded");
     }
 
-    /// route_task considers only the caller's direct children plus the
-    /// spawnable role profiles — never foreign branches or the caller.
+    /// route_task considers only the caller's direct children — never
+    /// foreign branches or the caller.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn route_task_only_considers_direct_children_and_profiles() {
+    async fn route_task_only_considers_direct_children() {
         let dir = tempfile::tempdir().unwrap();
         let mut host = RuntimeHost::open(&config(&dir)).await.unwrap();
         let model: std::sync::Arc<arc_swap::ArcSwapOption<agentik_sdk::model::Model>> =
@@ -330,12 +308,6 @@ mod routing_tests {
 
         let result = host.route_task("research gwas summary statistics", "/root/a");
         let names: Vec<&str> = result.candidates.iter().map(|c| c.agent.as_str()).collect();
-        assert!(!names.is_empty(), "expected some candidates");
-        for name in &names {
-            assert!(
-                matches!(*name, "child" | "researcher" | "omni" | "developer"),
-                "unexpected candidate '{name}' in {names:?}"
-            );
-        }
+        assert_eq!(names, vec!["child"]);
     }
 }

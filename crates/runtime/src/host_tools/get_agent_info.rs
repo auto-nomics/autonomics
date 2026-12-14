@@ -10,9 +10,7 @@ use crate::control::HostControl;
     name = "get_agent_info",
     description = "Get detailed capability info for a visible agent (yourself, your \
                    direct parent, or one of your direct children): summary, tags, \
-                   expertise areas, and available tools. Also answers for role \
-                   profiles (e.g. 'researcher') to inspect what a spawned child \
-                   of that kind can do."
+                   expertise areas, and available tools."
 )]
 pub(super) struct GetAgentInfoInput {
     /// Name of the agent to query.
@@ -35,10 +33,8 @@ impl ToolFunction for GetAgentInfoTool {
         match self.control.get_agent_info(&input.agent_name).await {
             Some(info) => {
                 // Visibility gate: only parent/children (and self) are
-                // answerable. Non-`/root` paths are the static role-profile
-                // fallback and are always allowed. Invisible agents get the
-                // same message as not-found so callers cannot probe the
-                // registry.
+                // answerable. Invisible agents get the same message as
+                // not-found so callers cannot probe the registry.
                 if let Ok(path) = agentik_types::AgentPath::try_from(info.path.as_str()) {
                     if !visible_from(&self.self_path, &path) {
                         return Ok(ToolResult::success(format!(

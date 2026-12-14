@@ -958,13 +958,12 @@ export function useAgentRuntime() {
     }
   }, [closeTab, refreshStoredAgents]);
 
-  const spawnAgent = async (input: { name: string; parentPath: string; profile: string }) => {
+  const spawnAgent = async (input: { name: string; parentPath: string }) => {
     setBusy("spawn");
     try {
       const result = await gatewayRequest("POST", "/agents", {
         name: input.name,
         parent_path: input.parentPath,
-        profile: input.profile,
         model_spec: null,
       });
       if (result?.path) {

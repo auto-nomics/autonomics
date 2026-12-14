@@ -148,22 +148,6 @@ async fn non_retryable_failure_reports_failed_turn() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn unknown_profile_is_a_startup_error() {
-    let daemon = start_mock_gateway("unused").await;
-    let result = run_jsonl(
-        daemon.client(),
-        GatewayRunConfig {
-            prompt: "What is 1+1?".into(),
-            profile: Some("no-such-profile".into()),
-            ..Default::default()
-        },
-    )
-    .await;
-    daemon.stop().await;
-    assert!(matches!(result, Err(RunError::NoProfile { .. })));
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn timeout_cancels_mid_turn() {
     let daemon = start_mock_gateway_with_model(always_retrying_model()).await;
     let (summary, jsonl) = run_jsonl(
@@ -352,7 +336,6 @@ async fn session_resume_continues_the_same_session() {
     .await
     .expect("startup succeeds");
     assert_eq!(second.outcome, Outcome::Completed);
-    assert_eq!(second.profile, first.profile, "same stored profile picked");
 
     // Assert against storage BEFORE stopping the daemon — the check goes
     // through the gateway API.

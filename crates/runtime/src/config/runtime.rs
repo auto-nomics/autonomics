@@ -7,7 +7,7 @@ use bib_base::BibHttpOptions;
 
 use super::builder::RuntimeConfigBuilder;
 use super::defaults::*;
-use super::prompt::build_system_prompt;
+use super::prompt::system_prompt;
 
 // ---------------------------------------------------------------------------
 // RuntimeConfig
@@ -71,8 +71,7 @@ pub struct RuntimeConfig {
 
     /// Long-form system prompt section describing the agent's competencies
     /// and behavioral guidelines. If `None`, the built-in default
-    /// ([`build_system_prompt`]) is used, which dynamically includes only the
-    /// sections for enabled tool groups.
+    /// ([`system_prompt`]) is used.
     pub system_prompt: Option<String>,
 
     // ── Feature flags ─────────────────────────────────────────────────
@@ -109,19 +108,17 @@ pub struct RuntimeConfig {
     /// Whether to enable KEGG tools.
     pub enable_kegg: bool,
 
-    /// Whether browser-kind agents should run their Chromium process with
-    /// `--no-sandbox` (needed inside most containers). Has no effect on
-    /// non-browser agents.
+    /// Whether agent browser sessions should run their Chromium process with
+    /// `--no-sandbox` (needed inside most containers).
     #[serde(default)]
     pub browser_no_sandbox: bool,
 
-    /// Whether browser-kind agents run headed (visible window) or headless.
-    /// Defaults to `true`; pass `false` to `RuntimeConfig::builder` for
-    /// local debugging sessions.
+    /// Whether agent browser sessions run headless (default `true`); pass
+    /// `false` to `RuntimeConfig::builder` for local debugging sessions.
     #[serde(default = "default_true")]
     pub browser_headless: bool,
 
-    /// Directory used by browser-kind agents for Chromium downloads.
+    /// Directory used by agent browser sessions for Chromium downloads.
     ///
     /// `None` resolves to `<state_dir>/browser-downloads`; the directory is
     /// mounted in the agent VFS at `/browser-downloads`.
@@ -352,9 +349,7 @@ impl RuntimeConfig {
 impl RuntimeConfig {
     /// Return the system prompt, falling back to the built-in default.
     pub fn system_prompt_or_default(&self) -> String {
-        self.system_prompt
-            .clone()
-            .unwrap_or_else(|| build_system_prompt(self))
+        self.system_prompt.clone().unwrap_or_else(system_prompt)
     }
 
     /// Return a display-friendly summary for logging.

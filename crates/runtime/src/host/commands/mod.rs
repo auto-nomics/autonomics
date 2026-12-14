@@ -9,7 +9,7 @@
 //! - [`resolution`] — name resolution and relay command forwarding
 //! - [`policy`] — hierarchy validation (delegation, child control)
 //! - [`capability`] — [`AgentInfo`](crate::control::AgentInfo)
-//!   extraction from [`AgentKind`](agentik_core::profile::AgentKind)
+//!   construction for the unified agent template
 
 mod activation;
 mod branch;
@@ -23,7 +23,7 @@ mod spawn;
 
 // Re-exported for `host::persistence` (parent-info assembly) and the
 // handler submodules below.
-pub(in crate::host) use capability::capability_from_kind;
+pub(in crate::host) use capability::agent_capability;
 
 use super::RuntimeHost;
 use super::events::PendingDelivery;
@@ -214,7 +214,7 @@ pub(in crate::host) mod test_support {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use agentik_core::profile::{AgentKind, AgentProfileConfig};
+    use agentik_core::AgentConfig;
     use agentik_sdk::model::Model;
     use arc_swap::ArcSwapOption;
 
@@ -242,10 +242,9 @@ pub(in crate::host) mod test_support {
         model: Arc<ArcSwapOption<Model>>,
     ) {
         let path = agentik_types::AgentPath::try_from(path).unwrap();
-        let config = AgentProfileConfig::new(AgentKind::Researcher);
+        let config = AgentConfig::new();
         let handle = host.spawn_agent(&path, &config, model, None).await.unwrap();
-        let info =
-            super::capability_from_kind(handle.path.name(), handle.path.as_str(), config.kind);
+        let info = super::agent_capability(handle.path.name(), handle.path.as_str());
         host.register_agent(handle, info);
     }
 

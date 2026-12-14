@@ -239,22 +239,19 @@ impl App {
                     );
                 }
             }
-            crate::app_event::AppEvent::AgentSpawned {
-                profile_name,
-                result,
-            } => match result {
+            crate::app_event::AppEvent::AgentSpawned { result } => match result {
                 Ok(name) => {
                     // The daemon has already registered the agent and sent
                     // the AgentRegistered host frame (or will shortly). The
                     // apply_host_event handler creates the session tab and
                     // requests the session list. Here we just log success.
-                    tracing::info!(profile = %profile_name, agent = %name, "agent spawned and registered with daemon");
+                    tracing::info!(agent = %name, "agent spawned and registered with daemon");
                 }
                 Err(e) => {
                     // Clear the focus flag so a stale request doesn't
                     // mis-attach to a later, unrelated registration.
                     self.state.pending_focus_agent_name = None;
-                    tracing::error!(profile = %profile_name, error = %e, "failed to spawn agent");
+                    tracing::error!(error = %e, "failed to spawn agent");
                     self.state.toasts.error("Agent creation failed", Some(e));
                 }
             },

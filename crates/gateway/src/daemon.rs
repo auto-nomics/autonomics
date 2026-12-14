@@ -5,8 +5,7 @@
 //! 1. resolve config + bind address + token policy;
 //! 2. open the model storage (app DB — single writer via the instance
 //!    lock taken inside `RuntimeHost::open`) and spawn the model actor;
-//! 3. open the RuntimeHost, seed/load profiles, install the default
-//!    model slot;
+//! 3. open the RuntimeHost and install the default model slot;
 //! 4. build the EventHub + session cache + shared gateway state;
 //! 5. bind the HTTP server, and only then write the token/pid files
 //!    (a frontend probing `/gateway/status` never sees a half-started
@@ -346,14 +345,7 @@ fn start_wiki_task_workers(state: &GatewayState) {
                 }
                 let Some(agent) = control.get_agent_info(&path).await else {
                     if let Err(error) = control
-                        .spawn_with_config(
-                            name,
-                            &root,
-                            agentik_core::AgentProfileConfig::new(
-                                agentik_core::AgentKind::Researcher,
-                            ),
-                            None,
-                        )
+                        .spawn_with_config(name, &root, agentik_core::AgentConfig::default(), None)
                         .await
                     {
                         tracing::warn!(%path, %error, "could not start Wiki task worker");

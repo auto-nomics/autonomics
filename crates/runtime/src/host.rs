@@ -460,7 +460,7 @@ impl RuntimeHost {
         self.agents.keys().map(|s| s.as_str()).collect()
     }
 
-    /// Spawn a new agent from an [`AgentProfileConfig`].
+    /// Spawn a new agent from an [`AgentConfig`](agentik_core::AgentConfig).
     ///
     /// Delegates to [`SharedInfra::spawn_agent`] — which only needs the
     /// shared infrastructure, not the topology network or registry.
@@ -469,7 +469,7 @@ impl RuntimeHost {
     pub async fn spawn_agent(
         &self,
         agent_path: &agentik_types::AgentPath,
-        config: &agentik_core::profile::AgentProfileConfig,
+        config: &agentik_core::AgentConfig,
         global_model: Arc<ArcSwapOption<Model>>,
         model_override: Option<crate::model_actor::ModelBinding>,
     ) -> Result<AgentHandle> {

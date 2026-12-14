@@ -183,7 +183,6 @@ try {
       });
     }
     if (path === '/storage/agents') return route.fulfill({ json: [] });
-    if (path === '/profiles') return route.fulfill({ json: ['researcher'] });
     if (path === '/settings') return route.fulfill({ json: {} });
     if (path === '/gateway/status') return route.fulfill({ json: { running: true } });
     if (path.startsWith('/bib/')) {

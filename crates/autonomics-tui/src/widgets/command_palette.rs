@@ -152,9 +152,6 @@ impl CommandPaletteState {
         }
     }
 
-    /// Compatibility no-op (agent kinds are handled by the picker popup).
-    pub fn set_profiles(&mut self, _profiles: &[agentik_core::AgentKind]) {}
-
     /// Whether the palette is visible.
     pub fn is_visible(&self) -> bool {
         self.picker.visible
@@ -326,7 +323,7 @@ fn default_commands() -> Vec<Command> {
     vec![
         Command {
             title: t!("tui.commandPalette.newAgent").to_string(),
-            keywords: "spawn create start profile picker".into(),
+            keywords: "spawn create start agent picker".into(),
             category: t!("tui.commandPalette.catAgent").to_string(),
             action: CommandAction::NewAgent,
         },

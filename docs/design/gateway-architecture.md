@@ -70,7 +70,7 @@ apps/tui 不再直接依赖 runtime/api-server(gateway 重导出所需的少数�
 | 路径 | 响应 |
 |---|---|
 | `GET /gateway/status` | `{pid, version, uptime_secs, last_seq, agent_count}`(探活端点) |
-| `GET /state` | 冷启动全量包:`{last_seq, active_model_spec, profiles, agents, sessions{agent→[SessionInfo]}, display_settings, model_catalog}` |
+| `GET /state` | 冷启动全量包:`{last_seq, active_model_spec, agents, contexts{agent→ContextInfo}, display_settings, runtime_defaults, model_catalog}` |
 | `GET /agents`、`GET /agents/{name}/model`、`GET /agents/{name}/dag` | AgentInfo 列表 / `{model, context_length}` / DagTuiSnapshot |
 | `GET /storage/agents`、`DELETE/PATCH /storage/agents/{uuid}` | 恢复选择器(resume picker)的 list/delete/rename |
 | `GET /agents/{agent_id}/sessions/{session_id}/history` | 合并转写(transcript + 压缩摘要 + 未归档 live 行)——旧 TUI 进程内拼接逻辑的服务化 |
@@ -131,7 +131,7 @@ driver 维护 session 缓存(`SessionList/SessionClosed` 事件折叠,纯函数�
 ## 5. daemon 生命周期
 
 - **启动序**:model store(app DB)→ `RuntimeHost::open`(持 flock,冲突→
-  `InstanceLockHeld` 友好报错退出)→ profile seed + 默认模型槽 → ChatGPT
+  `InstanceLockHeld` 友好报错退出)→ 默认模型槽 → ChatGPT
   ensure-fresh → axum bind(成功后才写 token/pid 文件,探活即用)→ driver 循环。
 - **`autonomics serve`**:启动前先跑离线诊断门(`prepare --check` 同款检查:
   插件 rev 就位、嵌入配置有效、镜像在本地;致命缺口即 exit 1 提示 `prepare`);

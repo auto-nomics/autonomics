@@ -42,7 +42,6 @@ fn visible_from(caller: &agentik_types::AgentPath, other: &agentik_types::AgentP
 pub fn host_tools(
     control: Option<HostControl>,
     self_path: &agentik_types::AgentPath,
-    caller_kind: agentik_core::AgentKind,
 ) -> Vec<ToolRegistration> {
     let Some(ctrl) = control else {
         return vec![];
@@ -52,7 +51,6 @@ pub fn host_tools(
         ToolRegistration::from(SpawnAgentTool {
             control: ctrl.clone(),
             caller_path: self_path.clone(),
-            caller_kind,
         }),
         ToolRegistration::from(DelegateToTool {
             control: ctrl.clone(),

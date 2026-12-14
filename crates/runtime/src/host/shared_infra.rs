@@ -7,10 +7,10 @@ use std::sync::{Arc, Weak};
 
 use agentik_core::Agent;
 use agentik_core::TursoAgentStorage;
+use agentik_core::agent_config::{AGENT_IDENTITY, AgentConfig};
 use agentik_core::memory::{
     Error as MemoryError, MemoryBackend, MemoryConfig, MemoryStore, TursoMemoryStorage,
 };
-use agentik_core::profile::{AgentKind, AgentProfileConfig};
 use agentik_core::storage::AgentStorage;
 use arc_swap::{ArcSwap, ArcSwapOption};
 use browser_use::{BrowserOptions, BrowserSession};
@@ -27,12 +27,13 @@ use super::vfs_setup::{
 };
 /// Cache of per-agent [`BrowserSession`]s.
 ///
-/// Each browser-kind agent owns a strong `Arc<BrowserSession>` through the
-/// tool registrations it carries; the pool holds only a `Weak` so the
-/// strong count going to zero is what actually closes the browser (via
-/// the inner `Browser`'s `kill_on_drop`). A re-spawn of the same agent
-/// path finds the dangling `Weak` (after the previous run ended),
-/// upgrades to `None`, and just allocates a fresh session.
+/// Each agent owns a strong `Arc<BrowserSession>` through the browser tool
+/// registrations it carries; the underlying Chromium process starts lazily on
+/// the first `browser_*` tool call. The pool holds only a `Weak` so the strong
+/// count going to zero is what actually closes the browser (via the inner
+/// `Browser`'s `kill_on_drop`). A re-spawn of the same agent path finds the
+/// dangling `Weak` (after the previous run ended), upgrades to `None`, and
+/// allocates a fresh deferred session.
 #[derive(Default)]
 pub(super) struct BrowserPool {
     by_path: HashMap<String, Weak<BrowserSession>>,
@@ -92,9 +93,9 @@ pub struct SharedInfra {
     /// agent — see [`BrowserPool`].
     pub(super) browsers: Arc<tokio::sync::Mutex<BrowserPool>>,
     /// Effective Chromium launch template, derived from the global
-    /// `RuntimeConfig` at `open` time. Each browser agent clones this
-    /// template and tweaks it (today: nothing — per-agent overrides
-    /// belong on `AgentProfileConfig` once we have a use case).
+    /// `RuntimeConfig` at `open` time. Each agent clones this template into
+    /// its deferred browser session (per-agent overrides belong on
+    /// `AgentConfig` once we have a use case).
     pub(super) browser_options_template: BrowserOptions,
     /// The resolved configuration's state directory.
     pub state_dir: std::path::PathBuf,
@@ -177,7 +178,7 @@ impl SharedInfra {
         })
     }
 
-    /// Spawn a new agent from an [`AgentProfileConfig`].
+    /// Spawn a new agent from an [`AgentConfig`].
     ///
     /// This method only needs [`SharedInfra`] — it does not touch the
     /// topology network or agent registry. Callers can clone `SharedInfra`
@@ -185,11 +186,10 @@ impl SharedInfra {
     pub async fn spawn_agent(
         &self,
         agent_path: &agentik_types::AgentPath,
-        config: &AgentProfileConfig,
+        config: &AgentConfig,
         global_model: Arc<ArcSwapOption<agentik_sdk::model::Model>>,
         model_override: Option<crate::model_actor::ModelBinding>,
     ) -> Result<super::AgentHandle> {
-        let kind = config.kind;
         let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel();
         let cancel_token = tokio_util::sync::CancellationToken::new();
 
@@ -216,7 +216,7 @@ impl SharedInfra {
         };
         let model = Arc::new(ArcSwapOption::from_pointee(model));
 
-        let tool_list = self.tools_from_profile(agent_path, kind).await?;
+        let tool_list = self.agent_tools(agent_path).await?;
 
         let config_json = config.to_json();
         let storage = self.storage.clone();
@@ -237,11 +237,11 @@ impl SharedInfra {
             .with_agent_event_tx(event_tx)
             .with_path(agent_path.clone())
             .with_config_json(config_json)
-            .with_system_prompt_identity(kind.agent_identity())
+            .with_system_prompt_identity(AGENT_IDENTITY)
             .with_storage(storage.clone());
         builder = builder.with_memory_backend(Arc::clone(&memory));
 
-        builder = builder.with_system_prompt_section(crate::config::build_system_prompt(&kind));
+        builder = builder.with_system_prompt_section(crate::config::system_prompt());
         builder = builder
             .with_tools(tool_list)
             .with_cancel_token(cancel_token.clone());
@@ -279,7 +279,6 @@ impl SharedInfra {
         Ok(super::AgentHandle {
             agent_id,
             path: agent_path.clone(),
-            kind,
             internal_tx,
             event_rx,
             agent_task,
@@ -291,47 +290,46 @@ impl SharedInfra {
             memory,
         })
     }
-    /// Look up or create the per-agent [`BrowserSession`] for a browser-kind
-    /// agent. Returns the strong `Arc`; the agent's tool list owns it for
-    /// the agent's lifetime, and the pool only retains a `Weak` so the
-    /// Chromium process exits when the agent does.
+
+    /// Look up or create the per-agent deferred [`BrowserSession`].
     ///
-    /// `agent_path` is the canonical agent identifier (e.g. `/root/browser`).
-    /// `options` overrides the default `BrowserOptions` — most callers pass
-    /// `BrowserOptions::default()` and tweak `headless` / `no_sandbox` from
-    /// the global `RuntimeConfig`.
+    /// Returns the strong `Arc`; the agent's tool list owns it for the
+    /// agent's lifetime, and the pool only retains a `Weak` so the Chromium
+    /// process exits when the agent does. Chromium is not launched here — it
+    /// starts lazily on the first `browser_*` tool call.
     pub(super) async fn browser_session_for(
         &self,
         agent_path: &str,
         options: BrowserOptions,
-    ) -> Result<Arc<BrowserSession>> {
+    ) -> Arc<BrowserSession> {
         let mut pool = self.browsers.lock().await;
         pool.prune_dead();
         if let Some(existing) = pool.by_path.get(agent_path).and_then(Weak::upgrade) {
-            return Ok(existing);
+            return existing;
         }
-        let session = BrowserSession::launch(options)
-            .await
-            .map_err(|e| Error::Other(format!("launching browser: {e}")))?;
+        let session = BrowserSession::deferred(options);
         pool.by_path
             .insert(agent_path.to_string(), Arc::downgrade(&session));
-        Ok(session)
+        session
     }
 
     /// Borrow the live browser session owned by the agent at `agent_path`,
-    /// if any — read-only monitoring access (gateway browser monitor).
-    /// Never launches a browser: a non-browser agent, or a browser agent
-    /// whose previous session has dropped (dangling `Weak`), yields `None`.
+    /// if Chromium has actually been started — read-only monitoring access
+    /// (gateway browser monitor). Never launches a browser: an agent whose
+    /// browser session has not been used yet, or whose session has dropped,
+    /// yields `None`.
     pub async fn live_browser_session(&self, agent_path: &str) -> Option<Arc<BrowserSession>> {
         let pool = self.browsers.lock().await;
-        pool.by_path.get(agent_path).and_then(Weak::upgrade)
+        pool.by_path
+            .get(agent_path)
+            .and_then(Weak::upgrade)
+            .filter(|session| session.is_started())
     }
 
-    /// Assemble the tool set for an agent kind, respecting its feature flags.
-    pub(super) async fn tools_from_profile(
+    /// Assemble the full unified tool set for an agent.
+    pub(super) async fn agent_tools(
         &self,
         agent_path: &agentik_types::AgentPath,
-        kind: AgentKind,
     ) -> Result<Vec<agentik_core::tools::ToolRegistration>> {
         use crate::tools::*;
         use agentik_core::tools::ToolRegistration;
@@ -342,121 +340,77 @@ impl SharedInfra {
         );
 
         let mut tools = vec![agentik_shell::tools::registration()];
-        if kind.enable_resource_downloads() {
-            tools.extend(resource_downloader::tools::registrations(Arc::clone(
-                &self.resource_downloader,
-            )));
-        }
-        // Browser-kind agents get a private BrowserSession allocated on
-        // their first tool assembly; the session Arc is cloned into every
-        // browser_* tool's struct, so the pool only needs to keep a Weak.
-        if kind.enable_browser() {
-            let session = self
-                .browser_session_for(agent_path.as_str(), self.browser_options_template.clone())
-                .await?;
-            tools.extend(browser_use::tools::registrations(session.clone()));
-            // 浏览器提取的文献直接进库:browser agent 拿到唯一的 bib 写
-            // 入点(手工导入,带 DOI/PMID 去重)。这是它除 vfs 之外唯一
-            // 的持久化通道 —— 完整的 bib 工具组仍只属于文献 kind。
-            // archive_current_page=true 时,工具经 CurrentPageSource 从
-            // 会话活跃 tab 服务端抓取 HTML 存为附件 —— agent 不必把已
-            // 提取的页面内容再回传一遍。
-            tools.push(agentik_core::tools::ToolRegistration::from(
-                bib_base::library_tools::LiteratureImportManualTool {
-                    shared: self.bib.clone(),
-                    page: Some(std::sync::Arc::new(BrowserPageSource { session })),
-                },
-            ));
-        }
+        tools.extend(resource_downloader::tools::registrations(Arc::clone(
+            &self.resource_downloader,
+        )));
+
+        // Every agent gets a deferred per-agent BrowserSession; Chromium only
+        // launches on the first browser_* call. The session Arc is cloned into
+        // every browser_* tool, while the pool retains a Weak.
+        let session = self
+            .browser_session_for(agent_path.as_str(), self.browser_options_template.clone())
+            .await;
+        tools.extend(browser_use::tools::registrations(session.clone()));
+        // Browser-backed manual literature import can also archive the active
+        // tab's HTML when `archive_current_page=true`.
+        tools.push(ToolRegistration::from(
+            bib_base::library_tools::LiteratureImportManualTool {
+                shared: self.bib.clone(),
+                page: Some(std::sync::Arc::new(BrowserPageSource { session })),
+            },
+        ));
 
         tools.extend(vfs::vbash_registrations(file_storage.clone()));
 
-        if kind.enable_opengwas() {
-            match opengwas_tools_with_token(file_storage.clone(), None) {
-                Ok(t) => tools.extend(t),
-                Err(e) => tracing::warn!(error = %e, "OpenGWAS tools disabled"),
+        match opengwas_tools_with_token(file_storage.clone(), None) {
+            Ok(t) => tools.extend(t),
+            Err(e) => tracing::warn!(error = %e, "OpenGWAS tools disabled"),
+        }
+
+        tools.extend(opentargets_tools());
+        tools.extend(gwascatalog_tools(file_storage.clone()));
+        tools.extend(chembl_tools());
+        tools.extend(rcsb_tools_with_client(self.rcsb.clone()));
+        tools.extend(string_tools());
+        tools.extend(kegg_tools());
+
+        let bib_shared = self.bib.clone();
+        // Highlight anchoring reads/generates the SDT structure through
+        // BibShared, which must therefore carry the mounted VFS.
+        let bib_shared = match bib_shared.file_storage.clone() {
+            Some(_) => bib_shared,
+            None => {
+                let mut shared = (*bib_shared).clone();
+                shared.file_storage = Some(file_storage.clone());
+                Arc::new(shared)
             }
-        }
+        };
+        let mut bib_tools = bib_base::bib_all_registrations(bib_shared.clone());
+        // Keep the browser-backed `literature_import_manual` registered above.
+        bib_tools.retain(|tool| tool.definition.name != "literature_import_manual");
+        tools.extend(bib_tools);
 
-        if kind.enable_opentargets() {
-            tools.extend(opentargets_tools());
-        }
+        // Unified retrieval: one query across the local library and
+        // the external discovery session engine, merged and ranked —
+        // plus candidate import back into the library. These share
+        // BibShared's clients, session engine and rate-limit windows.
+        tools.extend(bib_base::unified_registrations(bib_shared.clone()));
 
-        if kind.enable_gwascatalog() {
-            tools.extend(gwascatalog_tools(file_storage.clone()));
-        }
+        tools.extend(crate::manuscript_tools::registrations(
+            self.bib.manuscripts.clone(),
+            self.bib.bib.clone(),
+            agent_path.as_str(),
+        ));
 
-        if kind.enable_chembl() {
-            tools.extend(chembl_tools());
-        }
-
-        if kind.enable_rcsb() {
-            tools.extend(rcsb_tools_with_client(self.rcsb.clone()));
-        }
-        if kind.enable_string() {
-            tools.extend(string_tools());
-        }
-
-        if kind.enable_kegg() {
-            tools.extend(kegg_tools());
-        }
-
-        if kind.enable_bibliography() {
-            let bib_shared = self.bib.clone();
-            // Highlight anchoring reads/generates the SDT structure through
-            // BibShared, which must therefore carry the mounted VFS.
-            let bib_shared = match bib_shared.file_storage.clone() {
-                Some(_) => bib_shared,
-                None => {
-                    let mut shared = (*bib_shared).clone();
-                    shared.file_storage = Some(file_storage.clone());
-                    Arc::new(shared)
-                }
-            };
-            let mut bib_tools = bib_base::bib_all_registrations(bib_shared.clone());
-            // The browser-backed version can also archive the current page.
-            if kind.enable_browser() {
-                bib_tools.retain(|tool| tool.definition.name != "literature_import_manual");
+        tools.extend(wiki::tools::wiki_read_registrations(self.wiki.clone()));
+        tools.push(
+            super::wiki_demo_preview::PreviewDemoTool {
+                wiki: self.wiki.clone(),
+                options: self.browser_options_template.clone(),
             }
-            tools.extend(bib_tools);
-
-            // Unified retrieval: one query across the local library and
-            // the external discovery session engine, merged and ranked —
-            // plus candidate import back into the library. These share
-            // BibShared's clients, session engine and rate-limit windows.
-            tools.extend(bib_base::unified_registrations(bib_shared.clone()));
-        }
-
-        if kind.enable_writing() {
-            tools.extend(crate::manuscript_tools::registrations(
-                self.bib.manuscripts.clone(),
-                self.bib.bib.clone(),
-                agent_path.as_str(),
-            ));
-        }
-
-        // All agent kinds can read and maintain the shared Wiki.
-        if kind.enable_wiki_read() {
-            tools.extend(wiki::tools::wiki_read_registrations(self.wiki.clone()));
-            tools.push(
-                super::wiki_demo_preview::PreviewDemoTool {
-                    wiki: self.wiki.clone(),
-                    options: self.browser_options_template.clone(),
-                }
-                .into(),
-            );
-            // The full bibliography group already includes the citekey resolver.
-            if !kind.enable_bibliography() {
-                tools.push(ToolRegistration::from(
-                    bib_base::library_tools::BibResolveCitekeysTool {
-                        bib: self.bib.bib.clone(),
-                    },
-                ));
-            }
-        }
-        if kind.enable_wiki_write() {
-            tools.extend(wiki::tools::wiki_write_registrations(self.wiki.clone()));
-        }
+            .into(),
+        );
+        tools.extend(wiki::tools::wiki_write_registrations(self.wiki.clone()));
 
         if agent_path.parent().is_some_and(|parent| parent.is_root())
             && wiki::task_board::WORKER_NAMES.contains(&agent_path.name())
@@ -470,7 +424,6 @@ impl SharedInfra {
         tools.extend(crate::host_tools::host_tools(
             self.host_control.clone(),
             agent_path,
-            kind,
         ));
 
         Ok(tools)
@@ -610,6 +563,11 @@ struct BrowserPageSource {
 #[async_trait::async_trait]
 impl bib_base::library_tools::CurrentPageSource for BrowserPageSource {
     async fn current_page(&self) -> std::result::Result<(String, String, String), String> {
+        if !self.session.is_started() {
+            return Err(
+                "no browser session is active; navigate to a page before archiving it".into(),
+            );
+        }
         let tab = self.session.tab(None).await.map_err(|e| e.to_string())?;
         let url = tab
             .url()

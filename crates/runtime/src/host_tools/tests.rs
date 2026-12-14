@@ -40,8 +40,7 @@ fn delegate_tool_is_async_with_day_timeout() {
 fn host_tool_registry_matches_policy() {
     let (control, _rx) = test_control();
     let path = agentik_types::AgentPath::try_from("/root/caller").unwrap();
-    let registrations: Vec<ToolRegistration> =
-        host_tools(Some(control), &path, agentik_core::AgentKind::Researcher);
+    let registrations: Vec<ToolRegistration> = host_tools(Some(control), &path);
     let mut names: Vec<String> = registrations
         .iter()
         .map(|r| r.definition.name.clone())
@@ -86,7 +85,6 @@ fn synthetic_status() -> crate::control::HostStatus {
             agent_info("/root/p/c1/kid"),
             agent_info("/root/other"),
         ],
-        profiles: vec![agent_info("researcher"), agent_info("developer")],
         nodes: vec!["a".into(), "b".into()],
         edge_count: 3,
         is_cyclic: false,
@@ -144,11 +142,17 @@ async fn list_agents_returns_only_visible_agents_and_no_topology() {
         vec!["/root/p", "/root/p/c1/gc", "/root/p/c1/kid"],
         "{payload}"
     );
-    // Global topology fields must not be exposed to agents.
-    for key in ["nodes", "edge_count", "rounds", "termination", "is_cyclic"] {
+    // Global topology fields and retired profile listings must not be exposed.
+    for key in [
+        "nodes",
+        "edge_count",
+        "rounds",
+        "termination",
+        "is_cyclic",
+        "profiles",
+    ] {
         assert!(payload.get(key).is_none(), "leaked `{key}`: {payload}");
     }
-    assert!(payload["profiles"].is_array(), "{payload}");
     assert!(
         payload["dormant_children"].as_array().unwrap().is_empty(),
         "{payload}"

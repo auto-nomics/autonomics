@@ -321,19 +321,18 @@ impl App {
             AgentsPopupKeyOutcome::Resume { path, config_json } => {
                 self.state.agents_popup.close();
                 // Tolerant parse covers both the current per-agent config
-                // shape and legacy full-profile rows. The spawn sets the
+                // shape and legacy profile rows. The spawn sets the
                 // pending-focus flag, so the registration lands on a new
                 // leaf.
-                let config = agentik_core::AgentProfileConfig::from_json(&config_json);
+                let config = agentik_core::AgentConfig::from_json(&config_json);
                 self.spawn_agent_at_path(config, path);
             }
-            AgentsPopupKeyOutcome::NewAgent(kind) => {
+            AgentsPopupKeyOutcome::NewAgent => {
                 self.state.agents_popup.close();
-                self.state.pending_profile = Some(kind);
-                self.state.name_input.open(
-                    t!("tui.workspace.newAgentTitle", kind = kind.name()).to_string(),
-                    kind.name(),
-                );
+                self.state.pending_new_agent = true;
+                self.state
+                    .name_input
+                    .open(t!("tui.workspace.newAgentTitle").to_string(), "agent");
             }
             AgentsPopupKeyOutcome::Rename { agent_id, new_path } => {
                 self.rename_agent_record(agent_id, new_path);

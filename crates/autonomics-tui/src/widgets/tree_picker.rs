@@ -4,7 +4,6 @@
 //! preview pane. Keeping the chrome and row styling here prevents the two
 //! flows from drifting apart while allowing each picker to keep its own data.
 
-use agentik_core::AgentKind;
 use i18n::t;
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
@@ -226,48 +225,6 @@ pub fn render_preview_text(area: Rect, buf: &mut Buffer, text: &str) {
         display_area,
         buf,
     );
-}
-
-pub fn kind_preview_lines(
-    kind: agentik_core::AgentKind,
-    leading_fields: Vec<(&'static str, String)>,
-) -> Vec<Line<'static>> {
-    let mut lines = leading_fields
-        .into_iter()
-        .map(|(label, value)| field_line(label, value))
-        .collect::<Vec<_>>();
-
-    lines.push(field_line(
-        &t!("tui.treePicker.profile"),
-        kind.name().to_string(),
-    ));
-    lines.push(field_line(
-        &t!("tui.treePicker.desc"),
-        kind.description().to_string(),
-    ));
-    lines.push(field_line(
-        &t!("tui.treePicker.identity"),
-        kind.agent_identity().to_string(),
-    ));
-    lines.push(Line::from(""));
-    lines.push(section_line(&t!("tui.treePicker.capabilities")));
-
-    for (name, enabled) in [
-        ("bibliography", kind.enable_bibliography()),
-        ("writing", kind.enable_writing()),
-        ("opengwas", kind.enable_opengwas()),
-        ("opentargets", kind.enable_opentargets()),
-        ("gwascatalog", kind.enable_gwascatalog()),
-        ("chembl", kind.enable_chembl()),
-        ("rcsb", kind.enable_rcsb()),
-        ("kegg", kind.enable_kegg()),
-        ("wiki-read", kind.enable_wiki_read()),
-        ("wiki-write", kind.enable_wiki_write()),
-    ] {
-        lines.push(flag_line(name, enabled));
-    }
-
-    lines
 }
 
 pub fn field_line(label: &str, value: impl Into<String>) -> Line<'static> {

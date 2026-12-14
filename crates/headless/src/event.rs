@@ -62,8 +62,6 @@ pub struct RunStartedEvent {
     pub run_id: Uuid,
     /// Agent id assigned by the runtime (stable across restarts via storage).
     pub agent_id: Uuid,
-    /// Profile path the agent was spawned from.
-    pub profile: String,
     /// Model name, when known at start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
@@ -282,7 +280,6 @@ mod tests {
             RunEvent::RunStarted(RunStartedEvent {
                 run_id: Uuid::nil(),
                 agent_id: Uuid::nil(),
-                profile: "default".into(),
                 model: Some("test-model".into()),
             }),
             RunEvent::TurnStarted(TurnStartedEvent {

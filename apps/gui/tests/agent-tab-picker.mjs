@@ -135,7 +135,7 @@ try {
 
   // Resuming from the picker opens in the current workbench group, without
   // opening an external browser tab.
-  stored = [{ id: 'a4', name: '/root/delta', config_json: { kind: 'researcher' }, created_at: 1, last_active: 1 }];
+  stored = [{ id: 'a4', name: '/root/delta', config_json: {}, created_at: 1, last_active: 1 }];
   await secondary.getByRole('button', { name: 'Search agents' }).click();
   await secondary.locator('[data-slot="command-item"]').filter({ hasText: 'delta' }).click();
   await secondary.getByRole('tab', { name: 'delta' }).waitFor();

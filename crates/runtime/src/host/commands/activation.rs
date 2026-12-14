@@ -152,7 +152,7 @@ async fn activate_identity(
         }
         Err(error) => return Err(format!("failed to load agent record for '{path}': {error}")),
     };
-    let config = agentik_core::AgentProfileConfig::from_json(&record.config_json);
+    let config = agentik_core::AgentConfig::from_json(&record.config_json);
     let agent_path = agentik_types::AgentPath::try_from(path)
         .map_err(|error| format!("stored agent path `{path}` is invalid: {error}"))?;
 
@@ -179,7 +179,7 @@ async fn activate_identity(
         .spawn_agent(&agent_path, &config, slot, model_override)
         .await
         .map_err(|error| error.to_string())?;
-    let info = super::capability_from_kind(handle.path.name(), handle.path.as_str(), config.kind);
+    let info = super::agent_capability(handle.path.name(), handle.path.as_str());
     Ok((handle, info))
 }
 

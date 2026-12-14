@@ -71,7 +71,7 @@ pub struct AgentRow {
     /// The reasoning effort this agent's next request would send; `None`
     /// on non-thinking models (column `–`) and alongside a `None` model.
     pub effort: Option<String>,
-    /// Serialized `AgentProfileConfig` from the stored record; the
+    /// Serialized `AgentConfig` from the stored record; the
     /// resume path re-spawns from it. Empty on live rows whose record
     /// fell outside the loaded page.
     pub config_json: serde_json::Value,
@@ -107,9 +107,8 @@ pub struct AgentsPopupItem {
 
 #[derive(Clone, Debug)]
 pub enum PopupRow {
-    /// Virtual "new agent" entry — one per profile kind, prepended to
-    /// the list.
-    NewAgent(agentik_core::profile::AgentKind),
+    /// Virtual "new agent" entry prepended to the list.
+    NewAgent,
     Agent(AgentRow),
 }
 
@@ -117,7 +116,7 @@ impl AgentsPopupItem {
     fn new(row: PopupRow) -> Self {
         let mut search = String::new();
         match &row {
-            PopupRow::NewAgent(kind) => search.push_str(&format!("new {} ", kind.name())),
+            PopupRow::NewAgent => search.push_str("new agent "),
             PopupRow::Agent(agent) => {
                 search.push_str(&format!("{} {} ", agent.name, display_name(&agent.name)));
                 if let Some(model) = &agent.model {
@@ -132,7 +131,7 @@ impl AgentsPopupItem {
 impl PickerItem for AgentsPopupItem {
     fn title(&self) -> &str {
         match &self.row {
-            PopupRow::NewAgent(kind) => kind.name(),
+            PopupRow::NewAgent => "new agent",
             PopupRow::Agent(agent) => agent.shown_name(),
         }
     }
@@ -147,7 +146,7 @@ impl PickerItem for AgentsPopupItem {
     }
     fn category(&self) -> Option<&str> {
         match &self.row {
-            PopupRow::NewAgent(kind) => Some(kind.name()),
+            PopupRow::NewAgent => Some("new"),
             PopupRow::Agent(agent) => agent.model.as_deref(),
         }
     }
@@ -238,8 +237,8 @@ pub enum AgentsPopupKeyOutcome {
         path: agentik_types::AgentPath,
         config_json: serde_json::Value,
     },
-    /// Start the new-agent naming flow for this kind.
-    NewAgent(agentik_core::profile::AgentKind),
+    /// Start the new-agent naming flow.
+    NewAgent,
     /// Rename a stored identity (storage confirmed path update).
     Rename {
         agent_id: uuid::Uuid,
@@ -364,10 +363,7 @@ impl AgentsPopupState {
     }
 
     fn set_rows(&mut self, rows: Vec<AgentRow>) {
-        let mut items: Vec<AgentsPopupItem> = agentik_core::profile::AgentKind::ALL
-            .iter()
-            .map(|kind| AgentsPopupItem::new(PopupRow::NewAgent(*kind)))
-            .collect();
+        let mut items = vec![AgentsPopupItem::new(PopupRow::NewAgent)];
         items.extend(
             rows.into_iter()
                 .map(|row| AgentsPopupItem::new(PopupRow::Agent(row))),
@@ -390,9 +386,9 @@ impl AgentsPopupState {
             .all
             .iter()
             .filter(|item| match &item.row {
-                // New-agent entries live on the All tab (and match the
+                // New-agent entry lives on the All tab (and matches the
                 // query) only.
-                PopupRow::NewAgent(_) => tab == 0,
+                PopupRow::NewAgent => tab == 0,
                 PopupRow::Agent(agent) => tab_matches(tab, agent),
             })
             .cloned()
@@ -408,18 +404,15 @@ impl AgentsPopupState {
             .selected_item()
             .and_then(|item| match &item.row {
                 PopupRow::Agent(agent) => Some(agent.clone()),
-                PopupRow::NewAgent(_) => None,
+                PopupRow::NewAgent => None,
             })
     }
 
-    /// The new-agent kind under the cursor, if any.
-    pub fn selected_kind(&self) -> Option<agentik_core::profile::AgentKind> {
+    /// Whether the cursor sits on the virtual new-agent row.
+    pub fn selected_new_agent(&self) -> bool {
         self.picker
             .selected_item()
-            .and_then(|item| match &item.row {
-                PopupRow::NewAgent(kind) => Some(*kind),
-                PopupRow::Agent(_) => None,
-            })
+            .is_some_and(|item| matches!(item.row, PopupRow::NewAgent))
     }
 
     /// Live agents passing the current tab + query filter (bulk targets).
@@ -505,7 +498,7 @@ impl AgentsPopupState {
             self.all
                 .iter()
                 .filter(|item| match &item.row {
-                    PopupRow::NewAgent(_) => tab == 0,
+                    PopupRow::NewAgent => tab == 0,
                     PopupRow::Agent(agent) => tab_matches(tab, agent),
                 })
                 .count()
@@ -607,8 +600,8 @@ impl AgentsPopupState {
                 AgentsPopupKeyOutcome::Consumed
             }
             KeyCode::Enter => {
-                if let Some(kind) = self.selected_kind() {
-                    return AgentsPopupKeyOutcome::NewAgent(kind);
+                if self.selected_new_agent() {
+                    return AgentsPopupKeyOutcome::NewAgent;
                 }
                 match self.selected_agent() {
                     None => AgentsPopupKeyOutcome::Consumed,
@@ -893,7 +886,7 @@ fn render_status_tabs(area: Rect, buf: &mut Buffer, state: &AgentsPopupState) {
             .all
             .iter()
             .filter(|item| match &item.row {
-                PopupRow::NewAgent(_) => tab == 0,
+                PopupRow::NewAgent => tab == 0,
                 PopupRow::Agent(agent) => tab_matches(tab, agent),
             })
             .count();
@@ -997,7 +990,7 @@ fn render_list(area: Rect, buf: &mut Buffer, state: &mut AgentsPopupState) {
         }
         let is_selected = index == selected;
         let line = match &state.picker.items[*item_index].row {
-            PopupRow::NewAgent(kind) => new_agent_line(kind, is_selected, name_w),
+            PopupRow::NewAgent => new_agent_line(is_selected, name_w),
             PopupRow::Agent(agent) => {
                 agent_row_line(agent, is_selected, state.column, name_w, model_w, effort_w)
             }
@@ -1040,23 +1033,18 @@ fn render_list(area: Rect, buf: &mut Buffer, state: &mut AgentsPopupState) {
     }
 }
 
-/// One new-agent row: `＋ <kind>` in the accent color.
-fn new_agent_line(
-    kind: &agentik_core::profile::AgentKind,
-    selected: bool,
-    name_w: usize,
-) -> Line<'static> {
+/// The virtual new-agent row: `＋ new agent` in the accent color.
+fn new_agent_line(selected: bool, name_w: usize) -> Line<'static> {
     let theme = crate::theme::current();
     let style = if selected {
         Style::default().fg(theme.text).add_modifier(Modifier::BOLD)
     } else {
         Style::default().fg(theme.accent)
     };
-    let name = format!("new {}", kind.name());
     Line::from(vec![
         Span::styled("＋", style),
         Span::raw(" "),
-        Span::styled(truncate_str(&name, name_w), style),
+        Span::styled(truncate_str("new agent", name_w), style),
     ])
 }
 
@@ -1216,7 +1204,7 @@ mod tests {
             is_open: false,
             model: None,
             effort: None,
-            config_json: serde_json::json!({"kind": "researcher"}),
+            config_json: serde_json::json!({}),
         }
     }
 
@@ -1309,10 +1297,8 @@ mod tests {
     fn enter_on_dormant_row_resumes() {
         let mut state = AgentsPopupState::default();
         state.open_with(vec![dormant_row("/root/sleepy")]);
-        // New-agent entries precede identity rows — move past them.
-        while state.selected_kind().is_some() {
-            key(&mut state, KeyCode::Down);
-        }
+        // New-agent entry precedes identity rows — move past it.
+        key(&mut state, KeyCode::Down);
         match key(&mut state, KeyCode::Enter) {
             AgentsPopupKeyOutcome::Resume { path, .. } => {
                 assert_eq!(path.as_str(), "/root/sleepy");
@@ -1325,22 +1311,18 @@ mod tests {
     fn enter_on_new_agent_entry_starts_naming() {
         let mut state = AgentsPopupState::default();
         state.open_with(vec![live_row("/root/a", AgentStatus::Idle)]);
-        // Cursor starts on the first new-agent entry.
-        match key(&mut state, KeyCode::Enter) {
-            AgentsPopupKeyOutcome::NewAgent(kind) => {
-                assert_eq!(kind, agentik_core::profile::AgentKind::ALL[0]);
-            }
-            other => panic!("expected NewAgent, got {other:?}"),
-        }
+        // Cursor starts on the new-agent entry.
+        assert_eq!(
+            key(&mut state, KeyCode::Enter),
+            AgentsPopupKeyOutcome::NewAgent
+        );
     }
 
     #[test]
     fn rename_flow_validates_and_commits() {
         let mut state = AgentsPopupState::default();
         state.open_with(vec![dormant_row("/root/researcher")]);
-        while state.selected_kind().is_some() {
-            key(&mut state, KeyCode::Down);
-        }
+        key(&mut state, KeyCode::Down);
         ctrl_key(&mut state, 'r');
         // The draft is pre-filled with the current leaf name — clear it.
         for _ in 0.."researcher".chars().count() {
@@ -1375,9 +1357,7 @@ mod tests {
         let row = dormant_row("/root/doomed");
         let id = row.agent_id;
         state.open_with(vec![row]);
-        while state.selected_kind().is_some() {
-            key(&mut state, KeyCode::Down);
-        }
+        key(&mut state, KeyCode::Down);
         ctrl_key(&mut state, 'd');
         for c in "no".chars() {
             key(&mut state, KeyCode::Char(c));
@@ -1408,9 +1388,7 @@ mod tests {
         let mut active = live_row("/root/a", AgentStatus::Idle);
         active.is_active = true;
         state.open_with(vec![active.clone()]);
-        while state.selected_kind().is_some() {
-            key(&mut state, KeyCode::Down);
-        }
+        key(&mut state, KeyCode::Down);
         assert!(matches!(
             key(&mut state, KeyCode::Enter),
             AgentsPopupKeyOutcome::OpenOrSwitch { name, agent_id }
@@ -1435,9 +1413,7 @@ mod tests {
     fn model_shortcuts_ignore_dormant_rows() {
         let mut state = AgentsPopupState::default();
         state.open_with(vec![dormant_row("/root/sleepy")]);
-        while state.selected_kind().is_some() {
-            key(&mut state, KeyCode::Down);
-        }
+        key(&mut state, KeyCode::Down);
         assert!(matches!(
             alt_key(&mut state, 'm'),
             AgentsPopupKeyOutcome::Consumed
@@ -1455,9 +1431,7 @@ mod tests {
             live_row("/root/a", AgentStatus::Idle),
             live_row("/root/b", AgentStatus::Error),
         ]);
-        while state.selected_kind().is_some() {
-            key(&mut state, KeyCode::Down);
-        }
+        key(&mut state, KeyCode::Down);
         // Tab to Error: only b remains (live rows only). Empty tabs
         // (Dormant, Waiting, …, Compacting) are skipped on the way.
         for _ in 0..8 {

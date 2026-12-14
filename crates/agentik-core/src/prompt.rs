@@ -1,11 +1,8 @@
 //! System-prompt construction — the single home for prompt assembly.
 //!
 //! Layers:
-//! - [`capabilities`]: [`PromptCapabilities`] gates which tool-group sections
-//!   an agent's prompt includes (implemented by `AgentKind` here and by the
-//!   runtime's `RuntimeConfig`).
-//! - [`sections`]: the domain section constants and
-//!   [`sections::build_system_prompt`], the capability-gated dynamic builder.
+//! - [`sections`]: the domain section constants and [`sections::system_prompt`],
+//!   which assembles the unified agent prompt.
 //! - [`system_prompt_builder`]: `SystemPromptBuilder`, the layered assembler
 //!   (identity → extras → wiki → tool-use guidance) used by the agent
 //!   loop each turn.
@@ -14,8 +11,6 @@
 pub mod compact;
 pub mod system_prompt_builder;
 
-mod capabilities;
 mod sections;
 
-pub use capabilities::PromptCapabilities;
-pub use sections::{build_system_prompt, default_system_prompt};
+pub use sections::{default_system_prompt, system_prompt};

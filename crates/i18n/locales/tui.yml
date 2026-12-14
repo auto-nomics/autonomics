@@ -950,9 +950,6 @@ tui.treePicker.identity:
 tui.treePicker.preview:
   en: " Preview "
   zh: " 预览 "
-tui.treePicker.profile:
-  en: "Profile"
-  zh: "档案"
 tui.treePicker.searchPlaceholder:
   en: " search %{noun}…"
   zh: " 搜索%{noun}…"
@@ -1068,8 +1065,8 @@ tui.workspace.modelToastTitle:
   en: "Model"
   zh: "模型"
 tui.workspace.newAgentTitle:
-  en: " New Agent (%{kind}) "
-  zh: " 新建 Agent (%{kind}) "
+  en: " New Agent "
+  zh: " 新建 Agent "
 tui.workspace.setEffortTitle:
   en: "Set effort (bulk)"
   zh: "设置力度 (批量)"

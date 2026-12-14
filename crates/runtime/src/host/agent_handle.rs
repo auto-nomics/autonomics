@@ -4,7 +4,6 @@ use std::sync::Arc;
 
 use agentik_core::agent::InternalEvent;
 use agentik_core::memory::MemoryBackend;
-use agentik_core::profile::AgentKind;
 use agentik_sdk::model::Model;
 use agentik_sdk::types::{AgentEvent, ContentBlock};
 use arc_swap::ArcSwapOption;
@@ -18,9 +17,6 @@ use tokio_util::sync::CancellationToken;
 pub struct AgentHandle {
     pub agent_id: uuid::Uuid,
     pub path: agentik_types::AgentPath,
-    /// Agent kind this agent was instantiated from. Sub-agents reuse it
-    /// unless they explicitly request the other role.
-    pub kind: AgentKind,
     pub(super) internal_tx: tokio::sync::mpsc::UnboundedSender<InternalEvent>,
     pub(super) event_rx: tokio::sync::mpsc::UnboundedReceiver<AgentEvent>,
     pub(super) agent_task:

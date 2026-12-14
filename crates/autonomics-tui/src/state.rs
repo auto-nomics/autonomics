@@ -1005,8 +1005,6 @@ pub struct AppState {
     /// Set once any leaf has been opened (initial view or user action).
     /// After that, reconcile/hydrate never auto-opens leaves again.
     pub opened_leaf: bool,
-    /// Available agent kinds (from the daemon snapshot).
-    pub profiles: Vec<agentik_core::AgentKind>,
     /// Legacy single-agent tab state — kept for backward-compat with
     /// existing code that hasn't been migrated yet. When `sessions` is
     /// non-empty, the active session's `tab_state` is used instead.
@@ -1042,9 +1040,8 @@ pub struct AppState {
     /// Transient toast notifications (success / error / info / warning).
     /// Auto-dismiss after a variant-specific timeout.
     pub toasts: crate::widgets::toast::ToastManager,
-    /// Agent kind selected from the picker, waiting for the user to enter a
-    /// name. When `Some`, the name input popup is shown.
-    pub pending_profile: Option<agentik_core::AgentKind>,
+    /// Whether the name input popup is open for creating a new agent.
+    pub pending_new_agent: bool,
     /// Bibliography popup visibility plus its display snapshot.
     pub bibliography_visible: bool,
     pub bibliography_state: crate::widgets::bibliography::BibliographyState,
@@ -1077,8 +1074,8 @@ pub struct AppState {
     pub delete_agent_confirm: bool,
     /// When `Some(name)`, the next [`HostEvent::AgentRegistered`] whose
     /// short name matches will steal focus to the newly-created leaf.
-    /// Set when the user explicitly invokes `spawn_agent_from_profile`
-    /// (via the agent picker or the profile picker + name input). Cleared
+    /// Set when the user explicitly invokes `spawn_agent`
+    /// (via the agent picker + name input). Cleared
     /// after the matching registration arrives, on spawn failure, or on
     /// pick-list close so stale flags never mis-route focus.
     pub pending_focus_agent_name: Option<String>,

@@ -533,8 +533,7 @@ impl TursoAgentStorage {
 
         // ── Migration: retire the agent_profiles registry table ──
         //
-        // Agent kinds are hardcoded (`agentik_core::AgentKind`); the
-        // persisted profile-blueprint table is no longer read. Drop it so
+        // The persisted profile-blueprint table is no longer read. Drop it so
         // legacy databases don't carry dead rows.
         let _ = self
             .conn
@@ -1696,7 +1695,7 @@ mod tests {
     use super::*;
     use crate::context::ContextState;
     use crate::lifecycle::AgentLifecycleStatus;
-    use crate::profile::{AgentKind, AgentProfileConfig};
+    use crate::agent_config::AgentConfig;
     use crate::storage::AgentRuntimeOverrides;
     use agentik_sdk::AgentMessageExt;
 
@@ -2383,13 +2382,12 @@ mod tests {
         assert!(store.get_agent(agent_id).await.unwrap().is_none());
     }
 
-    // ── Agent kinds / per-agent config_json ──────────────────
+    // ── Per-agent config_json ──────────────────────────────
 
     #[tokio::test]
     async fn test_agent_config_json_round_trip() {
         let store = TursoAgentStorage::open_in_memory().await.unwrap();
-        let config = AgentProfileConfig {
-            kind: AgentKind::Developer,
+        let config = AgentConfig {
             preferred_model: Some("anthropic:claude-sonnet-5".into()),
             runtime: AgentRuntimeOverrides {
                 use_memory: Some(false),
@@ -2414,7 +2412,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(AgentProfileConfig::from_json(&record.config_json), config);
+        assert_eq!(AgentConfig::from_json(&record.config_json), config);
     }
 
     #[tokio::test]

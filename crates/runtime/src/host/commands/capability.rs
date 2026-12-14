@@ -1,99 +1,63 @@
-//! Capability extraction: deriving the advertised
-//! [`AgentInfo`](crate::control::AgentInfo) (tags, expertise, summary)
-//! from an [`AgentKind`]'s feature flags.
+//! Capability metadata for the unified agent template.
 
-use agentik_core::profile::AgentKind;
+use agentik_core::AGENT_DESCRIPTION;
 
-/// Build [`AgentInfo`](crate::control::AgentInfo) from an [`AgentKind`],
-/// auto-extracting tags, expertise, and tool list from the kind's feature
-/// flags.
-pub(in crate::host) fn capability_from_kind(
-    name: &str,
-    path: &str,
-    kind: AgentKind,
-) -> crate::control::AgentInfo {
-    let mut tags = Vec::new();
-    let mut expertise = Vec::new();
-
-    if matches!(kind, AgentKind::Researcher | AgentKind::Omni) {
-        tags.push("research".into());
-        expertise.push("scientific-interpretation".into());
-    }
-
-    if kind.enable_bibliography() {
-        tags.push("literature".into());
-        tags.push("bibliography".into());
-        expertise.push("literature-search".into());
-        expertise.push("citation-management".into());
-    }
-    if kind.enable_writing() {
-        tags.push("writing".into());
-        tags.push("latex".into());
-        tags.push("manuscript".into());
-        expertise.push("document-editing".into());
-        expertise.push("citation-insertion".into());
-        expertise.push("latex-compilation".into());
-    }
-    if kind.enable_opengwas() {
-        tags.push("gwas".into());
-        tags.push("genetics".into());
-        expertise.push("gwas-analysis".into());
-    }
-    if kind.enable_opentargets() {
-        tags.push("drug-targets".into());
-        expertise.push("target-identification".into());
-    }
-    if kind.enable_gwascatalog() {
-        tags.push("gwas-catalog".into());
-        expertise.push("variant-lookup".into());
-    }
-    if kind.enable_chembl() {
-        tags.push("chembl".into());
-        expertise.push("bioactivity-data".into());
-    }
-    if kind.enable_rcsb() {
-        tags.push("pdb".into());
-        tags.push("structural-biology".into());
-        expertise.push("protein-structure-lookup".into());
-        expertise.push("structural-biology-analysis".into());
-    }
-    if kind.enable_string() {
-        tags.push("protein-networks".into());
-        expertise.push("string-analysis".into());
-    }
-    if kind.enable_kegg() {
-        tags.push("kegg".into());
-        expertise.push("pathway-analysis".into());
-    }
-    if kind.enable_wiki_read() {
-        tags.push("wiki".into());
-        expertise.push("knowledge-lookup".into());
-    }
-    if kind.enable_wiki_write() {
-        tags.push("knowledge".into());
-        tags.push("knowledge-base".into());
-        tags.push("curation".into());
-        tags.push("note-taking".into());
-        expertise.push("knowledge-management".into());
-        expertise.push("wiki-curation".into());
-        expertise.push("documentation".into());
-    }
-    if kind.enable_browser() {
-        tags.push("browser".into());
-        tags.push("web".into());
-        tags.push("web-browsing".into());
-        expertise.push("web-navigation".into());
-        expertise.push("web-extraction".into());
-        expertise.push("web-interaction".into());
-    }
-
+/// Build [`AgentInfo`](crate::control::AgentInfo) for an agent instantiated
+/// from the unified template.
+pub(in crate::host) fn agent_capability(name: &str, path: &str) -> crate::control::AgentInfo {
     crate::control::AgentInfo {
         name: name.into(),
         path: path.into(),
         agent_id: None,
-        summary: kind.description().into(),
-        tags,
-        expertise,
+        summary: AGENT_DESCRIPTION.into(),
+        tags: vec![
+            "research".into(),
+            "literature".into(),
+            "bibliography".into(),
+            "writing".into(),
+            "latex".into(),
+            "manuscript".into(),
+            "gwas".into(),
+            "genetics".into(),
+            "drug-targets".into(),
+            "gwas-catalog".into(),
+            "chembl".into(),
+            "pdb".into(),
+            "structural-biology".into(),
+            "protein-networks".into(),
+            "kegg".into(),
+            "wiki".into(),
+            "knowledge".into(),
+            "knowledge-base".into(),
+            "curation".into(),
+            "note-taking".into(),
+            "browser".into(),
+            "web".into(),
+            "web-browsing".into(),
+        ],
+        expertise: vec![
+            "scientific-interpretation".into(),
+            "literature-search".into(),
+            "citation-management".into(),
+            "document-editing".into(),
+            "citation-insertion".into(),
+            "latex-compilation".into(),
+            "gwas-analysis".into(),
+            "target-identification".into(),
+            "variant-lookup".into(),
+            "bioactivity-data".into(),
+            "protein-structure-lookup".into(),
+            "structural-biology-analysis".into(),
+            "string-analysis".into(),
+            "pathway-analysis".into(),
+            "knowledge-lookup".into(),
+            "knowledge-management".into(),
+            "wiki-curation".into(),
+            "documentation".into(),
+            "web-navigation".into(),
+            "web-extraction".into(),
+            "web-interaction".into(),
+        ],
         tools: Vec::new(), // populated at runtime if needed
         status: agentik_types::AgentLifecycleStatus::Idle,
         last_event: None,

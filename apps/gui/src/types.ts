@@ -107,7 +107,6 @@ export type StoredAgent = {
   id: string;
   name: string;
   config_json: {
-    kind?: string;
     preferred_model?: string;
     runtime?: AgentRuntimeOverrides;
   };
@@ -208,7 +207,6 @@ export type ProviderRow = {
 export type StateSnapshot = {
   last_seq: number;
   active_model_spec: string | null;
-  profiles: any[];
   agents: AgentInfo[];
   contexts: Record<string, ContextInfo>;
   display_settings: {

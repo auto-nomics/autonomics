@@ -65,7 +65,6 @@ pub(super) enum Overlay {
     AgentsPopup,
     /// New-agent name input.
     NameInput,
-    /// Profile picker (spawn-agent kind list).
     /// Command palette (`Ctrl+P`).
     CommandPalette,
     // ── Confirmations (top of the stack) ──

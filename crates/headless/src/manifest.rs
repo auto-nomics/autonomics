@@ -24,13 +24,11 @@ pub struct ManifestMeta {
     pub run_id: Uuid,
     /// `sha256:<hex>` of the assembled prompt.
     pub prompt_hash: String,
-    /// Profile path the agent was spawned from.
-    pub profile: String,
     /// Model display name.
     pub model: String,
 }
 
-/// The on-disk manifest shape (schema v1).
+/// The on-disk manifest shape (schema v2).
 #[derive(Debug, Serialize)]
 pub struct RunManifest {
     pub schema: u32,
@@ -38,7 +36,6 @@ pub struct RunManifest {
     /// Unix epoch seconds.
     pub created_at: u64,
     pub prompt_hash: String,
-    pub profile: String,
     pub model: String,
     pub agent_path: String,
     pub status: &'static str,
@@ -54,14 +51,13 @@ pub struct RunManifest {
 impl RunManifest {
     pub fn new(meta: ManifestMeta, summary: &RunSummary) -> Self {
         Self {
-            schema: 1,
+            schema: 2,
             run_id: meta.run_id,
             created_at: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_secs())
                 .unwrap_or(0),
             prompt_hash: meta.prompt_hash,
-            profile: meta.profile,
             model: meta.model,
             agent_path: summary.agent_path.clone(),
             status: status_str(summary.outcome),
@@ -117,7 +113,6 @@ mod tests {
             run_id: Uuid::nil(),
             outcome: Outcome::Completed,
             agent_path: "/root/headless".into(),
-            profile: "researcher".into(),
             last_message: Some("done".into()),
             wall_time_secs: 1.25,
             usage: Some(Usage {
@@ -141,13 +136,13 @@ mod tests {
             ManifestMeta {
                 run_id: Uuid::nil(),
                 prompt_hash: prompt_hash("hi"),
-                profile: "researcher".into(),
                 model: "mock-model".into(),
             },
             &summary(),
         );
         let json = manifest.to_json();
-        assert_eq!(json["schema"], 1);
+        assert_eq!(json["schema"], 2);
+        assert!(json.get("profile").is_none());
         assert_eq!(json["status"], "completed");
         assert_eq!(json["turns"], 1);
         assert_eq!(json["tool_calls"], 2);

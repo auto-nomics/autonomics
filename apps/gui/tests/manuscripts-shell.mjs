@@ -110,7 +110,7 @@ try {
       });
     if (path === "/model-config")
       return route.fulfill({ json: { models: [], providers: [] } });
-    if (path === "/storage/agents" || path === "/profiles")
+    if (path === "/storage/agents")
       return route.fulfill({ json: [] });
     if (path === "/settings") return route.fulfill({ json: {} });
     return route.fulfill({

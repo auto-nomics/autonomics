@@ -74,7 +74,6 @@ pub fn run_headless(args: RunArgs) -> color_eyre::Result<()> {
                     let meta = headless::manifest::ManifestMeta {
                         run_id,
                         prompt_hash,
-                        profile: summary.profile.clone(),
                         model: model_used.unwrap_or_default(),
                     };
                     let manifest = headless::manifest::RunManifest::new(meta, &summary);
@@ -121,7 +120,6 @@ async fn run_on_gateway(
         run_id,
         prompt,
         agent_name: Some(args.name.clone()),
-        profile: args.profile.clone(),
         agent_runtime: agent_runtime.clone(),
         model: args.model.clone(),
         timeout: args.timeout.map(Duration::from_secs),

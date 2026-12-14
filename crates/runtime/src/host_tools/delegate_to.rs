@@ -12,14 +12,10 @@ use crate::control::HostControl;
                    `wait_task` with the task number to block until the result is \
                    ready, or `view_task_results` to poll for the output. Multiple \
                    delegates can run concurrently. The target agent's COMPLETE \
-                   response becomes the task's result. For \
-                   Researcher-to-Developer work, delegate capability \
-                   implementation only: provide contracts and synthetic \
-                   fixtures, never a research dataset or a request to \
-                   run/interpret an analysis. You may delegate only to your \
-                   own direct child agents (spawned via spawn_agent). Sibling, \
-                   parent, and cross-branch delegation is rejected — spawn the \
-                   agent you need first."
+                   response becomes the task's result. You may delegate only to \
+                   your own direct child agents (spawned via spawn_agent). \
+                   Sibling, parent, and cross-branch delegation is rejected — \
+                   spawn the agent you need first."
 )]
 pub(super) struct DelegateToInput {
     /// Name of the target agent: a direct child's short name (e.g. \

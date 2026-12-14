@@ -24,7 +24,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::processor::OutputProcessor;
-use crate::{RunError, RunSummary, Terminal, TranslationState, event::*, resolve_kind};
+use crate::{RunError, RunSummary, Terminal, TranslationState, event::*};
 
 /// How long to wait for the daemon's `AgentRegistered` frame (carrying
 /// the restored agent id) before proceeding without it.
@@ -46,9 +46,6 @@ pub struct GatewayRunConfig {
     /// Agent name segment; the runtime path is `/root/<name>`.
     /// `None` uses the stable legacy name `headless`.
     pub agent_name: Option<String>,
-    /// Agent kind to spawn (`researcher`/`developer`); `None` defaults to
-    /// researcher.
-    pub profile: Option<String>,
     /// Runtime overrides sent with the spawn request.
     pub agent_runtime: AgentRuntimeOverrides,
     /// Model override as `provider:model`; `None` uses the daemon's
@@ -111,12 +108,11 @@ pub async fn run_via_gateway_with_client<P: OutputProcessor>(
     let started = Instant::now();
     let agent_name = validated_agent_name(config.agent_name.as_deref())?;
 
-    // ── Resolve kind + model from the daemon snapshot ────────────────
+    // ── Resolve model from the daemon snapshot ───────────────────────
     let state = client
         .state()
         .await
         .map_err(|e| RunError::Gateway(e.to_string()))?;
-    let kind = resolve_kind(config.profile.as_deref())?;
     let spawn_runtime = Some(config.agent_runtime.clone());
     // Spawn override = the user's --model only. `None` means "daemon
     // default" — the daemon resolves and attaches its own callbacks;
@@ -150,7 +146,6 @@ pub async fn run_via_gateway_with_client<P: OutputProcessor>(
         .spawn_agent(
             &agent_name,
             "/root",
-            kind.name(),
             spawn_runtime.clone(),
             spawn_model_spec,
         )
@@ -168,13 +163,7 @@ pub async fn run_via_gateway_with_client<P: OutputProcessor>(
                 "another run holds the named agent; spawning with a unique identity"
             );
             client
-                .spawn_agent(
-                    &fallback,
-                    "/root",
-                    kind.name(),
-                    spawn_runtime.clone(),
-                    spawn_model_spec,
-                )
+                .spawn_agent(&fallback, "/root", spawn_runtime.clone(), spawn_model_spec)
                 .await
                 .map_err(|e| RunError::Spawn {
                     message: e.to_string(),
@@ -243,7 +232,6 @@ pub async fn run_via_gateway_with_client<P: OutputProcessor>(
     processor.process(&RunEvent::RunStarted(RunStartedEvent {
         run_id: config.run_id,
         agent_id,
-        profile: kind.name().to_string(),
         model: model_name,
     }));
 
@@ -394,7 +382,6 @@ pub async fn run_via_gateway_with_client<P: OutputProcessor>(
 
     Ok(RunSummary {
         run_id: config.run_id,
-        profile: kind.name().to_string(),
         outcome: match terminal {
             Terminal::Completed => crate::processor::Outcome::Completed,
             Terminal::Failed => crate::processor::Outcome::Failed,

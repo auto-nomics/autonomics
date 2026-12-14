@@ -17,7 +17,7 @@ try {
   if(p==='/state')return route.fulfill({json:{last_seq:0,agents:[{path:'/root/alpha',agent_id:'a1',status:'Idle'}],contexts:{}}});
   if(p.endsWith('/messages')&&route.request().method()==='POST'){sends.push(route.request().postDataJSON());return route.fulfill({json:{}});}
   if(p.endsWith('/history'))return route.fulfill({json:{messages:[]}});
-  const data={'/profiles':[],'/model-config':{models:[],providers:[]},'/settings':{},'/storage/agents':[],'/gateway/status':{running:true}};
+  const data={'/model-config':{models:[],providers:[]},'/settings':{},'/storage/agents':[],'/gateway/status':{running:true}};
   return route.fulfill(Object.hasOwn(data,p)?{json:data[p]}:{status:404,json:{error:`fixture: ${p}`}});
  });
  await page.goto(origin,{waitUntil:'domcontentloaded',timeout:60000});await page.getByRole('tab',{name:'alpha',exact:true}).waitFor();

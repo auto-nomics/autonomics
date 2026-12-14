@@ -155,7 +155,6 @@
     "title": "New agent",
     "description": "Spawn a resident agent under an existing path.",
     "namePlaceholder": "agent name",
-    "profileLabel": "Agent profile",
     "submit": "Spawn"
   },
   "dialogs": {
@@ -166,7 +165,7 @@
     "cmdCopy": "Copy message",
     "resumeTitle": "Resume persisted agent",
     "resumeDescription": "Restore a stored agent. Existing runtime instances are focused.",
-    "resumePlaceholder": "Search by path or profile",
+    "resumePlaceholder": "Search by path",
     "focus": "Focus",
     "resuming": "Resuming…",
     "resume": "Resume",

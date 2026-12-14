@@ -254,23 +254,17 @@ impl GatewayClient {
         self.get("/state").await
     }
 
-    pub async fn profiles(&self) -> Result<Vec<agentik_core::AgentKind>> {
-        self.get("/profiles").await
-    }
-
     // ── agents ──
 
     pub async fn list_agents(&self) -> Result<Vec<AgentInfo>> {
         self.get("/agents").await
     }
 
-    /// Spawn an agent from an agent-kind name (`researcher`/`developer`/
-    /// `browser`/`omni`/`curator`). Returns the registered path.
+    /// Spawn an agent from the unified template. Returns the registered path.
     pub async fn spawn_agent(
         &self,
         name: &str,
         parent_path: &str,
-        profile: &str,
         runtime: Option<AgentRuntimeOverrides>,
         model_spec: Option<&str>,
     ) -> Result<String> {
@@ -281,7 +275,6 @@ impl GatewayClient {
                 Some(&SpawnAgentRequest {
                     name: name.to_string(),
                     parent_path: parent_path.to_string(),
-                    profile: profile.to_string(),
                     runtime,
                     model_spec: model_spec.map(String::from),
                 }),

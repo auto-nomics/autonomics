@@ -1,7 +1,7 @@
 //! Wire protocol types shared by the gateway server and its clients.
 //!
 //! Design rule: wherever a runtime type is already serde-complete
-//! (`AgentEvent`, `AgentInfo`, `AgentKind`, …) it crosses the wire
+//! (`AgentEvent`, `AgentInfo`, …) it crosses the wire
 //! as-is, so frontends reuse their existing typed event handlers verbatim.
 //! Types that are *not* serde-complete get a `…View` mirror here
 //! (`HostEvent` → [`HostEventView`]).
@@ -312,8 +312,6 @@ pub struct LagFrame {
 pub struct StateSnapshot {
     pub last_seq: u64,
     pub active_model_spec: Option<String>,
-    #[schema(schema_with = opaque_object)]
-    pub profiles: Vec<agentik_core::AgentKind>,
     /// Live registered agents (from `HostControl::get_status`).
     #[schema(schema_with = opaque_object)]
     pub agents: Vec<AgentInfo>,
@@ -515,17 +513,13 @@ pub struct GatewayStatus {
 
 // ── Requests / responses ──────────────────────────────────────────────
 
-/// `POST /api/v1/agents` — spawn from an agent kind (covers both the
-/// profile picker and the resume-from-storage flow).
+/// `POST /api/v1/agents` — spawn or resume an agent from the unified template.
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct SpawnAgentRequest {
     /// Agent name segment (joined onto `parent_path`).
     pub name: String,
     /// Parent path as a string, e.g. `/root`.
     pub parent_path: String,
-    /// Agent kind to instantiate: `researcher`, `developer`, `browser`,
-    /// `omni`, or `curator`.
-    pub profile: String,
     /// Optional per-agent runtime overrides (used by the resume flow to
     /// restore the persisted settings).
     #[serde(default, skip_serializing_if = "Option::is_none")]

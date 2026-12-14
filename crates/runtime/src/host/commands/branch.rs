@@ -285,7 +285,7 @@ mod tests {
                 .branch_agent(
                     "branch",
                     &parent_path,
-                    agentik_core::AgentProfileConfig::new(agentik_core::AgentKind::Researcher),
+                    agentik_core::AgentConfig::new(),
                     None,
                     ForkRequest {
                         message_id: None,
@@ -379,7 +379,7 @@ mod tests {
                 .branch_agent(
                     "branch",
                     &parent_for_retry,
-                    agentik_core::AgentProfileConfig::new(agentik_core::AgentKind::Researcher),
+                    agentik_core::AgentConfig::new(),
                     None,
                     ForkRequest {
                         message_id: None,

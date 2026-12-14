@@ -147,7 +147,7 @@ export function AgentDialogs(props: AgentDialogsProps) {
   const filteredStored = useMemo(() => {
     const needle = resumeQuery.trim().toLowerCase();
     return storedAgents
-      .filter((agent) => !needle || `${agent.name} ${agent.config_json.kind ?? ""}`.toLowerCase().includes(needle))
+      .filter((agent) => !needle || agent.name.toLowerCase().includes(needle))
       .sort((left, right) => right.last_active - left.last_active);
   }, [resumeQuery, storedAgents]);
 
@@ -181,7 +181,7 @@ export function AgentDialogs(props: AgentDialogsProps) {
                     <div className="min-w-0">
                       <div className="truncate text-sm font-medium">{agent.name}</div>
                       <div className="truncate text-xs text-muted-foreground">
-                        {agent.config_json.kind ?? "researcher"} · {agent.config_json.preferred_model ?? t("dialogs.defaultModel")} · {new Date(agent.last_active).toLocaleString()}
+                        {agent.config_json.preferred_model ?? t("dialogs.defaultModel")} · {new Date(agent.last_active).toLocaleString()}
                       </div>
                     </div>
                     <div className="flex flex-wrap gap-1">

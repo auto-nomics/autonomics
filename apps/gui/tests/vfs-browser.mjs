@@ -87,7 +87,6 @@ try {
     if (path.startsWith('/wiki/')) return route.fulfill({ json: { entries: [] } });
     if (path === '/model-config') return route.fulfill({ json: { models: [], providers: [] } });
     if (path === '/settings') return route.fulfill({ json: {} });
-    if (path === '/profiles') return route.fulfill({ json: [] });
     if (path === '/gateway/status') return route.fulfill({ json: { running: true } });
     if (path === '/storage/agents') return route.fulfill({ json: [] });
     return route.fulfill({ status: 404, json: { error: 'Not mocked: ' + path } });

@@ -125,16 +125,14 @@ async fn spawn_chat_turn_and_shutdown_over_the_wire() {
     // Hydration first.
     let state = client.state().await.unwrap();
     assert!(state.agents.is_empty());
-    // researcher + developer + browser + curator (AgentKind::ALL).
-    assert_eq!(state.profiles.len(), agentik_core::AgentKind::ALL.len());
 
     // Start the event pump.
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     EventPump::spawn(client.clone(), state.last_seq, tx);
 
-    // Spawn an agent from the first kind.
+    // Spawn an agent from the unified template.
     let path = client
-        .spawn_agent("worker", "/root", "researcher", None, None)
+        .spawn_agent("worker", "/root", None, None)
         .await
         .unwrap();
     assert!(
@@ -331,7 +329,7 @@ async fn rename_storage_agent_evicts_the_live_instance() {
     EventPump::spawn(client.clone(), state.last_seq, tx);
 
     let path = client
-        .spawn_agent("worker", "/root", "researcher", None, None)
+        .spawn_agent("worker", "/root", None, None)
         .await
         .unwrap();
     wait_for_frame(&mut rx, |f| {
@@ -555,7 +553,6 @@ async fn swagger_docs_expose_the_gateway_api() {
     let expected_paths = [
         "/api/v1/gateway/status",
         "/api/v1/state",
-        "/api/v1/profiles",
         "/api/v1/agents",
         "/api/v1/agents/{name}/messages",
         "/api/v1/agents/{name}/cancel",
@@ -605,8 +602,8 @@ async fn swagger_docs_expose_the_gateway_api() {
             .as_object()
             .unwrap()
             .keys()
-            .all(|path| !path.starts_with("/api/v1/skills")),
-        "removed skill endpoints must not be advertised"
+            .all(|path| !path.starts_with("/api/v1/skills") && path != "/api/v1/profiles"),
+        "removed skill and profile endpoints must not be advertised"
     );
     assert_eq!(
         openapi["components"]["securitySchemes"]["bearer_auth"]["type"],
@@ -622,7 +619,11 @@ async fn swagger_docs_expose_the_gateway_api() {
             .all(|operation| operation["security"][0]["bearer_auth"].is_array())
     );
 
-    for path in ["/api/v1/skills/library", "/api/v1/skills/library/example"] {
+    for path in [
+        "/api/v1/skills/library",
+        "/api/v1/skills/library/example",
+        "/api/v1/profiles",
+    ] {
         let response = http
             .get(format!("{base}{path}"))
             .bearer_auth(&gateway_daemon.token)
@@ -645,21 +646,6 @@ async fn swagger_docs_expose_the_gateway_api() {
     assert_eq!(unauthorized.status(), 401);
 
     gateway_daemon.stop().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn spawn_rejects_unknown_agent_kind() {
-    let gateway_daemon = start_mock_gateway("unused").await;
-    let client = gateway_daemon.client();
-
-    let error = client
-        .spawn_agent("worker", "/root", "wizard", None, None)
-        .await
-        .unwrap_err();
-    assert!(
-        error.to_string().contains("unknown agent kind"),
-        "unexpected error: {error}"
-    );
 }
 
 /// The served catalog must carry the SDK's built-in provider presets —
@@ -950,7 +936,7 @@ async fn model_groups_round_trip_and_refuse_deletion_while_selected() {
     // ── an agent on the group blocks deletion the same way ─────────
     client.set_active_model("ollama:local-small").await.unwrap();
     let path = client
-        .spawn_agent("pooled", "/root", "researcher", None, Some(&selection))
+        .spawn_agent("pooled", "/root", None, Some(&selection))
         .await
         .unwrap();
     let info = client.agent_model_info(&path).await.unwrap();
@@ -1469,8 +1455,7 @@ async fn branch_agent_supports_encoded_paths_live_collisions_and_dormant_agents(
         .upsert_agent(AgentRecord {
             id: parent_id,
             name: parent_path.into(),
-            config_json: agentik_core::AgentProfileConfig::new(agentik_core::AgentKind::Researcher)
-                .to_json(),
+            config_json: agentik_core::AgentConfig::new().to_json(),
             created_at: 1,
             last_active: 1,
         })

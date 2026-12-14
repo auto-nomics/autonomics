@@ -9,7 +9,7 @@ use crate::control::HostControl;
 #[tool(
     name = "list_agents",
     description = "List the agents visible to you — your direct parent (if any) and \
-                   your direct children — plus the spawnable role profiles, as JSON. \
+                   your direct children — as JSON. \
                    Direct children come from the persisted identity registry, so \
                    dormant (passivated) children are listed too with their last \
                    activity; live children additionally carry their current status. \
@@ -89,12 +89,9 @@ impl ToolFunction for ListAgentsTool {
             })
             .collect();
 
-        let mut profiles = status.profiles;
-        profiles.retain(|p| p.name != self.self_path.name());
         Ok(ToolResult::success_json(serde_json::json!({
             "agents": live,
             "dormant_children": dormant,
-            "profiles": profiles,
         })))
     }
 }

@@ -21,10 +21,6 @@ pub struct RunArgs {
     #[arg(long, short = 'o', value_name = "FILE")]
     pub output_last_message: Option<PathBuf>,
 
-    /// Agent kind to spawn: researcher or developer (default: researcher).
-    #[arg(long, value_name = "KIND")]
-    pub profile: Option<String>,
-
     /// Create or restore the agent at /root/<NAME>. Concurrent live agents
     /// with the same name fall back to a unique suffix.
     #[arg(long, value_name = "NAME")]

@@ -6,9 +6,8 @@
 //! an `AppEventSender` which the main loop drains each tick.
 
 pub(crate) enum AppEvent {
-    /// A new agent was spawned (or failed to spawn) from a profile.
+    /// A new agent was spawned (or failed to spawn).
     AgentSpawned {
-        profile_name: String,
         result: std::result::Result<String, String>,
     },
     /// One bounded page of agent records for the resume picker, tagged

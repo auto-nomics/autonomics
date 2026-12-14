@@ -5,7 +5,7 @@
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 
-use agentik_core::profile::AgentProfileConfig;
+use agentik_core::AgentConfig;
 use agentik_sdk::model::Model;
 use arc_swap::ArcSwapOption;
 use futures::FutureExt;
@@ -13,7 +13,7 @@ use futures::FutureExt;
 use super::super::RuntimeHost;
 use super::super::events::{ActivationCause, RemovalCause, SpawnNotice};
 use super::super::relay::AgentCommand;
-use super::capability_from_kind;
+use super::agent_capability;
 use super::resolution::not_a_direct_child_message;
 
 impl RuntimeHost {
@@ -24,7 +24,7 @@ impl RuntimeHost {
         &mut self,
         name: String,
         caller_path: agentik_types::AgentPath,
-        config: AgentProfileConfig,
+        config: AgentConfig,
         model_override: Option<crate::model_actor::ModelBinding>,
         operator: bool,
         fork: Option<crate::control::ForkRequest>,
@@ -82,7 +82,7 @@ impl RuntimeHost {
         };
         let infra = self.infra.clone();
         let reg_tx = self.registration_tx.clone();
-        let info = capability_from_kind(child_path.name(), child_path.as_str(), config.kind);
+        let info = agent_capability(child_path.name(), child_path.as_str());
         let path_for_spawn = child_path.clone();
 
         self.infra.runtime_handle.spawn(async move {
@@ -225,7 +225,7 @@ mod spawn_tests {
 
     use std::sync::Arc;
 
-    use agentik_core::profile::{AgentKind, AgentProfileConfig};
+    use agentik_core::AgentConfig;
     use agentik_core::tools::{ToolRegistry, Toolset};
     use agentik_sdk::model::Model;
     use arc_swap::ArcSwapOption;
@@ -234,49 +234,55 @@ mod spawn_tests {
     use crate::host::RuntimeHost;
 
     #[tokio::test]
-    async fn profile_registers_js_and_wiki_citekey_resolver_once() {
+    async fn unified_agent_registers_js_and_wiki_citekey_resolver_once() {
         let dir = tempfile::tempdir().unwrap();
         let host = RuntimeHost::open(&config(&dir)).await.unwrap();
 
-        for kind in [AgentKind::Researcher, AgentKind::Developer] {
-            let path =
-                agentik_types::AgentPath::try_from(format!("/root/{}", kind.name())).unwrap();
-            let tools = host.infra().tools_from_profile(&path, kind).await.unwrap();
+        let path = agentik_types::AgentPath::try_from("/root/agent").unwrap();
+        let tools = host.infra().agent_tools(&path).await.unwrap();
 
-            assert_eq!(
-                tools
-                    .iter()
-                    .filter(|tool| tool.definition.name == "js")
-                    .count(),
-                1,
-                "{} should expose the JavaScript entrypoint",
-                kind.name()
-            );
-            assert_eq!(
-                tools
-                    .iter()
-                    .filter(|tool| tool.definition.name == "bib_resolve_citekeys")
-                    .count(),
-                1,
-                "{} should be able to resolve wiki citations",
-                kind.name()
-            );
+        assert_eq!(
+            tools
+                .iter()
+                .filter(|tool| tool.definition.name == "js")
+                .count(),
+            1,
+            "unified agent should expose the JavaScript entrypoint"
+        );
+        assert_eq!(
+            tools
+                .iter()
+                .filter(|tool| tool.definition.name == "bib_resolve_citekeys")
+                .count(),
+            1,
+            "unified agent should be able to resolve wiki citations"
+        );
+        assert_eq!(
+            tools
+                .iter()
+                .filter(|tool| tool.definition.name == "literature_import_manual")
+                .count(),
+            1,
+            "unified agent should register literature_import_manual exactly once"
+        );
 
-            let mut registry = ToolRegistry::new();
-            registry.register_all(tools).unwrap();
-            let toolset = Toolset::from_registry(Arc::new(registry), None);
-            let model_tools = toolset.model_tools();
-            for name in [
-                "js",
-                "bib_resolve_citekeys",
-                "wiki_search",
-                "wiki_create",
-                "wiki_attach_demo",
-                "wiki_patch_demo",
-                "wiki_purge",
-            ] {
-                assert!(model_tools.iter().any(|tool| tool.name == name), "{name}");
-            }
+        let mut registry = ToolRegistry::new();
+        registry.register_all(tools).unwrap();
+        let toolset = Toolset::from_registry(Arc::new(registry), None);
+        let model_tools = toolset.model_tools();
+        for name in [
+            "js",
+            "bib_resolve_citekeys",
+            "literature_import_manual",
+            "wiki_search",
+            "wiki_create",
+            "wiki_attach_demo",
+            "wiki_patch_demo",
+            "wiki_purge",
+            "browser_navigate",
+            "browser_list_tabs",
+        ] {
+            assert!(model_tools.iter().any(|tool| tool.name == name), "{name}");
         }
     }
 
@@ -287,9 +293,8 @@ mod spawn_tests {
     async fn spawn_persists_preferred_model_into_agent_config() {
         let dir = tempfile::tempdir().unwrap();
         let mut host = RuntimeHost::open(&config(&dir)).await.unwrap();
-        let path = agentik_types::AgentPath::try_from("/root/researcher").unwrap();
-        let config = AgentProfileConfig {
-            kind: AgentKind::Researcher,
+        let path = agentik_types::AgentPath::try_from("/root/agent").unwrap();
+        let config = AgentConfig {
             preferred_model: Some("mock:mock-model".into()),
             runtime: agentik_core::AgentRuntimeOverrides {
                 use_memory: Some(false),
@@ -315,19 +320,19 @@ mod spawn_tests {
             .await
             .unwrap()
             .expect("agent record missing after spawn");
-        let restored = AgentProfileConfig::from_json(&record.config_json);
-        assert_eq!(restored.kind, AgentKind::Researcher);
+        assert!(record.config_json.get("kind").is_none());
+        let restored = AgentConfig::from_json(&record.config_json);
         assert_eq!(restored.preferred_model.as_deref(), Some("mock:mock-model"));
         assert_eq!(restored.runtime.use_memory, Some(false));
 
         host.shutdown_all_agents_and_wait().await;
     }
 
-    /// A browser-kind agent gets a private Chromium session allocated at
-    /// spawn time. The session's strong `Arc` lives in the agent's tool
-    /// list, the host pool keeps only a `Weak`, and the session dies with
-    /// the agent — spawning a browser child and shutting it down must not
-    /// leak the browser process or the pool entry.
+    /// Every agent carries a deferred private Chromium session. Spawning the
+    /// agent must NOT launch Chromium; the first `browser_*` tool call starts
+    /// it, `live_browser_session` reports it as live once started, and
+    /// shutting down the agent drops the strong `Arc` so the pool entry
+    /// dangles and the browser process exits.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn browser_agent_session_lifecycle() {
         fn automation_chromium_count() -> usize {
@@ -343,14 +348,15 @@ mod spawn_tests {
                 .unwrap_or(0)
         }
 
+        let before = automation_chromium_count();
         let dir = tempfile::tempdir().unwrap();
         let mut host = RuntimeHost::open(&config(&dir)).await.unwrap();
         let path = agentik_types::AgentPath::try_from("/root/browser").unwrap();
-        let profile = AgentProfileConfig::new(AgentKind::Browser);
+        let agent_config = AgentConfig::new();
         let handle = host
             .spawn_agent(
                 &path,
-                &profile,
+                &agent_config,
                 Arc::new(ArcSwapOption::from_pointee(None)),
                 None,
             )
@@ -358,18 +364,23 @@ mod spawn_tests {
             .unwrap();
         // Register with the relay so Shutdown actually reaches the agent
         // task (and its tool list) during shutdown_all_agents_and_wait.
-        let info =
-            super::capability_from_kind(handle.path.name(), handle.path.as_str(), profile.kind);
+        let info = super::agent_capability(handle.path.name(), handle.path.as_str());
         host.register_agent(handle, info);
 
-        // Tool assembly registered the browser tool group; the second
-        // assembly call must reuse the live session from the pool rather
-        // than launching a second Chromium.
-        let tools = host
-            .infra()
-            .tools_from_profile(&path, AgentKind::Browser)
-            .await
-            .unwrap();
+        // Lazy contract: spawning the agent must NOT launch Chromium yet.
+        assert!(
+            host.infra().live_browser_session("/root/browser").await.is_none(),
+            "browser session must not report live before the first browser_* call"
+        );
+        assert_eq!(
+            automation_chromium_count(),
+            before,
+            "spawning an agent must not start a Chromium process eagerly"
+        );
+
+        // Tool assembly registered the browser tool group; a second assembly
+        // call reuses the same deferred session from the pool.
+        let tools = host.infra().agent_tools(&path).await.unwrap();
         let names: Vec<String> = tools.iter().map(|t| t.definition.name.clone()).collect();
         for expected in [
             "browser_navigate",
@@ -400,22 +411,33 @@ mod spawn_tests {
             agentik_core::tools::ExecutionMode::Async,
             "browser_download must run in the background"
         );
+
+        // First browser_* call lazily launches Chromium.
+        let list_tabs = tools
+            .iter()
+            .find(|t| t.definition.name == "browser_list_tabs")
+            .expect("browser_list_tabs tool is registered");
+        list_tabs
+            .implementation
+            .execute(serde_json::json!({}))
+            .await
+            .expect("browser_list_tabs launches browser on demand");
+
         // This local tool list holds its own strong Arcs — drop it so the
         // agent's tool list is the only remaining owner before shutdown.
         drop(tools);
 
-        // The pool entry is alive while the agent runs.
+        // Now the pool entry is alive and started while the agent runs.
         assert!(
             host.infra()
-                .browsers
-                .lock()
+                .live_browser_session("/root/browser")
                 .await
-                .session_alive("/root/browser"),
-            "pool should hold a live session while the agent runs"
+                .is_some_and(|session| session.is_started()),
+            "pool should hold a live, started session after first browser_* call"
         );
         assert!(
-            automation_chromium_count() > 0,
-            "expected a chromium process for the browser agent"
+            automation_chromium_count() > before,
+            "expected a chromium process after first browser_* call"
         );
 
         host.shutdown_all_agents_and_wait().await;

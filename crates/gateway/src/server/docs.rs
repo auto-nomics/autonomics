@@ -19,7 +19,6 @@ use crate::proto::*;
     paths(
         lifecycle::gateway_status,
         hydration::get_state,
-        hydration::get_profiles,
         events::get_events,
         agents::list_agents,
         agents::spawn_agent,

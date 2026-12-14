@@ -132,9 +132,9 @@ impl<P: Write, O: Write> OutputProcessor for HumanProcessor<P, O> {
     fn process(&mut self, event: &RunEvent) {
         self.tracker.observe(event);
         match event {
-            RunEvent::RunStarted(RunStartedEvent { profile, model, .. }) => {
+            RunEvent::RunStarted(RunStartedEvent { model, .. }) => {
                 let model = model.as_deref().unwrap_or("unknown model");
-                self.say(&format!("▸ run started — profile {profile}, {model}"));
+                self.say(&format!("▸ run started — {model}"));
             }
             RunEvent::ItemStarted(ItemEvent {
                 item:
@@ -319,7 +319,6 @@ mod tests {
             RunEvent::RunStarted(RunStartedEvent {
                 run_id: Uuid::nil(),
                 agent_id: Uuid::nil(),
-                profile: "default".into(),
                 model: Some("test-model".into()),
             }),
             RunEvent::TurnStarted(TurnStartedEvent {

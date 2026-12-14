@@ -11,7 +11,7 @@
 //! - [`defaults`] — hard-coded default paths/filenames and env-var names.
 //! - [`runtime`] — the resolved [`RuntimeConfig`] and env/default resolution.
 //! - [`builder`] — the [`RuntimeConfigBuilder`] overlay.
-//! - [`prompt`] — system-prompt sections and [`build_system_prompt`].
+//! - [`prompt`] — system-prompt sections and [`system_prompt`].
 //!
 //! ## Construction
 //!
@@ -51,7 +51,7 @@ pub use defaults::{
     ENV_HTTP_REQUEST_TIMEOUT_SECS, ENV_HTTP_USER_AGENT, ENV_KNOWLEDGE_DB, ENV_OPENGWAS_CACHE_DIR,
     ENV_OPENGWAS_TOKEN, ENV_STATE_DIR, ENV_USE_MEMORY, ENV_WIKI_DB,
 };
-pub use prompt::{PromptCapabilities, build_system_prompt, default_system_prompt};
+pub use prompt::{build_system_prompt, default_system_prompt, system_prompt};
 pub use runtime::RuntimeConfig;
 
 #[cfg(test)]

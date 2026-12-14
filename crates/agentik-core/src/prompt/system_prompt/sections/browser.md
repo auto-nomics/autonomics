@@ -1,7 +1,8 @@
 ### Web Browsing
-You operate a private Chromium-backed browser session that the host assigned
-to you for the lifetime of this agent. The session is closed automatically when
-your run ends; you do not need to clean it up.
+You have a private Chromium-backed browser session that starts on demand on
+your first `browser_*` tool call and stays open for the lifetime of this
+agent. The session is closed automatically when your run ends; you do not need
+to clean it up.
 
 Tool groups, in order of preference:
 - `browser_navigate(url[, tab_index])` — go to a URL on a tab. Bare hostnames

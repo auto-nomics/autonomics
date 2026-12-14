@@ -38,7 +38,7 @@ use chromiumoxide::page::ScreenshotParams;
 use chromiumoxide::{Browser as CdpBrowser, Element, Page};
 use futures::StreamExt;
 use serde_json::Value;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, OnceCell};
 
 use crate::error::{Error, Result};
 
@@ -711,7 +711,12 @@ async fn watch_downloads(
 /// operations then run on the unlocked `Tab`, never across an `.await`
 /// while holding the mutex.
 pub struct BrowserSession {
-    browser: Mutex<Browser>,
+    /// Launch options for a deferred session; `None` for sessions wrapping an
+    /// already-launched or connected browser.
+    options: Option<BrowserOptions>,
+    /// Underlying browser, launched lazily on the first tool call when
+    /// constructed with [`BrowserSession::deferred`].
+    browser: OnceCell<Mutex<Browser>>,
     /// Stable insertion order for tab indices.
     ///
     /// `chromiumoxide` exposes pages by iterating a `HashMap`, so the order of
@@ -747,7 +752,8 @@ impl BrowserSession {
             tab_order.push(tab.target_id().clone());
         }
         Ok(Self {
-            browser: Mutex::new(browser),
+            options: None,
+            browser: OnceCell::new_with(Some(Mutex::new(browser))),
             tab_order: Mutex::new(tab_order),
             active: Mutex::new(0),
             downloads: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
@@ -758,40 +764,80 @@ impl BrowserSession {
         })
     }
 
+    /// Create a lazy session that will launch Chromium on the first browser
+    /// operation instead of immediately.
+    pub fn deferred(options: BrowserOptions) -> Arc<Self> {
+        let download_dir = options.download_dir.clone();
+        let download_vfs_path = options.download_vfs_path.clone();
+        let downloads_enabled = download_dir.is_some();
+        Arc::new(Self {
+            options: Some(options),
+            browser: OnceCell::new(),
+            tab_order: Mutex::new(Vec::new()),
+            active: Mutex::new(0),
+            downloads: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+            next_download_sequence: Arc::new(AtomicU64::new(0)),
+            downloads_enabled,
+            download_dir,
+            download_vfs_path,
+        })
+    }
+
+    /// Whether the underlying Chromium process has been launched (or attached).
+    pub fn is_started(&self) -> bool {
+        self.browser.initialized()
+    }
+
+    /// Launch the browser on first use, serializing concurrent callers via
+    /// [`OnceCell::get_or_try_init`].
+    async fn ensure(&self) -> Result<&Mutex<Browser>> {
+        self.browser
+            .get_or_try_init(|| async {
+                let options = self
+                    .options
+                    .clone()
+                    .ok_or_else(|| Error::Launch("browser session has no launch options".into()))?;
+                let mut browser = Browser::launch(options).await?;
+                if let Some(download_dir) = self.download_dir.clone() {
+                    browser.enable_downloads(&download_dir).await?;
+                    let will_begin = browser
+                        .browser
+                        .event_listener::<EventDownloadWillBegin>()
+                        .await?;
+                    let progress = browser
+                        .browser
+                        .event_listener::<EventDownloadProgress>()
+                        .await?;
+                    tokio::spawn(watch_downloads(
+                        will_begin,
+                        progress,
+                        self.downloads.clone(),
+                        self.next_download_sequence.clone(),
+                        self.download_vfs_path.clone(),
+                    ));
+                }
+                let mut tab_order: Vec<TargetId> = browser
+                    .tabs()
+                    .await?
+                    .iter()
+                    .map(|tab| tab.target_id().clone())
+                    .collect();
+                if tab_order.is_empty() {
+                    let tab = browser.new_tab().await?;
+                    tab_order.push(tab.target_id().clone());
+                }
+                *self.tab_order.lock().await = tab_order;
+                *self.active.lock().await = 0;
+                Ok(Mutex::new(browser))
+            })
+            .await
+    }
+
     /// Launch a new browser and immediately wrap it in a session.
     pub async fn launch(options: BrowserOptions) -> Result<Arc<Self>> {
-        let download_vfs_path = options.download_vfs_path.clone();
-        let download_dir = options.download_dir.clone();
-        let mut browser = Browser::launch(options).await?;
-        let downloads: DownloadMap = Arc::new(tokio::sync::Mutex::new(HashMap::new()));
-        let next_download_sequence = Arc::new(AtomicU64::new(0));
-        let mut downloads_enabled = false;
-        if let Some(download_dir) = download_dir.clone() {
-            browser.enable_downloads(&download_dir).await?;
-            let will_begin = browser
-                .browser
-                .event_listener::<EventDownloadWillBegin>()
-                .await?;
-            let progress = browser
-                .browser
-                .event_listener::<EventDownloadProgress>()
-                .await?;
-            downloads_enabled = true;
-            tokio::spawn(watch_downloads(
-                will_begin,
-                progress,
-                downloads.clone(),
-                next_download_sequence.clone(),
-                download_vfs_path.clone(),
-            ));
-        }
-        let mut session = Self::new(browser).await?;
-        session.downloads = downloads;
-        session.next_download_sequence = next_download_sequence;
-        session.downloads_enabled = downloads_enabled;
-        session.download_dir = download_dir;
-        session.download_vfs_path = download_vfs_path;
-        Ok(Arc::new(session))
+        let session = Self::deferred(options);
+        session.ensure().await?;
+        Ok(session)
     }
 
     /// Connect to an already-running browser and wrap it in a session.
@@ -839,11 +885,11 @@ impl BrowserSession {
 
     /// Resolve `tab_index` (defaults to the active tab) to a cloned `Tab`.
     pub async fn tab(&self, tab_index: Option<usize>) -> Result<Tab> {
+        let browser = self.ensure().await?.lock().await;
         let idx = match tab_index {
             Some(i) => i,
             None => *self.active.lock().await,
         };
-        let browser = self.browser.lock().await;
         let tabs = self.ordered_tabs(&browser).await?;
         let total = tabs.len();
         tabs.into_iter()
@@ -853,7 +899,7 @@ impl BrowserSession {
 
     /// Open a new tab and make it the active one. Returns the new tab's index.
     pub async fn new_tab(&self) -> Result<usize> {
-        let browser = self.browser.lock().await;
+        let browser = self.ensure().await?.lock().await;
         let tab = browser.new_tab().await?;
         let target_id = tab.target_id().clone();
         drop(browser);
@@ -862,7 +908,7 @@ impl BrowserSession {
 
     /// Open a new tab already navigated to `url` and make it active.
     pub async fn new_tab_at(&self, url: &str) -> Result<usize> {
-        let browser = self.browser.lock().await;
+        let browser = self.ensure().await?.lock().await;
         let tab = browser.new_tab_at(url).await?;
         let target_id = tab.target_id().clone();
         drop(browser);
@@ -871,7 +917,7 @@ impl BrowserSession {
 
     /// Switch the active tab. Returns an error if the index is out of range.
     pub async fn switch_tab(&self, index: usize) -> Result<()> {
-        let browser = self.browser.lock().await;
+        let browser = self.ensure().await?.lock().await;
         let total = self.ordered_tabs(&browser).await?.len();
         if index >= total {
             return Err(Error::TabIndexOutOfRange { index, total });
@@ -906,7 +952,7 @@ impl BrowserSession {
 
     /// List the URLs and titles of all open tabs.
     pub async fn list_tabs(&self) -> Result<Vec<TabInfo>> {
-        let browser = self.browser.lock().await;
+        let browser = self.ensure().await?.lock().await;
         let tabs = self.ordered_tabs(&browser).await?;
         let mut out = Vec::with_capacity(tabs.len());
         for tab in tabs {
@@ -1021,9 +1067,13 @@ impl BrowserSession {
         *self.active.lock().await
     }
 
-    /// Gracefully close the browser. The session cannot be used after this.
+    /// Gracefully close the browser if it was started. A deferred session
+    /// that was never used closes cleanly without launching Chromium.
     pub async fn close(&self) -> Result<()> {
-        self.browser.lock().await.close().await
+        if let Some(browser) = self.browser.get() {
+            browser.lock().await.close().await?;
+        }
+        Ok(())
     }
 }
 
@@ -1364,5 +1414,23 @@ mod download_uri_tests {
                 "local://browser-downloads/Data%2010%25.csv"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod deferred_session_tests {
+    use super::{BrowserOptions, BrowserSession};
+
+    #[tokio::test]
+    async fn deferred_session_starts_lazily_and_closes_without_launching() {
+        let mut options = BrowserOptions::default();
+        // Deliberately point at a non-existent binary so any eager launch would fail.
+        options.executable = Some(std::path::PathBuf::from("/nonexistent/chromium-binary"));
+        let session = BrowserSession::deferred(options);
+        assert!(!session.is_started());
+        assert_eq!(session.active_index().await, 0);
+        assert!(session.download_infos().await.is_empty());
+        session.close().await.unwrap();
+        assert!(!session.is_started());
     }
 }

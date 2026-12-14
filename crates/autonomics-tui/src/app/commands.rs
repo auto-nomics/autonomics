@@ -107,8 +107,8 @@ impl App {
                 self.spawn_catalog_reload();
             }
             CommandAction::NewAgent | CommandAction::ResumeAgent => {
-                // The unified agents popup covers both: "new <kind>"
-                // entries on top, live + dormant identities below
+                // The unified agents popup covers both: the "new agent"
+                // entry on top, live + dormant identities below
                 // (rename/delete included).
                 self.toggle_agents_popup();
             }
