@@ -409,6 +409,23 @@ impl App {
                     &mut self.state.vfs_browser,
                 );
             }
+            Overlay::AcpPanel => {
+                use ratatui::widgets::StatefulWidget as _;
+                let area = frame.area();
+                let w = area.width * 9 / 10;
+                let h = area.height * 9 / 10;
+                let rect = ratatui::layout::Rect {
+                    x: area.x + (area.width.saturating_sub(w)) / 2,
+                    y: area.y + (area.height.saturating_sub(h)) / 2,
+                    width: w,
+                    height: h,
+                };
+                crate::widgets::acp_panel_widget::AcpPanelWidget.render(
+                    rect,
+                    frame.buffer_mut(),
+                    &mut self.state.acp_panel,
+                );
+            }
             Overlay::ModelConfig => {
                 use ratatui::widgets::StatefulWidgetRef as _;
                 let popup_width = frame.area().width * 9 / 10;
@@ -456,6 +473,9 @@ impl App {
             }
             Overlay::Bibliography => {
                 self.render_bibliography(frame.area(), frame.buffer_mut());
+            }
+            Overlay::WikiBrowser => {
+                self.render_wiki_browser(frame.area(), frame.buffer_mut());
             }
             Overlay::AgentConfig => {
                 crate::widgets::agent_config_widget::render_agent_config(

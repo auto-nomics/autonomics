@@ -49,6 +49,7 @@ impl ToolFunction for WikiGetTool {
                 kind: "md".into(),
                 content: e.content.clone(),
                 stored: false,
+                layout: Default::default(),
             });
         }
         let cells = match input.cell_id.as_deref() {
@@ -72,6 +73,7 @@ impl ToolFunction for WikiGetTool {
             "alias": e.alias,
             "tags": e.tags,
             "cells": cells,
+            "edges": document.edges,
             "revision": document.revision,
             "citations": citations,
             "ctime": e.ctime,

@@ -13,7 +13,7 @@ Use the Rust toolchain pinned in `rust-toolchain.toml`. GUI CI uses Node.js 24. 
 - `cargo build --locked -p autonomics` builds the CLI with the checked-in dependency versions.
 - `cargo run -p autonomics -- serve` starts the local gateway.
 - From `apps/gui/`, run `npm ci`, then `npm run dev` to start Vite on port 1420.
-- After a frontend change, run `npm run build:gateway` in `apps/gui/`. It type-checks, builds, and syncs the bundle to `crates/gateway/gui-dist/`. Include the resulting asset changes so CI can reproduce the embedded GUI.
+- On a clean checkout or after a frontend change, run `npm run build:gateway` in `apps/gui/` before building the gateway/CLI. It type-checks, builds, and syncs the bundle to `crates/gateway/gui-dist/` (gitignored and not committed; CI builds it before running Cargo).
 
 ## Coding Style
 

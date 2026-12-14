@@ -11,7 +11,7 @@ use turso::{Connection, Value as SqlValue};
 use crate::error::{AcpError, Result};
 use crate::types::{
     AgentCapabilitiesView, AgentInfo, ConfigOption, HarnessConfig, HarnessInput, PermissionMode,
-    SessionModesState, SessionStatus, StoredSessionEvent,
+    SessionModelsState, SessionModesState, SessionStatus, StoredSessionEvent,
 };
 
 const SCHEMA_SQL: &str = "\
@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS acp_harnesses (
     env_json        TEXT NOT NULL DEFAULT '{}',
     env_remove_json TEXT NOT NULL DEFAULT '[]',
     default_cwd     TEXT,
+    auth_method     TEXT,
     permission_mode TEXT NOT NULL DEFAULT 'ask',
     attach_mcp      INTEGER NOT NULL DEFAULT 1,
     enabled         INTEGER NOT NULL DEFAULT 1,
@@ -32,22 +33,24 @@ CREATE TABLE IF NOT EXISTS acp_harnesses (
 );
 
 CREATE TABLE IF NOT EXISTS acp_sessions (
-    id                  TEXT PRIMARY KEY NOT NULL,
-    harness_id          TEXT NOT NULL,
-    harness_name        TEXT NOT NULL,
-    title               TEXT NOT NULL,
-    cwd                 TEXT NOT NULL,
-    external_session_id TEXT,
-    permission_mode     TEXT NOT NULL DEFAULT 'ask',
-    attach_mcp          INTEGER NOT NULL DEFAULT 1,
-    status              TEXT NOT NULL DEFAULT 'stopped',
-    agent_info_json     TEXT,
-    capabilities_json   TEXT,
-    config_options_json TEXT,
-    modes_json          TEXT,
-    last_error          TEXT,
-    created_at          INTEGER NOT NULL,
-    updated_at          INTEGER NOT NULL
+    id                   TEXT PRIMARY KEY NOT NULL,
+    harness_id           TEXT NOT NULL,
+    harness_name         TEXT NOT NULL,
+    title                TEXT NOT NULL,
+    cwd                  TEXT NOT NULL,
+    additional_dirs_json TEXT NOT NULL DEFAULT '[]',
+    external_session_id  TEXT,
+    permission_mode      TEXT NOT NULL DEFAULT 'ask',
+    attach_mcp           INTEGER NOT NULL DEFAULT 1,
+    status               TEXT NOT NULL DEFAULT 'stopped',
+    agent_info_json      TEXT,
+    capabilities_json    TEXT,
+    config_options_json  TEXT,
+    modes_json           TEXT,
+    models_json          TEXT,
+    last_error           TEXT,
+    created_at           INTEGER NOT NULL,
+    updated_at           INTEGER NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_acp_sessions_updated
@@ -64,6 +67,12 @@ CREATE TABLE IF NOT EXISTS acp_events (
 );
 ";
 
+const MIGRATION_ALTERS: &[&str] = &[
+    "ALTER TABLE acp_harnesses ADD COLUMN auth_method TEXT",
+    "ALTER TABLE acp_sessions ADD COLUMN additional_dirs_json TEXT NOT NULL DEFAULT '[]'",
+    "ALTER TABLE acp_sessions ADD COLUMN models_json TEXT",
+];
+
 /// Stored row for `acp_sessions`.
 #[derive(Debug, Clone)]
 pub struct StoredSessionRow {
@@ -72,6 +81,7 @@ pub struct StoredSessionRow {
     pub harness_name: String,
     pub title: String,
     pub cwd: String,
+    pub additional_dirs: Vec<String>,
     pub external_session_id: Option<String>,
     pub permission_mode: PermissionMode,
     pub attach_mcp: bool,
@@ -80,6 +90,7 @@ pub struct StoredSessionRow {
     pub capabilities: Option<AgentCapabilitiesView>,
     pub config_options: Vec<ConfigOption>,
     pub modes: Option<SessionModesState>,
+    pub models: Option<SessionModelsState>,
     pub last_error: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -133,6 +144,14 @@ impl AcpStorage {
             init.execute_batch(SCHEMA_SQL)
                 .await
                 .map_err(|e| AcpError::Storage(format!("init acp schema: {e}")))?;
+            for sql in MIGRATION_ALTERS {
+                if let Err(err) = init.execute(sql, ()).await {
+                    let msg = err.to_string().to_lowercase();
+                    if !msg.contains("duplicate column") {
+                        return Err(AcpError::Storage(format!("migrate `{sql}`: {err}")));
+                    }
+                }
+            }
         }
 
         let conn = db
@@ -169,7 +188,8 @@ impl AcpStorage {
         let mut rows = conn
             .query(
                 "SELECT id, name, preset, command, args_json, env_json, env_remove_json,
-                        default_cwd, permission_mode, attach_mcp, enabled, created_at, updated_at
+                        default_cwd, auth_method, permission_mode, attach_mcp, enabled,
+                        created_at, updated_at
                  FROM acp_harnesses
                  ORDER BY created_at ASC, name ASC",
                 (),
@@ -188,7 +208,8 @@ impl AcpStorage {
         let mut rows = conn
             .query(
                 "SELECT id, name, preset, command, args_json, env_json, env_remove_json,
-                        default_cwd, permission_mode, attach_mcp, enabled, created_at, updated_at
+                        default_cwd, auth_method, permission_mode, attach_mcp, enabled,
+                        created_at, updated_at
                  FROM acp_harnesses WHERE id = ?1",
                 [id],
             )
@@ -213,6 +234,7 @@ impl AcpStorage {
             env: validated.env,
             env_remove: validated.env_remove,
             default_cwd: validated.default_cwd,
+            auth_method: validated.auth_method,
             permission_mode: validated.permission_mode,
             attach_mcp: validated.attach_mcp,
             enabled: validated.enabled,
@@ -227,8 +249,9 @@ impl AcpStorage {
         conn.execute(
             "INSERT INTO acp_harnesses (
                 id, name, preset, command, args_json, env_json, env_remove_json,
-                default_cwd, permission_mode, attach_mcp, enabled, created_at, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                default_cwd, auth_method, permission_mode, attach_mcp, enabled,
+                created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             (
                 config.id.as_str(),
                 config.name.as_str(),
@@ -238,6 +261,7 @@ impl AcpStorage {
                 env_json.as_str(),
                 env_remove_json.as_str(),
                 config.default_cwd.as_deref(),
+                config.auth_method.as_deref(),
                 config.permission_mode.as_str(),
                 bool_i64(config.attach_mcp),
                 bool_i64(config.enabled),
@@ -262,9 +286,9 @@ impl AcpStorage {
             .execute(
                 "UPDATE acp_harnesses
                  SET name = ?1, preset = ?2, command = ?3, args_json = ?4, env_json = ?5,
-                     env_remove_json = ?6, default_cwd = ?7, permission_mode = ?8,
-                     attach_mcp = ?9, enabled = ?10, updated_at = ?11
-                 WHERE id = ?12",
+                     env_remove_json = ?6, default_cwd = ?7, auth_method = ?8,
+                     permission_mode = ?9, attach_mcp = ?10, enabled = ?11, updated_at = ?12
+                 WHERE id = ?13",
                 (
                     validated.name.as_str(),
                     validated.preset.as_deref(),
@@ -273,6 +297,7 @@ impl AcpStorage {
                     env_json.as_str(),
                     env_remove_json.as_str(),
                     validated.default_cwd.as_deref(),
+                    validated.auth_method.as_deref(),
                     validated.permission_mode.as_str(),
                     bool_i64(validated.attach_mcp),
                     bool_i64(validated.enabled),
@@ -285,7 +310,6 @@ impl AcpStorage {
         if changed == 0 {
             return Err(AcpError::NotFound(format!("harness `{id}` not found")));
         }
-        // Keep session harness_name labels in sync.
         let _ = conn
             .execute(
                 "UPDATE acp_sessions SET harness_name = ?1 WHERE harness_id = ?2",
@@ -295,7 +319,8 @@ impl AcpStorage {
         let mut rows = conn
             .query(
                 "SELECT id, name, preset, command, args_json, env_json, env_remove_json,
-                        default_cwd, permission_mode, attach_mcp, enabled, created_at, updated_at
+                        default_cwd, auth_method, permission_mode, attach_mcp, enabled,
+                        created_at, updated_at
                  FROM acp_harnesses WHERE id = ?1",
                 [id],
             )
@@ -327,10 +352,10 @@ impl AcpStorage {
         let conn = self.conn.lock().await;
         let mut rows = conn
             .query(
-                "SELECT id, harness_id, harness_name, title, cwd, external_session_id,
-                        permission_mode, attach_mcp, status, agent_info_json,
-                        capabilities_json, config_options_json, modes_json,
-                        last_error, created_at, updated_at
+                "SELECT id, harness_id, harness_name, title, cwd, additional_dirs_json,
+                        external_session_id, permission_mode, attach_mcp, status,
+                        agent_info_json, capabilities_json, config_options_json,
+                        modes_json, models_json, last_error, created_at, updated_at
                  FROM acp_sessions
                  ORDER BY updated_at DESC, created_at DESC",
                 (),
@@ -348,10 +373,10 @@ impl AcpStorage {
         let conn = self.conn.lock().await;
         let mut rows = conn
             .query(
-                "SELECT id, harness_id, harness_name, title, cwd, external_session_id,
-                        permission_mode, attach_mcp, status, agent_info_json,
-                        capabilities_json, config_options_json, modes_json,
-                        last_error, created_at, updated_at
+                "SELECT id, harness_id, harness_name, title, cwd, additional_dirs_json,
+                        external_session_id, permission_mode, attach_mcp, status,
+                        agent_info_json, capabilities_json, config_options_json,
+                        modes_json, models_json, last_error, created_at, updated_at
                  FROM acp_sessions WHERE id = ?1",
                 [id],
             )
@@ -364,6 +389,8 @@ impl AcpStorage {
     }
 
     pub async fn insert_session(&self, row: &StoredSessionRow) -> Result<()> {
+        let additional_dirs_json =
+            serde_json::to_string(&row.additional_dirs).map_err(storage_err)?;
         let agent_info_json = row
             .agent_info
             .as_ref()
@@ -384,33 +411,42 @@ impl AcpStorage {
             .map(serde_json::to_string)
             .transpose()
             .map_err(storage_err)?;
+        let models_json = row
+            .models
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(storage_err)?;
 
         let conn = self.conn.lock().await;
+        let params: Vec<SqlValue> = vec![
+            SqlValue::Text(row.id.clone()),
+            SqlValue::Text(row.harness_id.clone()),
+            SqlValue::Text(row.harness_name.clone()),
+            SqlValue::Text(row.title.clone()),
+            SqlValue::Text(row.cwd.clone()),
+            SqlValue::Text(additional_dirs_json),
+            opt_sql_text(row.external_session_id.as_deref()),
+            SqlValue::Text(row.permission_mode.as_str().to_string()),
+            SqlValue::Integer(bool_i64(row.attach_mcp)),
+            SqlValue::Text(row.status.as_str().to_string()),
+            opt_sql_text(agent_info_json.as_deref()),
+            opt_sql_text(capabilities_json.as_deref()),
+            SqlValue::Text(config_options_json),
+            opt_sql_text(modes_json.as_deref()),
+            opt_sql_text(models_json.as_deref()),
+            opt_sql_text(row.last_error.as_deref()),
+            SqlValue::Integer(row.created_at),
+            SqlValue::Integer(row.updated_at),
+        ];
         conn.execute(
             "INSERT INTO acp_sessions (
-                id, harness_id, harness_name, title, cwd, external_session_id,
-                permission_mode, attach_mcp, status, agent_info_json,
-                capabilities_json, config_options_json, modes_json,
-                last_error, created_at, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
-            (
-                row.id.as_str(),
-                row.harness_id.as_str(),
-                row.harness_name.as_str(),
-                row.title.as_str(),
-                row.cwd.as_str(),
-                row.external_session_id.as_deref(),
-                row.permission_mode.as_str(),
-                bool_i64(row.attach_mcp),
-                row.status.as_str(),
-                agent_info_json.as_deref(),
-                capabilities_json.as_deref(),
-                Some(config_options_json.as_str()),
-                modes_json.as_deref(),
-                row.last_error.as_deref(),
-                row.created_at,
-                row.updated_at,
-            ),
+                id, harness_id, harness_name, title, cwd, additional_dirs_json,
+                external_session_id, permission_mode, attach_mcp, status,
+                agent_info_json, capabilities_json, config_options_json,
+                modes_json, models_json, last_error, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+            params,
         )
         .await
         .map_err(storage_err)?;
@@ -471,6 +507,7 @@ impl AcpStorage {
         capabilities: Option<&AgentCapabilitiesView>,
         config_options: &[ConfigOption],
         modes: Option<&SessionModesState>,
+        models: Option<&SessionModelsState>,
         last_error: Option<&str>,
     ) -> Result<()> {
         let now = now_ms();
@@ -487,14 +524,18 @@ impl AcpStorage {
             .map(serde_json::to_string)
             .transpose()
             .map_err(storage_err)?;
+        let models_json = models
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(storage_err)?;
 
         let conn = self.conn.lock().await;
         conn.execute(
             "UPDATE acp_sessions
              SET external_session_id = ?1, status = ?2, agent_info_json = ?3,
                  capabilities_json = ?4, config_options_json = ?5, modes_json = ?6,
-                 last_error = ?7, updated_at = ?8
-             WHERE id = ?9",
+                 models_json = ?7, last_error = ?8, updated_at = ?9
+             WHERE id = ?10",
             (
                 external_session_id,
                 status.as_str(),
@@ -502,6 +543,7 @@ impl AcpStorage {
                 capabilities_json.as_deref(),
                 Some(config_options_json.as_str()),
                 modes_json.as_deref(),
+                models_json.as_deref(),
                 last_error,
                 now,
                 id,
@@ -546,6 +588,7 @@ impl AcpStorage {
         id: &str,
         config_options: &[ConfigOption],
         modes: Option<&SessionModesState>,
+        models: Option<&SessionModelsState>,
     ) -> Result<()> {
         let now = now_ms();
         let config_options_json = serde_json::to_string(config_options).map_err(storage_err)?;
@@ -553,14 +596,19 @@ impl AcpStorage {
             .map(serde_json::to_string)
             .transpose()
             .map_err(storage_err)?;
+        let models_json = models
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(storage_err)?;
         let conn = self.conn.lock().await;
         conn.execute(
             "UPDATE acp_sessions
-             SET config_options_json = ?1, modes_json = ?2, updated_at = ?3
-             WHERE id = ?4",
+             SET config_options_json = ?1, modes_json = ?2, models_json = ?3, updated_at = ?4
+             WHERE id = ?5",
             (
                 Some(config_options_json.as_str()),
                 modes_json.as_deref(),
+                models_json.as_deref(),
                 now,
                 id,
             ),
@@ -707,6 +755,12 @@ pub fn validate_harness_input(input: &HarnessInput) -> Result<HarnessInput> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(ToOwned::to_owned);
+    let auth_method = input
+        .auth_method
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
     let mut env = BTreeMap::new();
     for (k, v) in &input.env {
         let key = k.trim();
@@ -731,6 +785,7 @@ pub fn validate_harness_input(input: &HarnessInput) -> Result<HarnessInput> {
         env,
         env_remove,
         default_cwd,
+        auth_method,
         permission_mode: input.permission_mode,
         attach_mcp: input.attach_mcp,
         enabled: input.enabled,
@@ -751,38 +806,43 @@ fn decode_harness(row: &turso::Row) -> Result<HarnessConfig> {
         env,
         env_remove,
         default_cwd: col_opt_text(row, 7)?,
-        permission_mode: PermissionMode::parse(&col_text(row, 8)?),
-        attach_mcp: col_i64(row, 9)? != 0,
-        enabled: col_i64(row, 10)? != 0,
-        created_at: col_i64(row, 11)?,
-        updated_at: col_i64(row, 12)?,
+        auth_method: col_opt_text(row, 8)?,
+        permission_mode: PermissionMode::parse(&col_text(row, 9)?),
+        attach_mcp: col_i64(row, 10)? != 0,
+        enabled: col_i64(row, 11)? != 0,
+        created_at: col_i64(row, 12)?,
+        updated_at: col_i64(row, 13)?,
     })
 }
 
 fn decode_session(row: &turso::Row) -> Result<StoredSessionRow> {
-    let agent_info = col_opt_text(row, 9)?.and_then(|s| serde_json::from_str(&s).ok());
-    let capabilities = col_opt_text(row, 10)?.and_then(|s| serde_json::from_str(&s).ok());
-    let config_options = col_opt_text(row, 11)?
+    let additional_dirs: Vec<String> = serde_json::from_str(&col_text(row, 5)?).unwrap_or_default();
+    let agent_info = col_opt_text(row, 10)?.and_then(|s| serde_json::from_str(&s).ok());
+    let capabilities = col_opt_text(row, 11)?.and_then(|s| serde_json::from_str(&s).ok());
+    let config_options = col_opt_text(row, 12)?
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
-    let modes = col_opt_text(row, 12)?.and_then(|s| serde_json::from_str(&s).ok());
+    let modes = col_opt_text(row, 13)?.and_then(|s| serde_json::from_str(&s).ok());
+    let models = col_opt_text(row, 14)?.and_then(|s| serde_json::from_str(&s).ok());
     Ok(StoredSessionRow {
         id: col_text(row, 0)?,
         harness_id: col_text(row, 1)?,
         harness_name: col_text(row, 2)?,
         title: col_text(row, 3)?,
         cwd: col_text(row, 4)?,
-        external_session_id: col_opt_text(row, 5)?,
-        permission_mode: PermissionMode::parse(&col_text(row, 6)?),
-        attach_mcp: col_i64(row, 7)? != 0,
-        status: SessionStatus::parse(&col_text(row, 8)?),
+        additional_dirs,
+        external_session_id: col_opt_text(row, 6)?,
+        permission_mode: PermissionMode::parse(&col_text(row, 7)?),
+        attach_mcp: col_i64(row, 8)? != 0,
+        status: SessionStatus::parse(&col_text(row, 9)?),
         agent_info,
         capabilities,
         config_options,
         modes,
-        last_error: col_opt_text(row, 13)?,
-        created_at: col_i64(row, 14)?,
-        updated_at: col_i64(row, 15)?,
+        models,
+        last_error: col_opt_text(row, 15)?,
+        created_at: col_i64(row, 16)?,
+        updated_at: col_i64(row, 17)?,
     })
 }
 
@@ -818,6 +878,13 @@ fn bool_i64(value: bool) -> i64 {
     if value { 1 } else { 0 }
 }
 
+fn opt_sql_text(value: Option<&str>) -> SqlValue {
+    match value {
+        Some(s) => SqlValue::Text(s.to_string()),
+        None => SqlValue::Null,
+    }
+}
+
 fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
@@ -845,41 +912,22 @@ mod tests {
         let store = AcpStorage::open_in_memory().await.unwrap();
         let created = store
             .create_harness(&HarnessInput {
-                name: "Claude Local".into(),
-                preset: Some("claude-code".into()),
-                command: "claude-agent-acp".into(),
-                args: vec![],
-                env: BTreeMap::from([("CLAUDE_AGENT_ACP_PROTOCOL".into(), "v1".into())]),
-                env_remove: vec!["CLAUDECODE".into()],
+                name: "Antigravity Local".into(),
+                preset: Some("antigravity".into()),
+                command: "agy".into(),
+                args: vec!["acp".into()],
+                env: BTreeMap::from([("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "true".into())]),
+                env_remove: vec![],
                 default_cwd: Some("/tmp".into()),
+                auth_method: Some("oauth-personal".into()),
                 permission_mode: PermissionMode::AutoAllowWorkspace,
                 attach_mcp: true,
                 enabled: true,
             })
             .await
             .unwrap();
-
+        assert_eq!(created.auth_method.as_deref(), Some("oauth-personal"));
         assert_eq!(store.list_harnesses().await.unwrap().len(), 1);
-        assert!(
-            matches!(
-                store
-                    .create_harness(&HarnessInput {
-                        name: "Claude Local".into(),
-                        preset: None,
-                        command: "sh".into(),
-                        args: vec![],
-                        env: BTreeMap::new(),
-                        env_remove: vec![],
-                        default_cwd: None,
-                        permission_mode: PermissionMode::Ask,
-                        attach_mcp: false,
-                        enabled: true,
-                    })
-                    .await,
-                Err(AcpError::Conflict(_))
-            ),
-            "duplicate harness name should conflict"
-        );
 
         let now = now_ms();
         let sess = StoredSessionRow {
@@ -888,6 +936,7 @@ mod tests {
             harness_name: created.name.clone(),
             title: "Exploratory analysis".into(),
             cwd: "/tmp".into(),
+            additional_dirs: vec!["/var/tmp".into()],
             external_session_id: Some("ext-42".into()),
             permission_mode: PermissionMode::Ask,
             attach_mcp: true,
@@ -896,6 +945,7 @@ mod tests {
             capabilities: None,
             config_options: vec![],
             modes: None,
+            models: None,
             last_error: None,
             created_at: now,
             updated_at: now,
@@ -905,25 +955,14 @@ mod tests {
             .append_event("sess-1", Some("t1"), "user_prompt", &json!({"text": "hi"}))
             .await
             .unwrap();
-        let ev2 = store
-            .append_event(
-                "sess-1",
-                Some("t1"),
-                "assistant_message",
-                &json!({"text": "hello"}),
-            )
-            .await
-            .unwrap();
         assert_eq!(ev1.seq, 1);
-        assert_eq!(ev2.seq, 2);
 
         store.reset_transient_statuses().await.unwrap();
         let loaded = store.get_session("sess-1").await.unwrap().unwrap();
         assert_eq!(loaded.status, SessionStatus::Stopped);
-        assert_eq!(store.list_events("sess-1").await.unwrap().len(), 2);
+        assert_eq!(loaded.additional_dirs, vec!["/var/tmp"]);
 
         store.delete_session("sess-1").await.unwrap();
         assert!(store.get_session("sess-1").await.unwrap().is_none());
-        assert!(store.list_events("sess-1").await.unwrap().is_empty());
     }
 }

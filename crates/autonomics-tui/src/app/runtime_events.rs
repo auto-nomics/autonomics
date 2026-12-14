@@ -29,6 +29,10 @@ impl App {
                 inner: FrameInner::Notice(notice),
                 ..
             } => self.handle_gateway_notice(notice),
+            GatewayFrame::Sequenced {
+                inner: FrameInner::Acp(ev),
+                ..
+            } => self.apply_acp_gateway_event(ev),
             GatewayFrame::Lag { .. } => {
                 // Frames were dropped (frozen consumer beyond the replay
                 // ring). Folded deltas may be stale — reconcile from a
@@ -426,6 +430,87 @@ impl App {
             crate::app_event::AppEvent::VfsMutationDone(result) => {
                 self.apply_vfs_mutation(result);
             }
+            crate::app_event::AppEvent::AcpOverviewLoaded(result) => {
+                self.state.acp_panel.loading = false;
+                match result {
+                    Ok((presets, harnesses, sessions)) => {
+                        self.state.acp_panel.presets = presets;
+                        self.state.acp_panel.harnesses = harnesses;
+                        self.state.acp_panel.sessions = sessions;
+                        self.state.acp_panel.status = None;
+                        if self.state.acp_panel.active_detail.is_none() {
+                            if let Some(first_id) =
+                                self.state.acp_panel.sessions.first().map(|s| s.id.clone())
+                            {
+                                self.fetch_acp_session_detail(first_id);
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        self.state.acp_panel.status = Some(format!("ACP load failed: {e}"));
+                    }
+                }
+                self.dirty = true;
+            }
+            crate::app_event::AppEvent::AcpSessionLoaded(result) => {
+                match result {
+                    Ok(detail) => {
+                        self.state.acp_panel.streaming_text.clear();
+                        self.state.acp_panel.streaming_thought.clear();
+                        if !self
+                            .state
+                            .acp_panel
+                            .sessions
+                            .iter()
+                            .any(|s| s.id == detail.summary.id)
+                        {
+                            self.fetch_acp_overview();
+                        }
+                        self.state.acp_panel.active_detail = Some(detail);
+                        self.state.acp_panel.status = None;
+                    }
+                    Err(e) => {
+                        self.state.acp_panel.status = Some(format!("ACP session error: {e}"));
+                    }
+                }
+                self.dirty = true;
+            }
+            crate::app_event::AppEvent::AcpActionDone(result) => {
+                match result {
+                    Ok(msg) => {
+                        self.state.acp_panel.status = Some(msg);
+                        self.fetch_acp_overview();
+                    }
+                    Err(e) => {
+                        self.state.acp_panel.status = Some(format!("ACP error: {e}"));
+                    }
+                }
+                self.dirty = true;
+            }
+            crate::app_event::AppEvent::AcpProbeDone { harness_id, result } => {
+                match result {
+                    Ok(probe) => {
+                        self.state.acp_panel.status = Some(if probe.ok {
+                            format!(
+                                "Probe OK (ACP v{}, {} ms)",
+                                probe.protocol_version.unwrap_or(1),
+                                probe.latency_ms
+                            )
+                        } else {
+                            format!(
+                                "Probe failed ({} ms): {}",
+                                probe.latency_ms,
+                                probe.error.as_deref().unwrap_or("unknown error")
+                            )
+                        });
+                        self.state.acp_panel.last_probe = Some((harness_id, probe));
+                    }
+                    Err(e) => {
+                        self.state.acp_panel.status = Some(format!("Probe error: {e}"));
+                    }
+                }
+                self.dirty = true;
+            }
             crate::app_event::AppEvent::BibliographySnapshotLoaded { token, result } => {
                 self.apply_bibliography_snapshot(token, result);
             }
@@ -435,6 +520,20 @@ impl App {
                 result,
             } => {
                 self.apply_bibliography_details(token, article_id, result);
+            }
+            crate::app_event::AppEvent::WikiEntriesLoaded {
+                token,
+                query,
+                result,
+            } => {
+                self.apply_wiki_entries(token, query, result);
+            }
+            crate::app_event::AppEvent::WikiEntryLoaded {
+                token,
+                entry_id,
+                result,
+            } => {
+                self.apply_wiki_entry_detail(token, entry_id, result);
             }
             crate::app_event::AppEvent::ModelInfoLoaded { agent, info } => {
                 self.model_info_pending.remove(&agent);

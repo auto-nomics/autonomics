@@ -184,6 +184,39 @@ pub trait WikiEntryStorage: Send + Sync {
         self.set_cells(entry, cells).await
     }
 
+    async fn set_cells_and_edges_checked(
+        &self,
+        entry: KnowledgeEntryData,
+        cells: &[crate::cells::CellInput],
+        edges: Option<&[crate::cells::CanvasEdgeInput]>,
+        expected_revision: Option<i64>,
+    ) -> Result<()> {
+        if edges.is_none() {
+            return self
+                .set_cells_checked(entry, cells, expected_revision)
+                .await;
+        }
+        Err(Error::Unknown("this storage has no canvas edges".into()))
+    }
+
+    async fn list_edges(&self, id: uuid::Uuid) -> Result<Vec<crate::cells::CanvasEdge>> {
+        let _ = id;
+        Ok(Vec::new())
+    }
+
+    /// 轻量画布增量写入:仅更新 cell 布局列、颜色、折叠态及边,推进 mtime,
+    /// 不重算正文投影、BM25 或追加版本快照。
+    async fn patch_canvas(
+        &self,
+        id: uuid::Uuid,
+        expected_mtime: Option<i64>,
+        new_mtime: i64,
+        patch: &crate::cells::CanvasPatch,
+    ) -> Result<Vec<crate::cells::CanvasEdge>> {
+        let _ = (id, expected_mtime, new_mtime, patch);
+        Err(Error::Unknown("this storage has no canvas patch".into()))
+    }
+
     /// 词条的 cell,按顺序。尚无 cell 的词条返回空,其正文仍是整篇
     /// `content`;不支持 cell 的存储返回 [`Error::Unknown`]。
     async fn list_cells(&self, id: uuid::Uuid) -> Result<Vec<crate::cells::Cell>> {

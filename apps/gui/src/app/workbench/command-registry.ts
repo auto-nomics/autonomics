@@ -1,20 +1,26 @@
 /**
- * Command registry + palette state: the single hub behind the command
- * center (Ctrl+P / Ctrl+Shift+P). Owners (shell, dialogs, editor kinds)
- * register/revoke command groups on mount; the palette merges them with
- * static shell commands.
+ * Command registry + unified palette state: the single hub behind the
+ * unified search & command palette (Ctrl+K / Ctrl+Shift+P). Owners
+ * (shell, dialogs, editor kinds) register/revoke command groups on mount;
+ * the palette merges them with static shell commands, open tabs, and
+ * knowledge-base search.
  */
 
 import { useSyncExternalStore } from "react";
+import type { LucideIcon } from "lucide-react";
 
 export type WorkbenchCommand = {
   id: string;
   title: string;
-  /** Short group label, shown inline as "Category: title" in the palette. */
+  /** Optional short subtitle shown beside or below the command title. */
+  description?: string;
+  /** Short group label, shown as a subtle badge in the palette. */
   category?: string;
   keywords?: string;
   /** Display-only keybinding chip, e.g. "Ctrl + Shift + P". */
   shortcut?: string;
+  /** Optional leading icon override; falls back to category icon. */
+  icon?: LucideIcon;
   run: () => void;
 };
 
@@ -71,7 +77,7 @@ export function useAllCommands(): WorkbenchCommand[] {
 // title-bar command center)
 // ---------------------------------------------------------------------------
 
-export type PaletteMode = "all" | "commands";
+export type PaletteMode = "all" | "commands" | "wiki" | "tabs";
 
 let palette: { open: boolean; mode: PaletteMode } = { open: false, mode: "all" };
 const paletteListeners = new Set<() => void>();
@@ -92,6 +98,14 @@ export function usePaletteState(): { open: boolean; mode: PaletteMode } {
 export function openPalette(mode: PaletteMode = "all"): void {
   palette = { open: true, mode };
   for (const listener of paletteListeners) listener();
+}
+
+export function togglePalette(mode: PaletteMode = "all"): void {
+  if (palette.open && palette.mode === mode) {
+    closePalette();
+    return;
+  }
+  openPalette(mode);
 }
 
 export function closePalette(): void {

@@ -52,9 +52,8 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: apps/gui/package-lock.json
-      # The gateway embeds the GUI with include_str! (crates/gateway/gui-dist),
-      # so the bundle must be rebuilt and synced before cargo runs; otherwise
-      # the binary would ship the committed snapshot, which may lag apps/gui.
+      # The gateway embeds the GUI with include_str!/include_bytes! (crates/gateway/gui-dist),
+      # which is gitignored and not committed, so build and sync it before cargo runs.
       - name: Build GUI bundle and sync into gateway
         run: |
           npm ci --prefix apps/gui

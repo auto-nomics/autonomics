@@ -27,6 +27,11 @@ impl App {
                     return 0;
                 }
 
+                if self.state.wiki_browser.visible {
+                    self.state.wiki_browser.paste(s);
+                    return 0;
+                }
+
                 if self.state.name_input.visible {
                     self.state.name_input.paste(s);
                     return 0;
@@ -246,8 +251,10 @@ impl App {
                 Overlay::AgentEffortPicker => self.handle_agent_effort_picker_key(key),
                 Overlay::MessagePicker => self.handle_message_picker_key(key),
                 Overlay::Bibliography => self.handle_bibliography_key(key),
+                Overlay::WikiBrowser => self.handle_wiki_browser_key(key),
                 Overlay::EmbeddingConfig => self.handle_embedding_config_key(key),
                 Overlay::ModelConfig => self.handle_model_config_key(key),
+                Overlay::AcpPanel => self.handle_acp_panel_key(key),
                 Overlay::VfsBrowser => self.handle_vfs_browser_key(key),
                 Overlay::AgentConfig => self.handle_agent_config_key(key),
                 // Captured above, before the global chords; handled here

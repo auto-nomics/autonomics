@@ -129,7 +129,7 @@ fn tool_result_image_companion(tr: &ToolResult, tool_name: &str) -> Option<Messa
     }
     let mut content = vec![ContentBlock::Text { text: note }];
     content.append(&mut images);
-    Some(Message::user_blocks(content))
+    Some(Message::user_blocks(content).with_origin(agentik_types::MessageOrigin::System))
 }
 
 impl Context {
@@ -212,6 +212,7 @@ mod tests {
             tool_result_image_companion(&figure_result("call_fig_12345678"), "bib_read_figure")
                 .expect("blocks result with an image yields a companion");
         assert!(matches!(companion.role, Role::User));
+        assert_eq!(companion.origin, agentik_types::MessageOrigin::System);
         assert_eq!(companion.content.len(), 2);
         assert!(matches!(&companion.content[0], ContentBlock::Text { text }
                 if text.contains("[tool-result-images]")

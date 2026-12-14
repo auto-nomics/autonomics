@@ -123,6 +123,11 @@ pub(super) const LEADER_ROOT: &[LeaderNode] = &[
                 action: CommandAction::BibliographyPanel,
             },
             LeaderNode::Leaf {
+                key: 'w',
+                label: "tui.leader.wiki",
+                action: CommandAction::WikiBrowser,
+            },
+            LeaderNode::Leaf {
                 key: 't',
                 label: "tui.leader.chatOnlyView",
                 action: CommandAction::ToggleChatOnly,
@@ -321,7 +326,7 @@ mod tests {
         assert_eq!(groups[1].label, "agent");
         assert_eq!(groups[1].children, 6);
         assert_eq!(groups[2].label, "view");
-        assert_eq!(groups[2].children, 5);
+        assert_eq!(groups[2].children, 6);
         // A group prefix lists only leaves.
         let inner = whichkey_rows(&['a']);
         assert!(inner.iter().all(|row| !row.is_group));
@@ -334,5 +339,6 @@ mod tests {
     fn group_children_are_reachable_through_children_of() {
         let children = children_of(&['v']).expect("v is a group");
         assert!(children.iter().any(|node| node.key() == 'b'));
+        assert_eq!(hit(&['v'], 'w'), Some(CommandAction::WikiBrowser));
     }
 }

@@ -40,10 +40,14 @@ pub(super) enum Overlay {
     AgentConfig,
     /// Model provider/catalog config form.
     ModelConfig,
+    /// External ACP harnesses & sessions panel.
+    AcpPanel,
     /// Embedding model config form.
     EmbeddingConfig,
     /// Bibliography browser.
     Bibliography,
+    /// Wiki knowledge-base browser.
+    WikiBrowser,
     /// VFS browser (files, mounts, container outputs).
     VfsBrowser,
     // ── Pickers and popups ──
@@ -83,8 +87,10 @@ impl AppState {
         [
             (AgentConfig, self.agent_config.visible),
             (ModelConfig, self.model_config_visible),
+            (AcpPanel, self.acp_panel.visible),
             (EmbeddingConfig, self.embedding_config_visible),
             (Bibliography, self.bibliography_visible),
+            (WikiBrowser, self.wiki_browser.visible),
             (VfsBrowser, self.vfs_browser.visible),
             (MessagePicker, self.message_picker.is_visible()),
             (TasksPopup, self.tasks_popup.visible),
@@ -114,8 +120,10 @@ mod tests {
     fn all_visible(state: &mut AppState) {
         state.agent_config.visible = true;
         state.model_config_visible = true;
+        state.acp_panel.visible = true;
         state.embedding_config_visible = true;
         state.bibliography_visible = true;
+        state.wiki_browser.visible = true;
         state.vfs_browser.visible = true;
         state.message_picker.picker.visible = true;
         state.agent_effort_picker.visible = true;
@@ -147,7 +155,7 @@ mod tests {
         let mut state = AppState::default();
         all_visible(&mut state);
         let stack = state.overlay_stack();
-        assert_eq!(stack.len(), 15, "every overlay variant must be listed");
+        assert_eq!(stack.len(), 17, "every overlay variant must be listed");
         let unique: std::collections::HashSet<_> = stack.iter().collect();
         assert_eq!(unique.len(), stack.len(), "no duplicates in the stack");
     }

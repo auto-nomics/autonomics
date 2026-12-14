@@ -311,6 +311,17 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
       });
       return;
     }
+    case "models_updated": {
+      const existing = state.details[event.session_id];
+      if (!existing) return;
+      emit({
+        details: {
+          ...state.details,
+          [event.session_id]: { ...existing, models: event.models },
+        },
+      });
+      return;
+    }
     case "commands_updated": {
       const existing = state.details[event.session_id];
       if (!existing) return;
@@ -402,6 +413,7 @@ function extractSummary(detail: SessionDetail): SessionSummary {
     harness_name: detail.harness_name,
     title: detail.title,
     cwd: detail.cwd,
+    additional_dirs: detail.additional_dirs ?? [],
     external_session_id: detail.external_session_id,
     permission_mode: detail.permission_mode,
     attach_mcp: detail.attach_mcp,

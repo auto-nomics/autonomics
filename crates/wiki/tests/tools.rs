@@ -485,7 +485,12 @@ async fn registrations_cover_all_tools() {
     let read = wiki_read_registrations(handle.clone());
     let write = wiki_write_registrations(handle);
     assert_eq!(read.len(), 10);
-    assert_eq!(write.len(), 13);
+    assert_eq!(write.len(), 14);
+    assert!(
+        write
+            .iter()
+            .any(|tool| tool.definition.name == "wiki_write_edge")
+    );
     assert!(
         write
             .iter()

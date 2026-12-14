@@ -92,11 +92,17 @@ export function openWikiEntry(entryId: string, options: WikiOpenOptions = {}): v
 }
 
 // ---------------------------------------------------------------------------
-// Search dialog visibility (Ctrl+K opens it from anywhere).
+// Search bridge (unified Ctrl+K palette handles wiki search when registered
+// by the workbench shell; falls back to standalone state if unregistered).
 // ---------------------------------------------------------------------------
 
 let searchOpen = false;
 const searchListeners = new Set<() => void>();
+let searchOpener: (() => void) | null = null;
+
+export function registerWikiSearchOpener(implementation: () => void): void {
+  searchOpener = implementation;
+}
 
 export function subscribeWikiSearch(listener: () => void): () => void {
   searchListeners.add(listener);
@@ -110,6 +116,10 @@ export function isWikiSearchOpen(): boolean {
 }
 
 export function openWikiSearch(): void {
+  if (searchOpener) {
+    searchOpener();
+    return;
+  }
   if (searchOpen) return;
   searchOpen = true;
   for (const listener of searchListeners) listener();

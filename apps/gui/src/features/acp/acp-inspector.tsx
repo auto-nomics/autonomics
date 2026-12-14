@@ -1,0 +1,307 @@
+// ACP session inspector: the second column of the External ACP sidebar, laid
+// out after `AgentInspector` (overview card, plan, view toggles, actions) and
+// built from the same agent components.
+import { useEffect, useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+import { Square, Terminal } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Switch } from "@/components/ui/switch";
+import { useWorkbenchRuntime } from "@/app/workbench/runtime-context";
+import { AgentPlan, InspectorHeading, InspectorViewToggles } from "@/features/agent";
+import {
+  setAcpConfigOption,
+  setAcpMode,
+  setAcpModel,
+  stopAcpSession,
+  updateAcpSession,
+} from "./acp-api";
+import { loadAcpSessionDetail, useAcpState } from "./acp-store";
+import type { ConfigOption, PermissionMode, SessionDetail } from "./acp-types";
+
+export function reportAcpError(cause: unknown) {
+  toast.error(cause instanceof Error ? cause.message : String(cause));
+}
+
+/** The session's model: a `model` config option when the harness exposes
+ *  one, else the legacy `session/set_model` state. */
+export function acpModelSource(detail: SessionDetail) {
+  const option = detail.config_options.find((opt) => opt.category === "model" || opt.id === "model");
+  if (option) {
+    return {
+      kind: "config" as const,
+      optionId: option.id,
+      current: option.current_value,
+      // The composer pill lists and returns choice names; `value` is the wire id.
+      choices: option.options.map((choice) => ({ name: choice.name, value: choice.value })),
+    };
+  }
+  if (detail.models?.available_models.length) {
+    return {
+      kind: "legacy" as const,
+      current: detail.models.current_model_id,
+      choices: detail.models.available_models.map((model) => ({ name: model.name, value: model.model_id })),
+    };
+  }
+  return null;
+}
+
+/** The session's reasoning/effort config option, when the harness exposes one
+ *  (ACP `thought_level` category or `effort` / `reasoning_effort` id). */
+export function acpEffortSource(detail: SessionDetail) {
+  const option = detail.config_options.find(
+    (opt) =>
+      opt.category === "thought_level" ||
+      opt.id === "thought_level" ||
+      opt.id === "effort" ||
+      opt.id === "reasoning_effort",
+  );
+  if (!option || option.options.length === 0) return null;
+  return {
+    optionId: option.id,
+    current: option.current_value,
+    choices: option.options.map((choice) => ({
+      value: choice.value,
+      label: choice.name,
+      hint: choice.description ?? undefined,
+    })),
+  };
+}
+
+const selectClass =
+  "h-7 w-full min-w-0 rounded-md border border-input bg-background px-2 text-xs";
+
+function SettingRow({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex items-center justify-between gap-2">
+      <span className="shrink-0">{label}</span>
+      {children}
+    </div>
+  );
+}
+
+function SelectSetting({ label, value, disabled, onChange, children }: {
+  label: string;
+  value: string;
+  disabled: boolean;
+  onChange: (value: string) => void;
+  children: ReactNode;
+}) {
+  return (
+    <SettingRow label={label}>
+      <select aria-label={label} title={label} disabled={disabled} className={selectClass} value={value} onChange={(event) => onChange(event.target.value)}>
+        {children}
+      </select>
+    </SettingRow>
+  );
+}
+
+function DiagnosticsDialog({ detail, open, onOpenChange }: { detail: SessionDetail; open: boolean; onOpenChange: (open: boolean) => void }) {
+  const { t } = useTranslation("acp");
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>{t("session.diagnosticsTitle")}</DialogTitle>
+          <DialogDescription className="font-mono">{detail.harness_name} · {detail.cwd}</DialogDescription>
+        </DialogHeader>
+        {detail.stderr.length === 0 ? (
+          <p className="text-sm text-muted-foreground">{t("session.diagnosticsEmpty")}</p>
+        ) : (
+          <pre className="max-h-80 overflow-auto rounded-lg border bg-muted/40 p-3 font-mono text-xs whitespace-pre-wrap text-muted-foreground">
+            {detail.stderr.join("\n")}
+          </pre>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Session-level controls for the open ACP session; renders the same
+ *  "nothing selected" placeholder as the agent inspector when none is open. */
+export function AcpInspector({ sessionId }: { sessionId: string | null }) {
+  const { t } = useTranslation(["acp", "agent"]);
+  const acp = useAcpState();
+  const runtime = useWorkbenchRuntime();
+  const detail = sessionId ? acp.details[sessionId] : undefined;
+  const [busy, setBusy] = useState(false);
+  const [diagOpen, setDiagOpen] = useState(false);
+
+  const hasDetail = Boolean(detail);
+
+  useEffect(() => {
+    if (sessionId && !hasDetail) void loadAcpSessionDetail(sessionId);
+  }, [sessionId, hasDetail]);
+
+  if (!sessionId) {
+    return (
+      <ScrollArea className="min-h-0 flex-1" contentClassName="space-y-4 p-3">
+        <div className="rounded-md border border-dashed p-2 text-xs text-muted-foreground">
+          {t("agent:inspector.noAgentSelected")}
+        </div>
+      </ScrollArea>
+    );
+  }
+  if (!detail) {
+    return <div className="p-3 text-xs text-muted-foreground">{t("acp:session.loading")}</div>;
+  }
+
+  const run = async (action: () => Promise<unknown>) => {
+    setBusy(true);
+    try {
+      await action();
+    } catch (cause) {
+      reportAcpError(cause);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const models = acpModelSource(detail);
+  const hasModeConfigOption = detail.config_options.some((opt) => opt.category === "mode" || opt.id === "mode");
+
+  return (
+    <>
+      <ScrollArea className="min-h-0 flex-1" contentClassName="space-y-4 p-3">
+        <section>
+          <InspectorHeading>{t("agent:inspector.overview")}</InspectorHeading>
+          <Card className="p-2.5 text-xs">
+            <div className="truncate" title={detail.title}>{detail.title}</div>
+            <div className="mt-1.5 space-y-1 text-muted-foreground">
+              <div className="flex justify-between gap-2">
+                <span className="shrink-0">{t("inspector.harness")}</span>
+                <span
+                  className="truncate"
+                  title={detail.agent_info ? `${detail.agent_info.title || detail.agent_info.name} ${detail.agent_info.version ?? ""}` : undefined}
+                >
+                  {detail.harness_name}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="shrink-0">{t("agent:inspector.model")}</span>
+                <span className="truncate">{models?.choices.find((choice) => choice.value === models.current)?.name ?? models?.current ?? "—"}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="shrink-0">{t("agent:inspector.status")}</span>
+                <span className="truncate">{t(`status.${detail.status}`)}</span>
+              </div>
+              {detail.usage?.used != null && detail.usage.size != null && (
+                <div className="flex justify-between gap-2">
+                  <span className="shrink-0">{t("inspector.context")}</span>
+                  <span className="shrink-0 tabular-nums">
+                    {t("session.usageLabel", { used: detail.usage.used.toLocaleString(), size: detail.usage.size.toLocaleString() })}
+                  </span>
+                </div>
+              )}
+              {detail.usage?.cost_amount != null && (
+                <div className="flex justify-between gap-2">
+                  <span className="shrink-0">{t("inspector.cost")}</span>
+                  <span className="shrink-0 tabular-nums">{detail.usage.cost_amount.toFixed(4)} {detail.usage.cost_currency ?? "USD"}</span>
+                </div>
+              )}
+              <div className="flex justify-between gap-2">
+                <span className="shrink-0">{t("inspector.cwd")}</span>
+                <span className="truncate" title={[detail.cwd, ...detail.additional_dirs].join("\n")}>
+                  {detail.cwd}
+                  {detail.additional_dirs.length > 0 && ` (+${detail.additional_dirs.length})`}
+                </span>
+              </div>
+            </div>
+          </Card>
+        </section>
+
+        <AgentPlan steps={detail.plan.map((entry) => ({ step: entry.content, status: entry.status }))} />
+
+        <section>
+          <InspectorHeading>{t("inspector.sessionSettings")}</InspectorHeading>
+          <Card size="sm" className="gap-0 py-0">
+            <CardContent className="space-y-2.5 p-2.5 text-xs">
+              {detail.config_options.map((option: ConfigOption) => (
+                <SelectSetting
+                  key={option.id}
+                  label={option.name}
+                  value={option.current_value}
+                  disabled={!detail.live || busy}
+                  onChange={(value) => void run(() => setAcpConfigOption(detail.id, option.id, value))}
+                >
+                  {option.options.map((choice) => (
+                    <option key={choice.value} value={choice.value}>{choice.name}</option>
+                  ))}
+                </SelectSetting>
+              ))}
+              {models?.kind === "legacy" && detail.models && detail.models.available_models.length > 0 && (
+                <SelectSetting
+                  label={t("session.modelLabel")}
+                  value={detail.models.current_model_id}
+                  disabled={!detail.live || busy}
+                  onChange={(value) => void run(() => setAcpModel(detail.id, value))}
+                >
+                  {detail.models.available_models.map((model) => (
+                    <option key={model.model_id} value={model.model_id}>{model.name}</option>
+                  ))}
+                </SelectSetting>
+              )}
+              {!hasModeConfigOption && detail.modes && detail.modes.available_modes.length > 0 && (
+                <SelectSetting
+                  label={t("session.modeLabel")}
+                  value={detail.modes.current_mode_id}
+                  disabled={!detail.live || busy}
+                  onChange={(value) => void run(() => setAcpMode(detail.id, value))}
+                >
+                  {detail.modes.available_modes.map((mode) => (
+                    <option key={mode.id} value={mode.id}>{mode.name}</option>
+                  ))}
+                </SelectSetting>
+              )}
+              <SelectSetting
+                label={t("newSessionDialog.permissionMode")}
+                value={detail.permission_mode}
+                disabled={busy}
+                onChange={(value) => void run(() => updateAcpSession(detail.id, { permission_mode: value as PermissionMode }))}
+              >
+                <option value="ask">{t("permissions.ask")}</option>
+                <option value="auto_allow_workspace">{t("permissions.auto_allow_workspace")}</option>
+                <option value="auto_allow_all">{t("permissions.auto_allow_all")}</option>
+              </SelectSetting>
+              <SettingRow label={t("newSessionDialog.attachMcp")}>
+                <Switch
+                  size="sm"
+                  checked={detail.attach_mcp}
+                  disabled={busy}
+                  onCheckedChange={(checked) => void run(() => updateAcpSession(detail.id, { attach_mcp: Boolean(checked) }))}
+                />
+              </SettingRow>
+            </CardContent>
+          </Card>
+        </section>
+
+        <InspectorViewToggles
+          display={runtime.display}
+          onToggleDisplay={(key) => void runtime.toggleDisplay(key)}
+        />
+
+        <section>
+          <InspectorHeading>{t("agent:inspector.actions")}</InspectorHeading>
+          <Card size="sm" className="gap-0 py-0">
+            <CardContent className="p-1.5">
+              <div className="grid grid-cols-2 gap-1.5">
+                <Button size="xs" variant="secondary" onClick={() => setDiagOpen(true)}>
+                  <Terminal />{t("session.diagnostics")}
+                  {detail.stderr.length > 0 && <span className="tabular-nums text-muted-foreground">{detail.stderr.length}</span>}
+                </Button>
+                {detail.live && (
+                  <Button size="xs" variant="secondary" disabled={busy} onClick={() => void run(() => stopAcpSession(detail.id))}>
+                    <Square />{t("session.stop")}
+                  </Button>
+                )}
+              </div>
+            </CardContent>
+          </Card>
+        </section>
+      </ScrollArea>
+      <DiagnosticsDialog detail={detail} open={diagOpen} onOpenChange={setDiagOpen} />
+    </>
+  );
+}

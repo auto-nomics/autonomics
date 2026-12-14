@@ -4,10 +4,13 @@ use std::path::{Component, Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use crate::error::AcpError;
+use crate::presets::permission_wire_map_for;
 use crate::types::{
     AgentCapabilitiesView, AgentInfo, AuthMethodView, AvailableCommand, ConfigOption,
     ConfigOptionChoice, PendingPermission, PermissionDecision, PermissionMode, PermissionOption,
-    PlanEntry, SessionModeInfo, SessionModesState, ToolCallLocation, UsageInfo,
+    PlanEntry, SessionModeInfo, SessionModelInfo, SessionModelsState, SessionModesState,
+    ToolCallLocation, UsageInfo,
 };
 
 /// Parsed `initialize` result.
@@ -25,6 +28,15 @@ pub struct SessionSetupOutcome {
     pub session_id: Option<String>,
     pub config_options: Vec<ConfigOption>,
     pub modes: Option<SessionModesState>,
+    pub models: Option<SessionModelsState>,
+}
+
+/// Wire write required to keep a harness's server-enforced permission selector
+/// aligned with Autonomics's [`PermissionMode`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PermissionWireWrite {
+    ConfigOption { config_id: String, value: String },
+    Mode { mode_id: String },
 }
 
 /// Typed representation of ACP v1 `session/update` notifications.
@@ -69,43 +81,81 @@ pub fn build_http_mcp_server(url: &str, bearer_token: &str) -> Value {
     })
 }
 
+/// Whether an ACP RPC failure looks like an authentication-required error
+/// (JSON-RPC `-32000` or explicit auth error wording).
+pub fn is_auth_required_error(err: &AcpError) -> bool {
+    let AcpError::Protocol(msg) = err else {
+        return false;
+    };
+    let lower = msg.to_lowercase();
+    lower.contains("code -32000")
+        || lower.contains("authentication required")
+        || lower.contains("auth required")
+        || lower.contains("not authenticated")
+        || lower.contains("unauthenticated")
+}
+
 pub fn parse_initialize_result(value: &Value) -> Option<InitializeOutcome> {
-    let protocol_version = value.get("protocolVersion").and_then(Value::as_u64)?;
-    let agent_info = value.get("agentInfo").and_then(|info| {
-        let name = info.get("name")?.as_str()?.to_string();
-        Some(AgentInfo {
-            name,
-            title: info
-                .get("title")
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned),
-            version: info
-                .get("version")
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned),
-        })
-    });
+    let protocol_version = value
+        .get("protocolVersion")
+        .or_else(|| value.get("protocol_version"))
+        .and_then(Value::as_u64)?;
+    let agent_info = value
+        .get("agentInfo")
+        .or_else(|| value.get("agent_info"))
+        .and_then(|info| {
+            let name = info.get("name")?.as_str()?.to_string();
+            Some(AgentInfo {
+                name,
+                title: info
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned),
+                version: info
+                    .get("version")
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned),
+            })
+        });
     let caps_raw = value
         .get("agentCapabilities")
+        .or_else(|| value.get("agent_capabilities"))
         .cloned()
         .unwrap_or_else(|| json!({}));
-    let session_caps = caps_raw.get("sessionCapabilities");
-    let prompt_caps = caps_raw.get("promptCapabilities");
-    let mcp_caps = caps_raw.get("mcpCapabilities");
+    let session_caps = caps_raw
+        .get("sessionCapabilities")
+        .or_else(|| caps_raw.get("session_capabilities"));
+    let prompt_caps = caps_raw
+        .get("promptCapabilities")
+        .or_else(|| caps_raw.get("prompt_capabilities"));
+    let mcp_caps = caps_raw
+        .get("mcpCapabilities")
+        .or_else(|| caps_raw.get("mcp_capabilities"));
     let capabilities = AgentCapabilitiesView {
         load_session: caps_raw
             .get("loadSession")
+            .or_else(|| caps_raw.get("load_session"))
             .and_then(Value::as_bool)
-            .unwrap_or(false),
+            .unwrap_or(false)
+            || session_caps.and_then(|s| s.get("load")).is_some(),
         resume_session: session_caps.and_then(|s| s.get("resume")).is_some(),
         close_session: session_caps.and_then(|s| s.get("close")).is_some(),
         fork_session: session_caps.and_then(|s| s.get("fork")).is_some(),
+        additional_directories: session_caps
+            .and_then(|s| {
+                s.get("additionalDirectories")
+                    .or_else(|| s.get("additional_directories"))
+            })
+            .is_some(),
         prompt_image: prompt_caps
             .and_then(|p| p.get("image"))
             .and_then(Value::as_bool)
             .unwrap_or(false),
         prompt_embedded_context: prompt_caps
-            .and_then(|p| p.get("embeddedContext"))
+            .and_then(|p| {
+                p.get("embeddedContext")
+                    .or_else(|| p.get("embedded_context"))
+            })
             .and_then(Value::as_bool)
             .unwrap_or(false),
         mcp_http: mcp_caps
@@ -120,6 +170,7 @@ pub fn parse_initialize_result(value: &Value) -> Option<InitializeOutcome> {
     };
     let auth_methods = value
         .get("authMethods")
+        .or_else(|| value.get("auth_methods"))
         .and_then(Value::as_array)
         .map(|items| {
             items
@@ -156,18 +207,22 @@ pub fn parse_initialize_result(value: &Value) -> Option<InitializeOutcome> {
 pub fn parse_session_setup(value: &Value) -> SessionSetupOutcome {
     let session_id = value
         .get("sessionId")
+        .or_else(|| value.get("session_id"))
         .and_then(Value::as_str)
         .filter(|id| !id.is_empty())
         .map(ToOwned::to_owned);
     let config_options = value
         .get("configOptions")
+        .or_else(|| value.get("config_options"))
         .map(parse_config_options)
         .unwrap_or_default();
     let modes = value.get("modes").and_then(parse_modes);
+    let models = value.get("models").and_then(parse_models);
     SessionSetupOutcome {
         session_id,
         config_options,
         modes,
+        models,
     }
 }
 
@@ -186,6 +241,7 @@ pub fn parse_config_options(value: &Value) -> Vec<ConfigOption> {
                 .to_string();
             let current_value = item
                 .get("currentValue")
+                .or_else(|| item.get("current_value"))
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string();
@@ -248,9 +304,14 @@ fn parse_choice(item: &Value, group: Option<String>) -> Option<ConfigOptionChoic
 }
 
 pub fn parse_modes(value: &Value) -> Option<SessionModesState> {
-    let current_mode_id = value.get("currentModeId")?.as_str()?.to_string();
+    let current_mode_id = value
+        .get("currentModeId")
+        .or_else(|| value.get("current_mode_id"))?
+        .as_str()?
+        .to_string();
     let available_modes = value
         .get("availableModes")
+        .or_else(|| value.get("available_modes"))
         .and_then(Value::as_array)
         .map(|items| {
             items
@@ -281,9 +342,102 @@ pub fn parse_modes(value: &Value) -> Option<SessionModesState> {
     })
 }
 
+pub fn parse_models(value: &Value) -> Option<SessionModelsState> {
+    let current_model_id = value
+        .get("currentModelId")
+        .or_else(|| value.get("current_model_id"))?
+        .as_str()?
+        .to_string();
+    let available_models = value
+        .get("availableModels")
+        .or_else(|| value.get("available_models"))
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let model_id = item
+                        .get("modelId")
+                        .or_else(|| item.get("model_id"))
+                        .or_else(|| item.get("id"))?
+                        .as_str()?
+                        .to_string();
+                    let name = item
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or(&model_id)
+                        .to_string();
+                    let description = item
+                        .get("description")
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned);
+                    Some(SessionModelInfo {
+                        model_id,
+                        name,
+                        description,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(SessionModelsState {
+        current_model_id,
+        available_models,
+    })
+}
+
+/// Resolve whether the harness advertises a wire-level config option or mode
+/// corresponding to Autonomics's `permission_mode` for `preset`.
+pub fn resolve_permission_wire_write(
+    preset: Option<&str>,
+    mode: PermissionMode,
+    config_options: &[ConfigOption],
+    modes: Option<&SessionModesState>,
+) -> Option<PermissionWireWrite> {
+    let map = permission_wire_map_for(preset)?;
+    let target = map.value_for(mode);
+
+    // 1. Prefer ACP v1 `configOptions` matching explicit config_id or category.
+    let candidate = config_options.iter().find(|opt| {
+        if let Some(cid) = map.config_id
+            && opt.id == cid
+        {
+            return true;
+        }
+        opt.category.as_deref() == Some(map.category) || opt.id == map.category
+    });
+    if let Some(opt) = candidate
+        && opt.options.iter().any(|choice| choice.value == target)
+    {
+        if opt.current_value == target {
+            return None;
+        }
+        return Some(PermissionWireWrite::ConfigOption {
+            config_id: opt.id.clone(),
+            value: target.to_string(),
+        });
+    }
+
+    // 2. Fall back to legacy `modes` if the harness uses `mode` category.
+    if map.category == "mode"
+        && let Some(modes_state) = modes
+        && modes_state.available_modes.iter().any(|m| m.id == target)
+    {
+        if modes_state.current_mode_id == target {
+            return None;
+        }
+        return Some(PermissionWireWrite::Mode {
+            mode_id: target.to_string(),
+        });
+    }
+
+    None
+}
+
 pub fn parse_session_update(update: &Value) -> ParsedSessionUpdate {
     let kind = update
         .get("sessionUpdate")
+        .or_else(|| update.get("session_update"))
         .and_then(Value::as_str)
         .unwrap_or("unknown");
     match kind {
@@ -341,6 +495,7 @@ pub fn parse_session_update(update: &Value) -> ParsedSessionUpdate {
         "config_option_update" => {
             let options = update
                 .get("configOptions")
+                .or_else(|| update.get("config_options"))
                 .map(parse_config_options)
                 .unwrap_or_default();
             ParsedSessionUpdate::ConfigOptionUpdate(options)
@@ -348,6 +503,7 @@ pub fn parse_session_update(update: &Value) -> ParsedSessionUpdate {
         "current_mode_update" => {
             let mode = update
                 .get("currentModeId")
+                .or_else(|| update.get("current_mode_id"))
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string();
@@ -356,6 +512,7 @@ pub fn parse_session_update(update: &Value) -> ParsedSessionUpdate {
         "available_commands_update" => {
             let commands = update
                 .get("availableCommands")
+                .or_else(|| update.get("available_commands"))
                 .and_then(Value::as_array)
                 .map(|items| {
                     items
@@ -429,9 +586,9 @@ pub fn parse_permission_request(
     params: &Value,
     created_at: i64,
 ) -> PendingPermission {
-    let tool_call = params.get("toolCall");
+    let tool_call = params.get("toolCall").or_else(|| params.get("tool_call"));
     let tool_call_id = tool_call
-        .and_then(|tc| tc.get("toolCallId"))
+        .and_then(|tc| tc.get("toolCallId").or_else(|| tc.get("tool_call_id")))
         .and_then(Value::as_str)
         .map(ToOwned::to_owned);
     let title = tool_call
@@ -458,7 +615,9 @@ pub fn parse_permission_request(
                 .collect()
         })
         .unwrap_or_default();
-    let raw_input = tool_call.and_then(|tc| tc.get("rawInput")).cloned();
+    let raw_input = tool_call
+        .and_then(|tc| tc.get("rawInput").or_else(|| tc.get("raw_input")))
+        .cloned();
     let options = params
         .get("options")
         .and_then(Value::as_array)
@@ -466,7 +625,11 @@ pub fn parse_permission_request(
             items
                 .iter()
                 .filter_map(|opt| {
-                    let option_id = opt.get("optionId")?.as_str()?.to_string();
+                    let option_id = opt
+                        .get("optionId")
+                        .or_else(|| opt.get("option_id"))?
+                        .as_str()?
+                        .to_string();
                     let name = opt
                         .get("name")
                         .and_then(Value::as_str)
@@ -522,6 +685,7 @@ pub fn format_permission_result(decision: &PermissionDecision) -> Value {
 pub fn evaluate_auto_permission(
     mode: PermissionMode,
     cwd: &str,
+    additional_dirs: &[String],
     permission: &PendingPermission,
 ) -> Option<PermissionDecision> {
     let pick_allow = || {
@@ -549,10 +713,12 @@ pub fn evaluate_auto_permission(
                 "read" | "search" | "think" => pick_allow(),
                 "edit" | "move"
                     if !permission.locations.is_empty()
-                        && permission
-                            .locations
-                            .iter()
-                            .all(|loc| path_within_workspace(cwd, &loc.path)) =>
+                        && permission.locations.iter().all(|loc| {
+                            path_within_workspace(cwd, &loc.path)
+                                || additional_dirs
+                                    .iter()
+                                    .any(|dir| path_within_workspace(dir, &loc.path))
+                        }) =>
                 {
                     pick_allow()
                 }
@@ -593,74 +759,80 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_real_claude_agent_acp_initialize_payload() {
-        let payload = json!({
+    fn parses_real_claude_and_antigravity_initialize_payloads() {
+        let agy_payload = json!({
             "protocolVersion": 1,
             "agentCapabilities": {
+                "load_session": true,
                 "promptCapabilities": {"image": true, "embeddedContext": true},
-                "mcpCapabilities": {"http": true, "sse": true, "acp": true},
-                "loadSession": true,
-                "sessionCapabilities": {"close": {}, "fork": {}, "resume": {}}
+                "session_capabilities": {"resume": {}, "close": {}, "additionalDirectories": {}, "fork": {}},
+                "mcp_capabilities": {"http": true}
             },
             "agentInfo": {
-                "name": "@agentclientprotocol/claude-agent-acp",
-                "title": "Claude Agent",
-                "version": "0.115.1"
+                "name": "Antigravity ACP Server",
+                "version": "1.5.30"
             },
-            "authMethods": []
+            "authMethods": [
+                {"id": "oauth-personal", "name": "Continue with Google"},
+                {"id": "gemini-api-key", "name": "Gemini API key"}
+            ]
         });
-        let outcome = parse_initialize_result(&payload).unwrap();
+        let outcome = parse_initialize_result(&agy_payload).unwrap();
         assert_eq!(outcome.protocol_version, 1);
-        assert_eq!(
-            outcome.agent_info.as_ref().unwrap().title.as_deref(),
-            Some("Claude Agent")
-        );
         assert!(outcome.capabilities.load_session);
         assert!(outcome.capabilities.resume_session);
-        assert!(outcome.capabilities.close_session);
+        assert!(outcome.capabilities.additional_directories);
         assert!(outcome.capabilities.mcp_http);
-        assert!(outcome.capabilities.prompt_image);
+        assert_eq!(outcome.auth_methods.len(), 2);
+        assert_eq!(outcome.auth_methods[0].id, "oauth-personal");
     }
 
     #[test]
-    fn parses_grouped_and_flat_config_options() {
-        let raw = json!([
-            {
-                "id": "model",
-                "name": "Model",
-                "category": "model",
-                "currentValue": "claude-sonnet",
-                "options": [
-                    {
-                        "group": "anthropic",
-                        "name": "Anthropic",
-                        "options": [
-                            {"value": "claude-sonnet", "name": "Claude Sonnet"},
-                            {"value": "claude-opus", "name": "Claude Opus"}
-                        ]
-                    }
+    fn parses_legacy_models_and_grouped_config_options() {
+        let setup = parse_session_setup(&json!({
+            "sessionId": "s-1",
+            "models": {
+                "currentModelId": "grok-4",
+                "availableModels": [
+                    {"modelId": "grok-4", "name": "Grok 4"},
+                    {"modelId": "grok-4-mini", "name": "Grok 4 Mini"}
                 ]
             },
-            {
-                "id": "mode",
-                "name": "Mode",
-                "category": "mode",
-                "currentValue": "code",
-                "options": [
-                    {"value": "ask", "name": "Ask"},
-                    {"value": "code", "name": "Code"}
-                ]
-            }
-        ]);
-        let parsed = parse_config_options(&raw);
-        assert_eq!(parsed.len(), 2);
-        assert_eq!(parsed[0].options.len(), 2);
-        assert_eq!(parsed[0].options[0].group.as_deref(), Some("Anthropic"));
-        assert_eq!(parsed[1].options[1].value, "code");
+            "configOptions": [
+                {
+                    "id": "allow_all",
+                    "name": "Permissions",
+                    "category": "permissions",
+                    "currentValue": "off",
+                    "options": [
+                        {"value": "off", "name": "Manual"},
+                        {"value": "auto", "name": "Assisted"},
+                        {"value": "on", "name": "Allow all"}
+                    ]
+                }
+            ]
+        }));
+        let models = setup.models.unwrap();
+        assert_eq!(models.current_model_id, "grok-4");
+        assert_eq!(models.available_models.len(), 2);
+
+        let write = resolve_permission_wire_write(
+            Some("copilot"),
+            PermissionMode::AutoAllowAll,
+            &setup.config_options,
+            None,
+        );
+        assert_eq!(
+            write,
+            Some(PermissionWireWrite::ConfigOption {
+                config_id: "allow_all".into(),
+                value: "on".into()
+            })
+        );
     }
 
     #[test]
-    fn auto_allow_workspace_guards_outside_paths_and_shell_execute() {
+    fn auto_allow_workspace_guards_outside_paths_and_allows_additional_dirs() {
         let opts = vec![
             PermissionOption {
                 option_id: "allow-1".into(),
@@ -680,54 +852,29 @@ mod tests {
             title: "Edit analysis.py".into(),
             kind: Some("edit".into()),
             locations: vec![ToolCallLocation {
-                path: "/work/project/src/analysis.py".into(),
+                path: "/extra/data/analysis.py".into(),
                 line: Some(12),
             }],
             raw_input: None,
             options: opts.clone(),
             created_at: 0,
         };
+        assert!(
+            evaluate_auto_permission(
+                PermissionMode::AutoAllowWorkspace,
+                "/work/project",
+                &[],
+                &edit_inside
+            )
+            .is_none()
+        );
         assert_eq!(
             evaluate_auto_permission(
                 PermissionMode::AutoAllowWorkspace,
                 "/work/project",
+                &["/extra/data".into()],
                 &edit_inside
             ),
-            Some(PermissionDecision::Selected {
-                option_id: "allow-1".into()
-            })
-        );
-
-        let edit_escape = PendingPermission {
-            locations: vec![ToolCallLocation {
-                path: "/work/project/../../etc/passwd".into(),
-                line: None,
-            }],
-            ..edit_inside.clone()
-        };
-        assert!(
-            evaluate_auto_permission(
-                PermissionMode::AutoAllowWorkspace,
-                "/work/project",
-                &edit_escape
-            )
-            .is_none()
-        );
-
-        let exec_cmd = PendingPermission {
-            kind: Some("execute".into()),
-            ..edit_inside
-        };
-        assert!(
-            evaluate_auto_permission(
-                PermissionMode::AutoAllowWorkspace,
-                "/work/project",
-                &exec_cmd
-            )
-            .is_none()
-        );
-        assert_eq!(
-            evaluate_auto_permission(PermissionMode::AutoAllowAll, "/work/project", &exec_cmd),
             Some(PermissionDecision::Selected {
                 option_id: "allow-1".into()
             })

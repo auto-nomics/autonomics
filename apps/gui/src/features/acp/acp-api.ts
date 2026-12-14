@@ -2,12 +2,15 @@ import { gatewayRequest } from "@/gateway";
 import type {
   ConfigOption,
   CreateSessionRequest,
+  DiscoverHarnessesResult,
   HarnessConfig,
   HarnessInput,
   HarnessPreset,
   PermissionDecision,
   ProbeResult,
+  RegistryAgentEntry,
   SessionDetail,
+  SessionModelsState,
   SessionModesState,
   SessionSummary,
   UpdateSessionRequest,
@@ -17,8 +20,16 @@ export function fetchAcpPresets(): Promise<HarnessPreset[]> {
   return gatewayRequest("GET", "/acp/presets");
 }
 
+export function fetchAcpRegistry(refresh = false): Promise<RegistryAgentEntry[]> {
+  return gatewayRequest("GET", refresh ? "/acp/registry?refresh=true" : "/acp/registry");
+}
+
 export function fetchAcpHarnesses(): Promise<HarnessConfig[]> {
   return gatewayRequest("GET", "/acp/harnesses");
+}
+
+export function discoverAcpHarnesses(): Promise<DiscoverHarnessesResult> {
+  return gatewayRequest("POST", "/acp/harnesses/discover");
 }
 
 export function createAcpHarness(input: HarnessInput): Promise<HarnessConfig> {
@@ -99,5 +110,11 @@ export function setAcpConfigOption(
 export function setAcpMode(sessionId: string, modeId: string): Promise<SessionModesState> {
   return gatewayRequest("PUT", `/acp/sessions/${encodeURIComponent(sessionId)}/mode`, {
     mode_id: modeId,
+  });
+}
+
+export function setAcpModel(sessionId: string, modelId: string): Promise<SessionModelsState> {
+  return gatewayRequest("PUT", `/acp/sessions/${encodeURIComponent(sessionId)}/model`, {
+    model_id: modelId,
   });
 }

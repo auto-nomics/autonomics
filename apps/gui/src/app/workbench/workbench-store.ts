@@ -383,6 +383,15 @@ export function openAgentEditor(path: string, activate = true): EditorId {
   return openEditor({ kind: "agent", params: { path }, activate });
 }
 
+let configTabNonce = 0;
+
+export function openConfigEditor(tab?: string): EditorId {
+  const nextState = tab ? { tab, tabNonce: ++configTabNonce } : undefined;
+  const id = openEditor({ kind: "config", state: nextState });
+  if (nextState) patchEditorState(id, nextState);
+  return id;
+}
+
 export function openWikiEntryEditor(entryId: string, options: { title?: string; mode?: "read" | "edit"; forceNew?: boolean } = {}): EditorId {
   const matches = (editor: EditorRef) => {
     if (editor.kind !== "wiki-entry") return false;

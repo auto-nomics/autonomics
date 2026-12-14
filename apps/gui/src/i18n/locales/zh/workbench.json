@@ -1,21 +1,85 @@
 {
   "palette": {
-    "title": "命令面板",
-    "description": "Ctrl+P 打开 · 输入过滤 · 上下选择 · Enter 执行。",
-    "placeholderCommands": "选择命令…",
-    "placeholderAll": "搜索标签页或命令…",
-    "empty": "没有匹配的命令",
+    "title": "搜索与命令面板",
+    "description": "Ctrl+K 打开 · 统一搜索标签页、命令与知识库 · Tab 筛选 · Enter 执行。",
+    "placeholderAll": "搜索标签页、命令或知识库…（> 命令，# 知识库，@ 标签页）",
+    "placeholderCommands": "输入并执行命令…",
+    "placeholderWiki": "搜索知识库（BM25 全文，支持 tag:标签）…",
+    "placeholderTabs": "跳转到已打开的标签页…",
+    "empty": "没有匹配的结果",
+    "emptyCommands": "没有匹配的命令",
+    "emptyWiki": "没有匹配的知识库词条",
+    "emptyTabs": "没有匹配的已打开标签页",
+    "emptyHint": "尝试更换关键词，或按 Tab 调整筛选范围。",
+    "emptyTagsHint": "没有同时包含全部所选标签的词条。",
+    "searchingWiki": "正在检索知识库…",
+    "resultSummary": "{{count}} 条结果",
+    "seeMore": "查看更多",
+    "moreTabs": "还有 {{count}} 个已打开标签页",
+    "moreCommands": "还有 {{count}} 条命令",
+    "moreWiki": "还有 {{count}} 条知识库词条",
+    "clearScopeAria": "{{scope}}，点击显示全部",
+    "createEntry": "新建词条「{{title}}」",
     "editorCategory": "editor",
-    "editorSplitCategory": "editor (split)"
+    "editorSplitCategory": "editor (split)",
+    "scopes": {
+      "all": "全部",
+      "tabs": "标签页",
+      "commands": "命令",
+      "wiki": "知识库"
+    },
+    "sections": {
+      "tabs": "打开的标签页",
+      "commands": "命令",
+      "wiki": "知识库",
+      "wikiRecent": "最近知识库词条"
+    },
+    "badges": {
+      "currentTab": "当前标签",
+      "split": "分屏",
+      "doesNotExist": "尚不存在"
+    },
+    "categories": {
+      "view": "视图",
+      "go": "导航",
+      "agent": "Agent",
+      "research": "文献与写作",
+      "config": "设置",
+      "clipboard": "剪贴板",
+      "editor": "编辑器"
+    },
+    "filter": {
+      "label": "筛选",
+      "trigger": "筛选搜索范围与标签",
+      "scopeHeading": "范围",
+      "tagsHeading": "知识库标签",
+      "tagsAndHint": "且关系",
+      "tagsLabel": "标签",
+      "tagPlaceholder": "筛选或输入标签（回车添加）…",
+      "addTag": "按标签「{{tag}}」筛选",
+      "noTags": "输入标签名并按回车添加筛选。",
+      "removeTag": "移除标签 {{tag}}",
+      "activeCount": "已启用 {{count}} 项",
+      "clearAll": "清除全部"
+    },
+    "footer": {
+      "open": "打开",
+      "close": "关闭",
+      "move": "移动",
+      "filter": "筛选",
+      "showAll": "显示全部",
+      "commands": "命令",
+      "wiki": "知识库"
+    }
   },
   "commandCenter": {
-    "aria": "命令面板",
-    "title": "命令面板(Ctrl+P)",
+    "aria": "搜索与命令面板",
+    "title": "搜索与命令面板 (Ctrl+K)",
     "placeholder": "搜索或输入命令…"
   },
   "commands": {
-    "quickOpen": "快速切换标签页与命令",
-    "openCommandPalette": "打开命令面板",
+    "quickOpen": "统一搜索标签页、命令与知识库",
+    "openCommandPalette": "执行命令",
     "wikiSearch": "检索知识库",
     "toggleSecondarySidebar": "切换辅助侧边栏",
     "resetViewLocations": "重置视图位置",
@@ -29,6 +93,7 @@
     "openBibliography": "打开文献库",
     "openWiki": "打开知识库",
     "openWikiGraph": "打开知识图谱",
+    "newWikiEntry": "新建词条",
     "openAgents": "显示 Agent 概览",
     "openAcp": "打开外部 ACP 面板",
     "openAcpHarnesses": "配置外部 ACP Harness",
@@ -87,7 +152,7 @@
     "vfsTitle": "VFS 文件浏览器（挂载 / 容器输出 / 数据）",
     "agentsTitle": "Agent 概览(对话即编辑器标签)",
     "search": "搜索或输入命令",
-    "searchTitle": "搜索或输入命令 (Ctrl+P)",
+    "searchTitle": "搜索与命令面板 (Ctrl+K)",
     "expandSidebar": "展开侧栏",
     "collapseSidebar": "折叠侧栏",
     "expandSidebarTitle": "展开侧栏 (Ctrl+B)",
@@ -121,7 +186,7 @@
   },
   "editorArea": {
     "emptyPre": "按 ",
-    "emptyPost": " 搜索命令,或从左侧打开",
+    "emptyPost": " 搜索标签页、命令或知识库，或从左侧打开",
     "library": "文献库",
     "wiki": "知识库",
     "settings": "设置",

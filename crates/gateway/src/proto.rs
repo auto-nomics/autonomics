@@ -230,6 +230,63 @@ pub struct BibliographyArticleDetail {
     pub annotations: Vec<bib_types::Annotation>,
 }
 
+// ── Wiki ────────────────────────────────────────────────────────────────
+
+/// Summary row for one live wiki entry returned by `GET /wiki/entries`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiEntrySummary {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub alias: Vec<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub ctime: i64,
+    #[serde(default)]
+    pub mtime: i64,
+}
+
+/// Full wiki entry returned by `GET /wiki/entries/{id}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiEntryDetail {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub alias: Vec<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub ctime: i64,
+    #[serde(default)]
+    pub mtime: i64,
+}
+
+/// Reference to a linked wiki entry (`{ id, title }`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiLinkRef {
+    pub id: String,
+    pub title: String,
+}
+
+/// Outgoing and incoming wiki links returned by `GET /wiki/entries/{id}/links`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiEntryLinks {
+    #[serde(default)]
+    pub out_links: Vec<WikiLinkRef>,
+    #[serde(default)]
+    pub in_links: Vec<WikiLinkRef>,
+}
+
+/// One BM25 search hit returned by `GET /wiki/search`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WikiSearchHit {
+    pub entry_id: String,
+    pub score: f64,
+}
+
 // ── Hydration ─────────────────────────────────────────────────────────
 
 /// Identity and authoritative sole context for live and dormant agent views.

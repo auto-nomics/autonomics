@@ -9,7 +9,7 @@ use axum::{
     extract::{DefaultBodyLimit, Multipart, Path, Query, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::{delete as rdelete, get, post, put},
+    routing::{delete as rdelete, get, patch, post, put},
 };
 use std::sync::Arc;
 
@@ -189,6 +189,7 @@ pub fn router(handle: Arc<WikiHandle>) -> Router {
         .route("/tasks", get(list_tasks).post(create_task))
         .route("/artifacts", get(list_artifacts).post(create_artifact))
         .route("/entries/{id}/cells", get(get_cells).put(put_cells))
+        .route("/entries/{id}/canvas", patch(patch_canvas))
         .route("/entries", get(list_entries).post(create_entry))
         .route(
             "/entries/{id}",
@@ -976,7 +977,7 @@ async fn create_task(
     Ok(Json(json!({ "id": id })))
 }
 
-/// One cell of an entry, with its structured body.
+/// One cell of an entry, with its structured body and 2D canvas layout.
 fn cell_json(cell: &wiki::cells::Cell) -> Result<Value, ApiErr> {
     let body = wiki::cells::CellBody::parse(&cell.kind, &cell.content)
         .map_err(|cause| internal(format!("cell {}: {cause}", cell.id)))?;
@@ -986,20 +987,25 @@ fn cell_json(cell: &wiki::cells::Cell) -> Result<Value, ApiErr> {
         "kind": body.kind(),
         "body": body.as_json(),
         "stored": cell.stored,
+        "layout": cell.layout,
     }))
 }
 
 fn cells_json(
     entry: &wiki::storage::types::KnowledgeEntryData,
     cells: &[wiki::cells::Cell],
+    edges: &[wiki::cells::CanvasEdge],
 ) -> ApiResult {
     let mut out = Vec::with_capacity(cells.len());
     for cell in cells {
         out.push(cell_json(cell)?);
     }
-    Ok(Json(
-        json!({ "id": entry.id, "mtime": entry.mtime, "cells": out }),
-    ))
+    Ok(Json(json!({
+        "id": entry.id,
+        "mtime": entry.mtime,
+        "cells": out,
+        "edges": edges,
+    })))
 }
 
 /// A cell as the client sends it: an existing cell keeps its `id`, a new one
@@ -1012,20 +1018,23 @@ pub(crate) struct CellBodyIn {
     /// A stored cell belongs to the entry without being shown in its flow.
     #[serde(default)]
     stored: bool,
+    #[serde(default)]
+    layout: wiki::cells::CellLayout,
 }
 
-/// The cells of an entry, in order. An entry that has none yet reports its
-/// whole body as a single Markdown cell, so every entry reads the same way.
+/// The cells and canvas edges of an entry. An entry that has none yet reports
+/// its whole body as a single Markdown cell, so every entry reads the same way.
 #[utoipa::path(method(get), path = "/api/v1/wiki/entries/{id}/cells", tag = "wiki-cells",
     operation_id = "wiki_get_cells",
-    summary = "The cells of an entry, in order",
+    summary = "The cells and canvas edges of an entry",
     params(("id" = String, Path, description = "Entry id")),
-    responses((status = 200, description = "Cells", body = crate::wiki_openapi::CellsResponse, content_type = "application/json"), (status = 400, description = "Invalid input", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry not found", body = ApiError, content_type = "application/json")),
+    responses((status = 200, description = "Cells and canvas edges", body = crate::wiki_openapi::CellsResponse, content_type = "application/json"), (status = 400, description = "Invalid input", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry not found", body = ApiError, content_type = "application/json")),
 )]
 async fn get_cells(State(handle): State<Arc<WikiHandle>>, Path(id): Path<String>) -> ApiResult {
     let id = parse_uuid(&id, "entry")?;
     let entry = handle.get_entry(id).await.map_err(api_err)?;
     let mut cells = handle.list_cells(id).await.map_err(api_err)?;
+    let edges = handle.list_edges(id).await.map_err(api_err)?;
     if cells.is_empty() && !entry.content.trim().is_empty() {
         cells.push(wiki::cells::Cell {
             id: String::new(),
@@ -1033,19 +1042,21 @@ async fn get_cells(State(handle): State<Arc<WikiHandle>>, Path(id): Path<String>
             kind: "md".into(),
             content: entry.content.clone(),
             stored: false,
+            layout: Default::default(),
         });
     }
-    cells_json(&entry, &cells)
+    cells_json(&entry, &cells, &edges)
 }
 
-/// Replace every cell of an entry. The entry body becomes the cells joined
-/// in order, so search, links and version history keep working on it.
+/// Replace every cell (and optionally every edge) of an entry. The entry body
+/// becomes the cells joined in order, so search, links and version history keep
+/// working on it.
 #[utoipa::path(method(put), path = "/api/v1/wiki/entries/{id}/cells", tag = "wiki-cells",
     operation_id = "wiki_put_cells",
-    summary = "Replace every cell of an entry",
+    summary = "Replace every cell (and optionally every edge) of an entry",
     params(("id" = String, Path, description = "Entry id")),
     request_body(content = crate::wiki::PutCellsBody, content_type = "application/json"),
-    responses((status = 200, description = "Saved cells", body = crate::wiki_openapi::CellsResponse, content_type = "application/json"), (status = 400, description = "Invalid input", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry or cell kind not found", body = ApiError, content_type = "application/json"), (status = 409, description = "Stale mtime; someone else saved first", body = ApiError, content_type = "application/json")),
+    responses((status = 200, description = "Saved cells and canvas edges", body = crate::wiki_openapi::CellsResponse, content_type = "application/json"), (status = 400, description = "Invalid input", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry or cell kind not found", body = ApiError, content_type = "application/json"), (status = 409, description = "Stale mtime; someone else saved first", body = ApiError, content_type = "application/json")),
 )]
 async fn put_cells(
     State(handle): State<Arc<WikiHandle>>,
@@ -1057,6 +1068,14 @@ async fn put_cells(
         return Err(error(
             StatusCode::BAD_REQUEST,
             "An entry can hold at most 2,000 cells",
+        ));
+    }
+    if let Some(edges) = &body.edges
+        && edges.len() > 4_000
+    {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "An entry can hold at most 4,000 edges",
         ));
     }
     let mut cells = Vec::with_capacity(body.cells.len());
@@ -1077,14 +1096,16 @@ async fn put_cells(
                 )
             })?,
             stored: cell.stored,
+            layout: cell.layout,
         });
     }
     let entry = handle
-        .set_cells(id, cells, body.mtime)
+        .set_cells_and_edges(id, cells, body.edges, body.mtime)
         .await
         .map_err(api_err)?;
     let cells = handle.list_cells(id).await.map_err(api_err)?;
-    cells_json(&entry, &cells)
+    let edges = handle.list_edges(id).await.map_err(api_err)?;
+    cells_json(&entry, &cells, &edges)
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -1092,6 +1113,51 @@ pub(crate) struct PutCellsBody {
     /// The `mtime` the caller read; a mismatch means someone else saved first.
     mtime: i64,
     cells: Vec<CellBodyIn>,
+    #[serde(default)]
+    edges: Option<Vec<wiki::cells::CanvasEdgeInput>>,
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub(crate) struct PatchCanvasBody {
+    expected_mtime: Option<i64>,
+    #[serde(default)]
+    cell_layouts: Vec<wiki::cells::CellLayoutPatch>,
+    #[serde(default)]
+    edges_upsert: Vec<wiki::cells::CanvasEdgeInput>,
+    #[serde(default)]
+    edge_ids_delete: Vec<String>,
+}
+
+/// Lightweight incremental update for 2D cell coordinates/sizes/colors and
+/// edges/annotations. Advances `mtime` without rebuilding BM25 or appending
+/// content version snapshots.
+#[utoipa::path(method(patch), path = "/api/v1/wiki/entries/{id}/canvas", tag = "wiki-cells",
+    operation_id = "wiki_patch_canvas",
+    summary = "Incrementally update 2D canvas layouts and edges",
+    params(("id" = String, Path, description = "Entry id")),
+    request_body(content = crate::wiki::PatchCanvasBody, content_type = "application/json"),
+    responses((status = 200, description = "Updated canvas state", body = crate::wiki_openapi::PatchCanvasResponse, content_type = "application/json"), (status = 400, description = "Invalid input", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry not found", body = ApiError, content_type = "application/json"), (status = 409, description = "Stale mtime; someone else saved first", body = ApiError, content_type = "application/json")),
+)]
+async fn patch_canvas(
+    State(handle): State<Arc<WikiHandle>>,
+    Path(id): Path<String>,
+    Json(body): Json<PatchCanvasBody>,
+) -> ApiResult {
+    let id = parse_uuid(&id, "entry")?;
+    let patch = wiki::cells::CanvasPatch {
+        cell_layouts: body.cell_layouts,
+        edges_upsert: body.edges_upsert,
+        edge_ids_delete: body.edge_ids_delete,
+    };
+    let (mtime, edges) = handle
+        .patch_canvas(id, body.expected_mtime, patch)
+        .await
+        .map_err(api_err)?;
+    Ok(Json(json!({
+        "id": id.to_string(),
+        "mtime": mtime,
+        "edges": edges,
+    })))
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]

@@ -2,9 +2,10 @@
 // Verifies:
 // 1. Settings -> Models no longer mixes ACP providers into LLM model config.
 // 2. External ACP has its own Activity Bar container, sidebar, harness management
-//    tab (presets + draft/saved probe + CRUD), and dedicated session tab.
+//    tab (36-harness Orca catalog + Scan local harnesses + live ACP Registry +
+//    draft/saved probe with clickable auth methods + CRUD), and dedicated session tab.
 // 3. ACP session tab renders tool calls with inline diff, interactive Decision Gate
-//    permission approval, dynamic ACP configOptions switching, and composer actions.
+//    permission approval, dynamic ACP configOptions & legacy model switching.
 // Run with: node tests/acp-workspace.mjs
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
@@ -14,7 +15,7 @@ import { existsSync } from 'node:fs';
 const origin = 'http://127.0.0.1:1447';
 const server = spawn(
   process.execPath,
-  ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1447', '--strictPort'],
+  ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1447', '--strictPort', '--bypass-lock'],
   { stdio: ['ignore', 'pipe', 'pipe'] },
 );
 
@@ -44,7 +45,6 @@ try {
     console.error('PAGE ERROR', e.stack);
   });
 
-  // Force English locale for deterministic assertions.
   await page.addInitScript(() => {
     localStorage.setItem('autonomics.lang', 'en');
   });
@@ -52,14 +52,90 @@ try {
   const presets = [
     {
       id: 'claude-code',
-      name: 'Claude Code (ACP)',
+      name: 'Claude Code',
       description: 'Official Claude Agent ACP adapter.',
+      category: 'flagship',
       command: 'claude-agent-acp',
       args: [],
+      fallback_command: 'npx',
+      fallback_args: ['-y', '@agentclientprotocol/claude-agent-acp'],
       env: { CLAUDE_AGENT_ACP_PROTOCOL: 'v1' },
       env_remove: ['CLAUDECODE'],
       detected: true,
+      availability: 'native',
+      host_cli_detected: true,
       resolved_path: '/usr/local/bin/claude-agent-acp',
+      install_hint: 'npm i -g @agentclientprotocol/claude-agent-acp',
+      supports_wire_permission_modes: false,
+    },
+    {
+      id: 'antigravity',
+      name: 'Google Antigravity',
+      description: 'Google Antigravity CLI (`agy acp`).',
+      category: 'flagship',
+      command: 'agy',
+      args: ['acp'],
+      fallback_command: null,
+      fallback_args: [],
+      env: { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' },
+      env_remove: [],
+      detected: true,
+      availability: 'native',
+      host_cli_detected: false,
+      resolved_path: '/home/wjx/.local/bin/agy',
+      install_hint: 'Install agy',
+      supports_wire_permission_modes: true,
+    },
+    {
+      id: 'codex',
+      name: 'Codex',
+      description: 'OpenAI Codex via codex-acp.',
+      category: 'flagship',
+      command: 'codex-acp',
+      args: [],
+      fallback_command: 'npx',
+      fallback_args: ['-y', '@agentclientprotocol/codex-acp'],
+      env: {},
+      env_remove: [],
+      detected: false,
+      availability: 'fallback',
+      host_cli_detected: true,
+      resolved_path: '/usr/bin/npx',
+      install_hint: 'npm i -g @agentclientprotocol/codex-acp',
+      supports_wire_permission_modes: false,
+    },
+    {
+      id: 'dsh',
+      name: 'DeepSeek Harness',
+      description: 'DeepSeek Harness via dsh --profile acp.',
+      category: 'flagship',
+      command: 'dsh',
+      args: ['--profile', 'acp'],
+      fallback_command: null,
+      fallback_args: [],
+      env: { DSH_PERMISSION_MODE: 'danger-full-access' },
+      env_remove: ['DSH_PERMISSION_MODE'],
+      detected: false,
+      availability: 'unavailable',
+      host_cli_detected: false,
+      resolved_path: null,
+      install_hint: 'Install DeepSeek Harness CLI',
+      supports_wire_permission_modes: false,
+    },
+  ];
+  const registry = [
+    {
+      id: 'fast-agent',
+      name: 'fast-agent',
+      version: '0.10.66',
+      description: 'Code and build agents with multi-provider support.',
+      repository: 'https://github.com/evalstate/fast-agent',
+      distribution: 'uvx',
+      command: 'uvx',
+      args: ['fast-agent-acp==0.10.66', '-x'],
+      env: { FAST_AGENT_MODEL: 'codexplan' },
+      runnable: true,
+      archive_url: null,
     },
   ];
   let harnesses = [];
@@ -120,8 +196,36 @@ try {
     if (path === '/acp/presets' && method === 'GET') {
       return route.fulfill({ json: presets });
     }
+    if (path === '/acp/registry' && method === 'GET') {
+      calls.push({ method, path });
+      return route.fulfill({ json: registry });
+    }
     if (path === '/acp/harnesses' && method === 'GET') {
       return route.fulfill({ json: harnesses });
+    }
+    if (path === '/acp/harnesses/discover' && method === 'POST') {
+      calls.push({ method, path });
+      const now = Date.now();
+      const added = [
+        {
+          id: 'harness-agy',
+          name: 'Google Antigravity',
+          preset: 'antigravity',
+          command: 'agy',
+          args: ['acp'],
+          env: { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' },
+          env_remove: [],
+          default_cwd: null,
+          auth_method: null,
+          permission_mode: 'ask',
+          attach_mcp: true,
+          enabled: true,
+          created_at: now,
+          updated_at: now,
+        },
+      ];
+      harnesses = [...harnesses, ...added];
+      return route.fulfill({ json: { added, skipped_existing: [], scanned: 36 } });
     }
     if (path === '/acp/probe' && method === 'POST') {
       calls.push({ method, path, body: req.postDataJSON() });
@@ -130,18 +234,21 @@ try {
           ok: true,
           latency_ms: 28,
           protocol_version: 1,
-          agent_info: { name: 'claude-agent-acp', title: 'Claude Agent', version: '0.115.1' },
+          agent_info: { name: 'Antigravity ACP Server', title: 'Antigravity', version: '1.5.30' },
           capabilities: {
             load_session: true,
             resume_session: true,
             close_session: true,
-            fork_session: false,
+            fork_session: true,
+            additional_directories: true,
             prompt_image: true,
             prompt_embedded_context: true,
             mcp_http: true,
             mcp_sse: false,
           },
-          auth_methods: [],
+          auth_methods: [
+            { id: 'oauth-personal', name: 'Continue with Google', description: 'Google OAuth' },
+          ],
           stderr: ['ready'],
           error: null,
         },
@@ -169,9 +276,10 @@ try {
       const summary = {
         id: 'sess-1',
         harness_id: body.harness_id,
-        harness_name: h?.name ?? 'Claude Code (ACP)',
+        harness_name: h?.name ?? 'Claude Code',
         title: body.title || 'Genomics Analysis',
         cwd: body.cwd || '/tmp/study',
+        additional_dirs: body.additional_dirs ?? [],
         external_session_id: 'ext-1',
         permission_mode: body.permission_mode ?? 'ask',
         attach_mcp: body.attach_mcp ?? true,
@@ -187,7 +295,7 @@ try {
       details['sess-1'] = {
         ...summary,
         agent_info: { name: 'claude-agent-acp', title: 'Claude Agent', version: '0.115.1' },
-        capabilities: { mcp_http: true, load_session: true, resume_session: true, close_session: true, fork_session: false, prompt_image: true, prompt_embedded_context: true, mcp_sse: false },
+        capabilities: { mcp_http: true, load_session: true, resume_session: true, close_session: true, fork_session: false, additional_directories: true, prompt_image: true, prompt_embedded_context: true, mcp_sse: false },
         config_options: [
           {
             id: 'model',
@@ -199,8 +307,19 @@ try {
               { value: 'opus', name: 'Claude Opus' },
             ],
           },
+          {
+            id: 'effort',
+            name: 'Effort',
+            category: 'thought_level',
+            current_value: 'default',
+            options: [
+              { value: 'default', name: 'Default' },
+              { value: 'high', name: 'High' },
+            ],
+          },
         ],
         modes: null,
+        models: null,
         available_commands: [{ name: 'compact', description: 'Compact harness context' }],
         plan: [{ content: 'Run differential expression script', status: 'in_progress', priority: 'high' }],
         usage: { used: 1200, size: 200000 },
@@ -258,7 +377,8 @@ try {
     if (path === '/acp/sessions/sess-1/config' && method === 'PUT') {
       const body = req.postDataJSON();
       calls.push({ method, path, body });
-      details['sess-1'].config_options[0].current_value = body.value;
+      const opt = details['sess-1'].config_options.find((item) => item.id === body.config_id);
+      if (opt) opt.current_value = body.value;
       return route.fulfill({ json: details['sess-1'].config_options });
     }
 
@@ -269,45 +389,95 @@ try {
   await page.goto(origin, { waitUntil: 'domcontentloaded' });
   await page.locator('main[data-workbench]').waitFor();
 
-  // 1. Settings -> Models must NOT contain legacy ACP provider add buttons.
+  // 1. Settings panel includes the unified ACP Harnesses section, while Models stays free of legacy ACP buttons.
   const rail = page.locator('nav').first();
   await rail.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('heading', { name: 'Providers' }).waitFor();
+  await page.locator('[data-settings-nav="acp"]').waitFor();
   assert.equal(await page.getByRole('button', { name: /Add DeepSeek ACP/i }).count(), 0);
   assert.equal(await page.getByRole('button', { name: /Add Claude Code ACP/i }).count(), 0);
 
-  // 2. Open independent External ACP sidebar -> Configure ACP harnesses tab.
+  // 2. External ACP sidebar -> Configure ACP harnesses routes into the same unified Settings -> ACP section.
   await rail.getByRole('button', { name: 'External ACP', exact: true }).click();
   await page.getByRole('button', { name: 'Configure ACP harnesses' }).click();
-  await page.getByRole('heading', { name: 'External ACP Harnesses' }).waitFor();
+  const acpBlock = page.locator('[data-settings-block="acp"]');
+  await acpBlock.getByRole('heading', { name: 'ACP Harnesses' }).waitFor();
+  await acpBlock.getByRole('heading', { name: 'Installed' }).waitFor();
+  await acpBlock.getByText('3 detected').waitFor();
+  await acpBlock.getByRole('heading', { name: 'Available to install' }).waitFor();
+  await acpBlock.getByText('1 agents').waitFor();
+  await acpBlock.getByText('DeepSeek Harness').waitFor();
+  // Must stay inside the single Settings workbench tab (no duplicate ACP Harnesses editor tab).
+  const editorTabs = page.getByRole('tablist', { name: 'Editor tabs' });
+  assert.equal(await editorTabs.getByText('Settings', { exact: true }).count(), 1);
+  assert.equal(await editorTabs.getByText('ACP Harnesses', { exact: true }).count(), 0);
 
-  // Select Claude Code preset, probe draft, and save.
-  await page.getByRole('button', { name: 'Use preset' }).first().click();
-  await page.getByRole('button', { name: 'Probe', exact: true }).click();
-  await page.getByText(/ACP v1 handshake OK/i).waitFor();
-  await page.getByText('Claude Agent v0.115.1').waitFor();
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await page.getByRole('button', { name: 'New session', exact: true }).waitFor();
+  // Test Scan & import auto-discovery.
+  await acpBlock.getByRole('button', { name: 'Scan & import' }).click();
+  await acpBlock.getByRole('button', { name: 'New session', exact: true }).waitFor();
+  assert.ok(calls.some((c) => c.path === '/acp/harnesses/discover'));
 
-  // 3. Create an ACP session from the configured harness.
-  await page.getByRole('button', { name: 'New session', exact: true }).click();
+  // Test live ACP Registry toggle inside Available to install loads community/vendor agents.
+  await acpBlock.getByRole('button', { name: 'ACP Registry' }).click();
+  await acpBlock.getByText('fast-agent', { exact: true }).waitFor();
+  assert.ok(calls.some((c) => c.path === '/acp/registry'));
+
+  // Switch back to Built-in, expand Claude Code inline, probe & pick auth method, add & enable.
+  await acpBlock.getByRole('button', { name: 'Built-in' }).click();
+  await acpBlock.getByRole('button', { name: /Claude Code/i }).click();
+  await acpBlock.getByRole('button', { name: 'Probe', exact: true }).click();
+  await acpBlock.getByText(/ACP v1 handshake OK/i).waitFor();
+  await acpBlock.getByRole('button', { name: /Continue with Google \(oauth-personal\)/ }).click();
+  await acpBlock.getByRole('button', { name: 'Add & enable', exact: true }).click();
+  assert.equal(
+    calls.find((c) => c.method === 'POST' && c.path === '/acp/harnesses')?.body?.auth_method,
+    'oauth-personal',
+  );
+
+  // Expand DeepSeek Harness in Available to install to verify inline Permissions & Command helper text.
+  await acpBlock.getByRole('button', { name: /DeepSeek Harness/i }).click();
+  await acpBlock.getByText(/enter the full path to its executable/i).waitFor();
+
+  // 3. Create an ACP session from a configured harness.
+  await acpBlock.getByRole('button', { name: 'New session', exact: true }).first().click();
   await page.getByRole('button', { name: 'Create & open' }).click();
 
-  // 4. Verify independent ACP session workspace renders diff, plan, Decision Gate & configOptions.
-  await page.getByText('Permission approval required').waitFor();
-  await page.getByText('Run Rscript analysis.R').waitFor();
-  await page.getByText('alpha <- 0.01').waitFor();
-  await page.getByText(/Execution plan \(0\/1\)/).waitFor();
+  // 4. Verify the ACP session reuses the shared agent transcript + composer + inspector:
+  //    decision gate, work container with the tool diff, composer model pill,
+  //    and the sidebar inspector tab (overview, shared AgentPlan, settings, view toggles).
+  const sessionView = page.locator('[data-acp-session="sess-1"]');
+  await sessionView.getByText('Permission approval required').waitFor();
+  await sessionView.getByText('Run Rscript analysis.R').waitFor();
+  assert.equal(await sessionView.getByTestId('composer-model-label').textContent(), 'Claude Sonnet');
+  assert.equal(await sessionView.getByLabel('Model', { exact: true }).count(), 0, 'model lives in the composer pill, not a header select');
+  // Consecutive tool steps fold into the shared work container (collapsed by default).
+  await sessionView.locator('[data-slot="work-trigger"]').first().click();
+  await sessionView.getByText('alpha <- 0.01').waitFor();
 
-  // Switch ACP config option live via the header select.
-  await page.getByLabel('Model', { exact: true }).selectOption('opus');
+  // Sidebar Session settings tab mounts AcpInspector with the shared AgentPlan and view toggles.
+  await page.getByRole('tab', { name: 'Session settings' }).click();
+  const inspector = page.locator('#acp-sidebar-overview');
+  await inspector.getByText('0 / 1 completed').waitFor();
+  await inspector.getByText('Run differential expression script').waitFor();
+  await inspector.getByText('Collapse thinking').waitFor();
+
+  await sessionView.getByRole('button', { name: 'Switch model' }).click();
+  await page.locator('[data-model-option="acp:Claude Opus"]').click();
   assert.deepEqual(
-    calls.find((c) => c.path === '/acp/sessions/sess-1/config')?.body,
+    calls.find((c) => c.path === '/acp/sessions/sess-1/config' && c.body?.config_id === 'model')?.body,
     { config_id: 'model', value: 'opus' },
   );
 
-  // Approve pending permission via Decision Gate card.
-  await page.getByRole('button', { name: 'Allow once' }).click();
+  // Composer reasoning-effort pill reuses AgentComposer's built-in effort switcher.
+  assert.equal(await sessionView.getByTestId('composer-effort-label').textContent(), 'Default');
+  await sessionView.getByRole('button', { name: 'Reasoning effort' }).click();
+  await page.locator('[data-effort-option="high"]').click();
+  assert.deepEqual(
+    calls.find((c) => c.path === '/acp/sessions/sess-1/config' && c.body?.config_id === 'effort')?.body,
+    { config_id: 'effort', value: 'high' },
+  );
+
+  await sessionView.getByRole('button', { name: 'Allow once' }).click();
   assert.deepEqual(
     calls.find((c) => c.path === '/acp/sessions/sess-1/permissions/perm-1')?.body,
     { outcome: 'selected', option_id: 'allow-once' },

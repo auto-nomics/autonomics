@@ -122,6 +122,9 @@ impl App {
                     self.state.delete_agent_confirm = true;
                 }
             }
+            CommandAction::AcpPanel => {
+                self.open_acp_panel();
+            }
             CommandAction::VfsBrowser => {
                 self.open_vfs_browser();
             }
@@ -137,6 +140,9 @@ impl App {
             }
             CommandAction::BibliographyPanel => {
                 self.open_bibliography();
+            }
+            CommandAction::WikiBrowser => {
+                self.open_wiki_browser();
             }
             CommandAction::ToggleCollapseThinking => {
                 self.state.display_settings.toggle_thinking();

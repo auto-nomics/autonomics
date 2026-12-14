@@ -23,6 +23,6 @@ export { AgentTranscript } from "./agent-transcript";
 export { QueuedMessages } from "./queued-messages";
 export { TokenUsageBadge } from "./token-usage";
 export { AgentComposer, EFFORT_OPTIONS, effortLabel, modelPillLabel, modelShortLabel } from "./composer";
-export { AgentInspector } from "./inspector";
+export { AgentInspector, AgentPlan, InspectorHeading, InspectorViewToggles } from "./inspector";
 export { AgentDialogs, openAgentDialog, type AgentDialogKind } from "./dialogs";
 export { layoutSideOpen, readAgentLayout, writeAgentLayout } from "./agent-layout";

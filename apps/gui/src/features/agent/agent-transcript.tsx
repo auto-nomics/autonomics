@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   AlertTriangle,
@@ -6,6 +6,7 @@ import {
   ArrowUp,
   Brain,
   CheckCircle2,
+  ChevronRight,
   Copy,
   GitFork,
   Terminal,
@@ -21,6 +22,7 @@ import { useAgentMarkdown } from "./agent-markdown";
 import { IntelligentResponse } from "./intelligent-response";
 import type { ChatItem } from "@/types";
 import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -267,7 +269,7 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, dis
               <TraceIcon>
                 <Wrench className="size-3.5" />
               </TraceIcon>
-              <TraceTitle>{name}</TraceTitle>
+              <TraceTitle>{message.label ?? name}</TraceTitle>
               {input && (
                 <TraceDescription className="min-w-0 shrink max-w-[min(32rem,55vw)] truncate text-xs">
                   {inputJson ? <ToolPayloadPreview value={inputJson} /> : preview(input)}
@@ -340,11 +342,29 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, dis
           ? t("message.agentFromLabel", { from: message.originFrom })
           : t("message.agentLabel")
         : t("message.systemLabel");
+    const open = expanded[message.id] ?? false;
     return (
-      <div className="mx-auto max-w-[85%] rounded-lg border border-border/60 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-        <span className="mr-2 font-medium">{label}</span>
-        <span className="whitespace-pre-wrap">{message.text}</span>
-      </div>
+      <Collapsible
+        open={open}
+        onOpenChange={(next) => onToggle(message.id, next)}
+        className="mx-auto max-w-[85%] rounded-lg border border-border/60 bg-muted/40 text-xs text-muted-foreground"
+      >
+        <CollapsibleTrigger
+          type="button"
+          className="flex w-full cursor-pointer items-center gap-1.5 px-3 py-1.5 text-left transition-colors hover:text-foreground"
+        >
+          <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
+          <span className="shrink-0 font-medium">{label}</span>
+          {!open && message.text && (
+            <span className="min-w-0 truncate opacity-80">{preview(message.text)}</span>
+          )}
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          <div className="border-t border-border/40 px-3 py-2 whitespace-pre-wrap break-words">
+            {message.text}
+          </div>
+        </CollapsibleContent>
+      </Collapsible>
     );
   }
 
@@ -379,6 +399,9 @@ export type TranscriptAreaProps = {
   className?: string;
   viewportClassName?: string;
   contentClassName?: string;
+  /** Extra rows mounted after the last message — decision gates and other
+   *  live controls that belong to the tail of the transcript. */
+  trailing?: ReactNode;
 };
 
 export function TranscriptArea({
@@ -404,6 +427,7 @@ export function TranscriptArea({
   className,
   viewportClassName,
   contentClassName,
+  trailing,
 }: TranscriptAreaProps) {
   const { t } = useTranslation("agent");
   const body = historyLoading ? (
@@ -462,6 +486,7 @@ export function TranscriptArea({
       {empty && (
         <div className="p-6 text-center text-sm text-muted-foreground">{emptyMessage ?? t("transcript.empty")}</div>
       )}
+      {trailing}
     </>
   );
 
@@ -507,6 +532,7 @@ export function AgentTranscript({
   className,
   viewportClassName,
   contentClassName,
+  trailing,
 }: {
   messages: ChatItem[];
   historyLoading: boolean;
@@ -519,6 +545,7 @@ export function AgentTranscript({
   className?: string;
   viewportClassName?: string;
   contentClassName?: string;
+  trailing?: ReactNode;
 }) {
   const { t } = useTranslation("agent");
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -684,6 +711,7 @@ export function AgentTranscript({
         autoHeight={autoHeight}
         viewportClassName={viewportClassName}
         contentClassName={contentClassName}
+        trailing={trailing}
       />
     </div>
   );

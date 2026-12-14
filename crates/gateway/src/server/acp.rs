@@ -2,10 +2,10 @@
 
 use axum::Json;
 use axum::Router;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post, put};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::error::{GatewayError, GatewayResult};
 use super::state::GatewayState;
@@ -13,8 +13,10 @@ use super::state::GatewayState;
 pub(super) fn routes() -> Router<GatewayState> {
     Router::new()
         .route("/acp/presets", get(list_presets))
+        .route("/acp/registry", get(list_registry))
         .route("/acp/probe", post(probe_draft))
         .route("/acp/harnesses", get(list_harnesses).post(create_harness))
+        .route("/acp/harnesses/discover", post(discover_harnesses))
         .route(
             "/acp/harnesses/{id}",
             put(update_harness).delete(delete_harness),
@@ -36,6 +38,13 @@ pub(super) fn routes() -> Router<GatewayState> {
         )
         .route("/acp/sessions/{id}/config", put(set_config_option))
         .route("/acp/sessions/{id}/mode", put(set_mode))
+        .route("/acp/sessions/{id}/model", put(set_model))
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct RegistryQuery {
+    #[serde(default)]
+    pub refresh: bool,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -66,6 +75,42 @@ pub(crate) async fn list_presets(
     State(state): State<GatewayState>,
 ) -> Json<Vec<acp::HarnessPreset>> {
     Json(state.acp.list_presets())
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/acp/registry",
+    tag = "acp",
+    params(("refresh" = Option<bool>, Query, description = "Force bypass the 1-hour registry cache")),
+    responses((status = 200, body = Vec<acp::RegistryAgentEntry>))
+)]
+pub(crate) async fn list_registry(
+    State(state): State<GatewayState>,
+    Query(query): Query<RegistryQuery>,
+) -> GatewayResult<Json<Vec<acp::RegistryAgentEntry>>> {
+    let entries = state
+        .acp
+        .list_registry(query.refresh)
+        .await
+        .map_err(map_err)?;
+    Ok(Json(entries))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/harnesses/discover",
+    tag = "acp",
+    responses((status = 200, body = acp::DiscoverHarnessesResult))
+)]
+pub(crate) async fn discover_harnesses(
+    State(state): State<GatewayState>,
+) -> GatewayResult<Json<acp::DiscoverHarnessesResult>> {
+    let result = state
+        .acp
+        .discover_and_import_harnesses()
+        .await
+        .map_err(map_err)?;
+    Ok(Json(result))
 }
 
 #[utoipa::path(
@@ -359,4 +404,25 @@ pub(crate) async fn set_mode(
         .await
         .map_err(map_err)?;
     Ok(Json(modes))
+}
+
+#[utoipa::path(
+    put,
+    path = "/api/v1/acp/sessions/{id}/model",
+    tag = "acp",
+    params(("id" = String, Path, description = "ACP Session ID")),
+    request_body = acp::SetModelRequest,
+    responses((status = 200, body = acp::SessionModelsState))
+)]
+pub(crate) async fn set_model(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+    Json(req): Json<acp::SetModelRequest>,
+) -> GatewayResult<Json<acp::SessionModelsState>> {
+    let models = state
+        .acp
+        .set_model(&id, req.model_id)
+        .await
+        .map_err(map_err)?;
+    Ok(Json(models))
 }

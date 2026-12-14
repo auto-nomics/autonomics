@@ -78,14 +78,37 @@ CREATE INDEX IF NOT EXISTS idx_entry_citations_citekey ON entry_citations(citeke
 
 -- 词条正文由 cell 组成;cell 是正文的事实来源,entries.content 只是投影。
 CREATE TABLE IF NOT EXISTS wiki_cells (
-    id       TEXT PRIMARY KEY NOT NULL,
-    entry_id TEXT NOT NULL,
-    position INTEGER NOT NULL,
-    kind     TEXT NOT NULL,
-    content  TEXT NOT NULL,
-    stored   INTEGER NOT NULL DEFAULT 0
+    id        TEXT PRIMARY KEY NOT NULL,
+    entry_id  TEXT NOT NULL,
+    position  INTEGER NOT NULL,
+    kind      TEXT NOT NULL,
+    content   TEXT NOT NULL,
+    stored    INTEGER NOT NULL DEFAULT 0,
+    x         REAL,
+    y         REAL,
+    width     REAL,
+    height    REAL,
+    color     TEXT NOT NULL DEFAULT '',
+    z_index   INTEGER NOT NULL DEFAULT 0,
+    collapsed INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_wiki_cells_entry ON wiki_cells(entry_id, position);
+
+-- 画布边:连接同一词条内的两个可见 cell,可附带关系批注(label)。
+CREATE TABLE IF NOT EXISTS wiki_edges (
+    id           TEXT PRIMARY KEY NOT NULL,
+    entry_id     TEXT NOT NULL,
+    from_cell_id TEXT NOT NULL,
+    from_side    TEXT NOT NULL DEFAULT 'auto',
+    from_end     TEXT NOT NULL DEFAULT 'none',
+    to_cell_id   TEXT NOT NULL,
+    to_side      TEXT NOT NULL DEFAULT 'auto',
+    to_end       TEXT NOT NULL DEFAULT 'arrow',
+    label        TEXT NOT NULL DEFAULT '',
+    color        TEXT NOT NULL DEFAULT '',
+    style        TEXT NOT NULL DEFAULT 'bezier'
+);
+CREATE INDEX IF NOT EXISTS idx_wiki_edges_entry ON wiki_edges(entry_id);
 
 CREATE TABLE IF NOT EXISTS search_docs (
     entry_id TEXT PRIMARY KEY NOT NULL,
@@ -544,6 +567,11 @@ impl WikiEntryStorage for TursoWikiStorage {
                 )
                 .await?;
                 conn.execute(
+                    "DELETE FROM wiki_edges WHERE entry_id = ?1",
+                    turso::params![id.clone()],
+                )
+                .await?;
+                conn.execute(
                     "DELETE FROM wiki_cells WHERE entry_id = ?1",
                     turso::params![id.clone()],
                 )
@@ -850,8 +878,20 @@ impl WikiEntryStorage for TursoWikiStorage {
         cells: &[crate::cells::CellInput],
         expected_revision: Option<i64>,
     ) -> Result<()> {
+        self.set_cells_and_edges_checked(entry, cells, None, expected_revision)
+            .await
+    }
+
+    async fn set_cells_and_edges_checked(
+        &self,
+        entry: KnowledgeEntryData,
+        cells: &[crate::cells::CellInput],
+        edges: Option<&[crate::cells::CanvasEdgeInput]>,
+        expected_revision: Option<i64>,
+    ) -> Result<()> {
         let entry = normalize_entry(entry)?;
         let cells = crate::cells::materialize(cells)?;
+        let edges_owned = edges.map(|e| e.to_vec());
         let conn = self.locked().await;
         run_in_txn(&conn, |conn| {
             Box::pin(async move {
@@ -862,14 +902,178 @@ impl WikiEntryStorage for TursoWikiStorage {
                     protect_cell_anchors(conn, &entry.id, &cells).await?;
                 }
                 let cells = split_embedded_cells_in_txn(conn, &entry.id, cells).await?;
+                let visible_ids: HashSet<&str> = cells
+                    .iter()
+                    .filter(|c| !c.stored)
+                    .map(|c| c.id.as_str())
+                    .collect();
                 let entry = KnowledgeEntryData {
                     content: crate::cells::project(&cells),
                     ..entry
                 };
                 replace_cells(conn, &entry.id, &cells).await?;
+                if let Some(edge_inputs) = edges_owned {
+                    let edges = crate::cells::materialize_edges(&edge_inputs, &visible_ids)?;
+                    replace_edges(conn, &entry.id, &edges).await?;
+                } else {
+                    prune_dangling_edges(conn, &entry.id, &visible_ids).await?;
+                }
                 update_entry_row(conn, &entry).await?;
                 write_derived(conn, &entry).await?;
                 Ok(())
+            })
+        })
+        .await
+    }
+
+    async fn list_edges(&self, id: uuid::Uuid) -> Result<Vec<crate::cells::CanvasEdge>> {
+        let conn = self.locked().await;
+        load_edges(&conn, &id.to_string()).await
+    }
+
+    async fn patch_canvas(
+        &self,
+        id: uuid::Uuid,
+        expected_mtime: Option<i64>,
+        new_mtime: i64,
+        patch: &crate::cells::CanvasPatch,
+    ) -> Result<Vec<crate::cells::CanvasEdge>> {
+        let entry_id = id.to_string();
+        let patch = patch.clone();
+        let conn = self.locked().await;
+        run_in_txn(&conn, |conn| {
+            Box::pin(async move {
+                let mut rows = conn
+                    .query(
+                        "SELECT mtime FROM entries WHERE id = ?1 AND deleted_at IS NULL",
+                        turso::params![entry_id.as_str()],
+                    )
+                    .await?;
+                let row = rows
+                    .next()
+                    .await?
+                    .ok_or_else(|| Error::NotFound(entry_id.clone()))?;
+                let current_mtime = int_col(&row, 0)?;
+                drop(rows);
+                if expected_mtime.is_some_and(|expected| expected != current_mtime) {
+                    return Err(Error::Stale);
+                }
+
+                // 1. 更新 cell 布局列（不触发投影、BM25 或版本快照）
+                for layout in &patch.cell_layouts {
+                    let mut rows = conn
+                        .query(
+                            "SELECT x, y, width, height, color, z_index, collapsed
+                             FROM wiki_cells WHERE id = ?1 AND entry_id = ?2",
+                            turso::params![layout.id.as_str(), entry_id.as_str()],
+                        )
+                        .await?;
+                    let Some(row) = rows.next().await? else {
+                        continue;
+                    };
+                    let cur_x = opt_real_col(&row, 0)?;
+                    let cur_y = opt_real_col(&row, 1)?;
+                    let cur_w = opt_real_col(&row, 2)?;
+                    let cur_h = opt_real_col(&row, 3)?;
+                    let cur_color = text_col(&row, 4)?;
+                    let cur_z = int_col(&row, 5)?;
+                    let cur_collapsed = int_col(&row, 6)? != 0;
+                    drop(rows);
+
+                    let next_x = layout.x.or(cur_x);
+                    let next_y = layout.y.or(cur_y);
+                    let next_w = layout.width.or(cur_w);
+                    let next_h = if layout.clear_height {
+                        None
+                    } else {
+                        layout.height.or(cur_h)
+                    };
+                    let next_color = layout
+                        .color
+                        .as_deref()
+                        .map(|c| c.trim().to_string())
+                        .unwrap_or(cur_color);
+                    let next_z = layout.z_index.unwrap_or(cur_z);
+                    let next_collapsed = layout.collapsed.unwrap_or(cur_collapsed);
+
+                    conn.execute(
+                        "UPDATE wiki_cells
+                         SET x = ?1, y = ?2, width = ?3, height = ?4, color = ?5, z_index = ?6, collapsed = ?7
+                         WHERE id = ?8 AND entry_id = ?9",
+                        turso::params![
+                            next_x,
+                            next_y,
+                            next_w,
+                            next_h,
+                            next_color.as_str(),
+                            next_z,
+                            i64::from(next_collapsed),
+                            layout.id.as_str(),
+                            entry_id.as_str(),
+                        ],
+                    )
+                    .await?;
+                }
+
+                // 2. 删除指定边
+                for edge_id in &patch.edge_ids_delete {
+                    conn.execute(
+                        "DELETE FROM wiki_edges WHERE id = ?1 AND entry_id = ?2",
+                        turso::params![edge_id.as_str(), entry_id.as_str()],
+                    )
+                    .await?;
+                }
+
+                // 3. 校验并 upsert 新增/修改的边
+                if !patch.edges_upsert.is_empty() {
+                    let cells = load_cells(conn, &entry_id).await?;
+                    let visible_ids: HashSet<&str> = cells
+                        .iter()
+                        .filter(|c| !c.stored)
+                        .map(|c| c.id.as_str())
+                        .collect();
+                    let upserts = crate::cells::materialize_edges(&patch.edges_upsert, &visible_ids)?;
+                    for edge in &upserts {
+                        conn.execute(
+                            "INSERT INTO wiki_edges
+                                (id, entry_id, from_cell_id, from_side, from_end, to_cell_id, to_side, to_end, label, color, style)
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                             ON CONFLICT(id) DO UPDATE SET
+                                from_cell_id = excluded.from_cell_id,
+                                from_side = excluded.from_side,
+                                from_end = excluded.from_end,
+                                to_cell_id = excluded.to_cell_id,
+                                to_side = excluded.to_side,
+                                to_end = excluded.to_end,
+                                label = excluded.label,
+                                color = excluded.color,
+                                style = excluded.style",
+                            turso::params![
+                                edge.id.as_str(),
+                                entry_id.as_str(),
+                                edge.from_cell_id.as_str(),
+                                edge.from_side.as_str(),
+                                edge.from_end.as_str(),
+                                edge.to_cell_id.as_str(),
+                                edge.to_side.as_str(),
+                                edge.to_end.as_str(),
+                                edge.label.as_str(),
+                                edge.color.as_str(),
+                                edge.style.as_str(),
+                            ],
+                        )
+                        .await?;
+                    }
+                }
+
+                // 4. 仅推进 mtime（不触发 BM25 与版本快照）
+                conn.execute(
+                    "UPDATE entries SET mtime = ?1 WHERE id = ?2",
+                    turso::params![new_mtime, entry_id.as_str()],
+                )
+                .await?;
+
+                load_edges(conn, &entry_id).await
             })
         })
         .await
@@ -1040,7 +1244,24 @@ impl WikiEntryStorage for TursoWikiStorage {
                 match snapshot.cells {
                     Some(cells) => {
                         protect_cell_anchors(conn, &entry.id, &cells).await?;
+                        let visible_ids: HashSet<&str> = cells
+                            .iter()
+                            .filter(|c| !c.stored)
+                            .map(|c| c.id.as_str())
+                            .collect();
                         replace_cells(conn, &entry.id, &cells).await?;
+                        if let Some(edges) = snapshot.edges {
+                            let kept: Vec<_> = edges
+                                .into_iter()
+                                .filter(|e| {
+                                    visible_ids.contains(e.from_cell_id.as_str())
+                                        && visible_ids.contains(e.to_cell_id.as_str())
+                                })
+                                .collect();
+                            replace_edges(conn, &entry.id, &kept).await?;
+                        } else {
+                            prune_dangling_edges(conn, &entry.id, &visible_ids).await?;
+                        }
                     }
                     None => reconcile_cells(conn, &entry, true).await?,
                 }
@@ -1324,17 +1545,39 @@ async fn init_schema_on(conn: &Connection) -> Result<()> {
         conn.execute_batch("ALTER TABLE entries ADD COLUMN deleted_at INTEGER;")
             .await?;
     }
-    let mut columns = conn
-        .query(
-            "SELECT name FROM pragma_table_info('wiki_cells') WHERE name = 'stored'",
-            (),
-        )
-        .await?;
-    let has_stored = columns.next().await?.is_some();
-    drop(columns);
-    if !has_stored {
-        conn.execute_batch("ALTER TABLE wiki_cells ADD COLUMN stored INTEGER NOT NULL DEFAULT 0;")
+    for (col, ddl) in [
+        (
+            "stored",
+            "ALTER TABLE wiki_cells ADD COLUMN stored INTEGER NOT NULL DEFAULT 0;",
+        ),
+        ("x", "ALTER TABLE wiki_cells ADD COLUMN x REAL;"),
+        ("y", "ALTER TABLE wiki_cells ADD COLUMN y REAL;"),
+        ("width", "ALTER TABLE wiki_cells ADD COLUMN width REAL;"),
+        ("height", "ALTER TABLE wiki_cells ADD COLUMN height REAL;"),
+        (
+            "color",
+            "ALTER TABLE wiki_cells ADD COLUMN color TEXT NOT NULL DEFAULT '';",
+        ),
+        (
+            "z_index",
+            "ALTER TABLE wiki_cells ADD COLUMN z_index INTEGER NOT NULL DEFAULT 0;",
+        ),
+        (
+            "collapsed",
+            "ALTER TABLE wiki_cells ADD COLUMN collapsed INTEGER NOT NULL DEFAULT 0;",
+        ),
+    ] {
+        let mut columns = conn
+            .query(
+                "SELECT name FROM pragma_table_info('wiki_cells') WHERE name = ?1",
+                turso::params![col],
+            )
             .await?;
+        let exists = columns.next().await?.is_some();
+        drop(columns);
+        if !exists {
+            conn.execute_batch(ddl).await?;
+        }
     }
     migrate_attachment_cells(conn).await?;
     migrate_wiki_uri_links(conn).await
@@ -1914,7 +2157,8 @@ async fn rewrite_cell_links(
 async fn load_cells(conn: &Connection, id: &str) -> Result<Vec<crate::cells::Cell>> {
     let mut rows = conn
         .query(
-            "SELECT id, position, kind, content, stored FROM wiki_cells WHERE entry_id = ?1
+            "SELECT id, position, kind, content, stored, x, y, width, height, color, z_index, collapsed
+             FROM wiki_cells WHERE entry_id = ?1
              ORDER BY position, rowid",
             turso::params![id],
         )
@@ -1927,9 +2171,99 @@ async fn load_cells(conn: &Connection, id: &str) -> Result<Vec<crate::cells::Cel
             kind: text_col(&row, 2)?,
             content: text_col(&row, 3)?,
             stored: int_col(&row, 4)? != 0,
+            layout: crate::cells::CellLayout {
+                x: opt_real_col(&row, 5)?,
+                y: opt_real_col(&row, 6)?,
+                width: opt_real_col(&row, 7)?,
+                height: opt_real_col(&row, 8)?,
+                color: text_col(&row, 9)?,
+                z_index: int_col(&row, 10)?,
+                collapsed: int_col(&row, 11)? != 0,
+            },
         });
     }
     Ok(cells)
+}
+
+async fn load_edges(conn: &Connection, id: &str) -> Result<Vec<crate::cells::CanvasEdge>> {
+    let mut rows = conn
+        .query(
+            "SELECT id, from_cell_id, from_side, from_end, to_cell_id, to_side, to_end, label, color, style
+             FROM wiki_edges WHERE entry_id = ?1
+             ORDER BY rowid",
+            turso::params![id],
+        )
+        .await?;
+    let mut edges = Vec::new();
+    while let Some(row) = rows.next().await? {
+        edges.push(crate::cells::CanvasEdge {
+            id: text_col(&row, 0)?,
+            from_cell_id: text_col(&row, 1)?,
+            from_side: text_col(&row, 2)?,
+            from_end: text_col(&row, 3)?,
+            to_cell_id: text_col(&row, 4)?,
+            to_side: text_col(&row, 5)?,
+            to_end: text_col(&row, 6)?,
+            label: text_col(&row, 7)?,
+            color: text_col(&row, 8)?,
+            style: text_col(&row, 9)?,
+        });
+    }
+    Ok(edges)
+}
+
+async fn replace_edges(
+    conn: &Connection,
+    id: &str,
+    edges: &[crate::cells::CanvasEdge],
+) -> Result<()> {
+    conn.execute(
+        "DELETE FROM wiki_edges WHERE entry_id = ?1",
+        turso::params![id],
+    )
+    .await?;
+    for edge in edges {
+        conn.execute(
+            "INSERT INTO wiki_edges
+                (id, entry_id, from_cell_id, from_side, from_end, to_cell_id, to_side, to_end, label, color, style)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            turso::params![
+                edge.id.as_str(),
+                id,
+                edge.from_cell_id.as_str(),
+                edge.from_side.as_str(),
+                edge.from_end.as_str(),
+                edge.to_cell_id.as_str(),
+                edge.to_side.as_str(),
+                edge.to_end.as_str(),
+                edge.label.as_str(),
+                edge.color.as_str(),
+                edge.style.as_str(),
+            ],
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+async fn prune_dangling_edges(
+    conn: &Connection,
+    id: &str,
+    visible_cell_ids: &HashSet<&str>,
+) -> Result<()> {
+    let edges = load_edges(conn, id).await?;
+    for edge in &edges {
+        if !visible_cell_ids.contains(edge.from_cell_id.as_str())
+            || !visible_cell_ids.contains(edge.to_cell_id.as_str())
+        {
+            conn.execute(
+                "DELETE FROM wiki_edges WHERE id = ?1 AND entry_id = ?2",
+                turso::params![edge.id.as_str(), id],
+            )
+            .await?;
+        }
+    }
+    Ok(())
 }
 
 fn agent_cell_matches(
@@ -2051,6 +2385,7 @@ async fn split_embedded_cells_in_txn(
                 kind: cell.kind.clone(),
                 content: cell.content.clone(),
                 stored: true,
+                layout: cell.layout.clone(),
             });
             continue;
         }
@@ -2063,6 +2398,7 @@ async fn split_embedded_cells_in_txn(
                 .find(|piece| piece.kind == crate::cells::MdCell::NAME && !piece.stored)
             {
                 piece.id = Some(cell.id.clone());
+                piece.layout = cell.layout.clone();
             }
             for piece in pieces {
                 if piece.stored {
@@ -2077,6 +2413,7 @@ async fn split_embedded_cells_in_txn(
                 kind: cell.kind.clone(),
                 content: cell.content.clone(),
                 stored: false,
+                layout: cell.layout.clone(),
             });
         }
     }
@@ -2104,8 +2441,8 @@ async fn replace_cells(conn: &Connection, id: &str, cells: &[crate::cells::Cell]
     .await?;
     for cell in cells {
         conn.execute(
-            "INSERT INTO wiki_cells (id, entry_id, position, kind, content, stored)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO wiki_cells (id, entry_id, position, kind, content, stored, x, y, width, height, color, z_index, collapsed)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             turso::params![
                 cell.id.as_str(),
                 id,
@@ -2113,6 +2450,13 @@ async fn replace_cells(conn: &Connection, id: &str, cells: &[crate::cells::Cell]
                 cell.kind.as_str(),
                 cell.content.as_str(),
                 i64::from(cell.stored),
+                cell.layout.x,
+                cell.layout.y,
+                cell.layout.width,
+                cell.layout.height,
+                cell.layout.color.as_str(),
+                cell.layout.z_index,
+                i64::from(cell.layout.collapsed),
             ],
         )
         .await?;
@@ -2186,7 +2530,13 @@ async fn reconcile_cells(
     if protect_anchors {
         protect_cell_anchors(conn, &entry.id, &cells).await?;
     }
-    replace_cells(conn, &entry.id, &cells).await
+    let visible_ids: HashSet<&str> = cells
+        .iter()
+        .filter(|c| !c.stored)
+        .map(|c| c.id.as_str())
+        .collect();
+    replace_cells(conn, &entry.id, &cells).await?;
+    prune_dangling_edges(conn, &entry.id, &visible_ids).await
 }
 
 /// Entries per WAL checkpoint while a migration runs.
@@ -2302,6 +2652,7 @@ async fn split_embedded_attachments_of<'a>(
                 kind: cell.kind.clone(),
                 content: cell.content.clone(),
                 stored: cell.stored,
+                layout: cell.layout.clone(),
             };
             let mut next: Vec<crate::cells::CellInput> = cells[..at].iter().map(as_input).collect();
             next.extend(cut);
@@ -2471,6 +2822,8 @@ struct EntrySnapshot {
     entry: KnowledgeEntryData,
     #[serde(default)]
     cells: Option<Vec<crate::cells::Cell>>,
+    #[serde(default)]
+    edges: Option<Vec<crate::cells::CanvasEdge>>,
 }
 
 async fn load_version(conn: &Connection, id: uuid::Uuid, version: i64) -> Result<EntrySnapshot> {
@@ -2491,6 +2844,7 @@ async fn snapshot_version(conn: &Connection, entry: &KnowledgeEntryData) -> Resu
     let snapshot = EntrySnapshot {
         entry: entry.clone(),
         cells: Some(load_cells(conn, &entry.id).await?),
+        edges: Some(load_edges(conn, &entry.id).await?),
     };
     conn.execute(
         "INSERT INTO entry_versions (entry_id, version, snapshot, created_at) \
@@ -2634,6 +2988,17 @@ fn real_col(row: &turso::Row, idx: usize) -> Result<f64> {
         Value::Real(v) => Ok(v),
         other => Err(Error::CorruptRow(format!(
             "expected REAL at column {idx}, got {other:?}"
+        ))),
+    }
+}
+
+fn opt_real_col(row: &turso::Row, idx: usize) -> Result<Option<f64>> {
+    match row.get_value(idx)? {
+        Value::Null => Ok(None),
+        Value::Real(v) => Ok(Some(v)),
+        Value::Integer(v) => Ok(Some(v as f64)),
+        other => Err(Error::CorruptRow(format!(
+            "expected REAL or NULL at column {idx}, got {other:?}"
         ))),
     }
 }

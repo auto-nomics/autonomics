@@ -1,163 +1,815 @@
 /**
- * Workbench command palette (Ctrl+P all / Ctrl+Shift+P commands-only).
- * Obsidian-style chrome: top-anchored minimal dialog — borderless query row
- * with a divider and the dialog close button, then flat cmdk rows reading
- * "Category: title" with shortcut chips on the right. cmdk owns filtering
- * (fuzzy over title + category + keywords), arrow navigation, wrap-around
- * and Enter; open-editor tabs ride above the commands as a quick switcher.
+ * Unified Workbench Search & Command Palette (Ctrl+K all / Ctrl+Shift+P commands).
+ * Merges the previous Ctrl+P command palette (open tabs + commands) and Ctrl+K
+ * wiki search (BM25 full-text + tags) into one Orca-inspired surface:
+ * - Inset rounded query bar with leading scope chips (`>`, `#`, `@`) and
+ *   trailing `Tab`-triggered Filter popover (scope + wiki tags).
+ * - Custom multi-token matcher with inline highlight spans and `shouldFilter={false}`
+ *   so client-side tabs/commands interleave smoothly with server-side BM25 wiki hits.
+ * - Dynamic-height animated list with scrollbar-gutter alignment, uppercase micro
+ *   section headers, section caps with "See more" expansion, digit quick-jump
+ *   shortcuts (`Ctrl+1`–`6`), and Orca-style compact footer key legend.
  */
 
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { FileText, Loader2, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Command, CommandInput, CommandList } from "@/components/ui/command";
 import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-  CommandShortcut,
-} from "@/components/ui/command";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { getEntry, listEntries, searchEntries } from "@/features/wiki/wiki-api";
+import { createWikiEntry } from "@/features/wiki";
+import type { EntrySummary, SearchHit } from "@/features/wiki/wiki-types";
 import { editorKind } from "./editor-registry";
 import {
   closePalette,
   useAllCommands,
   usePaletteState,
+  type PaletteMode,
   type WorkbenchCommand,
 } from "./command-registry";
 import {
   activateEditor,
-  useWorkbenchState,
-  type EditorRef,
   allGroups,
   getGroup,
+  openWikiEntryEditor,
+  useWorkbenchState,
+  type EditorRef,
 } from "./workbench-store";
+import {
+  findHighlightRanges,
+  matchPaletteItem,
+  parsePaletteQuery,
+} from "./palette/palette-match";
+import { observeCommandPaletteScrollbarGutter } from "./palette/palette-gutter";
+import {
+  PaletteFilterChips,
+  PaletteFilterMenu,
+  type PaletteFilterMenuHandle,
+} from "./palette/palette-filter-menu";
+import {
+  FooterKey,
+  PaletteCommandRow,
+  PaletteCreateEntryRow,
+  PaletteEmptyState,
+  PaletteLoadingSkeleton,
+  PaletteSectionHeader,
+  PaletteSeeMoreRow,
+  PaletteTabRow,
+  PaletteWikiRow,
+  type PaletteCommandItem,
+  type PaletteTabItem,
+  type PaletteWikiItem,
+} from "./palette/palette-rows";
 
-type Row = WorkbenchCommand & { section: "editors" | "commands" };
+const WIKI_SEARCH_LIMIT = 50;
+const WIKI_RECENT_LIMIT = 20;
+const WIKI_DEBOUNCE_MS = 200;
+
+const CAP_TABS_ALL = 6;
+const CAP_COMMANDS_EMPTY = 5;
+const CAP_COMMANDS_QUERY = 8;
+const CAP_WIKI_EMPTY = 4;
+const CAP_WIKI_QUERY = 8;
+
+type ExpandedSections = { tabs: boolean; commands: boolean; wiki: boolean };
+
+function isMacPlatform(): boolean {
+  return typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.userAgent);
+}
 
 export function CommandPalette() {
-  const { t } = useTranslation("workbench");
   const palette = usePaletteState();
+  if (!palette.open) return null;
+  return <CommandPaletteContent initialMode={palette.mode} />;
+}
+
+function CommandPaletteContent({ initialMode }: { initialMode: PaletteMode }) {
+  const { t } = useTranslation("workbench");
   const commands = useAllCommands();
   const state = useWorkbenchState();
+  const isMac = useMemo(() => isMacPlatform(), []);
+
+  const [scope, setScope] = useState<PaletteMode>(initialMode);
+  const [query, setQuery] = useState("");
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [expanded, setExpanded] = useState<ExpandedSections>({
+    tabs: false,
+    commands: false,
+    wiki: false,
+  });
+  const [selectedValue, setSelectedValue] = useState<string>("");
+
+  // Wiki async state
+  const [recentWiki, setRecentWiki] = useState<EntrySummary[]>([]);
+  const [recentLoaded, setRecentLoaded] = useState(false);
+  const [wikiResults, setWikiResults] = useState<EntrySummary[] | null>(null);
+  const [wikiLoading, setWikiLoading] = useState(false);
+  const wikiRunIdRef = useRef(0);
+
+  // Refs for focus, gutter alignment & filter menu
   const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const filterMenuRef = useRef<PaletteFilterMenuHandle>(null);
 
-  // The palette mounts fresh on every open, so the query resets; refocus
-  // explicitly — the dialog's initial-focus handling can beat autoFocus.
+  // Sync scope if external caller switches palette mode while open (e.g. Ctrl+Shift+P).
   useEffect(() => {
-    if (palette.open) inputRef.current?.focus();
-  }, [palette.open]);
+    setScope(initialMode);
+  }, [initialMode]);
 
-  const editorRows = useMemo<Row[]>(() => {
-    if (palette.mode === "commands") return [];
-    const rows: Row[] = [];
-    const groups = allGroups(state.groups);
-    for (const [groupId, group] of groups) {
+  const focusInput = useCallback(() => {
+    inputRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    focusInput();
+    const frame = requestAnimationFrame(focusInput);
+    return () => cancelAnimationFrame(frame);
+  }, [focusInput]);
+
+  // Synchronize list scrollbar gutter onto input, filter chips, and footer.
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    return observeCommandPaletteScrollbarGutter(list) ?? undefined;
+  }, []);
+
+  const parsedQuery = useMemo(() => parsePaletteQuery(query), [query]);
+
+  const effectiveTags = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const tag of selectedTags) map.set(tag.toLowerCase(), tag);
+    for (const tag of parsedQuery.inlineTags) {
+      if (!map.has(tag.toLowerCase())) map.set(tag.toLowerCase(), tag);
+    }
+    return Array.from(map.values());
+  }, [selectedTags, parsedQuery.inlineTags]);
+
+  const hasTextQuery = parsedQuery.text.length > 0;
+  const hasTagFilter = effectiveTags.length > 0;
+  const isQueryEmpty = !hasTextQuery && !hasTagFilter;
+
+  // Load recent wiki entries once per open so the Knowledge Base section and
+  // tag filter suggestions are immediately populated.
+  useEffect(() => {
+    let cancelled = false;
+    void listEntries({ limit: WIKI_RECENT_LIMIT })
+      .then((entries) => {
+        if (cancelled) return;
+        setRecentWiki(entries);
+        setRecentLoaded(true);
+      })
+      .catch(() => {
+        if (!cancelled) setRecentLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Debounced BM25 full-text + tag search for Knowledge Base entries.
+  const shouldSearchWiki = scope === "all" || scope === "wiki";
+  useEffect(() => {
+    if (!shouldSearchWiki || (!hasTextQuery && !hasTagFilter)) {
+      wikiRunIdRef.current += 1;
+      setWikiLoading(false);
+      setWikiResults(null);
+      return;
+    }
+
+    const runId = ++wikiRunIdRef.current;
+    setWikiLoading(true);
+    const delay = hasTextQuery ? WIKI_DEBOUNCE_MS : 0;
+
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const hits: SearchHit[] = hasTextQuery
+            ? await searchEntries(parsedQuery.text, {
+                limit: WIKI_SEARCH_LIMIT,
+                tags: effectiveTags,
+              })
+            : (await listEntries({ tags: effectiveTags, limit: WIKI_SEARCH_LIMIT })).map(
+                (entry) => ({ entry_id: entry.id, score: 0 }),
+              );
+
+          const hydrated = await Promise.all(
+            hits.map(async (hit) => {
+              try {
+                const entry = await getEntry(hit.entry_id);
+                const { content: _content, ...summary } = entry;
+                return summary;
+              } catch {
+                return null;
+              }
+            }),
+          );
+          if (runId !== wikiRunIdRef.current) return;
+          setWikiResults(hydrated.filter((item): item is EntrySummary => item !== null));
+        } catch {
+          if (runId !== wikiRunIdRef.current) return;
+          setWikiResults([]);
+        } finally {
+          if (runId === wikiRunIdRef.current) setWikiLoading(false);
+        }
+      })();
+    }, delay);
+
+    return () => window.clearTimeout(timer);
+  }, [shouldSearchWiki, hasTextQuery, hasTagFilter, parsedQuery.text, effectiveTags]);
+
+  // Discoverable tags collected from recent + matched wiki entries.
+  const availableTags = useMemo(() => {
+    const counts = new Map<string, { label: string; count: number }>();
+    const addTags = (entries: EntrySummary[]) => {
+      for (const entry of entries) {
+        for (const tag of entry.tags ?? []) {
+          const key = tag.toLowerCase();
+          const prev = counts.get(key);
+          counts.set(key, { label: prev?.label ?? tag, count: (prev?.count ?? 0) + 1 });
+        }
+      }
+    };
+    addTags(recentWiki);
+    if (wikiResults) addTags(wikiResults);
+    return Array.from(counts.values())
+      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
+      .map((item) => item.label);
+  }, [recentWiki, wikiResults]);
+
+  // Build & rank Open Tab rows.
+  const tabItems = useMemo<PaletteTabItem[]>(() => {
+    if (scope !== "all" && scope !== "tabs") return [];
+    if (hasTagFilter && scope === "all") return [];
+
+    const activeGroupId = state.groups.active;
+    const raw: Array<{ item: PaletteTabItem; score: number; order: number }> = [];
+    let order = 0;
+
+    // Active group first so the user's immediate context leads.
+    const orderedGroups = [...allGroups(state.groups)].sort(([a], [b]) => {
+      if (a === activeGroupId) return -1;
+      if (b === activeGroupId) return 1;
+      return 0;
+    });
+
+    for (const [groupId, group] of orderedGroups) {
       for (const editor of group.editors) {
         const kind = editorKind(editor.kind);
         if (!kind) continue;
-        rows.push({
-          id: `editor:${groupId}:${editor.id}`,
-          title: kind.title(editor),
-          category: groupId === "main" ? "editor" : "editor (split)",
-          keywords: `tab open switch focus ${editor.kind}`,
-          section: "editors",
-          run: () => activateEditor(groupId, editor.id),
+        const title = kind.title(editor);
+        const subtitle = kind.name?.(editor);
+        const isCurrentTab = groupId === activeGroupId && editor.id === group.activeId;
+        const isSplit = groupId !== "main";
+        const match = matchPaletteItem(parsedQuery.tokens, {
+          title,
+          secondary: subtitle,
+          keywords: `tab open switch focus ${editor.kind} ${isSplit ? "split" : ""}`,
+        });
+        if (!match) continue;
+        raw.push({
+          score: match.score + (isCurrentTab ? 4 : 0),
+          order: order++,
+          item: {
+            id: `tab:${groupId}:${editor.id}`,
+            editorId: editor.id,
+            groupId,
+            kind: editor.kind,
+            title,
+            subtitle,
+            icon: kind.icon?.(editor) ?? FileText,
+            isCurrentTab,
+            isSplit,
+            titleRanges: match.titleRanges,
+            secondaryRanges: match.secondaryRanges,
+            run: () => activateEditor(groupId, editor.id),
+          },
         });
       }
     }
-    return rows;
-  }, [palette.mode, state.groups]);
 
-  const commandRows = useMemo<Row[]>(() => {
-    const rows = commands.map((command) => ({ ...command, section: "commands" as const }));
-    // Per-active-editor kind commands ride at the end, namespaced.
-    const group = getGroup(state.groups, state.groups.active);
-    const active: EditorRef | undefined = group?.editors.find((editor) => editor.id === group?.activeId);
-    if (active) {
-      const kind = editorKind(active.kind);
-      for (const command of kind?.commands?.(active) ?? []) {
-        rows.push({ id: `kind:${active.id}:${command.id}`, title: command.title, category: "editor", run: command.run, section: "commands" });
+    if (parsedQuery.tokens.length > 0) {
+      raw.sort((a, b) => b.score - a.score || a.order - b.order);
+    }
+    return raw.map((entry) => entry.item);
+  }, [scope, hasTagFilter, state.groups, parsedQuery.tokens]);
+
+  // Build & rank Command rows (including active-editor commands).
+  const commandItems = useMemo<PaletteCommandItem[]>(() => {
+    if (scope !== "all" && scope !== "commands") return [];
+    if (hasTagFilter && scope === "all") return [];
+
+    const all: WorkbenchCommand[] = [...commands];
+    const activeGroup = getGroup(state.groups, state.groups.active);
+    const activeEditor: EditorRef | undefined = activeGroup?.editors.find(
+      (editor) => editor.id === activeGroup.activeId,
+    );
+    if (activeEditor) {
+      const kind = editorKind(activeEditor.kind);
+      for (const cmd of kind?.commands?.(activeEditor) ?? []) {
+        all.push({
+          id: `kind:${activeEditor.id}:${cmd.id}`,
+          title: cmd.title,
+          category: "editor",
+          run: cmd.run,
+        });
       }
     }
-    return rows;
-  }, [commands, state.groups]);
 
-  if (!palette.open) return null;
+    const raw: Array<{ item: PaletteCommandItem; score: number; order: number }> = [];
+    all.forEach((command, order) => {
+      const categoryLabel = command.category
+        ? t(`palette.categories.${command.category}`, {
+            defaultValue:
+              command.category.charAt(0).toUpperCase() + command.category.slice(1),
+          })
+        : null;
+      const match = matchPaletteItem(parsedQuery.tokens, {
+        title: command.title,
+        secondary: categoryLabel ?? undefined,
+        keywords: `${command.category ?? ""} ${command.description ?? ""} ${command.keywords ?? ""}`,
+      });
+      if (!match) return;
+      raw.push({
+        score: match.score,
+        order,
+        item: {
+          id: `cmd:${command.id}`,
+          command,
+          categoryLabel,
+          titleRanges: match.titleRanges,
+          secondaryRanges: match.secondaryRanges,
+        },
+      });
+    });
+
+    if (parsedQuery.tokens.length > 0) {
+      raw.sort((a, b) => b.score - a.score || a.order - b.order);
+    }
+    return raw.map((entry) => entry.item);
+  }, [scope, hasTagFilter, commands, state.groups, parsedQuery.tokens, t]);
+
+  // Build Knowledge Base / Wiki rows (recent when empty, BM25 + tag results when querying).
+  const wikiItems = useMemo<PaletteWikiItem[]>(() => {
+    if (scope !== "all" && scope !== "wiki") return [];
+    const source = hasTextQuery || hasTagFilter ? (wikiResults ?? []) : recentWiki;
+    return source.map((entry) => ({
+      id: `wiki:${entry.id}`,
+      entry,
+      titleRanges: findHighlightRanges(entry.title, parsedQuery.tokens),
+    }));
+  }, [scope, hasTextQuery, hasTagFilter, wikiResults, recentWiki, parsedQuery.tokens]);
+
+  // In wiki scope a typed name is also a title the user may want to create,
+  // whether or not the search found it.
+  const createEntryTitle =
+    scope === "wiki" && hasTextQuery ? parsedQuery.text : null;
+  const CREATE_ENTRY_ID = "wiki:create";
+
+  // Section caps for interleaved `"all"` view.
+  const visibleTabs = useMemo(() => {
+    if (scope === "tabs" || expanded.tabs) return tabItems;
+    return tabItems.slice(0, CAP_TABS_ALL);
+  }, [scope, expanded.tabs, tabItems]);
+
+  const visibleCommands = useMemo(() => {
+    if (scope === "commands" || expanded.commands) return commandItems;
+    const cap = hasTextQuery ? CAP_COMMANDS_QUERY : CAP_COMMANDS_EMPTY;
+    return commandItems.slice(0, cap);
+  }, [scope, expanded.commands, commandItems, hasTextQuery]);
+
+  const visibleWiki = useMemo(() => {
+    if (scope === "wiki" || hasTagFilter || expanded.wiki) return wikiItems;
+    const cap = hasTextQuery ? CAP_WIKI_QUERY : CAP_WIKI_EMPTY;
+    return wikiItems.slice(0, cap);
+  }, [scope, hasTagFilter, expanded.wiki, wikiItems, hasTextQuery]);
+
+  const hiddenTabsCount = tabItems.length - visibleTabs.length;
+  const hiddenCommandsCount = commandItems.length - visibleCommands.length;
+  const hiddenWikiCount = wikiItems.length - visibleWiki.length;
+
+  // Ordered selectable item IDs for controlled cmdk selection.
+  const selectableIds = useMemo(() => {
+    const ids: string[] = [];
+    for (const item of visibleTabs) ids.push(item.id);
+    if (hiddenTabsCount > 0) ids.push("more:tabs");
+    for (const item of visibleCommands) ids.push(item.id);
+    if (hiddenCommandsCount > 0) ids.push("more:commands");
+    if (createEntryTitle !== null) ids.push(CREATE_ENTRY_ID);
+    for (const item of visibleWiki) ids.push(item.id);
+    if (hiddenWikiCount > 0) ids.push("more:wiki");
+    return ids;
+  }, [
+    visibleTabs,
+    hiddenTabsCount,
+    visibleCommands,
+    hiddenCommandsCount,
+    createEntryTitle,
+    visibleWiki,
+    hiddenWikiCount,
+  ]);
+
+  useEffect(() => {
+    if (selectableIds.length === 0) {
+      setSelectedValue("");
+      return;
+    }
+    if (!selectedValue || !selectableIds.includes(selectedValue)) {
+      setSelectedValue(selectableIds[0]);
+    }
+  }, [selectableIds, selectedValue]);
+
+  const runAndClose = useCallback((action: () => void) => {
+    closePalette();
+    action();
+  }, []);
+
+  // Digit shortcuts (Ctrl+1..6 / ⌘1..6) for quick tab jump on empty query.
+  const showTabDigitShortcuts =
+    isQueryEmpty && (scope === "all" || scope === "tabs") && visibleTabs.length > 0;
+
+  useEffect(() => {
+    if (!showTabDigitShortcuts) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const mod = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+      if (!mod || event.shiftKey || event.altKey) return;
+      const digit = Number(event.key);
+      if (digit < 1 || digit > 6) return;
+      const target = visibleTabs[digit - 1];
+      if (!target) return;
+      event.preventDefault();
+      event.stopPropagation();
+      runAndClose(target.run);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [showTabDigitShortcuts, isMac, visibleTabs, runAndClose]);
+
+  const handleQueryChange = (next: string) => {
+    // Prefix scope triggers (`>`, `#`, `@`) at the start of an empty query in "all" mode.
+    if (scope === "all" && query === "" && next.length === 1) {
+      if (next === ">") {
+        setScope("commands");
+        setQuery("");
+        return;
+      }
+      if (next === "#") {
+        setScope("wiki");
+        setQuery("");
+        return;
+      }
+      if (next === "@") {
+        setScope("tabs");
+        setQuery("");
+        return;
+      }
+    }
+    setQuery(next);
+  };
+
+  const toggleTag = useCallback((tag: string) => {
+    setSelectedTags((prev) => {
+      const key = tag.toLowerCase();
+      if (prev.some((item) => item.toLowerCase() === key)) {
+        return prev.filter((item) => item.toLowerCase() !== key);
+      }
+      return [...prev, tag];
+    });
+  }, []);
+
+  const clearAllFilters = useCallback(() => {
+    setScope("all");
+    setSelectedTags([]);
+  }, []);
+
+  const totalMatches = tabItems.length + commandItems.length + wikiItems.length + (createEntryTitle !== null ? 1 : 0);
+  const showWikiSkeleton =
+    (scope === "wiki" || (scope === "all" && hasTagFilter)) &&
+    (wikiLoading || (!recentLoaded && isQueryEmpty)) &&
+    visibleWiki.length === 0 &&
+    createEntryTitle === null;
+  const hasAnyRows =
+    visibleTabs.length > 0 ||
+    visibleCommands.length > 0 ||
+    visibleWiki.length > 0 ||
+    createEntryTitle !== null;
+
+  const placeholder =
+    scope === "commands"
+      ? t("palette.placeholderCommands")
+      : scope === "wiki"
+        ? t("palette.placeholderWiki")
+        : scope === "tabs"
+          ? t("palette.placeholderTabs")
+          : t("palette.placeholderAll");
+
+  const scopeChipLabel =
+    scope === "commands"
+      ? t("palette.scopes.commands")
+      : scope === "wiki"
+        ? t("palette.scopes.wiki")
+        : scope === "tabs"
+          ? t("palette.scopes.tabs")
+          : null;
 
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) closePalette(); }}>
-      <DialogContent className="top-[12%] translate-y-0 gap-0 overflow-hidden rounded-xl! p-0 sm:max-w-2xl">
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) closePalette();
+      }}
+    >
+      <DialogContent
+        showCloseButton={false}
+        className="@container/palette top-[min(10%,4rem)] w-[min(820px,94vw)] max-w-[min(820px,94vw)] translate-y-0 gap-0 overflow-hidden rounded-xl! border border-border/75 bg-popover p-0 text-foreground shadow-[0_26px_84px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.06)] ring-0 sm:max-w-[min(820px,94vw)] dark:shadow-[0_28px_84px_rgba(0,0,0,0.58),inset_0_1px_0_rgba(255,255,255,0.06)]"
+      >
         <DialogHeader className="sr-only">
           <DialogTitle>{t("palette.title")}</DialogTitle>
           <DialogDescription>{t("palette.description")}</DialogDescription>
         </DialogHeader>
-        <Command loop className="gap-0 p-0">
+
+        <Command
+          shouldFilter={false}
+          loop
+          value={selectedValue}
+          onValueChange={setSelectedValue}
+          className="jump-palette-command gap-0 bg-transparent p-0"
+          onKeyDown={(event) => {
+            // Prevent IME composition confirmation from prematurely running a row.
+            if (event.nativeEvent.isComposing && event.key === "Enter") {
+              event.stopPropagation();
+            }
+          }}
+        >
           <CommandInput
             ref={inputRef}
-            variant="plain"
-            placeholder={palette.mode === "commands" ? t("palette.placeholderCommands") : t("palette.placeholderAll")}
+            variant="palette"
             autoFocus
-            className="text-[13px]"
+            value={query}
+            onValueChange={handleQueryChange}
+            placeholder={placeholder}
+            aria-label={placeholder}
+            wrapperClassName="ml-3 mr-[calc(12px+var(--palette-scrollbar-gutter,0px))] mt-3"
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (
+                event.key === "Tab" &&
+                !event.shiftKey &&
+                !event.ctrlKey &&
+                !event.metaKey &&
+                !event.altKey
+              ) {
+                if (filterMenuRef.current?.open()) {
+                  event.preventDefault();
+                }
+                return;
+              }
+              if (event.key === "Backspace" && query === "") {
+                if (scope !== "all") {
+                  event.preventDefault();
+                  setScope("all");
+                } else if (selectedTags.length > 0) {
+                  event.preventDefault();
+                  setSelectedTags((prev) => prev.slice(0, -1));
+                }
+              }
+            }}
+            leading={
+              scopeChipLabel ? (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  aria-label={t("palette.clearScopeAria", { scope: scopeChipLabel })}
+                  className="mr-2 inline-flex shrink-0 items-center gap-1 rounded-md bg-accent px-1.5 py-0.5 text-[12px] font-medium text-foreground hover:bg-accent/80"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    setScope("all");
+                    focusInput();
+                  }}
+                >
+                  <span>{scopeChipLabel}</span>
+                  <X className="size-3 text-muted-foreground" aria-hidden="true" />
+                </button>
+              ) : null
+            }
+            trailing={
+              <div className="flex shrink-0 items-center">
+                {wikiLoading ? (
+                  <Loader2
+                    className="mr-1 size-3.5 animate-spin text-muted-foreground/75"
+                    aria-label={t("palette.searchingWiki")}
+                  />
+                ) : null}
+                <PaletteFilterMenu
+                  ref={filterMenuRef}
+                  scope={scope}
+                  selectedTags={selectedTags}
+                  availableTags={availableTags}
+                  onScopeChange={(nextScope) => {
+                    setScope(nextScope);
+                    setExpanded({ tabs: false, commands: false, wiki: false });
+                  }}
+                  onToggleTag={toggleTag}
+                  onClearAll={clearAllFilters}
+                  onRequestInputFocus={focusInput}
+                  portalContainer={null}
+                />
+              </div>
+            }
           />
-          <CommandList className="max-h-[min(26rem,60vh)] p-1">
-            {editorRows.length > 0 && (
-              <CommandGroup>
-                {editorRows.map((row) => (
-                  <PaletteRow key={row.id} row={row} />
-                ))}
-              </CommandGroup>
+
+          <PaletteFilterChips
+            selectedTags={selectedTags}
+            inlineTags={parsedQuery.inlineTags}
+            onRemoveTag={toggleTag}
+            onClearTags={() => setSelectedTags([])}
+          />
+
+          <CommandList ref={listRef} variant="palette" animateHeight>
+            {showWikiSkeleton ? (
+              <PaletteLoadingSkeleton />
+            ) : !hasAnyRows ? (
+              <PaletteEmptyState
+                title={
+                  scope === "wiki" || hasTagFilter
+                    ? t("palette.emptyWiki")
+                    : scope === "tabs"
+                      ? t("palette.emptyTabs")
+                      : scope === "commands"
+                        ? t("palette.emptyCommands")
+                        : t("palette.empty")
+                }
+                subtitle={
+                  hasTagFilter
+                    ? t("palette.emptyTagsHint")
+                    : t("palette.emptyHint")
+                }
+              />
+            ) : (
+              <>
+                {visibleTabs.length > 0 ? (
+                  <>
+                    <PaletteSectionHeader
+                      label={t("palette.sections.tabs")}
+                      count={tabItems.length}
+                    />
+                    {visibleTabs.map((item, index) => (
+                      <PaletteTabRow
+                        key={item.id}
+                        item={item}
+                        digitShortcut={
+                          showTabDigitShortcuts && index < 6 ? index + 1 : undefined
+                        }
+                        isMac={isMac}
+                        onSelect={() => runAndClose(item.run)}
+                      />
+                    ))}
+                    {hiddenTabsCount > 0 ? (
+                      <PaletteSeeMoreRow
+                        value="more:tabs"
+                        label={t("palette.moreTabs", { count: hiddenTabsCount })}
+                        onSelect={() => {
+                          setExpanded((prev) => ({ ...prev, tabs: true }));
+                          focusInput();
+                        }}
+                      />
+                    ) : null}
+                  </>
+                ) : null}
+
+                {visibleCommands.length > 0 ? (
+                  <>
+                    <PaletteSectionHeader
+                      label={t("palette.sections.commands")}
+                      count={commandItems.length}
+                    />
+                    {visibleCommands.map((item) => (
+                      <PaletteCommandRow
+                        key={item.id}
+                        item={item}
+                        isMac={isMac}
+                        onSelect={() => runAndClose(item.command.run)}
+                      />
+                    ))}
+                    {hiddenCommandsCount > 0 ? (
+                      <PaletteSeeMoreRow
+                        value="more:commands"
+                        label={t("palette.moreCommands", { count: hiddenCommandsCount })}
+                        onSelect={() => {
+                          setExpanded((prev) => ({ ...prev, commands: true }));
+                          focusInput();
+                        }}
+                      />
+                    ) : null}
+                  </>
+                ) : null}
+
+                {visibleWiki.length > 0 || createEntryTitle !== null ? (
+                  <>
+                    <PaletteSectionHeader
+                      label={
+                        hasTextQuery || hasTagFilter
+                          ? t("palette.sections.wiki")
+                          : t("palette.sections.wikiRecent")
+                      }
+                      count={wikiItems.length}
+                    />
+                    {createEntryTitle !== null ? (
+                      <PaletteCreateEntryRow
+                        title={createEntryTitle}
+                        onSelect={() =>
+                          runAndClose(() => void createWikiEntry(createEntryTitle))
+                        }
+                      />
+                    ) : null}
+                    {visibleWiki.map((item) => (
+                      <PaletteWikiRow
+                        key={item.id}
+                        item={item}
+                        onSelect={() =>
+                          runAndClose(() =>
+                            openWikiEntryEditor(item.entry.id, { title: item.entry.title }),
+                          )
+                        }
+                      />
+                    ))}
+                    {hiddenWikiCount > 0 ? (
+                      <PaletteSeeMoreRow
+                        value="more:wiki"
+                        label={t("palette.moreWiki", { count: hiddenWikiCount })}
+                        onSelect={() => {
+                          setExpanded((prev) => ({ ...prev, wiki: true }));
+                          focusInput();
+                        }}
+                      />
+                    ) : null}
+                  </>
+                ) : null}
+              </>
             )}
-            <CommandGroup>
-              {commandRows.map((row) => (
-                <PaletteRow key={row.id} row={row} />
-              ))}
-            </CommandGroup>
-            <CommandEmpty className="py-8 text-center text-sm text-muted-foreground">{t("palette.empty")}</CommandEmpty>
           </CommandList>
+
+          <div
+            data-slot="palette-footer"
+            className="flex items-center justify-between gap-3 border-t border-border/60 py-2.5 pl-[22px] pr-[calc(22px+var(--palette-scrollbar-gutter,0px))] text-[10px] text-muted-foreground/85"
+          >
+            <span className="hidden truncate tabular-nums @[460px]/palette:inline">
+              {wikiLoading
+                ? t("palette.searchingWiki")
+                : t("palette.resultSummary", { count: totalMatches })}
+            </span>
+            <div className="ml-auto flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
+              <span className="inline-flex items-center gap-[3px] whitespace-nowrap">
+                <FooterKey>Enter</FooterKey>
+                <span>{t("palette.footer.open")}</span>
+              </span>
+              <span className="inline-flex items-center gap-[3px] whitespace-nowrap">
+                <FooterKey>Esc</FooterKey>
+                <span>{t("palette.footer.close")}</span>
+              </span>
+              <span className="inline-flex items-center gap-[3px] whitespace-nowrap">
+                <FooterKey>↑↓</FooterKey>
+                <span>{t("palette.footer.move")}</span>
+              </span>
+              <span className="inline-flex items-center gap-[3px] whitespace-nowrap">
+                <FooterKey>Tab</FooterKey>
+                <span>{t("palette.footer.filter")}</span>
+              </span>
+              {scope !== "all" ? (
+                <span className="inline-flex items-center gap-[3px] whitespace-nowrap">
+                  <FooterKey>⌫</FooterKey>
+                  <span>{t("palette.footer.showAll")}</span>
+                </span>
+              ) : (
+                <>
+                  <span className="hidden items-center gap-[3px] whitespace-nowrap @[520px]/palette:inline-flex">
+                    <FooterKey>&gt;</FooterKey>
+                    <span>{t("palette.footer.commands")}</span>
+                  </span>
+                  <span className="hidden items-center gap-[3px] whitespace-nowrap @[520px]/palette:inline-flex">
+                    <FooterKey>#</FooterKey>
+                    <span>{t("palette.footer.wiki")}</span>
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
         </Command>
       </DialogContent>
     </Dialog>
   );
 }
 
-/** One palette row: inline "Category: title" label (commands only; editor
- *  tabs stay plain like a quick switcher) plus the optional shortcut chip. */
-function PaletteRow({ row }: { row: Row }) {
-  const category = row.category && row.section === "commands"
-    ? row.category.charAt(0).toUpperCase() + row.category.slice(1)
-    : null;
-  return (
-    <CommandItem
-      // value must be unique for cmdk selection; searchable text rides in keywords.
-      value={row.id}
-      keywords={[`${row.title} ${row.category ?? ""} ${row.keywords ?? ""}`]}
-      onSelect={() => {
-        closePalette();
-        row.run();
-      }}
-      className="data-selected:bg-accent py-2 text-[13px]"
-    >
-      <span className="min-w-0 flex-1 truncate">
-        {category && (
-          <span className="text-muted-foreground group-data-selected/command-item:text-foreground/70">{category}: </span>
-        )}
-        {row.title}
-      </span>
-      {row.shortcut && (
-        <CommandShortcut className="rounded-md border bg-muted px-1.5 py-0.5 font-mono text-[10px] tracking-normal">
-          {row.shortcut}
-        </CommandShortcut>
-      )}
-    </CommandItem>
-  );
-}
-
-/** Shared footer hint button style for the title-bar command center. */
+/** Shared button style for a title-bar command center trigger. */
 export function CommandCenterButton({ onClick }: { onClick: () => void }) {
   const { t } = useTranslation("workbench");
+  const isMac = useMemo(() => isMacPlatform(), []);
   return (
     <Button
       variant="outline"
@@ -167,8 +819,11 @@ export function CommandCenterButton({ onClick }: { onClick: () => void }) {
       aria-label={t("commandCenter.aria")}
       title={t("commandCenter.title")}
     >
+      <Search className="size-3.5 shrink-0 opacity-60" aria-hidden="true" />
       <span className="truncate">{t("commandCenter.placeholder")}</span>
-      <kbd className="ml-auto shrink-0 rounded border bg-muted px-1 font-mono text-[10px] text-muted-foreground">Ctrl P</kbd>
+      <kbd className="ml-auto shrink-0 rounded border bg-muted px-1 font-mono text-[10px] text-muted-foreground">
+        {isMac ? "⌘ K" : "Ctrl K"}
+      </kbd>
     </Button>
   );
 }

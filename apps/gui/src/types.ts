@@ -39,6 +39,9 @@ export type ChatItem = {
   usage?: string;
   compaction?: CompactionView;
   kind?: "thinking" | "tool_call" | "tool_result";
+  /** Human-readable title for a `tool_call` row; the text's leading `name:`
+   *  still drives tool classification and summaries. */
+  label?: string;
   /** Provenance kind of a system-side item — absent for user/assistant turns. */
   origin?: "system" | "agent";
   /** Authoring agent path when origin === "agent". */

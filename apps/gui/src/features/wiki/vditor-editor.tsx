@@ -39,7 +39,7 @@ function preferredEditingMode(): EditingMode {
 
 const marker = (token: string) => `<!--wiki-image-upload:${token}-->`;
 
-export function VditorEditor({ entryId, initialContent, onChange, onUploadsChange, onUploaded, getContent, header }: {
+export function VditorEditor({ entryId, initialContent, onChange, onUploadsChange, onUploaded, getContent, onSaveNext, header }: {
   entryId: string;
   initialContent: string;
   onChange: (content: string) => void;
@@ -50,11 +50,13 @@ export function VditorEditor({ entryId, initialContent, onChange, onUploadsChang
    */
   onUploaded?: (meta: { attachment_id?: string; id?: string; filename: string }) => void;
   getContent: () => string;
+  /** Shift+Enter inside the editor, as in a notebook: save this cell and move to the next one. */
+  onSaveNext?: () => void;
   header?: ReactNode;
 }) {
   const host = useRef<HTMLDivElement>(null);
-  const callbacks = useRef({ onChange, onUploadsChange, onUploaded, getContent });
-  callbacks.current = { onChange, onUploadsChange, onUploaded, getContent };
+  const callbacks = useRef({ onChange, onUploadsChange, onUploaded, getContent, onSaveNext });
+  callbacks.current = { onChange, onUploadsChange, onUploaded, getContent, onSaveNext };
   const control = useRef<{ sync: (content: string) => void; switchMode: (mode: EditingMode) => void } | null>(null);
   const [ready, setReady] = useState(false);
   const [editingMode, setEditingMode] = useState(preferredEditingMode);
@@ -307,6 +309,16 @@ export function VditorEditor({ entryId, initialContent, onChange, onUploadsChang
     };
     const keydown = (event: KeyboardEvent) => {
       const shortcuts: Record<string, EditingMode> = { Digit9: "sv", Digit8: "ir" };
+      // Captured before Vditor turns Shift+Enter into a line break; an Enter
+      // that confirms an input-method candidate is left to the editor.
+      if (event.key === "Enter" && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey
+        && !event.isComposing && event.keyCode !== 229
+        && event.target instanceof Element && event.target.closest('[contenteditable="true"], .vditor-sv')) {
+        event.preventDefault();
+        event.stopPropagation();
+        callbacks.current.onSaveNext?.();
+        return;
+      }
       const next = shortcuts[event.code];
       if (next && (event.ctrlKey || event.metaKey) && event.altKey && !event.shiftKey && !event.isComposing
         && event.target instanceof Element && event.target.closest('[contenteditable="true"], .vditor-sv')) {

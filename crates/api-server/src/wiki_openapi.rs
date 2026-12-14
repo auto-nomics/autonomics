@@ -50,15 +50,26 @@ pub(crate) struct CellOut {
     kind: String,
     body: serde_json::Value,
     stored: bool,
+    layout: wiki::cells::CellLayout,
 }
 
-/// `GET`/`PUT /entries/{id}/cells` answers with the entry's cells in order.
+/// `GET`/`PUT /entries/{id}/cells` answers with the entry's cells and canvas edges.
 #[derive(utoipa::ToSchema)]
 #[allow(dead_code)]
 pub(crate) struct CellsResponse {
     id: String,
     mtime: i64,
     cells: Vec<CellOut>,
+    edges: Vec<wiki::cells::CanvasEdge>,
+}
+
+/// `PATCH /entries/{id}/canvas` answers with the updated mtime and canvas edges.
+#[derive(utoipa::ToSchema)]
+#[allow(dead_code)]
+pub(crate) struct PatchCanvasResponse {
+    id: String,
+    mtime: i64,
+    edges: Vec<wiki::cells::CanvasEdge>,
 }
 
 #[derive(utoipa::ToSchema)]
@@ -291,6 +302,7 @@ pub(crate) struct DetachResponse {
         crate::wiki::create_task,
         crate::wiki::get_cells,
         crate::wiki::put_cells,
+        crate::wiki::patch_canvas,
         crate::wiki::list_artifacts,
         crate::wiki::create_artifact,
     ),
@@ -307,7 +319,12 @@ pub(crate) struct DetachResponse {
         crate::wiki::PutContentBody,
         crate::wiki::SearchBody,
         crate::wiki::PutCellsBody,
+        crate::wiki::PatchCanvasBody,
         crate::wiki::CellBodyIn,
+        wiki::cells::CellLayout,
+        wiki::cells::CanvasEdge,
+        wiki::cells::CanvasEdgeInput,
+        wiki::cells::CellLayoutPatch,
         wiki::task_board::Task,
         wiki::task_board::NewTask,
         wiki::task_board::Artifact,
@@ -318,6 +335,7 @@ pub(crate) struct DetachResponse {
         ArtifactCreatedResponse,
         CellOut,
         CellsResponse,
+        PatchCanvasResponse,
     )),
     tags(
         (name = "wiki", description = "Wiki service health"),

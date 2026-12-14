@@ -5,7 +5,18 @@ export {
   openWikiSearch,
   closeWikiSearch,
   registerWikiOpener,
+  registerWikiSearchOpener,
   useWikiRevision,
   useWikiSearchOpen,
 } from "./wiki-state";
 export { WikiTaskBoard, useWikiTaskNotices } from "./task-board";
+export { createWikiEntry } from "./wiki-new-entry";
+export {
+  applyWikiLinkCompletion,
+  convertChineseBracketsInText,
+  findActiveWikiLinkQuery,
+  queryWikiSuggestions,
+  warmWikiEntryCache,
+  type ActiveWikiLinkQuery,
+  type WikiSuggestEntry,
+} from "./wikilink-suggest";

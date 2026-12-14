@@ -4,22 +4,239 @@
  * one-click create prompts) and copy-able code blocks; every cell is edited
  * on its own. The whole-document editor is the 编辑 side of the switch.
  */
-import { Pencil, Trash2 } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { Archive, ChevronDown, ChevronRight, Link2, Loader2, Pencil, Tags, Trash2, X } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 
 import { gatewayRequest } from "@/gateway";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { TaskDialog } from "./task-board";
-import { CellDocument } from "./cell-document";
+import { WikiCanvas, type StoredCellsBridge } from "./canvas/wiki-canvas";
+import "./canvas/wiki-canvas.css";
+import { cellKind } from "./cell-kinds";
+import { cellSummary } from "./cell-renderers";
 import { formatTime, updateEntryMeta } from "./wiki-api";
-import type { WikiEntry } from "./wiki-types";
+import type { UpdateWikiMetaBody, WikiEntry } from "./wiki-types";
 
 export type WikiMode = "read" | "edit";
+
+function parsePropertyTokens(raw: string): string[] {
+  return raw.split(/[,，]/).map(item => item.trim()).filter(Boolean);
+}
+
+function appendUnique(current: string[], incoming: string[]): string[] {
+  if (!incoming.length) return current;
+  const next = [...current];
+  for (const item of incoming) {
+    if (!next.includes(item)) next.push(item);
+  }
+  return next;
+}
+
+function listsEqual(left: string[], right: string[]): boolean {
+  return left.length === right.length && left.every((item, index) => item === right[index]);
+}
+
+/** Obsidian-style click-to-edit chip list for one metadata row (tags / aliases). */
+function EditableListProperty({
+  property,
+  entryId,
+  values,
+  badgeVariant,
+  editLabel,
+  placeholder,
+  addMorePlaceholder,
+  onCommit,
+}: {
+  property: "tags" | "aliases";
+  entryId: string;
+  values: string[];
+  badgeVariant: "secondary" | "outline";
+  editLabel: string;
+  placeholder: string;
+  addMorePlaceholder: string;
+  onCommit: (next: string[]) => Promise<boolean>;
+}) {
+  const { t } = useTranslation("wiki");
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<string[]>(values);
+  const [inputText, setInputText] = useState("");
+  const [saving, setSaving] = useState(false);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const composingRef = useRef(false);
+  const cancelRef = useRef(false);
+  const committingRef = useRef(false);
+
+  useEffect(() => {
+    cancelRef.current = true;
+    committingRef.current = false;
+    setEditing(false);
+    setDraft(values);
+    setInputText("");
+    setSaving(false);
+  }, [entryId]);
+
+  useEffect(() => {
+    if (!editing) return;
+    inputRef.current?.focus();
+  }, [editing]);
+
+  function startEditing() {
+    cancelRef.current = false;
+    committingRef.current = false;
+    setDraft(values);
+    setInputText("");
+    setEditing(true);
+  }
+
+  function applySplitText(raw: string) {
+    if (!/[,，]/.test(raw)) {
+      setInputText(raw);
+      return;
+    }
+    const parts = raw.split(/[,，]/);
+    const trailing = (parts.pop() ?? "").trimStart();
+    const tokens = parts.map(item => item.trim()).filter(Boolean);
+    if (tokens.length) setDraft(current => appendUnique(current, tokens));
+    setInputText(trailing);
+  }
+
+  function removeItem(target: string) {
+    if (saving) return;
+    setDraft(current => current.filter(item => item !== target));
+  }
+
+  async function commit(currentDraft: string[], currentText: string) {
+    if (committingRef.current || cancelRef.current) return;
+    committingRef.current = true;
+    const next = appendUnique(currentDraft, parsePropertyTokens(currentText));
+    if (listsEqual(next, values)) {
+      setEditing(false);
+      setInputText("");
+      committingRef.current = false;
+      return;
+    }
+    setDraft(next);
+    setInputText("");
+    setSaving(true);
+    const ok = await onCommit(next);
+    setSaving(false);
+    committingRef.current = false;
+    if (ok) {
+      setEditing(false);
+    } else {
+      inputRef.current?.focus();
+    }
+  }
+
+  function cancel() {
+    cancelRef.current = true;
+    committingRef.current = false;
+    setEditing(false);
+    setDraft(values);
+    setInputText("");
+  }
+
+  return (
+    <div className="wiki-properties-row" data-property={property}>
+      <span className="wiki-properties-key">{property}</span>
+      {editing ? (
+        <div
+          ref={containerRef}
+          data-editing="true"
+          className="wiki-properties-value wiki-properties-editable"
+          onMouseDown={event => {
+            if (event.target === containerRef.current) {
+              event.preventDefault();
+              inputRef.current?.focus();
+            }
+          }}
+          onBlur={event => {
+            if (cancelRef.current || committingRef.current) return;
+            if (event.relatedTarget instanceof Node && containerRef.current?.contains(event.relatedTarget)) return;
+            void commit(draft, inputText);
+          }}
+        >
+          {draft.map(item => (
+            <Badge key={item} variant={badgeVariant} className="gap-0.5 px-1.5 py-0 text-[10px]">
+              <span>{item}</span>
+              <button
+                type="button"
+                tabIndex={-1}
+                disabled={saving}
+                aria-label={t("reading.removePropertyItem", { item })}
+                className="ml-0.5 inline-flex h-3 w-3 items-center justify-center rounded-full text-muted-foreground hover:bg-foreground/10 hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
+                onMouseDown={event => event.preventDefault()}
+                onClick={() => removeItem(item)}
+              >
+                <X className="h-2.5 w-2.5" />
+              </button>
+            </Badge>
+          ))}
+          <input
+            ref={inputRef}
+            type="text"
+            aria-label={editLabel}
+            disabled={saving}
+            value={inputText}
+            placeholder={draft.length ? addMorePlaceholder : placeholder}
+            className="h-5 min-w-[6rem] flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/70 disabled:opacity-60"
+            onCompositionStart={() => { composingRef.current = true; }}
+            onCompositionEnd={event => {
+              composingRef.current = false;
+              applySplitText(event.currentTarget.value);
+            }}
+            onChange={event => {
+              if (composingRef.current) {
+                setInputText(event.target.value);
+                return;
+              }
+              applySplitText(event.target.value);
+            }}
+            onKeyDown={event => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (event.key === "Enter") {
+                event.preventDefault();
+                const tokens = parsePropertyTokens(inputText);
+                if (tokens.length) {
+                  setDraft(current => appendUnique(current, tokens));
+                  setInputText("");
+                } else {
+                  void commit(draft, inputText);
+                }
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                cancel();
+              } else if (event.key === "Backspace" && inputText === "" && draft.length > 0) {
+                event.preventDefault();
+                setDraft(current => current.slice(0, -1));
+              }
+            }}
+          />
+          {saving && <Loader2 className="h-3 w-3 shrink-0 animate-spin text-muted-foreground" />}
+        </div>
+      ) : (
+        <button
+          type="button"
+          aria-label={editLabel}
+          title={editLabel}
+          className="wiki-properties-value wiki-properties-editable"
+          onClick={startEditing}
+        >
+          {values.length
+            ? values.map(item => (
+                <Badge key={item} variant={badgeVariant} className="px-1 py-0 text-[10px]">{item}</Badge>
+              ))
+            : <span className="text-muted-foreground">—</span>}
+        </button>
+      )}
+    </div>
+  );
+}
 
 /** Title, aliases and tags of an entry, edited apart from its cells. */
 function MetadataDialog({ entry, open, onOpenChange, onSaved }: {
@@ -112,7 +329,60 @@ export function ReadingView({
   const [taskSaving, setTaskSaving] = useState(false);
   const [taskError, setTaskError] = useState("");
   const [metaOpen, setMetaOpen] = useState(false);
+  const [propsOpen, setPropsOpen] = useState(() => {
+    try {
+      return window.localStorage.getItem("autonomics:wiki-props-open") === "true";
+    } catch {
+      return false;
+    }
+  });
+  const [rightDrawer, setRightDrawer] = useState<"none" | "stored" | "info">("none");
+  const [storedBridge, setStoredBridge] = useState<StoredCellsBridge | null>(null);
   const { t } = useTranslation("wiki");
+  const entryIdRef = useRef(entry.id);
+  const latestMtimeRef = useRef(entry.mtime);
+  const metaSaveChainRef = useRef<Promise<void>>(Promise.resolve());
+
+  function toggleProps() {
+    setPropsOpen((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem("autonomics:wiki-props-open", String(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }
+
+  useEffect(() => {
+    entryIdRef.current = entry.id;
+    latestMtimeRef.current = entry.mtime;
+  }, [entry.id, entry.mtime]);
+
+  function saveProperty(patch: Pick<UpdateWikiMetaBody, "tags" | "alias">): Promise<boolean> {
+    const targetId = entry.id;
+    const run = async (): Promise<boolean> => {
+      if (entryIdRef.current !== targetId) return false;
+      try {
+        const meta = await updateEntryMeta(targetId, {
+          ...patch,
+          expected_mtime: latestMtimeRef.current,
+        });
+        if (entryIdRef.current === targetId) {
+          latestMtimeRef.current = meta.entry.mtime;
+        }
+        onChanged(meta.entry);
+        return true;
+      } catch (error) {
+        toast.error((error as Error).message);
+        return false;
+      }
+    };
+    const result = metaSaveChainRef.current.then(run, run);
+    metaSaveChainRef.current = result.then(() => undefined, () => undefined);
+    return result;
+  }
 
   async function submitTask() {
     setTaskSaving(true);
@@ -136,60 +406,182 @@ export function ReadingView({
     }
   }
 
+  const storedCount = storedBridge?.stored.length ?? 0;
+
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <div className="shrink-0 border-b px-2 py-1.5">
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex min-w-0 items-start gap-1">{navigation}<h1 className="min-w-0 break-words text-[15px] leading-6 font-semibold">{entry.title}</h1></div>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
+            {navigation}
+            <h1 className="min-w-0 truncate text-[15px] leading-6 font-semibold">{entry.title}</h1>
+            <button
+              type="button"
+              aria-expanded={propsOpen}
+              aria-label="展开或折叠词条属性"
+              title="展开或折叠词条属性"
+              onClick={toggleProps}
+              className="ml-1 inline-flex shrink-0 items-center gap-1 rounded-md border border-transparent px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-border hover:bg-accent hover:text-foreground"
+            >
+              {propsOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+              <Tags className="h-3 w-3" />
+              <span>属性</span>
+              {(entry.tags.length > 0 || entry.alias.length > 0) && (
+                <span className="rounded bg-muted px-1 text-[10px]">
+                  {entry.tags.length + entry.alias.length}
+                </span>
+              )}
+            </button>
+            {!propsOpen && entry.tags.length > 0 && (
+              <div className="hidden items-center gap-1 overflow-hidden md:flex">
+                {entry.tags.slice(0, 3).map((tag) => (
+                  <Badge key={tag} variant="secondary" className="px-1.5 py-0 text-[10px]">
+                    {tag}
+                  </Badge>
+                ))}
+                {entry.tags.length > 3 && (
+                  <span className="text-[10px] text-muted-foreground">+{entry.tags.length - 3}</span>
+                )}
+              </div>
+            )}
+          </div>
           <span className="flex shrink-0 items-center gap-1">
-            <Button size="icon-sm" variant="ghost" title={t("reading.editMeta")} aria-label={t("reading.editMeta")}
-              onClick={() => setMetaOpen(true)}><Pencil className="h-3.5 w-3.5" /></Button>
+            {storedCount > 0 && (
+              <Button
+                size="sm"
+                variant={rightDrawer === "stored" ? "secondary" : "ghost"}
+                className="h-7 gap-1 px-2 text-xs"
+                title="收纳的卡片"
+                onClick={() => setRightDrawer((cur) => (cur === "stored" ? "none" : "stored"))}
+              >
+                <Archive className="h-3.5 w-3.5" />
+                <span>收纳 ({storedCount})</span>
+              </Button>
+            )}
+            {footer && (
+              <Button
+                size="sm"
+                variant={rightDrawer === "info" ? "secondary" : "ghost"}
+                className="h-7 gap-1 px-2 text-xs"
+                title="关联链接与版本历史"
+                onClick={() => setRightDrawer((cur) => (cur === "info" ? "none" : "info"))}
+              >
+                <Link2 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">关联 / 历史</span>
+              </Button>
+            )}
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              title={t("reading.editMeta")}
+              aria-label={t("reading.editMeta")}
+              onClick={() => setMetaOpen(true)}
+            >
+              <Pencil className="h-3.5 w-3.5" />
+            </Button>
             <Button size="icon-sm" variant="ghost" title={t("reading.moveToRecycle")} onClick={() => void onDelete()}>
               <Trash2 className="h-3.5 w-3.5" />
             </Button>
           </span>
         </div>
       </div>
-      <ScrollArea className="min-h-0 flex-1" contentClassName="pl-0.5 pr-3 py-2">
-        {/* Obsidian-style properties block at the top of the content body,
-            inside the same max-width column as the note itself. */}
-        <div className="wiki-properties mx-auto mb-4 max-w-3xl text-xs">
-          <div className="wiki-properties-row">
-            <span className="wiki-properties-key">tags</span>
-            <span className="flex flex-wrap items-center gap-1">
-              {entry.tags.length
-                ? entry.tags.map((tag) => (
-                    <Badge key={tag} variant="secondary" className="px-1 py-0 text-[10px]">{tag}</Badge>
-                  ))
-                : "—"}
-            </span>
-          </div>
-          <div className="wiki-properties-row">
-            <span className="wiki-properties-key">aliases</span>
-            <span className="flex flex-wrap items-center gap-1">
-              {entry.alias.length
-                ? entry.alias.map((name) => (
-                    <Badge key={name} variant="outline" className="px-1 py-0 text-[10px]">{name}</Badge>
-                  ))
-                : "—"}
-            </span>
-          </div>
-          <div className="wiki-properties-row">
-            <span className="wiki-properties-key">created</span>
-            <span className="text-muted-foreground">{formatTime(entry.ctime)}</span>
-          </div>
-          <div className="wiki-properties-row">
-            <span className="wiki-properties-key">modified</span>
-            <span className="text-muted-foreground">{formatTime(entry.mtime)}</span>
+
+      {/* Collapsible top entry properties bar */}
+      {propsOpen && (
+        <div className="shrink-0 border-b bg-muted/25 px-4 py-2 text-xs" data-wiki-properties-panel="">
+          <div className="wiki-properties max-w-4xl">
+            <EditableListProperty
+              property="tags"
+              entryId={entry.id}
+              values={entry.tags}
+              badgeVariant="secondary"
+              editLabel={t("reading.editTags")}
+              placeholder={t("reading.addTagPlaceholder")}
+              addMorePlaceholder={t("reading.addMorePlaceholder")}
+              onCommit={(tags) => saveProperty({ tags })}
+            />
+            <EditableListProperty
+              property="aliases"
+              entryId={entry.id}
+              values={entry.alias}
+              badgeVariant="outline"
+              editLabel={t("reading.editAliases")}
+              placeholder={t("reading.addAliasPlaceholder")}
+              addMorePlaceholder={t("reading.addMorePlaceholder")}
+              onCommit={(alias) => saveProperty({ alias })}
+            />
+            <div className="flex flex-wrap items-center gap-6 pt-0.5 text-[11px] text-muted-foreground">
+              <span>created: {formatTime(entry.ctime)}</span>
+              <span>modified: {formatTime(entry.mtime)}</span>
+            </div>
           </div>
         </div>
-        {/* The body is a list of cells; each one is edited on its own. */}
-        <div className="mx-auto max-w-3xl">
-          <CellDocument entry={entry} onOpenEntry={onOpenEntry} onMissingLink={onMissingLink}
-            onTaskAnchor={setTaskAnchor} onSaved={() => onChanged()} />
-        </div>
-        {footer}
-      </ScrollArea>
+      )}
+
+      {/* Full-viewport 2D spatial canvas + optional slide-over drawer */}
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        <WikiCanvas
+          entry={entry}
+          onOpenEntry={onOpenEntry}
+          onMissingLink={onMissingLink}
+          onTaskAnchor={setTaskAnchor}
+          onSaved={() => onChanged()}
+          onStoredBridgeChange={setStoredBridge}
+        />
+
+        {rightDrawer !== "none" && (
+          <aside className="flex w-80 shrink-0 flex-col border-l bg-background shadow-lg">
+            <div className="flex items-center justify-between border-b px-3 py-2 text-xs font-semibold">
+              <span>{rightDrawer === "stored" ? `收纳的卡片 (${storedCount})` : "关联链接与版本历史"}</span>
+              <Button size="icon-xs" variant="ghost" onClick={() => setRightDrawer("none")} aria-label="关闭侧栏">
+                <X className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-3">
+              {rightDrawer === "stored" ? (
+                storedCount === 0 ? (
+                  <p className="text-xs text-muted-foreground">暂无收纳卡片</p>
+                ) : (
+                  <ul className="m-0 flex list-none flex-col gap-2 p-0">
+                    {storedBridge?.stored.map((cell) => (
+                      <li
+                        key={cell.id}
+                        data-stored-cell={cell.id}
+                        className="flex items-center gap-2 rounded-md border bg-card px-2.5 py-2 text-xs"
+                      >
+                        <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                          {cellKind(cell.kind).label}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate" title={cellSummary(cell)}>
+                          {cellSummary(cell)}
+                        </span>
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          onClick={() => storedBridge.restore(cell)}
+                        >
+                          放入画布
+                        </Button>
+                        <Button
+                          size="icon-xs"
+                          variant="ghost"
+                          aria-label="删除收纳卡片"
+                          onClick={() => storedBridge.discard(cell)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                )
+              ) : (
+                footer
+              )}
+            </div>
+          </aside>
+        )}
+      </div>
+
       <TaskDialog
         open={Boolean(taskAnchor)}
         anchor={taskAnchor}
@@ -197,10 +589,13 @@ export function ReadingView({
         submitError={taskError}
         instruction={taskInstruction}
         onInstruction={setTaskInstruction}
-        onAnchor={(value) => { setTaskAnchor(value); if (!value) setTaskError(""); }}
+        onAnchor={(value) => {
+          setTaskAnchor(value);
+          if (!value) setTaskError("");
+        }}
         onSubmit={() => void submitTask()}
       />
-      <MetadataDialog entry={entry} open={metaOpen} onOpenChange={setMetaOpen} onSaved={entry => onChanged(entry)} />
+      <MetadataDialog entry={entry} open={metaOpen} onOpenChange={setMetaOpen} onSaved={(entry) => onChanged(entry)} />
     </div>
   );
 }

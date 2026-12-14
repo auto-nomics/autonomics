@@ -2,51 +2,19 @@ import type Vditor from "vditor";
 import { toast } from "sonner";
 import i18n from "@/i18n";
 import { escapeHtml } from "@/lib/markdown";
-import { findEntryByReference, getEntry, listEntries, searchEntries } from "./wiki-api";
+import { findEntryByReference } from "./wiki-api";
 import { openWikiEntry } from "./wiki-state";
 import { attachCitationHoverCards } from "./citation-hover-card";
 import { CITATION_AT_START, CITATION_GROUP, citationParts, createCitationNumbering } from "./citations";
 import { openResourceLink } from "@/features/agent/resource-links";
 import { resourceLinkHref } from "./external-links";
-
-type CachedEntry = { id: string; title: string; alias: string[] };
-const entryCache = new Map<string, CachedEntry>();
-let warmPromise: Promise<void> | null = null;
-
-function rememberEntries(items: Array<{ id: string; title: string; alias?: string[] }>) {
-  for (const item of items) {
-    if (!item?.id || !item?.title) continue;
-    entryCache.set(item.id, { id: item.id, title: item.title, alias: item.alias ?? [] });
-  }
-}
-
-function warmEntryCache(): Promise<void> {
-  if (!warmPromise) {
-    warmPromise = listEntries({ limit: 50 })
-      .then(entries => { rememberEntries(entries); })
-      .catch(() => {})
-      .finally(() => { warmPromise = null; });
-  }
-  return warmPromise;
-}
-
-function matchCachedEntries(query: string, limit = 8): CachedEntry[] {
-  const all = Array.from(entryCache.values());
-  if (!query) return all.slice(0, limit);
-  const needle = query.toLowerCase();
-  const prefix: CachedEntry[] = [];
-  const contains: CachedEntry[] = [];
-  for (const item of all) {
-    const titleLower = item.title.toLowerCase();
-    const aliasLowers = item.alias.map(a => a.toLowerCase());
-    if (titleLower.startsWith(needle) || aliasLowers.some(a => a.startsWith(needle))) {
-      prefix.push(item);
-    } else if (titleLower.includes(needle) || aliasLowers.some(a => a.includes(needle))) {
-      contains.push(item);
-    }
-  }
-  return [...prefix, ...contains].slice(0, limit);
-}
+import {
+  hasOddBackticks,
+  hasUnclosedWikiLink,
+  isInsideSourceCode,
+  queryWikiSuggestions,
+  warmWikiEntryCache,
+} from "./wikilink-suggest";
 
 function toHintItems(items: Array<{ title: string }>) {
   const seen = new Set<string>();
@@ -86,45 +54,6 @@ function isManualTextInsertion(event: Event): boolean {
   const type = event.inputType;
   if (!type) return true;
   return type === "insertText" || type === "insertCompositionText" || type === "insertFromComposition";
-}
-
-function hasOddBackticks(lineBefore: string): boolean {
-  let count = 0;
-  for (let i = 0; i < lineBefore.length; i++) {
-    if (lineBefore[i] === "\\" && lineBefore[i + 1] === "`") { i++; continue; }
-    if (lineBefore[i] === "`") count++;
-  }
-  return count % 2 === 1;
-}
-
-function isInsideSourceCode(text: string, pos: number): boolean {
-  const lines = text.slice(0, pos).split("\n");
-  let fenceChar = "";
-  let fenceLen = 0;
-  for (let i = 0; i < lines.length - 1; i++) {
-    const match = /^\s*(`{3,}|~{3,})/.exec(lines[i]);
-    if (!match) continue;
-    const marker = match[1];
-    if (!fenceChar) {
-      fenceChar = marker[0];
-      fenceLen = marker.length;
-    } else if (marker[0] === fenceChar && marker.length >= fenceLen && /^\s*$/.test(lines[i].slice(match[0].length))) {
-      fenceChar = "";
-      fenceLen = 0;
-    }
-  }
-  if (fenceChar) return true;
-  const currentLine = lines[lines.length - 1];
-  if (/^\s*(`{3,}|~{3,})/.test(currentLine)) return true;
-  return hasOddBackticks(currentLine);
-}
-
-function hasUnclosedWikiLink(prefix: string): boolean {
-  const lastOpen = prefix.lastIndexOf("[[");
-  if (lastOpen < 0) return false;
-  const lastClose = prefix.lastIndexOf("]]");
-  if (lastClose > lastOpen) return false;
-  return !prefix.slice(lastOpen + 2).includes("\n");
 }
 
 function inExcludedIrContext(node: Node | null): boolean {
@@ -492,14 +421,13 @@ export function observeWikiEditorLinks(editor: Vditor) {
   };
 
   // Instant 0ms popup + streaming remote resolution for `[[` wikilinks.
-  let hintSeq = 0;
-  let searchTimer = 0;
-  void warmEntryCache();
+  let cancelSuggest: (() => void) | null = null;
+  void warmWikiEntryCache();
   const origRender = hint.render.bind(hint);
   hint.render = (vditor) => {
     if (vditor.currentMode === "sv") {
-      hintSeq++;
-      window.clearTimeout(searchTimer);
+      cancelSuggest?.();
+      cancelSuggest = null;
       origRender(vditor);
       return;
     }
@@ -509,76 +437,32 @@ export function observeWikiEditorLinks(editor: Vditor) {
     const currentLineValue = range.startContainer.textContent?.substring(0, range.startOffset) ?? "";
     const key = hint.getKey ? hint.getKey(currentLineValue, vditor.options.hint?.extend ?? []) : undefined;
     if (typeof key === "undefined") {
-      hintSeq++;
-      window.clearTimeout(searchTimer);
+      cancelSuggest?.();
+      cancelSuggest = null;
       hint.element.style.display = "none";
       window.clearTimeout(hint.timeId);
       return;
     }
     if (hint.splitChar !== "[[") {
-      hintSeq++;
-      window.clearTimeout(searchTimer);
+      cancelSuggest?.();
+      cancelSuggest = null;
       origRender(vditor);
       return;
     }
 
     window.clearTimeout(hint.timeId);
-    window.clearTimeout(searchTimer);
-    const seq = ++hintSeq;
-    const query = key.trim();
-    const local = matchCachedEntries(query, 8);
-    if (local.length > 0) {
-      hint.genHTML(toHintItems(local), key, vditor);
-    } else {
-      showHintLoading(hint, vditor);
-    }
-
-    if (!query) {
-      void listEntries({ limit: 30 }).then(entries => {
-        rememberEntries(entries);
-        if (disposed || seq !== hintSeq) return;
-        const items = toHintItems(entries);
-        if (items.length > 0) hint.genHTML(items, key, vditor);
-        else hint.element.style.display = "none";
-      }).catch(() => {
-        if (!disposed && seq === hintSeq && local.length === 0) hint.element.style.display = "none";
-      });
-      return;
-    }
-
-    searchTimer = window.setTimeout(() => {
-      void searchEntries(query, { limit: 8 }).then(hits => {
-        if (disposed || seq !== hintSeq) return;
-        const slots: Array<CachedEntry | null> = hits.map(hit => entryCache.get(hit.entry_id) ?? null);
-        const flush = (final: boolean) => {
-          if (disposed || seq !== hintSeq) return;
-          const merged = [
-            ...slots.filter((item): item is CachedEntry => item !== null),
-            ...local,
-          ];
-          const items = toHintItems(merged);
-          if (items.length > 0) hint.genHTML(items, key, vditor);
-          else if (final) hint.element.style.display = "none";
-        };
-        const missing = hits
-          .map((hit, index) => ({ hit, index }))
-          .filter(({ index }) => slots[index] === null);
-        flush(missing.length === 0);
-        if (missing.length === 0) return;
-        let remaining = missing.length;
-        for (const { hit, index } of missing) {
-          void getEntry(hit.entry_id).then(entry => {
-            rememberEntries([entry]);
-            slots[index] = { id: entry.id, title: entry.title, alias: entry.alias ?? [] };
-          }).catch(() => {}).finally(() => {
-            remaining--;
-            flush(remaining === 0);
-          });
-        }
-      }).catch(() => {
-        if (!disposed && seq === hintSeq && local.length === 0) hint.element.style.display = "none";
-      });
-    }, 50);
+    cancelSuggest?.();
+    cancelSuggest = queryWikiSuggestions(key, (entries, loading) => {
+      if (disposed) return;
+      const items = toHintItems(entries);
+      if (items.length > 0) {
+        hint.genHTML(items, key, vditor);
+      } else if (loading) {
+        showHintLoading(hint, vditor);
+      } else {
+        hint.element.style.display = "none";
+      }
+    });
   };
 
   // Capture-phase conversion runs before Vditor's own input/compositionend
@@ -606,8 +490,8 @@ export function observeWikiEditorLinks(editor: Vditor) {
   scan();
   return () => {
     disposed = true;
-    hintSeq++;
-    window.clearTimeout(searchTimer);
+    cancelSuggest?.();
+    cancelSuggest = null;
     observer.disconnect();
     document.removeEventListener("selectionchange", schedule);
     root.removeEventListener("mousedown", activate, true);

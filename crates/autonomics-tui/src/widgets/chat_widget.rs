@@ -1,6 +1,6 @@
 mod md_highlight;
 mod md_math;
-mod md_renderer;
+pub(crate) mod md_renderer;
 mod md_table;
 pub(crate) mod md_theme;
 pub(crate) mod render;

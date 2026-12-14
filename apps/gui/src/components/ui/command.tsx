@@ -67,16 +67,46 @@ function CommandDialog({
 function CommandInput({
   className,
   variant = "boxed",
+  wrapperClassName,
+  leading,
+  trailing,
   ...props
 }: React.ComponentProps<typeof CommandPrimitive.Input> & {
   /** "boxed" (default): the popover-style field. "plain": borderless
-   *  Obsidian-style query row for dialog palettes; sized so a DialogContent
-   *  close button (absolute top-2 right-2) lands inside the row. */
-  variant?: "boxed" | "plain"
+   *  query row. "palette": Orca-style inset rounded search bar with
+   *  leading scope chips and trailing filter controls. */
+  variant?: "boxed" | "plain" | "palette"
+  wrapperClassName?: string
+  leading?: React.ReactNode
+  trailing?: React.ReactNode
 }) {
+  if (variant === "palette") {
+    return (
+      <div
+        data-slot="command-input-wrapper"
+        data-cmdk-input-wrapper=""
+        className={cn(
+          "flex items-center rounded-lg border border-border/65 bg-muted/35 px-3 py-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]",
+          wrapperClassName
+        )}
+      >
+        <SearchIcon className="mr-2.5 size-4 shrink-0 text-muted-foreground/65" aria-hidden="true" />
+        {leading}
+        <CommandPrimitive.Input
+          data-slot="command-input"
+          className={cn(
+            "flex h-11 min-w-0 flex-1 rounded-md bg-transparent py-2 text-sm text-ellipsis outline-hidden placeholder:text-muted-foreground placeholder:text-ellipsis disabled:cursor-not-allowed disabled:opacity-50",
+            className
+          )}
+          {...props}
+        />
+        {trailing}
+      </div>
+    )
+  }
   if (variant === "plain") {
     return (
-      <div data-slot="command-input-wrapper" className="border-b px-4 py-3">
+      <div data-slot="command-input-wrapper" className={cn("border-b px-4 py-3", wrapperClassName)}>
         <CommandPrimitive.Input
           data-slot="command-input"
           className={cn(
@@ -89,7 +119,7 @@ function CommandInput({
     )
   }
   return (
-    <div data-slot="command-input-wrapper" className="p-1 pb-0">
+    <div data-slot="command-input-wrapper" className={cn("p-1 pb-0", wrapperClassName)}>
       <InputGroup className="h-8! rounded-lg! border-input/30 bg-input/30 shadow-none! *:data-[slot=input-group-addon]:pl-2!">
         <CommandPrimitive.Input
           data-slot="command-input"
@@ -109,13 +139,22 @@ function CommandInput({
 
 function CommandList({
   className,
+  variant = "default",
+  animateHeight = false,
   ...props
-}: React.ComponentProps<typeof CommandPrimitive.List>) {
+}: React.ComponentProps<typeof CommandPrimitive.List> & {
+  variant?: "default" | "palette"
+  animateHeight?: boolean
+}) {
   return (
     <CommandPrimitive.List
       data-slot="command-list"
       className={cn(
-        "no-scrollbar max-h-72 scroll-py-1 overflow-x-hidden overflow-y-auto outline-none",
+        variant === "palette"
+          ? "max-h-[min(540px,calc(100vh-14rem))] overflow-x-hidden overflow-y-auto px-2.5 pt-2 pb-2.5 scroll-pt-2 scroll-pb-2.5 [scrollbar-gutter:stable] outline-none [&_[cmdk-list-sizer]]:flow-root"
+          : "no-scrollbar max-h-72 scroll-py-1 overflow-x-hidden overflow-y-auto outline-none",
+        animateHeight &&
+          "h-[min(calc(var(--cmdk-list-height,320px)+18px),540px,calc(100vh-14rem))] transition-[height] duration-150 ease-out motion-reduce:transition-none",
         className
       )}
       {...props}
@@ -168,19 +207,27 @@ function CommandSeparator({
 function CommandItem({
   className,
   children,
+  shape = "default",
   ...props
-}: React.ComponentProps<typeof CommandPrimitive.Item>) {
+}: React.ComponentProps<typeof CommandPrimitive.Item> & {
+  /** "palette-row": Orca-style full-width rounded row without the trailing check column. */
+  shape?: "default" | "palette-row"
+}) {
   return (
     <CommandPrimitive.Item
       data-slot="command-item"
       className={cn(
-        "group/command-item relative flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden select-none in-data-[slot=dialog-content]:rounded-lg! data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 data-selected:bg-muted data-selected:text-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 data-selected:*:[svg]:text-foreground",
+        shape === "palette-row"
+          ? "group/command-item relative mx-0.5 flex cursor-pointer items-center gap-3 rounded-lg border border-transparent px-3 py-2 text-left text-sm outline-hidden select-none transition-[background-color,border-color,box-shadow] data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 data-[selected=true]:border-border data-[selected=true]:bg-accent data-[selected=true]:text-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0"
+          : "group/command-item relative flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden select-none in-data-[slot=dialog-content]:rounded-lg! data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 data-selected:bg-muted data-selected:text-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 data-selected:*:[svg]:text-foreground",
         className
       )}
       {...props}
     >
       {children}
-      <CheckIcon className="ml-auto opacity-0 group-has-data-[slot=command-shortcut]/command-item:hidden group-data-[checked=true]/command-item:opacity-100" />
+      {shape !== "palette-row" && (
+        <CheckIcon className="ml-auto opacity-0 group-has-data-[slot=command-shortcut]/command-item:hidden group-data-[checked=true]/command-item:opacity-100" />
+      )}
     </CommandPrimitive.Item>
   )
 }
