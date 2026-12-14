@@ -12,7 +12,8 @@ use super::auth::{self, AuthContext, bearer_or_session};
 use super::docs::ApiDoc;
 use super::state::GatewayState;
 use super::{
-    acp, agents, context, events, gui, hydration, lifecycle, model_config, settings, storage, vfs,
+    acp, agents, context, events, gui, hydration, lifecycle, mcp, model_config, settings, storage,
+    vfs,
 };
 
 /// Build the gateway API router. Routes are relative and mounted by the
@@ -167,6 +168,12 @@ pub fn router_with_bib(
     env_token: Option<String>,
 ) -> Router {
     let auth = Arc::new(AuthContext::new(gateway_token));
+    let mcp_router = mcp::McpServer::from_infra(&state.infra, state.version)
+        .router()
+        .layer(axum::middleware::from_fn_with_state(
+            auth.clone(),
+            bearer_or_session,
+        ));
     let api = api_router(state).layer(axum::middleware::from_fn_with_state(
         auth.clone(),
         bearer_or_session,
@@ -207,6 +214,7 @@ pub fn router_with_bib(
     Router::new()
         .merge(docs)
         .merge(session)
+        .merge(mcp_router)
         .nest("/api/v1/bib", bib)
         .nest("/api/v1/wiki", wiki_router)
         .nest("/api/v1", api)

@@ -83,7 +83,7 @@ pub use extraction::{
 pub use fulltext::{FullTextPage, PendingAttachmentExtraction, PendingExtraction};
 pub use http_options::BibHttpOptions;
 pub use hybrid_search::topic_expression as topic_search_expression;
-pub use library_tools::bib_all_registrations;
+pub use library_tools::{bib_all_registrations, bib_read_registrations};
 pub use mineru::{
     DEFAULT_API_URL as MINERU_DEFAULT_API_URL, MineruExtractor, MineruZipOutput, markdown_from_zip,
 };

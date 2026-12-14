@@ -28,6 +28,7 @@ mod restore_version;
 mod search;
 mod tasks;
 mod update;
+pub use tasks::artifact_registration;
 pub use tasks::registrations as task_registrations;
 mod versions;
 

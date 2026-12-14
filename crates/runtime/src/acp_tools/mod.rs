@@ -10,11 +10,14 @@ use std::sync::Arc;
 
 use agentik_core::tools::ToolRegistration;
 
+mod context_pack;
 mod control_session;
 mod dispatch;
 mod get_session;
 mod list_harnesses;
 mod list_sessions;
+
+pub use context_pack::{AcpContextSources, DispatchContextRefs};
 
 use control_session::AcpControlSessionTool;
 use dispatch::AcpDispatchTool;
@@ -27,6 +30,17 @@ use list_sessions::AcpListSessionsTool;
 pub fn acp_tools(
     acp: Option<Arc<acp::AcpManager>>,
     caller_path: &agentik_types::AgentPath,
+) -> Vec<ToolRegistration> {
+    acp_tools_with_context(acp, caller_path, AcpContextSources::default())
+}
+
+/// Assemble the ACP orchestration toolset wired to Autonomics's information
+/// layer (Wiki, Bibliography, VFS) so `acp_dispatch` can package research
+/// context briefs and automatically mount `acp` cells onto Wiki 2D canvases.
+pub fn acp_tools_with_context(
+    acp: Option<Arc<acp::AcpManager>>,
+    caller_path: &agentik_types::AgentPath,
+    sources: AcpContextSources,
 ) -> Vec<ToolRegistration> {
     let Some(acp) = acp else {
         return vec![];
@@ -41,6 +55,7 @@ pub fn acp_tools(
         ToolRegistration::from(AcpDispatchTool {
             acp: acp.clone(),
             caller_path: caller,
+            sources,
         }),
         ToolRegistration::from(AcpGetSessionTool { acp: acp.clone() }),
         ToolRegistration::from(AcpControlSessionTool { acp }),

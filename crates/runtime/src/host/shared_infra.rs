@@ -435,8 +435,19 @@ impl SharedInfra {
         }
 
         // External ACP harness orchestration tools (acp_list_harnesses,
-        // acp_list_sessions, acp_dispatch, acp_get_session, acp_control_session).
-        tools.extend(crate::acp_tools::acp_tools(self.acp_manager(), agent_path));
+        // External ACP harness orchestration tools (acp_list_harnesses,
+        // acp_list_sessions, acp_dispatch, acp_get_session, acp_control_session),
+        // wired to Wiki, Bibliography, and VFS for research context packaging
+        // and automatic Wiki 2D canvas `acp` cell mounting.
+        tools.extend(crate::acp_tools::acp_tools_with_context(
+            self.acp_manager(),
+            agent_path,
+            crate::acp_tools::AcpContextSources {
+                wiki: Some(self.wiki.clone()),
+                bib: Some(self.bib.clone()),
+                file_storage: Some(file_storage.clone()),
+            },
+        ));
 
         // Host control tools (spawn_agent, delegate_to, list_agents, etc.)
         // Pass the agent's own path to scope visibility and child paths.

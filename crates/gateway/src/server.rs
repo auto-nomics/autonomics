@@ -11,6 +11,7 @@ mod events;
 mod gui;
 mod hydration;
 mod lifecycle;
+mod mcp;
 mod model_config;
 mod router;
 mod settings;

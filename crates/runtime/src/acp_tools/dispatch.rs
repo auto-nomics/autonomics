@@ -7,6 +7,10 @@ use agentik_sdk::types::ToolResult;
 use async_trait::async_trait;
 use serde_json::json;
 
+use super::context_pack::{
+    AcpContextSources, DispatchContextRefs, attach_session_to_wiki_canvas,
+    build_research_context_header, packed_context_to_json,
+};
 use super::{sanitize_workspace_name, truncate_chars};
 
 const DEFAULT_MAX_RESULT_CHARS: usize = 16_000;
@@ -53,9 +57,26 @@ pub(super) struct AcpDispatchInput {
     /// `auto_allow_all`). Always clamped to at most the harness's configured policy.
     #[serde(default)]
     permission_mode: Option<String>,
-    /// Optional Wiki entry UUID to link this session with for research provenance.
+    /// Optional Wiki entry UUID or exact title to link this session with for research provenance.
     #[serde(default)]
     wiki_entry_id: Option<String>,
+    /// Optional structured research references (Wiki entries, local Bibliography citekeys,
+    /// VFS paths) automatically resolved and packed into a bounded Research Context header
+    /// prepended to the external harness prompt.
+    #[serde(default)]
+    context_refs: Option<DispatchContextRefs>,
+    /// When `wiki_entry_id` names an existing Wiki entry, automatically attach a live `acp`
+    /// cell on that entry's 2D canvas (default: true when `wiki_entry_id` resolves; set
+    /// `false` to skip canvas mounting).
+    #[serde(default)]
+    attach_to_wiki: Option<bool>,
+    /// Optional visible anchor cell ID on the target Wiki entry so the new `acp` cell is
+    /// placed beside it and connected by a labeled edge.
+    #[serde(default)]
+    near_cell_id: Option<String>,
+    /// Optional edge label drawn from `near_cell_id` to the new `acp` cell (default: "ACP run").
+    #[serde(default)]
+    edge_label: Option<String>,
     /// Optional soft timeout in seconds for this turn; if exceeded, the turn is cancelled.
     #[serde(default)]
     timeout_seconds: Option<u64>,
@@ -67,6 +88,7 @@ pub(super) struct AcpDispatchInput {
 pub(super) struct AcpDispatchTool {
     pub(super) acp: Arc<acp::AcpManager>,
     pub(super) caller_path: String,
+    pub(super) sources: AcpContextSources,
 }
 
 /// Cancels the in-flight ACP turn if the background task is aborted by the user
@@ -223,6 +245,13 @@ impl AcpDispatchTool {
             .unwrap_or(DEFAULT_MAX_RESULT_CHARS)
             .clamp(256, HARD_MAX_RESULT_CHARS);
 
+        let requested_wiki_entry = input
+            .wiki_entry_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+
         // 1. Resolve an existing session or create a fresh one on the requested harness.
         let (session_summary, permission_clamped) = if let Some(sid) = input
             .session_id
@@ -314,7 +343,7 @@ impl AcpDispatchTool {
                 permission_mode: Some(effective_mode),
                 attach_mcp: Some(harness.attach_mcp),
                 created_by_agent: Some(self.caller_path.clone()),
-                wiki_entry_id: input.wiki_entry_id,
+                wiki_entry_id: requested_wiki_entry.clone(),
             };
             match self.acp.create_session(create_req).await {
                 Ok(detail) => (detail.summary, clamped),
@@ -328,9 +357,61 @@ impl AcpDispatchTool {
         };
 
         let session_id = session_summary.id.clone();
+        let effective_wiki_entry = requested_wiki_entry
+            .as_deref()
+            .or(session_summary.wiki_entry_id.as_deref());
+
+        // 1b. Optionally mount the session as a live `acp` cell on the Wiki 2D canvas
+        //     before starting the turn so researchers can watch progress immediately.
+        let mut wiki_attach = None;
+        let mut wiki_attach_warning = None;
+        let should_attach = match input.attach_to_wiki {
+            Some(flag) => flag,
+            None => effective_wiki_entry.is_some(),
+        };
+        if should_attach
+            && let (Some(wiki), Some(entry_ref)) = (&self.sources.wiki, effective_wiki_entry)
+        {
+            match attach_session_to_wiki_canvas(
+                wiki,
+                entry_ref,
+                &session_summary,
+                input.near_cell_id.as_deref(),
+                input.edge_label.as_deref(),
+            )
+            .await
+            {
+                Ok(outcome) => wiki_attach = Some(outcome),
+                Err(err) => {
+                    if input.attach_to_wiki == Some(true) {
+                        wiki_attach_warning = Some(err);
+                    } else {
+                        tracing::debug!(%err, %entry_ref, "acp_dispatch: best-effort wiki attach skipped");
+                    }
+                }
+            }
+        }
+
+        // 1c. Package structured Research Context header (Wiki, Bib, VFS, MCP hint).
+        let (context_header, packed_context) = build_research_context_header(
+            &self.sources,
+            self.acp.default_cwd(),
+            input.context_refs.as_ref(),
+            effective_wiki_entry,
+            session_summary.attach_mcp,
+        )
+        .await;
+        let final_prompt = match context_header {
+            Some(header) => format!("{header}{task}"),
+            None => task,
+        };
 
         // 2. Dispatch the tracked turn.
-        let tracked = match self.acp.send_prompt_tracked(&session_id, task).await {
+        let tracked = match self
+            .acp
+            .send_prompt_tracked(&session_id, final_prompt)
+            .await
+        {
             Ok(t) => t,
             Err(acp::AcpError::Busy(msg)) => {
                 return Ok(ToolResult::error(format!(
@@ -352,6 +433,7 @@ impl AcpDispatchTool {
             "harness_name": session_summary.harness_name,
             "cwd": session_summary.cwd,
             "wiki_entry_id": session_summary.wiki_entry_id,
+            "wiki_cell_id": wiki_attach.as_ref().map(|a| a.cell_id.as_str()),
             "permission_mode": session_summary.permission_mode,
         }));
         ctx.emit(
@@ -467,6 +549,9 @@ impl AcpDispatchTool {
             "permission_mode": refreshed_summary.permission_mode,
             "permission_clamped_to_harness_max": permission_clamped,
             "wiki_entry_id": refreshed_summary.wiki_entry_id,
+            "wiki_attach": wiki_attach,
+            "wiki_attach_warning": wiki_attach_warning,
+            "context_packed": packed_context_to_json(&packed_context),
             "status": refreshed_summary.status,
             "stop_reason": turn_outcome.stop_reason,
             "timed_out": timed_out,
