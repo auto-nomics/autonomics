@@ -553,7 +553,7 @@ export function CanvasNodeShell({
                 onRequestPan={maximized ? undefined : onRequestPan}
                 onRequestEdit={() => onRequestEdit(cell)}
                 className={`wiki-canvas-node-content ${fixedHeight ? "is-fixed-height" : ""} ${
-                  maximized && cell.kind === "agent" ? "is-fill" : ""
+                  maximized && (cell.kind === "agent" || cell.kind === "acp") ? "is-fill" : ""
                 } ${showLodPlaceholder && alwaysKeepLoaded ? "hidden" : ""}`}
               >
                 {children}

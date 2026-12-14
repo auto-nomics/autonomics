@@ -51,7 +51,7 @@ struct ConnectToAnchor {
 
 #[tool(
     name = "wiki_write_cell",
-    description = "Insert, update, move, archive/restore, or delete a single Wiki 2D canvas cell. Read wiki_get first and pass its revision. Supports md, note (annotation card), group ({label}), plan ({steps, notes}), image, demo, quiz, and agent cells. When inserting without explicit layout x/y, the server auto-places the cell without overlapping existing cells (optionally relative to near_cell_id, and optionally creating a labeled edge via `connect`). Group cells can automatically enclose existing cells via `wrap_cell_ids`. Supports toggling `stored` (storage drawer) and converting between `md` and `note` on update. For pure batch geometry/color/edge updates or auto-arranging the whole canvas without creating version snapshots, prefer `wiki_layout_canvas`. A cell or plan step linked to tasks or artifacts cannot be deleted or renamed."
+    description = "Insert, update, move, archive/restore, or delete a single Wiki 2D canvas cell. Read wiki_get first and pass its revision. Supports md, note (annotation card), group ({label}), plan ({steps, notes}), image, demo, quiz, agent, and acp cells. When inserting without explicit layout x/y, the server auto-places the cell without overlapping existing cells (optionally relative to near_cell_id, and optionally creating a labeled edge via `connect`). Group cells can automatically enclose existing cells via `wrap_cell_ids`. Supports toggling `stored` (storage drawer) and converting between `md` and `note` on update. For pure batch geometry/color/edge updates or auto-arranging the whole canvas without creating version snapshots, prefer `wiki_layout_canvas`. A cell or plan step linked to tasks or artifacts cannot be deleted or renamed."
 )]
 pub struct WikiWriteCellInput {
     #[desc = "Entry UUID as a fallback when the title is not available"]
@@ -64,9 +64,9 @@ pub struct WikiWriteCellInput {
     operation: Operation,
     #[desc = "Target cell ID for update, move, or delete"]
     cell_id: Option<String>,
-    #[desc = "Cell kind for insert (md, note, group, plan, image, demo, quiz, or agent), or md <-> note conversion on update"]
+    #[desc = "Cell kind for insert (md, note, group, plan, image, demo, quiz, agent, or acp), or md <-> note conversion on update"]
     kind: Option<String>,
-    #[desc = "Cell body matching kind (string for md/note; {label} for group; {steps, notes} for plan; {entry_id, attachment_id, filename} for image/demo; MedQuiz JSON for quiz; {agent_id, agent_path} for agent); required for insert, optional on update when only changing layout/stored/kind"]
+    #[desc = "Cell body matching kind (string for md/note; {label} for group; {steps, notes} for plan; {entry_id, attachment_id, filename} for image/demo; MedQuiz JSON for quiz; {agent_id, agent_path} for agent; {session_id, title?, harness_id?, harness_name?} for acp); required for insert, optional on update when only changing layout/stored/kind"]
     body: Option<Value>,
     #[desc = "Zero-based final logical order position for move or insert. Insert defaults to the end"]
     position: Option<usize>,

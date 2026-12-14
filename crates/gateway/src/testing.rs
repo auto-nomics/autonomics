@@ -307,6 +307,7 @@ async fn start_model_gateway(
     )
     .await
     .unwrap();
+    host.set_acp(acp_manager.clone());
     crate::hub::spawn_acp_event_bridge(hub.clone(), acp_manager.clone());
     let state = GatewayState {
         hub: hub.clone(),
@@ -324,6 +325,7 @@ async fn start_model_gateway(
 
     let bib_shared = state.infra.bib.as_ref().clone();
     let wiki_shared = state.infra.wiki.clone();
+    crate::hub::attach_acp_to_wiki(wiki_shared.clone(), acp_manager.clone()).await;
     crate::hub::spawn_wiki_event_bridge(state.hub.clone(), (*wiki_shared).clone());
     let router = router_with_bib(state, token.clone(), bib_shared, wiki_shared, None);
     let server = api_server::server::start(router, "127.0.0.1:0")

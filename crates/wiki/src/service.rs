@@ -19,6 +19,17 @@ use crate::storage::types::{
 };
 use crate::types::{RewrittenLinkSource, UpdateMetaOutcome};
 
+/// External ACP session reader plugged into the wiki worker at startup.
+///
+/// Kept as a narrow trait so `wiki` does not depend on `acp`; the gateway
+/// wires `AcpManager` into [`WikiHandle::set_acp_source`] once initialized.
+pub type AcpSnapshotFuture<'a> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Option<crate::cells::AcpBody>> + Send + 'a>>;
+
+pub trait AcpCellSource: Send + Sync {
+    fn snapshot<'a>(&'a self, session_id: &'a str) -> AcpSnapshotFuture<'a>;
+}
+
 /// 供 Agent 编辑的词条、cell、画布边和修订号。
 pub struct CellDocument {
     pub entry: KnowledgeEntryData,
@@ -188,6 +199,14 @@ pub enum WikiCommand {
         agent_path: Option<String>,
         reply: oneshot::Sender<Result<Vec<String>>>,
     },
+    /// Install (or replace) the external ACP session reader on the worker.
+    SetAcpSource { source: Arc<dyn AcpCellSource> },
+    /// Refresh title, harness and plain-text transcript for every `acp` cell
+    /// referencing `session_id` across live entries.
+    SyncAcpCells {
+        session_id: String,
+        reply: oneshot::Sender<Result<Vec<String>>>,
+    },
 }
 
 /// 一次**已提交**的 wiki 写入。worker 在存储事务成功之后、回执之前
@@ -275,6 +294,8 @@ impl WikiCommand {
             WikiCommand::GetAttachment { .. } => "GetAttachment",
             WikiCommand::DetachAttachment { .. } => "DetachAttachment",
             WikiCommand::SyncAgentCells { .. } => "SyncAgentCells",
+            WikiCommand::SetAcpSource { .. } => "SetAcpSource",
+            WikiCommand::SyncAcpCells { .. } => "SyncAcpCells",
         }
     }
 }
@@ -285,6 +306,7 @@ pub struct WikiWorker<T: WikiStorage + ?Sized> {
     rx: mpsc::Receiver<WikiCommand>,
     changes: broadcast::Sender<WikiChange>,
     agent_storage: Option<Arc<dyn agentik_core::storage::AgentStorage>>,
+    acp_source: Option<Arc<dyn AcpCellSource>>,
 }
 
 impl<T: WikiStorage + ?Sized> WikiWorker<T> {
@@ -319,6 +341,7 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
             rx,
             changes,
             agent_storage,
+            acp_source: None,
         }
     }
 
@@ -432,6 +455,50 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
         }
     }
 
+    /// Populate metadata and synced plain-text transcript on any `acp` cells
+    /// before saving them to `wiki.db`.
+    async fn hydrate_acp_cells(&self, entry_id: Option<uuid::Uuid>, cells: &mut [CellInput]) {
+        use crate::cells::{AcpCell, CellKind};
+
+        let Some(source) = self.acp_source.as_deref() else {
+            return;
+        };
+        if !cells.iter().any(|cell| cell.kind == AcpCell::NAME) {
+            return;
+        }
+        let existing_cells = match entry_id {
+            Some(id) => self.store.list_cells(id).await.unwrap_or_default(),
+            None => Vec::new(),
+        };
+
+        for cell in cells.iter_mut().filter(|c| c.kind == AcpCell::NAME) {
+            let Ok(mut body) = AcpCell::decode(&cell.content) else {
+                continue;
+            };
+            if body.is_empty() {
+                continue;
+            }
+            if let Some(snapshot) = source.snapshot(&body.session_id).await {
+                if let Ok(encoded) = AcpCell::encode(&snapshot) {
+                    cell.content = encoded;
+                }
+            } else if body.transcript.is_empty()
+                && let Some(cell_id) = cell.id.as_deref()
+                && let Some(prev) = existing_cells
+                    .iter()
+                    .find(|old| old.id == cell_id && old.kind == AcpCell::NAME)
+                && let Ok(prev_body) = AcpCell::decode(&prev.content)
+                && prev_body.session_id == body.session_id
+                && !prev_body.transcript.is_empty()
+            {
+                body.transcript = prev_body.transcript;
+                if let Ok(encoded) = AcpCell::encode(&body) {
+                    cell.content = encoded;
+                }
+            }
+        }
+    }
+
     /// 发布已提交的变更。订阅者掉队(`send` 报错)只影响该订阅方,
     /// 不回压写入方。
     fn notify(&self, change: WikiChange) {
@@ -455,6 +522,7 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
                     reply,
                 } => {
                     self.hydrate_agent_cells(None, &mut cells).await;
+                    self.hydrate_acp_cells(None, &mut cells).await;
                     let result = self
                         .store
                         .create_entry_with_cells(entry.clone(), &cells)
@@ -596,6 +664,7 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
                             ));
                         }
                         self.hydrate_agent_cells(Some(id), &mut cells).await;
+                        self.hydrate_acp_cells(Some(id), &mut cells).await;
                         entry.mtime = chrono::Utc::now()
                             .timestamp()
                             .max(entry.mtime.saturating_add(1));
@@ -822,6 +891,28 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
                         let effective_path = agent_path.unwrap_or(current_path);
                         self.store
                             .sync_agent_cells(&id.to_string(), Some(&effective_path), &transcript)
+                            .await
+                            .map_err(Error::from)
+                    }
+                    .await;
+                    let _ = reply.send(result);
+                }
+                WikiCommand::SetAcpSource { source } => {
+                    self.acp_source = Some(source);
+                }
+                WikiCommand::SyncAcpCells { session_id, reply } => {
+                    let result = async {
+                        if !self.store.has_acp_cells(&session_id).await? {
+                            return Ok(Vec::new());
+                        }
+                        let Some(source) = self.acp_source.as_deref() else {
+                            return Ok(Vec::new());
+                        };
+                        let Some(snapshot) = source.snapshot(&session_id).await else {
+                            return Ok(Vec::new());
+                        };
+                        self.store
+                            .sync_acp_cells(&session_id, &snapshot)
                             .await
                             .map_err(Error::from)
                     }
@@ -1130,6 +1221,22 @@ impl WikiHandle {
             reply,
         })
         .await
+    }
+
+    /// Attach the external ACP session reader so `acp` cells hydrate on write
+    /// and sync when ACP turns or titles change.
+    pub async fn set_acp_source(&self, source: Arc<dyn AcpCellSource>) -> Result<()> {
+        self.tx
+            .send(WikiCommand::SetAcpSource { source })
+            .await
+            .map_err(|_| Error::WorkerGone("wiki worker channel closed".into()))
+    }
+
+    /// Sync the title, harness and plain-text transcript of every `acp` cell
+    /// referencing `session_id` across live entries.
+    pub async fn sync_acp_cells(&self, session_id: String) -> Result<Vec<String>> {
+        self.call(|reply| WikiCommand::SyncAcpCells { session_id, reply })
+            .await
     }
 
     pub async fn list_versions(&self, id: uuid::Uuid) -> Result<Vec<EntryVersionSummary>> {

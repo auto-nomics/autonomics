@@ -5,4 +5,5 @@
 
 pub use agentik_core::prompt::{
     default_system_prompt, system_prompt, system_prompt as build_system_prompt,
+    system_prompt_with_acp,
 };

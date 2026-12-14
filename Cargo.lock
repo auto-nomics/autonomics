@@ -9290,6 +9290,7 @@ dependencies = [
 name = "runtime"
 version = "0.1.0"
 dependencies = [
+ "acp",
  "agentik-core",
  "agentik-network",
  "agentik-proc",

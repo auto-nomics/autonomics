@@ -26,6 +26,8 @@ CREATE TABLE IF NOT EXISTS acp_harnesses (
     default_cwd     TEXT,
     auth_method     TEXT,
     permission_mode TEXT NOT NULL DEFAULT 'ask',
+    description     TEXT,
+    tags_json       TEXT NOT NULL DEFAULT '[]',
     attach_mcp      INTEGER NOT NULL DEFAULT 1,
     enabled         INTEGER NOT NULL DEFAULT 1,
     created_at      INTEGER NOT NULL,
@@ -49,6 +51,8 @@ CREATE TABLE IF NOT EXISTS acp_sessions (
     modes_json           TEXT,
     models_json          TEXT,
     last_error           TEXT,
+    created_by_agent     TEXT,
+    wiki_entry_id        TEXT,
     created_at           INTEGER NOT NULL,
     updated_at           INTEGER NOT NULL
 );
@@ -69,8 +73,12 @@ CREATE TABLE IF NOT EXISTS acp_events (
 
 const MIGRATION_ALTERS: &[&str] = &[
     "ALTER TABLE acp_harnesses ADD COLUMN auth_method TEXT",
+    "ALTER TABLE acp_harnesses ADD COLUMN description TEXT",
+    "ALTER TABLE acp_harnesses ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]'",
     "ALTER TABLE acp_sessions ADD COLUMN additional_dirs_json TEXT NOT NULL DEFAULT '[]'",
     "ALTER TABLE acp_sessions ADD COLUMN models_json TEXT",
+    "ALTER TABLE acp_sessions ADD COLUMN created_by_agent TEXT",
+    "ALTER TABLE acp_sessions ADD COLUMN wiki_entry_id TEXT",
 ];
 
 /// Stored row for `acp_sessions`.
@@ -92,6 +100,8 @@ pub struct StoredSessionRow {
     pub modes: Option<SessionModesState>,
     pub models: Option<SessionModelsState>,
     pub last_error: Option<String>,
+    pub created_by_agent: Option<String>,
+    pub wiki_entry_id: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -188,8 +198,8 @@ impl AcpStorage {
         let mut rows = conn
             .query(
                 "SELECT id, name, preset, command, args_json, env_json, env_remove_json,
-                        default_cwd, auth_method, permission_mode, attach_mcp, enabled,
-                        created_at, updated_at
+                        default_cwd, auth_method, permission_mode, description, tags_json,
+                        attach_mcp, enabled, created_at, updated_at
                  FROM acp_harnesses
                  ORDER BY created_at ASC, name ASC",
                 (),
@@ -208,8 +218,8 @@ impl AcpStorage {
         let mut rows = conn
             .query(
                 "SELECT id, name, preset, command, args_json, env_json, env_remove_json,
-                        default_cwd, auth_method, permission_mode, attach_mcp, enabled,
-                        created_at, updated_at
+                        default_cwd, auth_method, permission_mode, description, tags_json,
+                        attach_mcp, enabled, created_at, updated_at
                  FROM acp_harnesses WHERE id = ?1",
                 [id],
             )
@@ -236,6 +246,8 @@ impl AcpStorage {
             default_cwd: validated.default_cwd,
             auth_method: validated.auth_method,
             permission_mode: validated.permission_mode,
+            description: validated.description,
+            tags: validated.tags,
             attach_mcp: validated.attach_mcp,
             enabled: validated.enabled,
             created_at: now,
@@ -244,30 +256,34 @@ impl AcpStorage {
         let args_json = serde_json::to_string(&config.args).map_err(storage_err)?;
         let env_json = serde_json::to_string(&config.env).map_err(storage_err)?;
         let env_remove_json = serde_json::to_string(&config.env_remove).map_err(storage_err)?;
+        let tags_json = serde_json::to_string(&config.tags).map_err(storage_err)?;
 
         let conn = self.conn.lock().await;
+        let params: Vec<SqlValue> = vec![
+            SqlValue::Text(config.id.clone()),
+            SqlValue::Text(config.name.clone()),
+            opt_sql_text(config.preset.as_deref()),
+            SqlValue::Text(config.command.clone()),
+            SqlValue::Text(args_json),
+            SqlValue::Text(env_json),
+            SqlValue::Text(env_remove_json),
+            opt_sql_text(config.default_cwd.as_deref()),
+            opt_sql_text(config.auth_method.as_deref()),
+            SqlValue::Text(config.permission_mode.as_str().to_string()),
+            opt_sql_text(config.description.as_deref()),
+            SqlValue::Text(tags_json),
+            SqlValue::Integer(bool_i64(config.attach_mcp)),
+            SqlValue::Integer(bool_i64(config.enabled)),
+            SqlValue::Integer(config.created_at),
+            SqlValue::Integer(config.updated_at),
+        ];
         conn.execute(
             "INSERT INTO acp_harnesses (
                 id, name, preset, command, args_json, env_json, env_remove_json,
-                default_cwd, auth_method, permission_mode, attach_mcp, enabled,
-                created_at, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
-            (
-                config.id.as_str(),
-                config.name.as_str(),
-                config.preset.as_deref(),
-                config.command.as_str(),
-                args_json.as_str(),
-                env_json.as_str(),
-                env_remove_json.as_str(),
-                config.default_cwd.as_deref(),
-                config.auth_method.as_deref(),
-                config.permission_mode.as_str(),
-                bool_i64(config.attach_mcp),
-                bool_i64(config.enabled),
-                config.created_at,
-                config.updated_at,
-            ),
+                default_cwd, auth_method, permission_mode, description, tags_json,
+                attach_mcp, enabled, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+            params,
         )
         .await
         .map_err(map_unique_err)?;
@@ -280,30 +296,35 @@ impl AcpStorage {
         let args_json = serde_json::to_string(&validated.args).map_err(storage_err)?;
         let env_json = serde_json::to_string(&validated.env).map_err(storage_err)?;
         let env_remove_json = serde_json::to_string(&validated.env_remove).map_err(storage_err)?;
+        let tags_json = serde_json::to_string(&validated.tags).map_err(storage_err)?;
 
         let conn = self.conn.lock().await;
+        let params: Vec<SqlValue> = vec![
+            SqlValue::Text(validated.name.clone()),
+            opt_sql_text(validated.preset.as_deref()),
+            SqlValue::Text(validated.command.clone()),
+            SqlValue::Text(args_json),
+            SqlValue::Text(env_json),
+            SqlValue::Text(env_remove_json),
+            opt_sql_text(validated.default_cwd.as_deref()),
+            opt_sql_text(validated.auth_method.as_deref()),
+            SqlValue::Text(validated.permission_mode.as_str().to_string()),
+            opt_sql_text(validated.description.as_deref()),
+            SqlValue::Text(tags_json),
+            SqlValue::Integer(bool_i64(validated.attach_mcp)),
+            SqlValue::Integer(bool_i64(validated.enabled)),
+            SqlValue::Integer(now),
+            SqlValue::Text(id.to_string()),
+        ];
         let changed = conn
             .execute(
                 "UPDATE acp_harnesses
                  SET name = ?1, preset = ?2, command = ?3, args_json = ?4, env_json = ?5,
                      env_remove_json = ?6, default_cwd = ?7, auth_method = ?8,
-                     permission_mode = ?9, attach_mcp = ?10, enabled = ?11, updated_at = ?12
-                 WHERE id = ?13",
-                (
-                    validated.name.as_str(),
-                    validated.preset.as_deref(),
-                    validated.command.as_str(),
-                    args_json.as_str(),
-                    env_json.as_str(),
-                    env_remove_json.as_str(),
-                    validated.default_cwd.as_deref(),
-                    validated.auth_method.as_deref(),
-                    validated.permission_mode.as_str(),
-                    bool_i64(validated.attach_mcp),
-                    bool_i64(validated.enabled),
-                    now,
-                    id,
-                ),
+                     permission_mode = ?9, description = ?10, tags_json = ?11,
+                     attach_mcp = ?12, enabled = ?13, updated_at = ?14
+                 WHERE id = ?15",
+                params,
             )
             .await
             .map_err(map_unique_err)?;
@@ -319,8 +340,8 @@ impl AcpStorage {
         let mut rows = conn
             .query(
                 "SELECT id, name, preset, command, args_json, env_json, env_remove_json,
-                        default_cwd, auth_method, permission_mode, attach_mcp, enabled,
-                        created_at, updated_at
+                        default_cwd, auth_method, permission_mode, description, tags_json,
+                        attach_mcp, enabled, created_at, updated_at
                  FROM acp_harnesses WHERE id = ?1",
                 [id],
             )
@@ -355,7 +376,8 @@ impl AcpStorage {
                 "SELECT id, harness_id, harness_name, title, cwd, additional_dirs_json,
                         external_session_id, permission_mode, attach_mcp, status,
                         agent_info_json, capabilities_json, config_options_json,
-                        modes_json, models_json, last_error, created_at, updated_at
+                        modes_json, models_json, last_error, created_by_agent,
+                        wiki_entry_id, created_at, updated_at
                  FROM acp_sessions
                  ORDER BY updated_at DESC, created_at DESC",
                 (),
@@ -376,7 +398,8 @@ impl AcpStorage {
                 "SELECT id, harness_id, harness_name, title, cwd, additional_dirs_json,
                         external_session_id, permission_mode, attach_mcp, status,
                         agent_info_json, capabilities_json, config_options_json,
-                        modes_json, models_json, last_error, created_at, updated_at
+                        modes_json, models_json, last_error, created_by_agent,
+                        wiki_entry_id, created_at, updated_at
                  FROM acp_sessions WHERE id = ?1",
                 [id],
             )
@@ -436,6 +459,8 @@ impl AcpStorage {
             opt_sql_text(modes_json.as_deref()),
             opt_sql_text(models_json.as_deref()),
             opt_sql_text(row.last_error.as_deref()),
+            opt_sql_text(row.created_by_agent.as_deref()),
+            opt_sql_text(row.wiki_entry_id.as_deref()),
             SqlValue::Integer(row.created_at),
             SqlValue::Integer(row.updated_at),
         ];
@@ -444,8 +469,9 @@ impl AcpStorage {
                 id, harness_id, harness_name, title, cwd, additional_dirs_json,
                 external_session_id, permission_mode, attach_mcp, status,
                 agent_info_json, capabilities_json, config_options_json,
-                modes_json, models_json, last_error, created_at, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+                modes_json, models_json, last_error, created_by_agent,
+                wiki_entry_id, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
             params,
         )
         .await
@@ -777,6 +803,19 @@ pub fn validate_harness_input(input: &HarnessInput) -> Result<HarnessInput> {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect();
+    let description = input
+        .description
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+    let mut tags = Vec::new();
+    for raw in &input.tags {
+        let tag = raw.trim();
+        if !tag.is_empty() && !tags.iter().any(|t: &String| t.eq_ignore_ascii_case(tag)) {
+            tags.push(tag.to_string());
+        }
+    }
     Ok(HarnessInput {
         name,
         preset,
@@ -787,6 +826,8 @@ pub fn validate_harness_input(input: &HarnessInput) -> Result<HarnessInput> {
         default_cwd,
         auth_method,
         permission_mode: input.permission_mode,
+        description,
+        tags,
         attach_mcp: input.attach_mcp,
         enabled: input.enabled,
     })
@@ -797,6 +838,9 @@ fn decode_harness(row: &turso::Row) -> Result<HarnessConfig> {
     let env: BTreeMap<String, String> =
         serde_json::from_str(&col_text(row, 5)?).unwrap_or_default();
     let env_remove: Vec<String> = serde_json::from_str(&col_text(row, 6)?).unwrap_or_default();
+    let tags: Vec<String> = col_opt_text(row, 11)?
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
     Ok(HarnessConfig {
         id: col_text(row, 0)?,
         name: col_text(row, 1)?,
@@ -808,10 +852,12 @@ fn decode_harness(row: &turso::Row) -> Result<HarnessConfig> {
         default_cwd: col_opt_text(row, 7)?,
         auth_method: col_opt_text(row, 8)?,
         permission_mode: PermissionMode::parse(&col_text(row, 9)?),
-        attach_mcp: col_i64(row, 10)? != 0,
-        enabled: col_i64(row, 11)? != 0,
-        created_at: col_i64(row, 12)?,
-        updated_at: col_i64(row, 13)?,
+        description: col_opt_text(row, 10)?,
+        tags,
+        attach_mcp: col_i64(row, 12)? != 0,
+        enabled: col_i64(row, 13)? != 0,
+        created_at: col_i64(row, 14)?,
+        updated_at: col_i64(row, 15)?,
     })
 }
 
@@ -841,8 +887,10 @@ fn decode_session(row: &turso::Row) -> Result<StoredSessionRow> {
         modes,
         models,
         last_error: col_opt_text(row, 15)?,
-        created_at: col_i64(row, 16)?,
-        updated_at: col_i64(row, 17)?,
+        created_by_agent: col_opt_text(row, 16)?,
+        wiki_entry_id: col_opt_text(row, 17)?,
+        created_at: col_i64(row, 18)?,
+        updated_at: col_i64(row, 19)?,
     })
 }
 
@@ -921,6 +969,8 @@ mod tests {
                 default_cwd: Some("/tmp".into()),
                 auth_method: Some("oauth-personal".into()),
                 permission_mode: PermissionMode::AutoAllowWorkspace,
+                description: Some("Local Antigravity harness".into()),
+                tags: vec!["flagship".into(), "research".into()],
                 attach_mcp: true,
                 enabled: true,
             })
@@ -947,6 +997,8 @@ mod tests {
             modes: None,
             models: None,
             last_error: None,
+            created_by_agent: Some("/root/researcher".into()),
+            wiki_entry_id: Some("entry-123".into()),
             created_at: now,
             updated_at: now,
         };

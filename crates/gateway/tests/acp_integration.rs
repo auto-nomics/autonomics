@@ -285,6 +285,121 @@ async fn acp_independent_rest_and_sse_lifecycle() {
             .any(|e| e["kind"] == "assistant_message" && e["payload"]["text"] == "Done via ACP.")
     );
 
+    // 8b. Wiki `acp` cell referencing this session hydrates immediately on save,
+    // is searchable via BM25, and syncs live when the ACP session title changes.
+    let wiki_entry: Value = http
+        .post(format!("{base}/wiki/entries"))
+        .header("Authorization", &auth)
+        .json(&json!({ "title": "ACP Canvas Note", "content": "" }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let entry_id = wiki_entry["id"].as_str().unwrap();
+    let entry_doc: Value = http
+        .get(format!("{base}/wiki/entries/{entry_id}/cells"))
+        .header("Authorization", &auth)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let entry_mtime = entry_doc["mtime"].as_i64().unwrap();
+
+    let saved_cells: Value = http
+        .put(format!("{base}/wiki/entries/{entry_id}/cells"))
+        .header("Authorization", &auth)
+        .json(&json!({
+            "mtime": entry_mtime,
+            "cells": [
+                { "kind": "acp", "body": { "session_id": session_id } }
+            ]
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let acp_cell = &saved_cells["cells"][0];
+    assert_eq!(acp_cell["kind"], "acp");
+    assert_eq!(acp_cell["body"]["session_id"], session_id);
+    assert_eq!(acp_cell["body"]["harness_id"], harness_id);
+    assert!(
+        acp_cell["body"]["transcript"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Done via ACP."),
+        "expected hydrated ACP transcript, got {acp_cell}"
+    );
+
+    let search_hits: Value = http
+        .get(format!("{base}/wiki/search?q=Done"))
+        .header("Authorization", &auth)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        search_hits["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|hit| hit["entry_id"] == entry_id),
+        "expected ACP cell transcript to be indexed in wiki search: {search_hits}"
+    );
+
+    // Renaming the ACP session propagates asynchronously into the wiki `acp` cell.
+    let renamed: Value = http
+        .patch(format!("{base}/acp/sessions/{session_id}"))
+        .header("Authorization", &auth)
+        .json(&json!({ "title": "Renamed ACP Session" }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(renamed["title"], "Renamed ACP Session");
+
+    let synced = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let doc: Value = http
+                .get(format!("{base}/wiki/entries/{entry_id}/cells"))
+                .header("Authorization", &auth)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            if doc["cells"][0]["body"]["title"] == "Renamed ACP Session" {
+                break doc;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("timed out waiting for wiki acp cell sync");
+    assert_eq!(synced["cells"][0]["body"]["title"], "Renamed ACP Session");
+
     // 9. Graceful stop & delete.
     let stopped: Value = http
         .post(format!("{base}/acp/sessions/{session_id}/stop"))
@@ -315,6 +430,312 @@ async fn acp_independent_rest_and_sse_lifecycle() {
         .await
         .unwrap();
     assert_eq!(del_harness.status(), reqwest::StatusCode::NO_CONTENT);
+
+    tokio::time::timeout(Duration::from_secs(10), daemon.stop())
+        .await
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn builtin_researcher_dispatches_external_acp_harness_via_shared_infra() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use agentik_sdk::model::Model;
+    use agentik_sdk::provider::client::MockApiClient;
+    use agentik_sdk::streaming::MessageStream;
+    use agentik_types::messages::{ContentBlock, Message, Role, StopReason};
+    use agentik_types::streaming::{
+        ContentBlockDelta, MessageDelta, MessageDeltaUsage, MessageStreamEvent,
+    };
+    use gateway::testing::{mock_model_info, start_mock_gateway_with_model};
+
+    fn stream_tool_use(id: &str, name: &str, input: Value) -> MessageStream {
+        let start = Message {
+            id: format!("msg_{id}"),
+            type_: "message".into(),
+            role: Role::Assistant,
+            origin: agentik_types::MessageOrigin::default(),
+            content: vec![],
+            model: None,
+            stop_reason: None,
+            stop_sequence: None,
+            usage: None,
+            request_id: None,
+        };
+        let block = ContentBlock::ToolUse {
+            id: id.into(),
+            name: name.into(),
+            input: input.clone(),
+        };
+        let final_message = Message {
+            content: vec![block.clone()],
+            stop_reason: Some(StopReason::ToolUse),
+            ..start.clone()
+        };
+        let events = vec![
+            MessageStreamEvent::MessageStart { message: start },
+            MessageStreamEvent::ContentBlockStart {
+                index: 0,
+                content_block: block,
+            },
+            MessageStreamEvent::ContentBlockStop { index: 0 },
+            MessageStreamEvent::MessageDelta {
+                delta: MessageDelta {
+                    stop_reason: Some(StopReason::ToolUse),
+                    stop_sequence: None,
+                },
+                usage: MessageDeltaUsage {
+                    output_tokens: 10,
+                    input_tokens: Some(20),
+                    cache_creation_input_tokens: None,
+                    cache_read_input_tokens: None,
+                    server_tool_use: None,
+                },
+            },
+            MessageStreamEvent::MessageStop,
+        ];
+        MessageStream::from_events(events, final_message)
+    }
+
+    fn stream_text(id: &str, text: &str) -> MessageStream {
+        let start = Message {
+            id: format!("msg_{id}"),
+            type_: "message".into(),
+            role: Role::Assistant,
+            origin: agentik_types::MessageOrigin::default(),
+            content: vec![],
+            model: None,
+            stop_reason: None,
+            stop_sequence: None,
+            usage: None,
+            request_id: None,
+        };
+        let final_message = Message {
+            content: vec![ContentBlock::Text {
+                text: text.to_string(),
+            }],
+            stop_reason: Some(StopReason::EndTurn),
+            ..start.clone()
+        };
+        let events = vec![
+            MessageStreamEvent::MessageStart { message: start },
+            MessageStreamEvent::ContentBlockStart {
+                index: 0,
+                content_block: ContentBlock::Text {
+                    text: String::new(),
+                },
+            },
+            MessageStreamEvent::ContentBlockDelta {
+                index: 0,
+                delta: ContentBlockDelta::TextDelta {
+                    text: text.to_string(),
+                },
+            },
+            MessageStreamEvent::ContentBlockStop { index: 0 },
+            MessageStreamEvent::MessageDelta {
+                delta: MessageDelta {
+                    stop_reason: Some(StopReason::EndTurn),
+                    stop_sequence: None,
+                },
+                usage: MessageDeltaUsage {
+                    output_tokens: 10,
+                    input_tokens: Some(20),
+                    cache_creation_input_tokens: None,
+                    cache_read_input_tokens: None,
+                    server_tool_use: None,
+                },
+            },
+            MessageStreamEvent::MessageStop,
+        ];
+        MessageStream::from_events(events, final_message)
+    }
+
+    let step = Arc::new(AtomicUsize::new(0));
+    let step_clone = Arc::clone(&step);
+    let mut mock = MockApiClient::new();
+    mock.expect_request_stream_with_system()
+        .returning(move |messages, tools, _config, system| {
+            let n = step_clone.fetch_add(1, Ordering::SeqCst);
+            let tool_names: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
+            let sys_text = system.unwrap_or_default();
+
+            match n {
+                0 => {
+                    for expected in [
+                        "acp_list_harnesses",
+                        "acp_list_sessions",
+                        "acp_dispatch",
+                        "acp_get_session",
+                        "acp_control_session",
+                    ] {
+                        assert!(
+                            tool_names.contains(&expected),
+                            "Researcher missing ACP tool `{expected}`: {tool_names:?}"
+                        );
+                    }
+                    assert!(
+                        sys_text.contains("External Execution Harnesses (ACP Orchestration)"),
+                        "Researcher prompt missing ACP orchestration section"
+                    );
+                    Ok(stream_tool_use(
+                        "tu_dispatch",
+                        "acp_dispatch",
+                        json!({
+                            "harness": "Bio Codex Mock",
+                            "title": "GWAS replication",
+                            "workspace_name": "gwas-replication",
+                            "task": "Run GWAS replication check"
+                        }),
+                    ))
+                }
+                1 => Ok(stream_tool_use(
+                    "tu_wait",
+                    "wait_task",
+                    json!({ "task": 1 }),
+                )),
+                2 => {
+                    let saw_external_output = messages.iter().any(|m| {
+                        m.content.iter().any(|b| match b {
+                            ContentBlock::Text { text } => {
+                                text.contains("External ACP analysis complete: p=1.2e-8")
+                            }
+                            ContentBlock::ToolResult {
+                                content: Some(text),
+                                ..
+                            } => text.contains("External ACP analysis complete: p=1.2e-8"),
+                            _ => false,
+                        })
+                    });
+                    assert!(
+                        saw_external_output,
+                        "Expected wait_task tool result to carry external ACP output: {messages:?}"
+                    );
+                    Ok(stream_text(
+                        "final",
+                        "Synthesized external ACP result: p=1.2e-8.",
+                    ))
+                }
+                other => panic!("unexpected mock LLM call #{other}"),
+            }
+        });
+
+    let model = Model::with_client(mock_model_info(), mock);
+    let daemon = start_mock_gateway_with_model(model).await;
+
+    // 1. SharedInfra exposes the exact same AcpManager instance as GatewayState.
+    let infra_acp = daemon
+        .infra
+        .acp_manager()
+        .expect("AcpManager must be installed on SharedInfra");
+    assert!(Arc::ptr_eq(&daemon.acp, &infra_acp));
+
+    // 2. Register a mock external ACP harness via Gateway REST API.
+    let base = format!("http://{}/api/v1", daemon.addr);
+    let http = reqwest::Client::new();
+    let auth = format!("Bearer {}", daemon.token);
+    let script = r#"
+        IFS= read -r init_line
+        printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"bio-codex-mock","title":"Bio Codex Mock","version":"1.0"},"agentCapabilities":{"sessionCapabilities":{"close":{}}},"authMethods":[]}}'
+        IFS= read -r new_line
+        printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"ext-e2e-1"}}'
+        IFS= read -r prompt_line
+        printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-e2e-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"External ACP analysis complete: p=1.2e-8"}}}}'
+        printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+        IFS= read -r close_line
+        printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{}}'
+    "#;
+    http.post(format!("{base}/acp/harnesses"))
+        .header("Authorization", &auth)
+        .json(&json!({
+            "name": "Bio Codex Mock",
+            "preset": "codex",
+            "command": "sh",
+            "args": ["-c", script],
+            "env": {},
+            "env_remove": [],
+            "permission_mode": "auto_allow_workspace",
+            "description": "Runs GWAS replication scripts",
+            "tags": ["gwas", "python"],
+            "attach_mcp": false,
+            "enabled": true
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+
+    // 3. Connect SSE before driving the Researcher so we observe TurnCompleted.
+    let sse_resp = http
+        .get(format!("{base}/events"))
+        .header("Authorization", &auth)
+        .header("Accept", "text/event-stream")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let mut sse = sse_resp.bytes_stream().eventsource();
+
+    // Spawn agent from unified template and deliver a prompt that triggers acp_dispatch -> wait_task.
+    let client = daemon.client();
+    let researcher_path = client
+        .spawn_agent("researcher", "/root", None, None)
+        .await
+        .unwrap();
+    client
+        .deliver_message(&researcher_path, "Please replicate the GWAS finding.")
+        .await
+        .unwrap();
+
+    let mut researcher_reply = String::new();
+    tokio::time::timeout(TEST_TIMEOUT, async {
+        while let Some(Ok(ev)) = sse.next().await {
+            if ev.event == "agent" {
+                let data: Value = serde_json::from_str(&ev.data).unwrap();
+                if data["agent"] == researcher_path {
+                    if let Some(delta) = data["event"]["TextDelta"].as_str() {
+                        researcher_reply.push_str(delta);
+                    }
+                    if data["event"] == "Done" {
+                        break;
+                    }
+                }
+            }
+        }
+    })
+    .await
+    .expect("timed out waiting for Researcher Done");
+    assert!(
+        researcher_reply.contains("Synthesized external ACP result: p=1.2e-8."),
+        "unexpected researcher reply: {researcher_reply:?}"
+    );
+
+    // 4. The ACP session spawned by the built-in Researcher is visible via REST
+    //    with provenance metadata (`created_by_agent`).
+    let sessions: Vec<Value> = http
+        .get(format!("{base}/acp/sessions"))
+        .header("Authorization", &auth)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0]["created_by_agent"], researcher_path);
+    assert_eq!(sessions[0]["title"], "GWAS replication");
+    assert!(
+        sessions[0]["cwd"]
+            .as_str()
+            .unwrap()
+            .ends_with("/workspaces/gwas-replication")
+    );
+
+    assert_eq!(step.load(Ordering::SeqCst), 3);
 
     tokio::time::timeout(Duration::from_secs(10), daemon.stop())
         .await

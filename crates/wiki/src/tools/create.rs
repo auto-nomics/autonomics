@@ -22,9 +22,9 @@ use crate::storage::types::KnowledgeEntryData;
 
 #[derive(serde::Deserialize, serde::Serialize, schemars::JsonSchema)]
 pub struct NewCell {
-    /// Cell kind: md, note (annotation card), group ({label}), plan ({steps, notes}), image, demo, quiz, or agent.
+    /// Cell kind: md, note (annotation card), group ({label}), plan ({steps, notes}), image, demo, quiz, agent, or acp.
     pub kind: String,
-    /// Body matching kind (string for md/note; {label} for group; {steps, notes} for plan; {entry_id, attachment_id, filename} for image/demo; MedQuiz JSON for quiz; {agent_id, agent_path} for agent).
+    /// Body matching kind (string for md/note; {label} for group; {steps, notes} for plan; {entry_id, attachment_id, filename} for image/demo; MedQuiz JSON for quiz; {agent_id, agent_path} for agent; {session_id, title?, harness_id?, harness_name?} for acp).
     pub body: Value,
     /// Optional local reference key (e.g. "overview", "note1") used by `edges` or a group's `wrap_ref_ids` in this call.
     #[serde(default)]
@@ -71,14 +71,14 @@ pub struct NewEdge {
 
 #[tool(
     name = "wiki_create",
-    description = "Create a wiki entry with a 2D canvas of typed cells (md, note, group, plan, image, demo, quiz, agent), optional connecting edges, and optional auto-arrangement (vertical/grid/dag), or a single Markdown body. Use [[entry title]] for wiki links — links resolve by exact title or alias automatically; dangling targets are ignored. Title must be unique (trimmed). Content holds objective facts and pointers — not a session log — in the third person, structured with headings and short bullets."
+    description = "Create a wiki entry with a 2D canvas of typed cells (md, note, group, plan, image, demo, quiz, agent, acp), optional connecting edges, and optional auto-arrangement (vertical/grid/dag), or a single Markdown body. Use [[entry title]] for wiki links — links resolve by exact title or alias automatically; dangling targets are ignored. Title must be unique (trimmed). Content holds objective facts and pointers — not a session log — in the third person, structured with headings and short bullets."
 )]
 pub struct WikiCreateInput {
     #[desc = "Unique entry title (trimmed; whitespace-only rejected)"]
     pub title: String,
     #[desc = "Single Markdown cell body — use [[entry title]] for wiki links (mutually exclusive with cells)"]
     pub content: Option<String>,
-    #[desc = "Canvas cells in place of content. Supports md, note, group, plan, image, demo, quiz, agent, plus optional ref_id, layout, stored, and group wrap_ref_ids."]
+    #[desc = "Canvas cells in place of content. Supports md, note, group, plan, image, demo, quiz, agent, acp, plus optional ref_id, layout, stored, and group wrap_ref_ids."]
     pub cells: Option<Vec<NewCell>>,
     #[desc = "Optional canvas edges connecting newly created cells by their ref_id or zero-based index string (e.g. \"0\" -> \"1\")."]
     pub edges: Option<Vec<NewEdge>>,

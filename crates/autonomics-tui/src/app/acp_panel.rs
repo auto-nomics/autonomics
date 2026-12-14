@@ -91,6 +91,8 @@ impl App {
                             default_cwd: h.default_cwd,
                             auth_method: h.auth_method,
                             permission_mode: h.permission_mode,
+                            description: h.description,
+                            tags: h.tags,
                             attach_mcp: h.attach_mcp,
                             enabled: !h.enabled,
                         };
@@ -136,6 +138,8 @@ impl App {
                     default_cwd: h.default_cwd,
                     auth_method: h.auth_method,
                     permission_mode: next_mode,
+                    description: h.description,
+                    tags: h.tags,
                     attach_mcp: h.attach_mcp,
                     enabled: h.enabled,
                 };
@@ -189,6 +193,8 @@ impl App {
                         additional_dirs: Vec::new(),
                         permission_mode: None,
                         attach_mcp: None,
+                        created_by_agent: None,
+                        wiki_entry_id: None,
                     };
                     let res = client
                         .acp_create_session(&req)

@@ -1199,6 +1199,138 @@ impl WikiEntryStorage for TursoWikiStorage {
         .await
     }
 
+    async fn has_acp_cells(&self, session_id: &str) -> Result<bool> {
+        use crate::cells::{AcpCell, CellKind};
+
+        let target = session_id.trim();
+        if target.is_empty() {
+            return Ok(false);
+        }
+        let conn = self.locked().await;
+        let mut rows = conn
+            .query(
+                "SELECT c.content
+                 FROM wiki_cells c
+                 JOIN entries e ON e.id = c.entry_id
+                 WHERE c.kind = ?1 AND e.deleted_at IS NULL",
+                turso::params![AcpCell::NAME],
+            )
+            .await?;
+        while let Some(row) = rows.next().await? {
+            let content = text_col(&row, 0)?;
+            if let Ok(body) = AcpCell::decode(&content)
+                && body.session_id == target
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    async fn sync_acp_cells(
+        &self,
+        session_id: &str,
+        next: &crate::cells::AcpBody,
+    ) -> Result<Vec<String>> {
+        use crate::cells::{AcpBody, AcpCell, CellKind};
+
+        let target = session_id.trim().to_string();
+        if target.is_empty() {
+            return Ok(Vec::new());
+        }
+        let next = next.clone();
+
+        let conn = self.locked().await;
+        run_in_txn(&conn, |conn| {
+            Box::pin(async move {
+                let mut rows = conn
+                    .query(
+                        "SELECT c.id, c.entry_id, c.content
+                         FROM wiki_cells c
+                         JOIN entries e ON e.id = c.entry_id
+                         WHERE c.kind = ?1 AND e.deleted_at IS NULL",
+                        turso::params![AcpCell::NAME],
+                    )
+                    .await?;
+                let mut per_entry: HashMap<String, Vec<(String, String)>> = HashMap::new();
+                while let Some(row) = rows.next().await? {
+                    let cell_id = text_col(&row, 0)?;
+                    let entry_id = text_col(&row, 1)?;
+                    let content = text_col(&row, 2)?;
+                    let Ok(body) = AcpCell::decode(&content) else {
+                        continue;
+                    };
+                    if body.session_id != target {
+                        continue;
+                    }
+                    let updated = AcpBody {
+                        session_id: target.clone(),
+                        title: if next.title.trim().is_empty() {
+                            body.title
+                        } else {
+                            next.title.clone()
+                        },
+                        harness_id: if next.harness_id.trim().is_empty() {
+                            body.harness_id
+                        } else {
+                            next.harness_id.clone()
+                        },
+                        harness_name: if next.harness_name.trim().is_empty() {
+                            body.harness_name
+                        } else {
+                            next.harness_name.clone()
+                        },
+                        transcript: next.transcript.clone(),
+                    };
+                    let encoded = AcpCell::encode(&updated)?;
+                    if encoded == content {
+                        continue;
+                    }
+                    per_entry
+                        .entry(entry_id)
+                        .or_default()
+                        .push((cell_id, encoded));
+                }
+                drop(rows);
+
+                if per_entry.is_empty() {
+                    return Ok(Vec::new());
+                }
+
+                let mut changed = Vec::with_capacity(per_entry.len());
+                for (entry_id, updates) in per_entry {
+                    for (cell_id, encoded) in updates {
+                        conn.execute(
+                            "UPDATE wiki_cells SET content = ?2 WHERE id = ?1",
+                            turso::params![cell_id, encoded],
+                        )
+                        .await?;
+                    }
+                    let Ok(uuid) = uuid::Uuid::parse_str(&entry_id) else {
+                        continue;
+                    };
+                    let mut entry = match load_entry(conn, uuid).await {
+                        Ok(entry) => entry,
+                        Err(Error::NotFound(_)) => continue,
+                        Err(error) => return Err(error),
+                    };
+                    let cells = load_cells(conn, &entry.id).await?;
+                    entry.content = crate::cells::project(&cells);
+                    conn.execute(
+                        "UPDATE entries SET content = ?2 WHERE id = ?1 AND deleted_at IS NULL",
+                        turso::params![entry.id.as_str(), entry.content.as_str()],
+                    )
+                    .await?;
+                    reindex_entry(conn, &entry).await?;
+                    rebuild_out_links(conn, &entry).await?;
+                    changed.push(entry.id);
+                }
+                Ok(changed)
+            })
+        })
+        .await
+    }
+
     async fn list_versions(&self, id: uuid::Uuid) -> Result<Vec<EntryVersionSummary>> {
         let conn = self.locked().await;
         let mut rows = conn

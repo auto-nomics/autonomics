@@ -78,6 +78,11 @@ pub struct SharedInfra {
     /// `file_storage` 的 `wiki-attachments` 虚拟目录)。无条件启用:
     /// 每个 agent 挂读组工具,REST 端点始终可用。
     pub wiki: Arc<WikiHandle>,
+    /// Optional external ACP harness & session manager, installed by the
+    /// daemon (or test harness) via [`RuntimeHost::set_acp`]. Stored in an
+    /// `ArcSwapOption` so clones of `SharedInfra` observe late installation
+    /// immediately without locking.
+    pub acp: Arc<ArcSwapOption<acp::AcpManager>>,
     /// The tokio runtime handle (for spawning agent tasks).
     pub runtime_handle: tokio::runtime::Handle,
     /// Optional host control for agent tools. Set by RuntimeHost when
@@ -169,6 +174,7 @@ impl SharedInfra {
             bib,
             memory,
             wiki,
+            acp: Arc::new(ArcSwapOption::empty()),
             runtime_handle: tokio::runtime::Handle::current(),
             host_control: None,
             default_router: Arc::new(ArcSwap::from_pointee(ArcSwapOption::empty())),
@@ -241,7 +247,12 @@ impl SharedInfra {
             .with_storage(storage.clone());
         builder = builder.with_memory_backend(Arc::clone(&memory));
 
-        builder = builder.with_system_prompt_section(crate::config::system_prompt());
+        let prompt = if self.acp_manager().is_some() {
+            crate::config::system_prompt_with_acp()
+        } else {
+            crate::config::system_prompt()
+        };
+        builder = builder.with_system_prompt_section(prompt);
         builder = builder
             .with_tools(tool_list)
             .with_cancel_token(cancel_token.clone());
@@ -289,6 +300,10 @@ impl SharedInfra {
             group,
             memory,
         })
+    }
+    /// Return the installed [`acp::AcpManager`], if wired by the gateway/host.
+    pub fn acp_manager(&self) -> Option<Arc<acp::AcpManager>> {
+        self.acp.load_full()
     }
 
     /// Look up or create the per-agent deferred [`BrowserSession`].
@@ -418,6 +433,10 @@ impl SharedInfra {
         {
             tools.extend(wiki::tools::task_registrations(board, agent_path.as_str()));
         }
+
+        // External ACP harness orchestration tools (acp_list_harnesses,
+        // acp_list_sessions, acp_dispatch, acp_get_session, acp_control_session).
+        tools.extend(crate::acp_tools::acp_tools(self.acp_manager(), agent_path));
 
         // Host control tools (spawn_agent, delegate_to, list_agents, etc.)
         // Pass the agent's own path to scope visibility and child paths.

@@ -13,4 +13,4 @@ pub mod system_prompt_builder;
 
 mod sections;
 
-pub use sections::{default_system_prompt, system_prompt};
+pub use sections::{default_system_prompt, system_prompt, system_prompt_with_acp};

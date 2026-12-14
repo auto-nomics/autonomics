@@ -9,6 +9,7 @@ import {
 import { toast } from "sonner";
 import { setCellDraft } from "../cell-draft";
 import {
+  acpOf,
   agentOf,
   attachmentOf,
   cellKind,
@@ -23,6 +24,7 @@ import {
   PlanCellContent,
 } from "../cell-renderers";
 import { AgentCell } from "../agent-cell";
+import { AcpCell } from "../acp-cell";
 import { QuizCellEditor, QuizView } from "../quiz-cell";
 import { DemoAttachment, DemoCellEditor } from "../demo-attachment";
 import { VditorEditor } from "../vditor-editor";
@@ -70,6 +72,7 @@ import {
   defaultNodeDimensions,
   expandBBox,
   gridSpacingForZoom,
+  isLiveCellKind,
   MAX_ZOOM,
   MIN_NODE_HEIGHT,
   MIN_NODE_WIDTH,
@@ -2139,13 +2142,7 @@ export function WikiCanvas({
   const renderedCells = useMemo(() => {
     return visibleCells.filter((cell, idx) => {
       const key = cellKey(cell, idx);
-      if (
-        cell.kind === "agent" ||
-        cell.kind === "demo" ||
-        editingCellId === cell.id ||
-        maximizedCellId === cell.id ||
-        selectedIds.has(cell.id)
-      ) {
+      if (isLiveCellKind(cell.kind) || editingCellId === cell.id || maximizedCellId === cell.id || selectedIds.has(cell.id)) {
         return true;
       }
       const r = nodeRects.get(key);
@@ -2192,6 +2189,7 @@ export function WikiCanvas({
     const owned = attachmentOf(cell);
     const quiz = quizOf(cell);
     const agent = agentOf(cell);
+    const acp = acpOf(cell);
     const demoTitle = owned?.filename.replace(/\.tsx$/i, "") || "交互演示";
 
     if (cell.kind === "group") return null;
@@ -2214,6 +2212,19 @@ export function WikiCanvas({
       return (
         <AgentCell
           body={agent}
+          editing={editingHere}
+          saving={saving}
+          fullscreen={isFullscreen}
+          onStartEdit={() => startEditCell(cell.id)}
+          onCancelEdit={closeEdit}
+          onBind={(next) => updateCellBody(cell.id, next)}
+        />
+      );
+    }
+    if (cell.kind === "acp") {
+      return (
+        <AcpCell
+          body={acp}
           editing={editingHere}
           saving={saving}
           fullscreen={isFullscreen}
@@ -2520,7 +2531,7 @@ export function WikiCanvas({
               isPanning={isHoldingSpace}
               zoomedOut={zoomedOut}
               readonly={readonly}
-              alwaysKeepLoaded={cell.kind === "agent" || cell.kind === "demo" || editingHere || isMaximized}
+              alwaysKeepLoaded={isLiveCellKind(cell.kind) || editingHere || isMaximized}
               onMeasuredHeight={handleMeasuredHeight}
               onPointerDownNode={handleNodePointerDown}
               onRequestPan={startPanDrag}
@@ -2598,7 +2609,7 @@ export function WikiCanvas({
           onClick={(e) => e.stopPropagation()}
         >
           <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">连接并新建卡片</div>
-          {(["note", "md", "plan", "agent"] as const).map((kind) => (
+          {(["note", "md", "plan", "agent", "acp"] as const).map((kind) => (
             <button
               key={kind}
               type="button"

@@ -16,6 +16,6 @@ pub mod storage;
 pub mod types;
 
 pub use error::{AcpError, Result};
-pub use manager::{AcpManager, McpEndpointConfig};
+pub use manager::{AcpManager, McpEndpointConfig, TrackedTurn};
 pub use storage::AcpStorage;
 pub use types::*;

@@ -9,13 +9,19 @@ if (!i18next.hasResourceBundle("en", "acp")) {
   i18next.addResourceBundle("en", "acp", enAcp);
 }
 
+export { AcpAgentIcon } from "./acp-agent-icon";
 export { AcpSidebar, NewAcpSessionDialog } from "./acp-sidebar";
 export { AcpHarnessesView } from "./acp-harnesses-view";
-export { AcpSessionView } from "./acp-session-view";
+export { AcpSessionBody, AcpSessionView } from "./acp-session-view";
+export { acpAgentStatus } from "./acp-transcript";
+export { createAcpSession } from "./acp-api";
+export { reportAcpError } from "./acp-inspector";
 export {
   applyAcpEvent,
   bumpAcpRevision,
+  cacheAcpSessionDetail,
   ensureAcpLoaded,
+  loadAcpSessionDetail,
   openAcpHarnessesTab,
   openAcpSessionTab,
   refreshAcpOverview,

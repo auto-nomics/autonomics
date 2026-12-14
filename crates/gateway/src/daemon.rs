@@ -185,6 +185,7 @@ pub async fn run_daemon(
     )
     .await
     .map_err(|error| DaemonError::Message(format!("init ACP manager: {error}")))?;
+    host.set_acp(acp_manager.clone());
     crate::hub::spawn_acp_event_bridge(hub.clone(), acp_manager.clone());
     let state = GatewayState {
         hub: hub.clone(),
@@ -204,6 +205,7 @@ pub async fn run_daemon(
     let sweep_shared = bib_shared.clone();
     let wiki_shared = state.infra.wiki.clone();
     start_wiki_task_workers(&state);
+    crate::hub::attach_acp_to_wiki(wiki_shared.clone(), acp_manager.clone()).await;
     crate::hub::spawn_wiki_event_bridge(state.hub.clone(), (*wiki_shared).clone());
     let router = router_with_bib(
         state,

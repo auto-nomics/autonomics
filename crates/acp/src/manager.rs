@@ -37,7 +37,8 @@ use crate::types::{
     CreateSessionRequest, DiscoverHarnessesResult, HarnessConfig, HarnessInput, HarnessPreset,
     PendingPermission, PermissionDecision, PermissionMode, PlanEntry, PresetAvailability,
     ProbeResult, RegistryAgentEntry, SessionDetail, SessionModelsState, SessionModesState,
-    SessionStatus, SessionSummary, UpdateSessionRequest, UsageInfo,
+    SessionStatus, SessionSummary, ToolCallDigest, TurnOutcome, TurnProgress, UpdateSessionRequest,
+    UsageInfo,
 };
 
 const EVENT_CHANNEL_CAPACITY: usize = 1024;
@@ -92,9 +93,25 @@ struct PendingPermissionEntry {
     tx: oneshot::Sender<PermissionDecision>,
 }
 
+/// Caller-owned handle returned by [`AcpManager::send_prompt_tracked`].
+///
+/// Unlike [`AcpManager::subscribe`] (a lossy broadcast channel intended for UI
+/// fan-out), `outcome` is a dedicated oneshot guaranteed to deliver the
+/// terminal [`TurnOutcome`] once the turn finishes.
+pub struct TrackedTurn {
+    pub session_id: String,
+    pub turn_id: String,
+    pub progress: mpsc::UnboundedReceiver<TurnProgress>,
+    pub outcome: oneshot::Receiver<TurnOutcome>,
+}
+
 struct ActiveTurn {
     turn_id: String,
     cancel: CancellationToken,
+    progress_tx: Option<mpsc::UnboundedSender<TurnProgress>>,
+    outcome_tx: Option<oneshot::Sender<TurnOutcome>>,
+    assistant_segments: Vec<String>,
+    tool_call_order: Vec<String>,
 }
 
 struct LiveSessionState {
@@ -158,6 +175,11 @@ impl AcpManager {
             starting: Mutex::new(HashSet::new()),
             events,
         }))
+    }
+
+    /// Default working directory configured for new ACP sessions.
+    pub fn default_cwd(&self) -> &Path {
+        &self.default_cwd
     }
 
     /// Subscribe to real-time [`AcpGatewayEvent`] updates.
@@ -240,6 +262,43 @@ impl AcpManager {
             .get_harness(id)
             .await?
             .ok_or_else(|| AcpError::NotFound(format!("harness `{id}` not found")))
+    }
+
+    /// Resolve a configured harness by exact ID, case-insensitive display name,
+    /// or unique preset slug.
+    pub async fn find_harness(&self, id_or_name: &str) -> Result<HarnessConfig> {
+        let needle = id_or_name.trim();
+        if needle.is_empty() {
+            return Err(AcpError::InvalidConfig(
+                "harness identifier must not be empty".into(),
+            ));
+        }
+        let all = self.storage.list_harnesses().await?;
+        if let Some(exact) = all.iter().find(|h| h.id == needle) {
+            return Ok(exact.clone());
+        }
+        if let Some(by_name) = all.iter().find(|h| h.name.eq_ignore_ascii_case(needle)) {
+            return Ok(by_name.clone());
+        }
+        let preset_matches: Vec<&HarnessConfig> = all
+            .iter()
+            .filter(|h| {
+                h.preset
+                    .as_deref()
+                    .is_some_and(|p| p.eq_ignore_ascii_case(needle))
+            })
+            .collect();
+        if preset_matches.len() == 1 {
+            return Ok(preset_matches[0].clone());
+        }
+        let enabled_preset_matches: Vec<&HarnessConfig> =
+            preset_matches.into_iter().filter(|h| h.enabled).collect();
+        if enabled_preset_matches.len() == 1 {
+            return Ok(enabled_preset_matches[0].clone());
+        }
+        Err(AcpError::NotFound(format!(
+            "harness `{needle}` not found (use exact id, name, or unique preset)"
+        )))
     }
 
     pub async fn create_harness(&self, input: &HarnessInput) -> Result<HarnessConfig> {
@@ -325,6 +384,18 @@ impl AcpManager {
             modes: None,
             models: None,
             last_error: None,
+            created_by_agent: req
+                .created_by_agent
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned),
+            wiki_entry_id: req
+                .wiki_entry_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned),
             created_at: now,
             updated_at: now,
         };
@@ -425,6 +496,37 @@ impl AcpManager {
     // ── Live Session Control ─────────────────────────────────────────
 
     pub async fn send_prompt(self: &Arc<Self>, session_id: &str, text: String) -> Result<String> {
+        self.send_prompt_internal(session_id, text, None, None)
+            .await
+    }
+
+    /// Start an ACP turn and return a reliable [`TrackedTurn`] carrying
+    /// structured progress updates and a guaranteed terminal [`TurnOutcome`].
+    pub async fn send_prompt_tracked(
+        self: &Arc<Self>,
+        session_id: &str,
+        text: String,
+    ) -> Result<TrackedTurn> {
+        let (progress_tx, progress) = mpsc::unbounded_channel();
+        let (outcome_tx, outcome) = oneshot::channel();
+        let turn_id = self
+            .send_prompt_internal(session_id, text, Some(progress_tx), Some(outcome_tx))
+            .await?;
+        Ok(TrackedTurn {
+            session_id: session_id.to_string(),
+            turn_id,
+            progress,
+            outcome,
+        })
+    }
+
+    async fn send_prompt_internal(
+        self: &Arc<Self>,
+        session_id: &str,
+        text: String,
+        progress_tx: Option<mpsc::UnboundedSender<TurnProgress>>,
+        outcome_tx: Option<oneshot::Sender<TurnOutcome>>,
+    ) -> Result<String> {
         let trimmed = text.trim();
         if trimmed.is_empty() {
             return Err(AcpError::InvalidConfig(
@@ -446,6 +548,10 @@ impl AcpManager {
             st.active_turn = Some(ActiveTurn {
                 turn_id: turn_id.clone(),
                 cancel: cancel.clone(),
+                progress_tx,
+                outcome_tx,
+                assistant_segments: Vec::new(),
+                tool_call_order: Vec::new(),
             });
             st.status = SessionStatus::Running;
             st.last_error = None;
@@ -547,12 +653,60 @@ impl AcpManager {
             }
         };
 
-        {
+        let (outcome_tx, outcome) = {
             let mut st = live.state.lock().await;
-            st.active_turn = None;
+            let active = st.active_turn.take();
             st.status = next_status;
             st.last_error = error_msg.clone();
-        }
+
+            let (outcome_tx, assistant_text, tool_call_order) = match active {
+                Some(turn) => (
+                    turn.outcome_tx,
+                    turn.assistant_segments.join("\n\n"),
+                    turn.tool_call_order,
+                ),
+                None => (None, String::new(), Vec::new()),
+            };
+            let mut tool_calls = Vec::with_capacity(st.tool_calls.len());
+            let mut seen_ids = HashSet::new();
+            let mut touched_paths = Vec::new();
+            for id in tool_call_order {
+                if let Some(raw) = st.tool_calls.get(&id) {
+                    seen_ids.insert(id);
+                    let digest = extract_tool_call_digest(raw);
+                    for path in &digest.locations {
+                        if !touched_paths.contains(path) {
+                            touched_paths.push(path.clone());
+                        }
+                    }
+                    tool_calls.push(digest);
+                }
+            }
+            for (id, raw) in &st.tool_calls {
+                if seen_ids.contains(id) {
+                    continue;
+                }
+                let digest = extract_tool_call_digest(raw);
+                for path in &digest.locations {
+                    if !touched_paths.contains(path) {
+                        touched_paths.push(path.clone());
+                    }
+                }
+                tool_calls.push(digest);
+            }
+            let outcome = TurnOutcome {
+                session_id: session_id.clone(),
+                turn_id: turn_id.clone(),
+                stop_reason: stop_reason.clone(),
+                assistant_text,
+                tool_calls,
+                plan: st.plan.clone(),
+                usage: st.usage.clone(),
+                touched_paths,
+                error: error_msg.clone(),
+            };
+            (outcome_tx, outcome)
+        };
         if drop_live {
             self.live.write().await.remove(&session_id);
         }
@@ -591,6 +745,10 @@ impl AcpManager {
                 session_id: session_id.clone(),
                 event: ev,
             });
+        }
+
+        if let Some(tx) = outcome_tx {
+            let _ = tx.send(outcome);
         }
 
         self.emit(AcpGatewayEvent::TurnFinished {
@@ -1455,10 +1613,35 @@ impl AcpManager {
                     return;
                 }
                 self.flush_text_buffers(live, turn_id.as_deref()).await;
-                let merged = {
+                let (merged, progress_tx) = {
                     let mut st = live.state.lock().await;
-                    merge_tool_call(&mut st.tool_calls, raw)
+                    let merged = merge_tool_call(&mut st.tool_calls, raw);
+                    let tc_id = merged
+                        .get("toolCallId")
+                        .or_else(|| merged.get("tool_call_id"))
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned);
+                    let ptx = if let Some(turn) = &mut st.active_turn {
+                        if let Some(id) = tc_id
+                            && !turn.tool_call_order.contains(&id)
+                        {
+                            turn.tool_call_order.push(id);
+                        }
+                        turn.progress_tx.clone()
+                    } else {
+                        None
+                    };
+                    (merged, ptx)
                 };
+                if let Some(tx) = progress_tx {
+                    let digest = extract_tool_call_digest(&merged);
+                    let _ = tx.send(TurnProgress::ToolCall {
+                        tool_call_id: digest.tool_call_id,
+                        title: digest.title,
+                        tool_kind: digest.kind,
+                        status: digest.status,
+                    });
+                }
                 if let Ok(ev) = self
                     .storage
                     .append_event(&live.session_id, turn_id.as_deref(), "tool_call", &merged)
@@ -1476,9 +1659,25 @@ impl AcpManager {
                 });
             }
             ParsedSessionUpdate::Plan(entries) => {
-                {
+                let progress_tx = {
                     let mut st = live.state.lock().await;
                     st.plan = entries.clone();
+                    st.active_turn.as_ref().and_then(|t| t.progress_tx.clone())
+                };
+                if let Some(tx) = progress_tx {
+                    let completed = entries
+                        .iter()
+                        .filter(|e| e.status.eq_ignore_ascii_case("completed"))
+                        .count();
+                    let in_progress = entries
+                        .iter()
+                        .filter(|e| e.status.eq_ignore_ascii_case("in_progress"))
+                        .count();
+                    let _ = tx.send(TurnProgress::PlanUpdated {
+                        total: entries.len(),
+                        completed,
+                        in_progress,
+                    });
                 }
                 if !suppress_replay
                     && let Ok(ev) = self
@@ -1605,7 +1804,7 @@ impl AcpManager {
             &req.params,
             now_ms(),
         );
-        let (mode, cwd, additional_dirs, turn_id, turn_cancel) = {
+        let (mode, cwd, additional_dirs, turn_id, turn_cancel, progress_tx) = {
             let st = live.state.lock().await;
             (
                 st.permission_mode,
@@ -1613,6 +1812,7 @@ impl AcpManager {
                 st.additional_dirs.clone(),
                 st.active_turn.as_ref().map(|t| t.turn_id.clone()),
                 st.active_turn.as_ref().map(|t| t.cancel.clone()),
+                st.active_turn.as_ref().and_then(|t| t.progress_tx.clone()),
             )
         };
 
@@ -1624,6 +1824,13 @@ impl AcpManager {
                 .process
                 .rpc
                 .respond_ok(req.rpc_id, format_permission_result(&decision));
+            if let Some(tx) = &progress_tx {
+                let _ = tx.send(TurnProgress::PermissionResolved {
+                    request_id: request_id.clone(),
+                    auto_approved: true,
+                    outcome: format_decision_label(&decision),
+                });
+            }
             if let Ok(ev) = self
                 .storage
                 .append_event(
@@ -1685,6 +1892,11 @@ impl AcpManager {
                 event: ev,
             });
         }
+        if let Some(tx) = &progress_tx {
+            let _ = tx.send(TurnProgress::PermissionRequested {
+                permission: permission.clone(),
+            });
+        }
         self.emit(AcpGatewayEvent::PermissionRequested {
             session_id: live.session_id.clone(),
             permission: permission.clone(),
@@ -1704,6 +1916,14 @@ impl AcpManager {
                 .process
                 .rpc
                 .respond_ok(req.rpc_id, format_permission_result(&decision));
+
+            if let Some(tx) = &progress_tx {
+                let _ = tx.send(TurnProgress::PermissionResolved {
+                    request_id: request_id.clone(),
+                    auto_approved: false,
+                    outcome: format_decision_label(&decision),
+                });
+            }
 
             let next_status = {
                 let mut st = live.state.lock().await;
@@ -1755,10 +1975,15 @@ impl AcpManager {
     async fn flush_text_buffers(&self, live: &Arc<LiveSession>, turn_id: Option<&str>) {
         let (thought, assistant) = {
             let mut st = live.state.lock().await;
-            (
-                std::mem::take(&mut st.thought_buf),
-                std::mem::take(&mut st.assistant_buf),
-            )
+            let thought = std::mem::take(&mut st.thought_buf);
+            let assistant = std::mem::take(&mut st.assistant_buf);
+            if !assistant.is_empty()
+                && let Some(turn) = &mut st.active_turn
+                && turn_id.is_none_or(|tid| turn.turn_id == tid)
+            {
+                turn.assistant_segments.push(assistant.clone());
+            }
+            (thought, assistant)
         };
         if !thought.is_empty()
             && let Ok(ev) = self
@@ -1835,6 +2060,8 @@ impl AcpManager {
                     live: true,
                     pending_permissions_count: st.pending_permissions.len(),
                     last_error: st.last_error.clone().or(row.last_error),
+                    created_by_agent: row.created_by_agent,
+                    wiki_entry_id: row.wiki_entry_id,
                     created_at: row.created_at,
                     updated_at: row.updated_at,
                 }
@@ -1854,6 +2081,8 @@ impl AcpManager {
                 live: false,
                 pending_permissions_count: 0,
                 last_error: row.last_error,
+                created_by_agent: row.created_by_agent,
+                wiki_entry_id: row.wiki_entry_id,
                 created_at: row.created_at,
                 updated_at: row.updated_at,
             },
@@ -1887,8 +2116,68 @@ fn harness_to_input(h: &HarnessConfig) -> HarnessInput {
         default_cwd: h.default_cwd.clone(),
         auth_method: h.auth_method.clone(),
         permission_mode: h.permission_mode,
+        description: h.description.clone(),
+        tags: h.tags.clone(),
         attach_mcp: h.attach_mcp,
         enabled: h.enabled,
+    }
+}
+
+fn format_decision_label(decision: &PermissionDecision) -> String {
+    match decision {
+        PermissionDecision::Selected { option_id } => format!("selected:{option_id}"),
+        PermissionDecision::Cancelled => "cancelled".to_string(),
+    }
+}
+
+fn extract_tool_call_digest(raw: &Value) -> ToolCallDigest {
+    let tool_call_id = raw
+        .get("toolCallId")
+        .or_else(|| raw.get("tool_call_id"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let title = raw
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("Tool call")
+        .to_string();
+    let kind = raw
+        .get("kind")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned);
+    let status = raw
+        .get("status")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned);
+    let mut locations = Vec::new();
+    if let Some(arr) = raw.get("locations").and_then(Value::as_array) {
+        for loc in arr {
+            if let Some(p) = loc.get("path").and_then(Value::as_str)
+                && !p.is_empty()
+                && !locations.iter().any(|existing| existing == p)
+            {
+                locations.push(p.to_string());
+            }
+        }
+    }
+    if let Some(arr) = raw.get("content").and_then(Value::as_array) {
+        for item in arr {
+            if item.get("type").and_then(Value::as_str) == Some("diff")
+                && let Some(p) = item.get("path").and_then(Value::as_str)
+                && !p.is_empty()
+                && !locations.iter().any(|existing| existing == p)
+            {
+                locations.push(p.to_string());
+            }
+        }
+    }
+    ToolCallDigest {
+        tool_call_id,
+        title,
+        kind,
+        status,
+        locations,
     }
 }
 
@@ -2042,6 +2331,8 @@ mod tests {
                 default_cwd: None,
                 auth_method: Some("cached_token".into()),
                 permission_mode: PermissionMode::Ask,
+                description: Some("Copilot test harness".into()),
+                tags: vec!["coding".into()],
                 attach_mcp: false,
                 enabled: true,
             })
@@ -2056,6 +2347,8 @@ mod tests {
                 additional_dirs: vec![],
                 permission_mode: Some(PermissionMode::Ask),
                 attach_mcp: Some(false),
+                created_by_agent: None,
+                wiki_entry_id: None,
             })
             .await
             .unwrap();
@@ -2120,5 +2413,141 @@ mod tests {
         assert_eq!(detail.models.unwrap().current_model_id, "gpt-5-mini");
 
         manager.stop_session(&sid).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn send_prompt_tracked_collects_progress_outcome_and_touched_paths() {
+        assert_eq!(
+            PermissionMode::AutoAllowAll.clamp_to_max(PermissionMode::Ask),
+            PermissionMode::Ask
+        );
+        assert_eq!(
+            PermissionMode::Ask.clamp_to_max(PermissionMode::AutoAllowAll),
+            PermissionMode::Ask
+        );
+        assert_eq!(
+            PermissionMode::AutoAllowAll.clamp_to_max(PermissionMode::AutoAllowWorkspace),
+            PermissionMode::AutoAllowWorkspace
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let storage = AcpStorage::open_in_memory().await.unwrap();
+        let manager = AcpManager::new(storage, dir.path().to_path_buf(), None)
+            .await
+            .unwrap();
+
+        let script = r#"
+            IFS= read -r init_line
+            printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"tracked-mock","title":"Tracked Mock","version":"1.0"},"agentCapabilities":{"sessionCapabilities":{"close":{}}},"authMethods":[]}}'
+            IFS= read -r new_line
+            printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"ext-tracked"}}'
+            IFS= read -r prompt_line
+            printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-tracked","update":{"sessionUpdate":"plan","entries":[{"content":"Analyze cohort","status":"completed"}]}}}'
+            printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-tracked","update":{"sessionUpdate":"tool_call","toolCallId":"tc-1","title":"Write report","kind":"edit","status":"in_progress","locations":[{"path":"results/report.md"}]}}}'
+            printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-tracked","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-1","status":"completed","content":[{"type":"diff","path":"results/table.csv","oldText":"","newText":"a,b\n1,2\n"}]}}}'
+            printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-tracked","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Report generated."}}}}'
+            printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+            IFS= read -r close_line
+            printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{}}'
+        "#;
+
+        let harness = manager
+            .create_harness(&HarnessInput {
+                name: "Tracked Bio Harness".into(),
+                preset: Some("codex".into()),
+                command: "sh".into(),
+                args: vec!["-c".into(), script.into()],
+                env: BTreeMap::new(),
+                env_remove: vec![],
+                default_cwd: None,
+                auth_method: None,
+                permission_mode: PermissionMode::AutoAllowWorkspace,
+                description: Some("Bioinformatics Python/R runner".into()),
+                tags: vec!["bioinformatics".into(), "python".into()],
+                attach_mcp: false,
+                enabled: true,
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(
+            manager
+                .find_harness("tracked bio harness")
+                .await
+                .unwrap()
+                .id,
+            harness.id
+        );
+        assert_eq!(manager.find_harness("codex").await.unwrap().id, harness.id);
+
+        let session = manager
+            .create_session(CreateSessionRequest {
+                harness_id: harness.id.clone(),
+                title: Some("Cohort analysis".into()),
+                cwd: Some(dir.path().display().to_string()),
+                additional_dirs: vec![],
+                permission_mode: Some(PermissionMode::AutoAllowWorkspace),
+                attach_mcp: Some(false),
+                created_by_agent: Some("/root/researcher".into()),
+                wiki_entry_id: Some("wiki-1".into()),
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            session.summary.created_by_agent.as_deref(),
+            Some("/root/researcher")
+        );
+        assert_eq!(session.summary.wiki_entry_id.as_deref(), Some("wiki-1"));
+
+        let mut tracked = manager
+            .send_prompt_tracked(&session.summary.id, "generate report".into())
+            .await
+            .unwrap();
+
+        let outcome = tokio::time::timeout(Duration::from_secs(5), &mut tracked.outcome)
+            .await
+            .expect("tracked turn timed out")
+            .expect("outcome channel closed");
+
+        assert_eq!(outcome.stop_reason, "end_turn");
+        assert_eq!(outcome.assistant_text, "Report generated.");
+        assert_eq!(outcome.tool_calls.len(), 1);
+        assert_eq!(outcome.tool_calls[0].title, "Write report");
+        assert_eq!(outcome.tool_calls[0].status.as_deref(), Some("completed"));
+        assert!(
+            outcome
+                .touched_paths
+                .contains(&"results/report.md".to_string())
+        );
+        assert!(
+            outcome
+                .touched_paths
+                .contains(&"results/table.csv".to_string())
+        );
+        assert_eq!(outcome.plan.len(), 1);
+
+        let mut progress_items = Vec::new();
+        while let Ok(item) = tracked.progress.try_recv() {
+            progress_items.push(item);
+        }
+        assert!(
+            progress_items.iter().any(|p| matches!(
+                p,
+                TurnProgress::PlanUpdated {
+                    total: 1,
+                    completed: 1,
+                    ..
+                }
+            )),
+            "expected PlanUpdated progress: {progress_items:?}"
+        );
+        assert!(
+            progress_items.iter().any(
+                |p| matches!(p, TurnProgress::ToolCall { title, .. } if title == "Write report")
+            ),
+            "expected ToolCall progress: {progress_items:?}"
+        );
+
+        manager.stop_session(&session.summary.id).await.unwrap();
     }
 }

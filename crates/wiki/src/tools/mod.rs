@@ -325,6 +325,15 @@ fn cell_preview(body: &CellBody) -> String {
                 "(unbound agent)".into()
             }
         }
+        CellBody::Acp(p) => {
+            if p.is_empty() {
+                "(unbound acp session)".into()
+            } else if p.harness_name.trim().is_empty() {
+                format!("ACP: {}", p.label())
+            } else {
+                format!("ACP: {} · {}", p.harness_name, p.label())
+            }
+        }
     }
 }
 

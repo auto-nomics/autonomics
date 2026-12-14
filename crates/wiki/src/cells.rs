@@ -370,6 +370,94 @@ impl CellKind for AgentCell {
     }
 }
 
+/// Reference to a session of an external ACP harness in `acp.db` plus its
+/// synced plain-text transcript for wiki projection and full-text search.
+///
+/// As with [`AgentBody`], the authoritative state (full event timeline, tool
+/// calls, pending permissions) stays with the ACP subsystem; the cell keeps the
+/// handle and a search projection.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct AcpBody {
+    /// Session id in `acp.db`.
+    #[serde(default)]
+    pub session_id: String,
+    /// Session title shown on the card, kept in sync by the ACP source.
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub harness_id: String,
+    #[serde(default)]
+    pub harness_name: String,
+    /// Synced Markdown of user prompts and assistant text responses.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub transcript: String,
+}
+
+impl AcpBody {
+    /// True when the cell is not bound to any session yet.
+    pub fn is_empty(&self) -> bool {
+        self.session_id.trim().is_empty()
+    }
+
+    /// Display label for the referenced session.
+    pub fn label(&self) -> &str {
+        let title = self.title.trim();
+        if !title.is_empty() {
+            title
+        } else {
+            self.session_id.trim()
+        }
+    }
+}
+
+/// ACP cell: references a session of an external ACP harness (stored as JSON)
+/// and projects its title + synced transcript into the entry body.
+pub struct AcpCell;
+
+impl CellKind for AcpCell {
+    const NAME: &'static str = "acp";
+    type Body = AcpBody;
+
+    fn decode(content: &str) -> Result<AcpBody> {
+        if content.trim().is_empty() {
+            return Ok(AcpBody::default());
+        }
+        Ok(serde_json::from_str(content)?)
+    }
+
+    fn encode(body: &AcpBody) -> Result<String> {
+        let normalized = AcpBody {
+            session_id: body.session_id.trim().to_string(),
+            title: body.title.trim().to_string(),
+            harness_id: body.harness_id.trim().to_string(),
+            harness_name: body.harness_name.trim().to_string(),
+            transcript: body.transcript.trim().to_string(),
+        };
+        if normalized.is_empty() {
+            return Ok(String::new());
+        }
+        Ok(serde_json::to_string(&normalized)?)
+    }
+}
+
+/// Markdown projection of an ACP cell for `entries.content` and BM25 search.
+pub fn acp_markdown(body: &AcpBody) -> String {
+    if body.is_empty() {
+        return String::new();
+    }
+    let header = match (body.harness_name.is_empty(), body.title.is_empty()) {
+        (false, false) => format!("> ACP: `{} · {}`", body.harness_name, body.title),
+        (false, true) => format!("> ACP: `{}`", body.harness_name),
+        _ => format!("> ACP: `{}`", body.label()),
+    };
+    let transcript = body.transcript.trim();
+    if transcript.is_empty() {
+        header
+    } else {
+        format!("{header}\n\n{transcript}")
+    }
+}
+
 /// Marker appended by the GUI context basket when serializing attached
 /// reference payloads onto a user prompt. Stripped before syncing into wiki
 /// search text so attached JSON/base64 blobs do not pollute entry search.
@@ -446,7 +534,7 @@ pub fn agent_markdown(body: &AgentBody) -> String {
 }
 
 /// What a cell shows in the entry's body: its stored text, except for JSON
-/// cell kinds (`quiz`, `agent`, `group`), which project to readable Markdown
+/// cell kinds (`quiz`, `agent`, `acp`, `group`), which project to readable Markdown
 /// (or empty for pure layout containers like `group`).
 pub fn cell_text(kind: &str, content: &str) -> String {
     if kind == GroupCell::NAME {
@@ -466,6 +554,14 @@ pub fn cell_text(kind: &str, content: &str) -> String {
         }
         if let Ok(agent) = AgentCell::decode(content) {
             return agent_markdown(&agent);
+        }
+    }
+    if kind == AcpCell::NAME {
+        if content.trim().is_empty() {
+            return String::new();
+        }
+        if let Ok(session) = AcpCell::decode(content) {
+            return acp_markdown(&session);
         }
     }
     content.to_string()
@@ -870,6 +966,7 @@ pub const CELL_KINDS: &[&str] = &[
     DemoCell::NAME,
     QuizCell::NAME,
     AgentCell::NAME,
+    AcpCell::NAME,
 ];
 
 /// 已解码的 cell 正文,按类型取用。
@@ -883,6 +980,7 @@ pub enum CellBody {
     Demo(AttachmentBody),
     Quiz(Option<crate::quiz::Quiz>),
     Agent(AgentBody),
+    Acp(AcpBody),
 }
 
 impl CellBody {
@@ -896,6 +994,7 @@ impl CellBody {
             DemoCell::NAME => Ok(Self::Demo(DemoCell::decode(content)?)),
             QuizCell::NAME => Ok(Self::Quiz(QuizCell::decode(content)?)),
             AgentCell::NAME => Ok(Self::Agent(AgentCell::decode(content)?)),
+            AcpCell::NAME => Ok(Self::Acp(AcpCell::decode(content)?)),
             // 没有已知类型认领的正文都按 Markdown 读。
             _ => Ok(Self::Md(MdCell::decode(content)?)),
         }
@@ -911,6 +1010,7 @@ impl CellBody {
             Self::Demo(_) => DemoCell::NAME,
             Self::Quiz(_) => QuizCell::NAME,
             Self::Agent(_) => AgentCell::NAME,
+            Self::Acp(_) => AcpCell::NAME,
         }
     }
 
@@ -922,6 +1022,7 @@ impl CellBody {
             Self::Image(body) | Self::Demo(body) => serde_json::json!(body),
             Self::Quiz(quiz) => serde_json::json!(quiz),
             Self::Agent(agent) => serde_json::json!(agent),
+            Self::Acp(session) => serde_json::json!(session),
         }
     }
 }
@@ -969,6 +1070,15 @@ pub fn encode_json(kind: &str, body: &serde_json::Value) -> Option<Result<String
                 serde_json::from_value::<AgentBody>(body.clone())
                     .map_err(Into::into)
                     .and_then(|agent| AgentCell::encode(&agent))
+            }
+        }
+        AcpCell::NAME => {
+            if body.is_null() {
+                AcpCell::encode(&AcpBody::default())
+            } else {
+                serde_json::from_value::<AcpBody>(body.clone())
+                    .map_err(Into::into)
+                    .and_then(|session| AcpCell::encode(&session))
             }
         }
         _ => return None,
@@ -1191,6 +1301,7 @@ pub fn default_dimensions(kind: &str) -> (f64, f64) {
         ImageCell::NAME => (768.0, 420.0),
         DemoCell::NAME => (768.0, 480.0),
         AgentCell::NAME => (768.0, 560.0),
+        AcpCell::NAME => (768.0, 560.0),
         _ => (768.0, 220.0),
     }
 }
@@ -1328,7 +1439,10 @@ pub fn auto_place_layout(
         x: Some(x.round()),
         y: Some(y.round()),
         width: Some(def_w),
-        height: if matches!(kind, GroupCell::NAME | DemoCell::NAME | AgentCell::NAME) {
+        height: if matches!(
+            kind,
+            GroupCell::NAME | DemoCell::NAME | AgentCell::NAME | AcpCell::NAME
+        ) {
             Some(def_h)
         } else {
             None
@@ -2011,6 +2125,11 @@ mod tests {
                 serde_json::json!({"agent_id": "", "agent_path": ""}),
             ),
             (AgentCell::NAME, serde_json::Value::Null),
+            (
+                AcpCell::NAME,
+                serde_json::json!({"session_id": "", "title": "", "harness_id": "", "harness_name": ""}),
+            ),
+            (AcpCell::NAME, serde_json::Value::Null),
         ];
         for (kind, body) in cases {
             let encoded = encode_json(kind, &body).unwrap().unwrap();
@@ -2055,6 +2174,45 @@ mod tests {
             1
         );
         assert_eq!(rebuilt[1].id.as_deref(), Some("a1"));
+    }
+
+    #[test]
+    fn acp_cell_projects_title_and_transcript_and_survives_rebuild() {
+        let body = AcpBody {
+            session_id: "s1".into(),
+            title: "重构解析器".into(),
+            harness_id: "codex".into(),
+            harness_name: "Codex".into(),
+            transcript: "**用户**\n\n修复空指针\n\n**助手**\n\n已补上判空。".into(),
+        };
+        let encoded = AcpCell::encode(&body).unwrap();
+        assert_eq!(AcpCell::decode(&encoded).unwrap(), body);
+        assert_eq!(
+            AcpCell::decode(r#"{"session_id":"s1"}"#).unwrap().label(),
+            "s1"
+        );
+
+        let session = cell("p1", AcpCell::NAME, &encoded);
+        let projected = project([&session]);
+        assert!(
+            projected.contains("> ACP: `Codex · 重构解析器`"),
+            "{projected}"
+        );
+        assert!(projected.contains("修复空指针"), "{projected}");
+        assert!(projected.contains("已补上判空。"), "{projected}");
+        assert!(!projected.contains("session_id"), "{projected}");
+
+        let rebuilt = rebuild(
+            &[session],
+            "e",
+            &format!("前言\n\n{projected}\n\n后记"),
+            &[],
+        );
+        assert_eq!(
+            rebuilt.iter().filter(|c| c.kind == AcpCell::NAME).count(),
+            1
+        );
+        assert_eq!(rebuilt[1].id.as_deref(), Some("p1"));
     }
 
     #[test]

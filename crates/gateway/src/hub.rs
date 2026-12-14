@@ -198,6 +198,85 @@ pub fn spawn_wiki_event_bridge(hub: EventHub, wiki: wiki::service::WikiHandle) {
     });
 }
 
+struct AcpWikiSource {
+    acp: Arc<acp::AcpManager>,
+}
+
+fn extract_acp_transcript(events: &[acp::StoredSessionEvent]) -> String {
+    let mut sections = Vec::new();
+    for ev in events {
+        let text = ev
+            .payload
+            .get("text")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .unwrap_or("");
+        if text.is_empty() {
+            continue;
+        }
+        match ev.kind.as_str() {
+            "user_prompt" => sections.push(format!("**用户**\n\n{text}")),
+            "assistant_message" => sections.push(format!("**助手**\n\n{text}")),
+            _ => {}
+        }
+    }
+    sections.join("\n\n")
+}
+
+impl wiki::service::AcpCellSource for AcpWikiSource {
+    fn snapshot<'a>(&'a self, session_id: &'a str) -> wiki::service::AcpSnapshotFuture<'a> {
+        Box::pin(async move {
+            let detail = self.acp.get_session(session_id).await.ok()?;
+            Some(wiki::cells::AcpBody {
+                session_id: detail.summary.id,
+                title: detail.summary.title,
+                harness_id: detail.summary.harness_id,
+                harness_name: detail.summary.harness_name,
+                transcript: extract_acp_transcript(&detail.events),
+            })
+        })
+    }
+}
+
+/// Wire the ACP subsystem into the wiki worker so `acp` cells hydrate on write
+/// and stay synchronized with session title/transcript updates.
+pub async fn attach_acp_to_wiki(wiki: Arc<wiki::service::WikiHandle>, acp: Arc<acp::AcpManager>) {
+    let source = Arc::new(AcpWikiSource { acp: acp.clone() });
+    if let Err(error) = wiki.set_acp_source(source).await {
+        tracing::warn!(%error, "failed to attach ACP source to wiki worker");
+        return;
+    }
+    let mut rx = acp.subscribe();
+    tokio::spawn(async move {
+        loop {
+            match rx.recv().await {
+                Ok(event) => {
+                    let sync_id = match event {
+                        acp::AcpGatewayEvent::SessionUpdated { session } => Some(session.id),
+                        acp::AcpGatewayEvent::SessionEvent { session_id, event }
+                            if matches!(
+                                event.kind.as_str(),
+                                "user_prompt" | "assistant_message"
+                            ) =>
+                        {
+                            Some(session_id)
+                        }
+                        acp::AcpGatewayEvent::TurnFinished { session_id, .. } => Some(session_id),
+                        _ => None,
+                    };
+                    if let Some(session_id) = sync_id
+                        && let Err(error) = wiki.sync_acp_cells(session_id.clone()).await
+                    {
+                        tracing::debug!(%session_id, %error, "wiki acp cell sync failed");
+                    }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+            }
+        }
+    });
+}
+
 /// Bridge independent ACP subsystem events onto the hub as `acp` frames.
 pub fn spawn_acp_event_bridge(hub: EventHub, acp: Arc<acp::AcpManager>) {
     let mut rx = acp.subscribe();
