@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 description = "Sync-to-async bridge for running an agentik agent from a sync context"
 [dependencies]
+acp = { path = "../acp" }
 chrono = { version = "0.4", features = ["serde"] }
 manuscript-engine = { path = "../manuscript-engine" }
 agentik-core = { path = "../agentik-core" }

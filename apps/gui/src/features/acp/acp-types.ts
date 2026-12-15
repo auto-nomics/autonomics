@@ -156,10 +156,18 @@ export type SessionModelsState = {
   available_models: SessionModelInfo[];
 };
 
+export type CommandKind = "command" | "skill";
+export type CommandSource = "reported" | "scanned";
+
 export type AvailableCommand = {
   name: string;
+  kind?: CommandKind;
+  source?: CommandSource;
+  invoke_prefix?: string;
+  invoke_name?: string;
   description?: string | null;
   input_hint?: string | null;
+  builtin?: boolean;
 };
 
 export type PlanEntry = {
@@ -218,6 +226,9 @@ export type SessionSummary = {
   live: boolean;
   pending_permissions_count: number;
   last_error?: string | null;
+  linked_skill_roots?: string[];
+  standing_instructions?: string | null;
+  tools_off?: string | null;
   created_at: number;
   updated_at: number;
 };
@@ -252,12 +263,16 @@ export type CreateSessionRequest = {
   additional_dirs?: string[];
   permission_mode?: PermissionMode;
   attach_mcp?: boolean;
+  linked_skill_roots?: string[];
+  standing_instructions?: string;
 };
 
 export type UpdateSessionRequest = {
   title?: string;
   permission_mode?: PermissionMode;
   attach_mcp?: boolean;
+  linked_skill_roots?: string[];
+  standing_instructions?: string;
 };
 
 export type AcpGatewayEvent =
@@ -278,4 +293,247 @@ export type AcpGatewayEvent =
   | { kind: "permission_requested"; session_id: string; permission: PendingPermission }
   | { kind: "permission_resolved"; session_id: string; request_id: string; decision: PermissionDecision; auto_approved: boolean }
   | { kind: "stderr_line"; session_id: string; line: string }
-  | { kind: "turn_finished"; session_id: string; turn_id: string; stop_reason: string; error?: string | null };
+  | { kind: "turn_finished"; session_id: string; turn_id: string; stop_reason: string; error?: string | null }
+  | { kind: "mcp_servers_changed" }
+  | { kind: "skills_changed" };
+
+// ---------------------------------------------------------------------------
+// Host MCP Registry & Session `/mcp` View
+// ---------------------------------------------------------------------------
+
+export type McpTransport = "http" | "stdio";
+
+export type McpWorkspaces = {
+  later: boolean;
+  on: string[];
+  off: string[];
+};
+
+export type McpSecretRow = {
+  key: string;
+  value?: string | null;
+  keep?: boolean | null;
+};
+
+export type McpServerInput =
+  | {
+      kind: "http";
+      name: string;
+      url: string;
+      headers: McpSecretRow[];
+    }
+  | {
+      kind: "command";
+      name: string;
+      command: string;
+      args: string[];
+      env: McpSecretRow[];
+    };
+
+export type McpSignInState = "signed_out" | "signed_in" | "expired" | "unreadable";
+
+export type McpSignInStatus = {
+  state: McpSignInState;
+  expires_at?: number | null;
+  account?: string | null;
+};
+
+export type SharedProcessState =
+  | { state: "stopped" }
+  | { state: "running" }
+  | { state: "failed"; reason: string };
+
+export type McpServerView = {
+  id: string;
+  name: string;
+  detail: string;
+  transport: McpTransport;
+  remote: boolean;
+  sign_in?: McpSignInStatus | null;
+  key_missing?: boolean | null;
+  agents_off: string[];
+  workspaces: McpWorkspaces;
+  shared_process: boolean;
+  enabled: boolean;
+  process?: SharedProcessState | null;
+  version: string;
+};
+
+export type McpMaskedSecret = {
+  key: string;
+  configured: boolean;
+};
+
+export type McpServerDetails = {
+  id: string;
+  version: string;
+  name: string;
+  transport: McpTransport;
+  url?: string | null;
+  command?: string | null;
+  args: string[];
+  secrets: McpMaskedSecret[];
+  credential_id?: string | null;
+};
+
+export type McpAgentProblem = {
+  kind: string;
+  detail: string;
+};
+
+export type McpHostList = {
+  servers: McpServerView[];
+  agent_files: Record<string, boolean>;
+  agent_problems?: Record<string, McpAgentProblem>;
+};
+
+export type DiscoveredMcpServer = {
+  key: string;
+  name: string;
+  detail: string;
+  transport: McpTransport;
+  agents: string[];
+  files: string[];
+  project_names: string[];
+  movable: boolean;
+};
+
+export type McpProbeReport = {
+  ok: boolean;
+  latency_ms: number;
+  tool_count?: number | null;
+  tools: string[];
+  error?: string | null;
+};
+
+export type McpSignInProgress =
+  | { state: "idle" }
+  | {
+      state: "waiting";
+      attempt_id: string;
+      authorization_url: string;
+      authorization_origin?: string;
+      expires_at: number;
+    }
+  | { state: "done" }
+  | { state: "failed"; code: string };
+
+export type McpServerStatus =
+  | "not_started"
+  | "unreported"
+  | "connected"
+  | "failed"
+  | "needs_auth"
+  | "disabled";
+
+export type McpDriftKind = "changed" | "removed";
+
+export type SessionMcpServerRow = {
+  name: string;
+  status: McpServerStatus;
+  source?: string | null;
+  tool_count?: number | null;
+  error?: string | null;
+  can_sign_in: boolean;
+  can_reconnect: boolean;
+  can_toggle: boolean;
+  change?: McpDriftKind | null;
+  server_id?: string | null;
+  url?: string | null;
+  signs_in: boolean;
+};
+
+export type SessionMcpView = {
+  session_id: string;
+  running: boolean;
+  servers: SessionMcpServerRow[];
+  changes: Record<string, McpDriftKind>;
+  ignores_session_mcp?: string | null;
+  restart_recommended: boolean;
+};
+
+// ---------------------------------------------------------------------------
+// Skills Discovery & Transactional Install
+// ---------------------------------------------------------------------------
+
+export type SkillSourceKind = "home" | "repo" | "bundled" | "plugin";
+export type SkillDiscoveryScope = "global" | "workspace" | "linked";
+
+export type SkillScanSource = {
+  id: string;
+  label: string;
+  path: string;
+  source_kind: SkillSourceKind;
+  plugin_name?: string | null;
+  providers: string[];
+  owner?: string | null;
+  exists: boolean;
+  skipped_reason?: string | null;
+};
+
+export type DiscoveredSkill = {
+  id: string;
+  name: string;
+  description?: string | null;
+  providers: string[];
+  source_kind: SkillSourceKind;
+  source_label: string;
+  plugin_name?: string | null;
+  root_path: string;
+  root_paths: string[];
+  directory_path: string;
+  skill_file_path: string;
+  scope: SkillDiscoveryScope;
+  visible_to: string[];
+  updated_at?: number | null;
+};
+
+export type SkillDiscoveryResult = {
+  skills: DiscoveredSkill[];
+  sources: SkillScanSource[];
+  scanned_at: number;
+};
+
+export type SkillProviderView = {
+  id: string;
+  display_name: string;
+  global_segments?: string[] | null;
+  workspace_segments?: string[] | null;
+  home_env?: string | null;
+};
+
+export type InstallSkillScope = "global" | { workspace: { cwd: string } };
+
+export type SkillInstallSource =
+  | { local_dir: { path: string } }
+  | { archive: { path: string } }
+  | { git_hub: { repo: string; path?: string | null; reference?: string | null } };
+
+export type ManagedSkillInstall = {
+  name: string;
+  scope: InstallSkillScope;
+  destination_identity: string;
+  canonical_path: string;
+  digest: string;
+  installed_at: number;
+  placements: {
+    provider: string;
+    root_path: string;
+    skill_path: string;
+    mode: "canonical" | "symlink" | "copy";
+  }[];
+};
+
+export type SkillInstallOutcome = {
+  name: string;
+  canonical_path: string;
+  status: "installed" | "updated" | "unchanged" | "partial";
+  placements: {
+    provider: string;
+    root_path: string;
+    skill_path: string;
+    mode: "canonical" | "symlink" | "copy";
+  }[];
+  rolled_back: string[];
+  skipped: { provider: string; reason: string }[];
+};

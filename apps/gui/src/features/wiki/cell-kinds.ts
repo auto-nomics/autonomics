@@ -19,6 +19,10 @@ export type AttachmentBody = { entry_id: string; attachment_id: string; filename
  *  its server-synced plain-text transcript for wiki search projection. */
 export type AgentBody = { agent_id: string; agent_path: string; transcript?: string };
 
+/** An acp cell references a session of an external ACP harness in `acp.db`
+ *  plus its server-synced plain-text transcript for wiki search projection. */
+export type AcpBody = { session_id: string; title?: string; harness_id?: string; harness_name?: string; transcript?: string };
+
 export type QuizOption = { oid: string; text: string };
 /** A question as MedQuiz keeps it; the fields a type does not use are absent. */
 export type Quiz = {
@@ -50,6 +54,7 @@ export const CELL_KINDS: CellKindDef[] = [
   { name: "excalidraw", label: "绘图", description: "用 Excalidraw 绘制流程图、架构图与示意图。", emptyBody: () => ({ entry_id: "", attachment_id: "", filename: "" }) },
   { name: "quiz", label: "题目", description: "一道 MedQuiz 格式的题目，可作答并判分。", emptyBody: () => null },
   { name: "agent", label: "Agent", description: "新建或引用一个 Agent 对话，编辑模式下可直接继续对话。", emptyBody: () => ({ agent_id: "", agent_path: "" }) },
+  { name: "acp", label: "ACP", description: "引用一个外部 ACP Harness 会话（Claude Code、Codex 等），编辑模式下可直接继续对话。", emptyBody: () => ({ session_id: "", title: "", harness_id: "", harness_name: "" }) },
 ];
 
 /** The kinds the insert menu offers. */
@@ -115,6 +120,21 @@ export function agentOf(cell: { kind: string; body: unknown }): AgentBody | null
   return {
     agent_id: agentId,
     agent_path: agentPath,
+    transcript: typeof body.transcript === "string" ? body.transcript : undefined,
+  };
+}
+
+/** The session handle an acp cell references; `null` while unbound. */
+export function acpOf(cell: { kind: string; body: unknown }): AcpBody | null {
+  if (cell.kind !== "acp") return null;
+  const body = (cell.body ?? {}) as Partial<AcpBody>;
+  const sessionId = (body.session_id ?? "").trim();
+  if (!sessionId) return null;
+  return {
+    session_id: sessionId,
+    title: body.title,
+    harness_id: body.harness_id,
+    harness_name: body.harness_name,
     transcript: typeof body.transcript === "string" ? body.transcript : undefined,
   };
 }

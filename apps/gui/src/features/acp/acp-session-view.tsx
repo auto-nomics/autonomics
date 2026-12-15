@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ShieldAlert, Square } from "lucide-react";
 import { useWorkbenchRuntime } from "@/app/workbench/runtime-context";
@@ -17,7 +17,7 @@ import {
 import { acpEffortSource, acpModelSource, reportAcpError } from "./acp-inspector";
 import { acpAgentStatus, acpMessages } from "./acp-transcript";
 import { loadAcpSessionDetail, useAcpState } from "./acp-store";
-import type { PendingPermission } from "./acp-types";
+import type { AvailableCommand, PendingPermission, SessionDetail } from "./acp-types";
 
 /** Namespace prefix for the composer's model pill (`provider:model`). */
 const ACP_MODEL_SPEC = "acp";
@@ -100,74 +100,110 @@ function PermissionGate({ permission, sessionId, onResolved }: {
   );
 }
 
-/** Harness slash commands for the "/" prefix, in the same Command list the
- *  composer uses for its model picker. */
+/** Harness slash commands and skills for `/` (and Codex `$`), grouped into
+ *  Skills and Commands with exact per-harness invocation syntax. */
 function SlashSuggestions({ commands, onPick }: {
-  commands: { name: string; description?: string | null }[];
-  onPick: (name: string) => void;
+  commands: AvailableCommand[];
+  onPick: (command: AvailableCommand) => void;
 }) {
+  const { t } = useTranslation("acp");
+  const skills = commands.filter((c) => c.kind === "skill");
+  const slash = commands.filter((c) => c.kind !== "skill");
+  const formatInvoke = (c: AvailableCommand) =>
+    `${c.invoke_prefix ?? "/"}${c.invoke_name ?? c.name}`;
   return (
     <Command className="min-w-0 flex-1">
-      <CommandList className="max-h-40">
-        <CommandGroup>
-          {commands.map((command) => (
-            <CommandItem
-              key={command.name}
-              value={command.name}
-              onSelect={() => onPick(command.name)}
-            >
-              <span className="font-mono font-medium">/{command.name}</span>
-              {command.description && <span className="truncate text-muted-foreground">{command.description}</span>}
-            </CommandItem>
-          ))}
-        </CommandGroup>
+      <CommandList className="max-h-48">
+        {skills.length > 0 && (
+          <CommandGroup heading={t("session.skillsGroup")}>
+            {skills.map((command) => (
+              <CommandItem
+                key={`skill:${command.name}`}
+                value={`skill:${command.name}`}
+                onSelect={() => onPick(command)}
+              >
+                <span className="font-mono font-medium">{formatInvoke(command)}</span>
+                {command.description && (
+                  <span className="truncate text-muted-foreground">{command.description}</span>
+                )}
+              </CommandItem>
+            ))}
+          </CommandGroup>
+        )}
+        {slash.length > 0 && (
+          <CommandGroup heading={t("session.commandsGroup")}>
+            {slash.map((command) => (
+              <CommandItem
+                key={`cmd:${command.name}`}
+                value={`cmd:${command.name}`}
+                onSelect={() => onPick(command)}
+              >
+                <span className="font-mono font-medium">{formatInvoke(command)}</span>
+                {command.description && (
+                  <span className="truncate text-muted-foreground">{command.description}</span>
+                )}
+              </CommandItem>
+            ))}
+          </CommandGroup>
+        )}
       </CommandList>
     </Command>
   );
 }
 
-export function AcpSessionView(props: {
-  sessionId: string;
-  onTitleChange?: (title: string) => void;
+/**
+ * Status row, transcript, permission gates and composer of one ACP session.
+ * Shared by the session editor tab and the wiki `acp` cell.
+ */
+export function AcpSessionBody({
+  detail,
+  autoHeight = false,
+  showComposer = true,
+  contentClassName,
+  composerClassName,
+  emptyMessage,
+  headerActions = null,
+}: {
+  detail: SessionDetail;
+  /** true lets the outer container scroll (canvas card); false uses the
+   *  transcript's own ScrollArea (standalone tab & fullscreen/tiled cell). */
+  autoHeight?: boolean;
+  /** false hides the composer (the wiki `acp` cell shows it only in edit mode). */
+  showComposer?: boolean;
+  contentClassName?: string;
+  composerClassName?: string;
+  emptyMessage?: string;
+  /** Extra controls at the trailing end of the status row. */
+  headerActions?: ReactNode;
 }) {
   const { t } = useTranslation(["acp", "agent"]);
-  const acp = useAcpState();
   const runtime = useWorkbenchRuntime();
-  const detail = acp.details[props.sessionId];
-  const loading = acp.detailLoading[props.sessionId] ?? false;
-  const stream = acp.streaming[props.sessionId];
+  const stream = useAcpState().streaming[detail.id];
 
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
 
-  useEffect(() => {
-    void loadAcpSessionDetail(props.sessionId);
-  }, [props.sessionId]);
-
-  useEffect(() => {
-    if (detail?.title) props.onTitleChange?.(detail.title);
-  }, [detail?.title, props.onTitleChange]);
-
   const transcript = useMemo(
-    () => acpMessages(detail?.events ?? [], stream),
-    [detail?.events, stream],
+    () => acpMessages(detail.events, stream),
+    [detail.events, stream],
   );
 
   const slashCommands = useMemo(() => {
-    if (!detail || !draft.startsWith("/")) return [];
+    if (!draft.startsWith("/") && !draft.startsWith("$")) return [];
+    const prefix = draft[0];
     const query = draft.slice(1).split(/\s+/)[0].toLowerCase();
     return detail.available_commands
-      .filter((command) => command.name.toLowerCase().includes(query))
-      .slice(0, 6);
-  }, [detail, draft]);
-
-  if (!detail) {
-    return (
-      <div className="grid min-h-0 flex-1 place-items-center px-6 text-center text-sm text-muted-foreground">
-        {loading ? t("session.loading") : t("session.notFound")}
-      </div>
-    );
-  }
+      .filter((command) => {
+        const expectedPrefix = command.invoke_prefix ?? "/";
+        if (prefix === "$" && expectedPrefix !== "$") return false;
+        const invokeName = (command.invoke_name ?? command.name).toLowerCase();
+        return (
+          command.name.toLowerCase().includes(query) ||
+          invokeName.includes(query)
+        );
+      })
+      .slice(0, 10);
+  }, [detail.available_commands, draft]);
 
   // Shared agent lifecycle vocabulary: drives the status icon, the composer's
   // send/cancel button and the transcript's work containers.
@@ -193,8 +229,65 @@ export function AcpSessionView(props: {
     }
   };
 
+  const composer = showComposer ? (
+    <AgentComposer
+      activeAgent={detail.id}
+      draft={draft}
+      busy={sending ? "send" : null}
+      streamingActive={Boolean(stream?.text || stream?.thought)}
+      status={status}
+      currentModelSpec={currentModelName ? `${ACP_MODEL_SPEC}:${currentModelName}` : null}
+      modelCatalog={models ? models.choices.map((choice) => toModelRow(choice.name)) : []}
+      modelGroups={[]}
+      onLoadModelCatalog={NOOP_ASYNC}
+      onChangeModel={async (_session, spec) => {
+        const choice = models?.choices.find((item) => item.name === spec.slice(`${ACP_MODEL_SPEC}:`.length));
+        if (!choice || !models) return;
+        if (models.kind === "config") {
+          await setAcpConfigOption(detail.id, models.optionId, choice.value).catch(reportAcpError);
+          return;
+        }
+        await setAcpModel(detail.id, choice.value).catch(reportAcpError);
+      }}
+      agentEffort={effort ? effort.current : undefined}
+      effortOptions={effort?.choices}
+      onRefreshEffort={NOOP}
+      onChangeEffort={async (_session, value) => {
+        if (!effort) return;
+        await setAcpConfigOption(detail.id, effort.optionId, value).catch(reportAcpError);
+      }}
+      showEffort={Boolean(effort)}
+      showCompact={detail.available_commands.some((command) => command.name === "compact")}
+      // The ACP prompt wire is plain text; attachment markup would be sent verbatim.
+      imagePaste={false}
+      onDraftChange={setDraft}
+      onSend={() => void handleSend()}
+      onCancel={() => void cancelAcpTurn(detail.id).catch(reportAcpError)}
+      onCompact={() => void sendAcpPrompt(detail.id, "/compact").catch(reportAcpError)}
+      contextAttachments={
+        slashCommands.length > 0 && (
+          <div data-composer-popover="" className="flex min-w-0 flex-1 flex-col gap-1 rounded-md border bg-popover p-1">
+            <SlashSuggestions
+              commands={slashCommands}
+              onPick={(command) =>
+                setDraft(`${command.invoke_prefix ?? "/"}${command.invoke_name ?? command.name} `)
+              }
+            />
+          </div>
+        )
+      }
+    />
+  ) : null;
+
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-acp-session={detail.id}>
+    <div
+      className={
+        autoHeight
+          ? "flex min-h-full min-w-0 flex-col"
+          : "flex h-full min-h-0 min-w-0 flex-1 flex-col"
+      }
+      data-acp-session={detail.id}
+    >
       {/* Same thin status row as `AgentWorkspace`. */}
       <div className="flex h-8 shrink-0 items-center gap-2 border-b px-1.5 text-xs text-muted-foreground">
         {detail.live && (
@@ -216,6 +309,7 @@ export function AcpSessionView(props: {
         <span className="truncate">{currentModelName ?? t("agent:header.noModel")}</span>
         <span>·</span>
         <span className="shrink-0">{t(`status.${detail.status}`)}</span>
+        {headerActions && <div className="ml-auto flex shrink-0 items-center gap-1">{headerActions}</div>}
       </div>
 
       {/* Shared agent transcript: same message rows, trace grouping, work
@@ -226,7 +320,9 @@ export function AcpSessionView(props: {
         streaming={transcript.streaming}
         status={status}
         display={runtime.display}
-        emptyMessage={`${t("session.emptyTitle")} — ${t("session.emptyHint")}`}
+        autoHeight={autoHeight}
+        contentClassName={contentClassName}
+        emptyMessage={emptyMessage ?? `${t("session.emptyTitle")} — ${t("session.emptyHint")}`}
         trailing={
           <>
             {detail.pending_permissions.map((permission) => (
@@ -244,48 +340,42 @@ export function AcpSessionView(props: {
       {/* Shared agent composer: send key becomes a cancel key with the status
           ring while a turn is in flight; the model pill switches the
           harness's model; "/" lists the harness's own commands. */}
-      <AgentComposer
-        activeAgent={detail.id}
-        draft={draft}
-        busy={sending ? "send" : null}
-        streamingActive={Boolean(stream?.text || stream?.thought)}
-        status={status}
-        currentModelSpec={currentModelName ? `${ACP_MODEL_SPEC}:${currentModelName}` : null}
-        modelCatalog={models ? models.choices.map((choice) => toModelRow(choice.name)) : []}
-        modelGroups={[]}
-        onLoadModelCatalog={NOOP_ASYNC}
-        onChangeModel={async (_session, spec) => {
-          const choice = models?.choices.find((item) => item.name === spec.slice(`${ACP_MODEL_SPEC}:`.length));
-          if (!choice || !models) return;
-          if (models.kind === "config") {
-            await setAcpConfigOption(detail.id, models.optionId, choice.value).catch(reportAcpError);
-            return;
-          }
-          await setAcpModel(detail.id, choice.value).catch(reportAcpError);
-        }}
-        agentEffort={effort ? effort.current : undefined}
-        effortOptions={effort?.choices}
-        onRefreshEffort={NOOP}
-        onChangeEffort={async (_session, value) => {
-          if (!effort) return;
-          await setAcpConfigOption(detail.id, effort.optionId, value).catch(reportAcpError);
-        }}
-        showEffort={Boolean(effort)}
-        showCompact={detail.available_commands.some((command) => command.name === "compact")}
-        // The ACP prompt wire is plain text; attachment markup would be sent verbatim.
-        imagePaste={false}
-        onDraftChange={setDraft}
-        onSend={() => void handleSend()}
-        onCancel={() => void cancelAcpTurn(detail.id).catch(reportAcpError)}
-        onCompact={() => void sendAcpPrompt(detail.id, "/compact").catch(reportAcpError)}
-        contextAttachments={
-          slashCommands.length > 0 && (
-            <div data-composer-popover="" className="flex min-w-0 flex-1 flex-col gap-1 rounded-md border bg-popover p-1">
-              <SlashSuggestions commands={slashCommands} onPick={(name) => setDraft(`/${name} `)} />
-            </div>
-          )
-        }
-      />
+      {composer &&
+        (composerClassName ? (
+          <div className={composerClassName} data-acp-cell-composer="">
+            {composer}
+          </div>
+        ) : (
+          composer
+        ))}
     </div>
   );
+}
+
+export function AcpSessionView(props: {
+  sessionId: string;
+  onTitleChange?: (title: string) => void;
+}) {
+  const { t } = useTranslation("acp");
+  const acp = useAcpState();
+  const detail = acp.details[props.sessionId];
+  const loading = acp.detailLoading[props.sessionId] ?? false;
+
+  useEffect(() => {
+    void loadAcpSessionDetail(props.sessionId);
+  }, [props.sessionId]);
+
+  useEffect(() => {
+    if (detail?.title) props.onTitleChange?.(detail.title);
+  }, [detail?.title, props.onTitleChange]);
+
+  if (!detail) {
+    return (
+      <div className="grid min-h-0 flex-1 place-items-center px-6 text-sm text-muted-foreground">
+        {loading ? t("session.loading") : t("session.notFound")}
+      </div>
+    );
+  }
+
+  return <AcpSessionBody detail={detail} />;
 }

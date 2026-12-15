@@ -5,12 +5,13 @@ use std::path::{Component, Path, PathBuf};
 use serde_json::{Value, json};
 
 use crate::error::AcpError;
+use crate::mcp::types::McpServerSpec;
 use crate::presets::permission_wire_map_for;
 use crate::types::{
-    AgentCapabilitiesView, AgentInfo, AuthMethodView, AvailableCommand, ConfigOption,
-    ConfigOptionChoice, PendingPermission, PermissionDecision, PermissionMode, PermissionOption,
-    PlanEntry, SessionModeInfo, SessionModelInfo, SessionModelsState, SessionModesState,
-    ToolCallLocation, UsageInfo,
+    AgentCapabilitiesView, AgentInfo, AuthMethodView, ConfigOption, ConfigOptionChoice,
+    PendingPermission, PermissionDecision, PermissionMode, PermissionOption, PlanEntry,
+    SessionModeInfo, SessionModelInfo, SessionModelsState, SessionModesState, ToolCallLocation,
+    UsageInfo,
 };
 
 /// Parsed `initialize` result.
@@ -49,10 +50,19 @@ pub enum ParsedSessionUpdate {
     Plan(Vec<PlanEntry>),
     ConfigOptionUpdate(Vec<ConfigOption>),
     CurrentModeUpdate(String),
-    AvailableCommandsUpdate(Vec<AvailableCommand>),
+    /// `availableCommands` as the harness wrote them. ACP flattens commands
+    /// and skills into one list and each harness marks skills its own way
+    /// (`_meta`, a `skill:` name prefix, an input hint), so the raw items are
+    /// kept for [`crate::dialect`] to classify with the harness known.
+    AvailableCommandsUpdate(Vec<Value>),
     UsageUpdate(UsageInfo),
-    SessionInfoUpdate { title: Option<String> },
-    Other { kind: String, raw: Value },
+    SessionInfoUpdate {
+        title: Option<String>,
+    },
+    Other {
+        kind: String,
+        raw: Value,
+    },
 }
 
 pub fn build_initialize_params() -> Value {
@@ -79,6 +89,34 @@ pub fn build_http_mcp_server(url: &str, bearer_token: &str) -> Value {
             }
         ]
     })
+}
+
+/// Filter and serialize MCP server specs according to `agentCapabilities.mcpCapabilities`
+/// (Orca `filterMcpServersForCapabilities`).
+///
+/// Stdio servers are always passed through. HTTP and SSE servers are allowed
+/// whenever `mcpCapabilities` was omitted (e.g. Hermes, Droid) or the matching
+/// transport flag is explicitly `true`; only an explicit `false` suppresses them.
+pub fn filter_mcp_servers_for_capabilities(
+    servers: &[McpServerSpec],
+    caps: &AgentCapabilitiesView,
+) -> Vec<Value> {
+    servers
+        .iter()
+        .filter(|server| match server {
+            McpServerSpec::Stdio { .. } => true,
+            McpServerSpec::Url { transport, .. } => {
+                if !caps.mcp_capabilities_declared {
+                    true
+                } else if transport.eq_ignore_ascii_case("sse") {
+                    caps.mcp_sse
+                } else {
+                    caps.mcp_http
+                }
+            }
+        })
+        .filter_map(|server| serde_json::to_value(server).ok())
+        .collect()
 }
 
 /// Whether an ACP RPC failure looks like an authentication-required error
@@ -164,6 +202,14 @@ pub fn parse_initialize_result(value: &Value) -> Option<InitializeOutcome> {
             .unwrap_or(false),
         mcp_sse: mcp_caps
             .and_then(|m| m.get("sse"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        mcp_capabilities_declared: mcp_caps.is_some(),
+        antigravity_system_prompt_append: caps_raw
+            .get("_meta")
+            .and_then(|meta| meta.get("antigravity"))
+            .and_then(|agy| agy.get("systemPrompt"))
+            .and_then(|prompt| prompt.get("append"))
             .and_then(Value::as_bool)
             .unwrap_or(false),
         raw: caps_raw,
@@ -514,28 +560,7 @@ pub fn parse_session_update(update: &Value) -> ParsedSessionUpdate {
                 .get("availableCommands")
                 .or_else(|| update.get("available_commands"))
                 .and_then(Value::as_array)
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter_map(|item| {
-                            let name = item.get("name")?.as_str()?.to_string();
-                            let description = item
-                                .get("description")
-                                .and_then(Value::as_str)
-                                .map(ToOwned::to_owned);
-                            let input_hint = item
-                                .get("input")
-                                .and_then(|input| input.get("hint"))
-                                .and_then(Value::as_str)
-                                .map(ToOwned::to_owned);
-                            Some(AvailableCommand {
-                                name,
-                                description,
-                                input_hint,
-                            })
-                        })
-                        .collect()
-                })
+                .cloned()
                 .unwrap_or_default();
             ParsedSessionUpdate::AvailableCommandsUpdate(commands)
         }

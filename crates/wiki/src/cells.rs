@@ -420,6 +420,94 @@ impl CellKind for AgentCell {
     }
 }
 
+/// Reference to a session of an external ACP harness in `acp.db` plus its
+/// synced plain-text transcript for wiki projection and full-text search.
+///
+/// As with [`AgentBody`], the authoritative state (full event timeline, tool
+/// calls, pending permissions) stays with the ACP subsystem; the cell keeps the
+/// handle and a search projection.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct AcpBody {
+    /// Session id in `acp.db`.
+    #[serde(default)]
+    pub session_id: String,
+    /// Session title shown on the card, kept in sync by the ACP source.
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub harness_id: String,
+    #[serde(default)]
+    pub harness_name: String,
+    /// Synced Markdown of user prompts and assistant text responses.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub transcript: String,
+}
+
+impl AcpBody {
+    /// True when the cell is not bound to any session yet.
+    pub fn is_empty(&self) -> bool {
+        self.session_id.trim().is_empty()
+    }
+
+    /// Display label for the referenced session.
+    pub fn label(&self) -> &str {
+        let title = self.title.trim();
+        if !title.is_empty() {
+            title
+        } else {
+            self.session_id.trim()
+        }
+    }
+}
+
+/// ACP cell: references a session of an external ACP harness (stored as JSON)
+/// and projects its title + synced transcript into the entry body.
+pub struct AcpCell;
+
+impl CellKind for AcpCell {
+    const NAME: &'static str = "acp";
+    type Body = AcpBody;
+
+    fn decode(content: &str) -> Result<AcpBody> {
+        if content.trim().is_empty() {
+            return Ok(AcpBody::default());
+        }
+        Ok(serde_json::from_str(content)?)
+    }
+
+    fn encode(body: &AcpBody) -> Result<String> {
+        let normalized = AcpBody {
+            session_id: body.session_id.trim().to_string(),
+            title: body.title.trim().to_string(),
+            harness_id: body.harness_id.trim().to_string(),
+            harness_name: body.harness_name.trim().to_string(),
+            transcript: body.transcript.trim().to_string(),
+        };
+        if normalized.is_empty() {
+            return Ok(String::new());
+        }
+        Ok(serde_json::to_string(&normalized)?)
+    }
+}
+
+/// Markdown projection of an ACP cell for `entries.content` and BM25 search.
+pub fn acp_markdown(body: &AcpBody) -> String {
+    if body.is_empty() {
+        return String::new();
+    }
+    let header = match (body.harness_name.is_empty(), body.title.is_empty()) {
+        (false, false) => format!("> ACP: `{} · {}`", body.harness_name, body.title),
+        (false, true) => format!("> ACP: `{}`", body.harness_name),
+        _ => format!("> ACP: `{}`", body.label()),
+    };
+    let transcript = body.transcript.trim();
+    if transcript.is_empty() {
+        header
+    } else {
+        format!("{header}\n\n{transcript}")
+    }
+}
+
 /// Marker appended by the GUI context basket when serializing attached
 /// reference payloads onto a user prompt. Stripped before syncing into wiki
 /// search text so attached JSON/base64 blobs do not pollute entry search.
@@ -496,7 +584,7 @@ pub fn agent_markdown(body: &AgentBody) -> String {
 }
 
 /// What a cell shows in the entry's body: its stored text, except for JSON
-/// cell kinds (`quiz`, `agent`, `group`), which project to readable Markdown
+/// cell kinds (`quiz`, `agent`, `acp`, `group`), which project to readable Markdown
 /// (or empty for pure layout containers like `group`).
 pub fn cell_text(kind: &str, content: &str) -> String {
     if kind == GroupCell::NAME {
@@ -516,6 +604,14 @@ pub fn cell_text(kind: &str, content: &str) -> String {
         }
         if let Ok(agent) = AgentCell::decode(content) {
             return agent_markdown(&agent);
+        }
+    }
+    if kind == AcpCell::NAME {
+        if content.trim().is_empty() {
+            return String::new();
+        }
+        if let Ok(session) = AcpCell::decode(content) {
+            return acp_markdown(&session);
         }
     }
     content.to_string()
@@ -936,6 +1032,7 @@ pub const CELL_KINDS: &[&str] = &[
     ExcalidrawCell::NAME,
     QuizCell::NAME,
     AgentCell::NAME,
+    AcpCell::NAME,
 ];
 
 /// 已解码的 cell 正文,按类型取用。
@@ -950,6 +1047,7 @@ pub enum CellBody {
     Excalidraw(AttachmentBody),
     Quiz(Option<crate::quiz::Quiz>),
     Agent(AgentBody),
+    Acp(AcpBody),
 }
 
 impl CellBody {
@@ -964,6 +1062,7 @@ impl CellBody {
             ExcalidrawCell::NAME => Ok(Self::Excalidraw(ExcalidrawCell::decode(content)?)),
             QuizCell::NAME => Ok(Self::Quiz(QuizCell::decode(content)?)),
             AgentCell::NAME => Ok(Self::Agent(AgentCell::decode(content)?)),
+            AcpCell::NAME => Ok(Self::Acp(AcpCell::decode(content)?)),
             // 没有已知类型认领的正文都按 Markdown 读。
             _ => Ok(Self::Md(MdCell::decode(content)?)),
         }
@@ -980,6 +1079,7 @@ impl CellBody {
             Self::Excalidraw(_) => ExcalidrawCell::NAME,
             Self::Quiz(_) => QuizCell::NAME,
             Self::Agent(_) => AgentCell::NAME,
+            Self::Acp(_) => AcpCell::NAME,
         }
     }
 
@@ -993,6 +1093,7 @@ impl CellBody {
             }
             Self::Quiz(quiz) => serde_json::json!(quiz),
             Self::Agent(agent) => serde_json::json!(agent),
+            Self::Acp(session) => serde_json::json!(session),
         }
     }
 }
@@ -1043,6 +1144,15 @@ pub fn encode_json(kind: &str, body: &serde_json::Value) -> Option<Result<String
                 serde_json::from_value::<AgentBody>(body.clone())
                     .map_err(Into::into)
                     .and_then(|agent| AgentCell::encode(&agent))
+            }
+        }
+        AcpCell::NAME => {
+            if body.is_null() {
+                AcpCell::encode(&AcpBody::default())
+            } else {
+                serde_json::from_value::<AcpBody>(body.clone())
+                    .map_err(Into::into)
+                    .and_then(|session| AcpCell::encode(&session))
             }
         }
         _ => return None,
@@ -1265,8 +1375,68 @@ pub fn default_dimensions(kind: &str) -> (f64, f64) {
         ImageCell::NAME => (768.0, 420.0),
         DemoCell::NAME | ExcalidrawCell::NAME => (768.0, 480.0),
         AgentCell::NAME => (768.0, 560.0),
+        AcpCell::NAME => (768.0, 560.0),
         _ => (768.0, 220.0),
     }
+}
+
+/// 估算卡片在画布上的占用高度（用于自动排布、防重叠及分组框包络计算）。
+pub fn estimate_cell_height(kind: &str, content: &str, layout: &CellLayout) -> f64 {
+    if layout.collapsed {
+        return 56.0;
+    }
+    if let Some(h) = layout.height {
+        return h;
+    }
+    let (def_w, def_h) = default_dimensions(kind);
+    let w = layout.width.unwrap_or(def_w).max(200.0);
+    match kind {
+        MdCell::NAME | NoteCell::NAME => {
+            let chars_per_line = (w / 10.5).max(24.0);
+            let visual_lines: f64 = content
+                .lines()
+                .map(|line| {
+                    let len = line.chars().count() as f64;
+                    (len / chars_per_line).ceil().max(1.0)
+                })
+                .sum::<f64>()
+                .max(1.0);
+            let estimated = 64.0 + visual_lines * 24.0;
+            let cap = if kind == NoteCell::NAME { 420.0 } else { 640.0 };
+            estimated.clamp(def_h, cap)
+        }
+        PlanCell::NAME => {
+            let steps = PlanCell::decode(content)
+                .map(|plan| plan.steps.len())
+                .unwrap_or(0);
+            (130.0 + steps as f64 * 46.0).clamp(def_h, 640.0)
+        }
+        _ => def_h,
+    }
+}
+
+fn resolve_input_boxes(cells: &[CellInput], gap: f64) -> Vec<(usize, (f64, f64, f64, f64))> {
+    let mut out = Vec::new();
+    let mut fallback_y = 0.0_f64;
+    for (idx, c) in cells.iter().enumerate() {
+        if c.stored {
+            continue;
+        }
+        let (dw, _) = default_dimensions(&c.kind);
+        let w = c.layout.width.unwrap_or(dw);
+        let h = estimate_cell_height(&c.kind, &c.content, &c.layout);
+        let (x, y) = match (c.layout.x, c.layout.y) {
+            (Some(x), Some(y)) => (x, y),
+            (x_opt, y_opt) => {
+                let x = x_opt.unwrap_or(0.0);
+                let y = y_opt.unwrap_or(fallback_y);
+                fallback_y = y + h + gap;
+                (x, y)
+            }
+        };
+        out.push((idx, (x, y, x + w, y + h)));
+    }
+    out
 }
 
 /// 为缺少坐标的新 cell 计算不重叠的默认画布坐标（用于 Agent 插入或快捷新建）。
@@ -1278,46 +1448,49 @@ pub fn auto_place_layout(
 ) -> CellLayout {
     let (def_w, def_h) = default_dimensions(kind);
     let gap = 40.0;
-    let boxes: Vec<(f64, f64, f64, f64)> = existing
+    let is_group = kind == GroupCell::NAME;
+    let all_boxes = resolve_input_boxes(existing, gap);
+    let obstacles: Vec<(f64, f64, f64, f64)> = all_boxes
         .iter()
-        .filter(|c| !c.stored)
-        .enumerate()
-        .map(|(idx, c)| {
-            let (dw, dh) = default_dimensions(&c.kind);
-            let w = c.layout.width.unwrap_or(dw);
-            let h = c.layout.height.unwrap_or(dh);
-            let x = c.layout.x.unwrap_or(0.0);
-            let y = c.layout.y.unwrap_or(idx as f64 * (dh + gap));
-            (x, y, x + w, y + h)
-        })
+        .filter(|(idx, _)| is_group || existing[*idx].kind != GroupCell::NAME)
+        .map(|(_, rect)| *rect)
         .collect();
 
-    let overlaps = |cx: f64, cy: f64| -> bool {
+    let colliding_bounds = |cx: f64, cy: f64| -> Option<(f64, f64)> {
         let (x1, y1, x2, y2) = (cx, cy, cx + def_w, cy + def_h);
-        boxes.iter().any(|&(bx1, by1, bx2, by2)| {
-            x1 < bx2 + 12.0 && x2 + 12.0 > bx1 && y1 < by2 + 12.0 && y2 + 12.0 > by1
-        })
+        let mut min_y1 = f64::INFINITY;
+        let mut max_y2 = f64::NEG_INFINITY;
+        let mut hit = false;
+        for &(bx1, by1, bx2, by2) in &obstacles {
+            if x1 < bx2 + 12.0 && x2 + 12.0 > bx1 && y1 < by2 + 12.0 && y2 + 12.0 > by1 {
+                hit = true;
+                min_y1 = min_y1.min(by1);
+                max_y2 = max_y2.max(by2);
+            }
+        }
+        hit.then_some((min_y1, max_y2))
     };
 
     let (x, mut y) = if let Some(anchor_id) = near_cell_id
-        && let Some((idx, anchor)) = existing
+        && let Some((_, (ax1, ay1, ax2, ay2))) = all_boxes
             .iter()
-            .filter(|c| !c.stored)
-            .enumerate()
-            .find(|(_, c)| c.id.as_deref() == Some(anchor_id))
+            .find(|(idx, _)| existing[*idx].id.as_deref() == Some(anchor_id))
     {
-        let (ax1, ay1, ax2, ay2) = boxes[idx];
-        let _ = anchor;
         match placement.unwrap_or("right") {
-            "left" => (ax1 - def_w - gap, ay1),
-            "above" => (ax1, ay1 - def_h - gap),
-            "below" => (ax1, ay2 + gap),
-            _ => (ax2 + gap, ay1),
+            "left" => (ax1 - def_w - gap, *ay1),
+            "above" => (*ax1, ay1 - def_h - gap),
+            "below" => (*ax1, ay2 + gap),
+            _ => (ax2 + gap, *ay1),
         }
-    } else if let Some(&max_y) = boxes.iter().map(|b| &b.3).max_by(|a, b| a.total_cmp(b)) {
-        let min_x = boxes
+    } else if let Some(max_y) = all_boxes
+        .iter()
+        .map(|(_, b)| b.3)
+        .max_by(|a, b| a.total_cmp(b))
+    {
+        let min_x = all_boxes
             .iter()
-            .map(|b| b.0)
+            .filter(|(idx, _)| existing[*idx].kind != GroupCell::NAME)
+            .map(|(_, b)| b.0)
             .min_by(|a, b| a.total_cmp(b))
             .unwrap_or(0.0);
         (min_x, max_y + gap)
@@ -1326,12 +1499,13 @@ pub fn auto_place_layout(
     };
 
     for _ in 0..32 {
-        if !overlaps(x, y) {
+        let Some((min_by1, max_by2)) = colliding_bounds(x, y) else {
             break;
-        }
-        match placement.unwrap_or("below") {
-            "right" | "left" => y += def_h + gap,
-            _ => y += 120.0,
+        };
+        if placement == Some("above") {
+            y = min_by1 - def_h - gap;
+        } else {
+            y = max_by2 + gap;
         }
     }
 
@@ -1341,16 +1515,312 @@ pub fn auto_place_layout(
         width: Some(def_w),
         height: if matches!(
             kind,
-            GroupCell::NAME | DemoCell::NAME | ExcalidrawCell::NAME | AgentCell::NAME
+            GroupCell::NAME | DemoCell::NAME | ExcalidrawCell::NAME | AgentCell::NAME | AcpCell::NAME
         ) {
             Some(def_h)
         } else {
             None
         },
         color: String::new(),
-        z_index: existing.iter().map(|c| c.layout.z_index).max().unwrap_or(0) + 1,
+        z_index: if is_group {
+            0
+        } else {
+            existing
+                .iter()
+                .map(|c| c.layout.z_index)
+                .max()
+                .unwrap_or(0)
+                .max(0)
+                + 1
+        },
         collapsed: false,
     }
+}
+
+/// 根据目标成员卡片集合，计算分组框（group）的包络矩形 `(x, y, width, height)`。
+pub fn compute_group_bounds<'a>(
+    cells: impl IntoIterator<Item = (&'a str, &'a str, &'a str, bool, &'a CellLayout)>,
+    member_ids: &[String],
+) -> Option<(f64, f64, f64, f64)> {
+    let target: std::collections::HashSet<&str> = member_ids.iter().map(String::as_str).collect();
+    if target.is_empty() {
+        return None;
+    }
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    let mut fallback_y = 0.0_f64;
+    let mut matched = 0usize;
+
+    for (id, kind, content, stored, layout) in cells {
+        if stored {
+            continue;
+        }
+        let (dw, _) = default_dimensions(kind);
+        let w = layout.width.unwrap_or(dw);
+        let h = estimate_cell_height(kind, content, layout);
+        let (x, y) = match (layout.x, layout.y) {
+            (Some(x), Some(y)) => (x, y),
+            (x_opt, y_opt) => {
+                let x = x_opt.unwrap_or(0.0);
+                let y = y_opt.unwrap_or(fallback_y);
+                fallback_y = y + h + 32.0;
+                (x, y)
+            }
+        };
+        if target.contains(id) {
+            matched += 1;
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            max_x = max_x.max(x + w);
+            max_y = max_y.max(y + h);
+        }
+    }
+
+    if matched == 0 {
+        return None;
+    }
+
+    let pad_x = 36.0;
+    let pad_top = 56.0;
+    let pad_bottom = 36.0;
+    let x = (min_x - pad_x).round();
+    let y = (min_y - pad_top).round();
+    let width = ((max_x - min_x) + pad_x * 2.0).max(280.0).round();
+    let height = ((max_y - min_y) + pad_top + pad_bottom).max(180.0).round();
+    Some((x, y, width, height))
+}
+
+/// 服务端一键整理画布排布（vertical / grid / dag），返回可直接喂给 `patch_canvas` 的增量补丁。
+///
+/// 会自动保留分组框先前几何包含的成员关系，并在重排后重新拟合分组框边界。
+pub fn arrange_canvas_layouts(
+    cells: &[Cell],
+    edges: &[CanvasEdge],
+    mode: &str,
+    columns: Option<usize>,
+) -> Result<Vec<CellLayoutPatch>> {
+    let mode = mode.trim().to_ascii_lowercase();
+    if !matches!(mode.as_str(), "vertical" | "grid" | "dag") {
+        return Err(bad(&format!(
+            "unsupported arrange mode {mode:?}; expected vertical, grid, or dag"
+        )));
+    }
+
+    let visible: Vec<&Cell> = cells
+        .iter()
+        .filter(|c| !c.stored && c.kind != GroupCell::NAME)
+        .collect();
+    if visible.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    // 记录重排前每个 group 几何包含的非分组卡片（中心点落在 group 内）。
+    let mut group_members: Vec<(&Cell, Vec<String>)> = Vec::new();
+    for group in cells
+        .iter()
+        .filter(|c| !c.stored && c.kind == GroupCell::NAME)
+    {
+        if let (Some(gx), Some(gy)) = (group.layout.x, group.layout.y) {
+            let (gdw, gdh) = default_dimensions(GroupCell::NAME);
+            let gw = group.layout.width.unwrap_or(gdw);
+            let gh = group.layout.height.unwrap_or(gdh);
+            let mut members = Vec::new();
+            for cell in &visible {
+                if let (Some(cx), Some(cy)) = (cell.layout.x, cell.layout.y) {
+                    let (dw, _) = default_dimensions(&cell.kind);
+                    let cw = cell.layout.width.unwrap_or(dw);
+                    let ch = estimate_cell_height(&cell.kind, &cell.content, &cell.layout);
+                    let mid_x = cx + cw / 2.0;
+                    let mid_y = cy + ch / 2.0;
+                    if mid_x >= gx && mid_x <= gx + gw && mid_y >= gy && mid_y <= gy + gh {
+                        members.push(cell.id.clone());
+                    }
+                }
+            }
+            if !members.is_empty() {
+                group_members.push((group, members));
+            }
+        }
+    }
+
+    let mut placed: std::collections::HashMap<String, (f64, f64, f64, f64)> =
+        std::collections::HashMap::with_capacity(visible.len());
+
+    match mode.as_str() {
+        "vertical" => {
+            let gap = 32.0;
+            let mut y = 0.0_f64;
+            for cell in &visible {
+                let (dw, _) = default_dimensions(&cell.kind);
+                let w = cell.layout.width.unwrap_or(dw);
+                let h = estimate_cell_height(&cell.kind, &cell.content, &cell.layout);
+                let x = (-w / 2.0).round();
+                placed.insert(cell.id.clone(), (x, y.round(), w, h));
+                y += h + gap;
+            }
+        }
+        "grid" => {
+            let gap_x = 48.0;
+            let gap_y = 40.0;
+            let cols = columns
+                .unwrap_or(if visible.len() <= 4 { 2 } else { 3 })
+                .clamp(1, 8);
+            let col_width = visible
+                .iter()
+                .map(|c| c.layout.width.unwrap_or(default_dimensions(&c.kind).0))
+                .fold(768.0_f64, f64::max);
+            let mut col_y = vec![0.0_f64; cols];
+            for cell in &visible {
+                let (dw, _) = default_dimensions(&cell.kind);
+                let w = cell.layout.width.unwrap_or(dw);
+                let h = estimate_cell_height(&cell.kind, &cell.content, &cell.layout);
+                let mut best_col = 0usize;
+                for c in 1..cols {
+                    if col_y[c] < col_y[best_col] {
+                        best_col = c;
+                    }
+                }
+                let x = (best_col as f64 * (col_width + gap_x)).round();
+                let y = col_y[best_col].round();
+                placed.insert(cell.id.clone(), (x, y, w, h));
+                col_y[best_col] = y + h + gap_y;
+            }
+        }
+        "dag" => {
+            let gap_x = 120.0;
+            let gap_y = 44.0;
+            let id_set: std::collections::HashSet<&str> =
+                visible.iter().map(|c| c.id.as_str()).collect();
+            let mut in_degree: std::collections::HashMap<&str, usize> =
+                visible.iter().map(|c| (c.id.as_str(), 0usize)).collect();
+            let mut adj: std::collections::HashMap<&str, Vec<&str>> = visible
+                .iter()
+                .map(|c| (c.id.as_str(), Vec::new()))
+                .collect();
+            for edge in edges {
+                let from = edge.from_cell_id.as_str();
+                let to = edge.to_cell_id.as_str();
+                if from != to && id_set.contains(from) && id_set.contains(to) {
+                    adj.entry(from).or_default().push(to);
+                    *in_degree.entry(to).or_insert(0) += 1;
+                }
+            }
+            let mut layer_of: std::collections::HashMap<&str, usize> =
+                std::collections::HashMap::new();
+            let mut queue: std::collections::VecDeque<&str> = std::collections::VecDeque::new();
+            for cell in &visible {
+                if in_degree.get(cell.id.as_str()).copied().unwrap_or(0) == 0 {
+                    queue.push_back(cell.id.as_str());
+                    layer_of.insert(cell.id.as_str(), 0);
+                }
+            }
+            while let Some(cur) = queue.pop_front() {
+                let cur_layer = layer_of.get(cur).copied().unwrap_or(0);
+                if let Some(neighbors) = adj.get(cur) {
+                    for &next in neighbors {
+                        let entry = layer_of.entry(next).or_insert(0);
+                        if cur_layer + 1 > *entry {
+                            *entry = cur_layer + 1;
+                        }
+                        if let Some(deg) = in_degree.get_mut(next) {
+                            *deg = deg.saturating_sub(1);
+                            if *deg == 0 {
+                                queue.push_back(next);
+                            }
+                        }
+                    }
+                }
+            }
+            let max_layer = layer_of.values().copied().max().unwrap_or(0);
+            for cell in &visible {
+                layer_of.entry(cell.id.as_str()).or_insert(max_layer + 1);
+            }
+            let mut buckets: std::collections::BTreeMap<usize, Vec<&Cell>> =
+                std::collections::BTreeMap::new();
+            for cell in &visible {
+                let layer = layer_of.get(cell.id.as_str()).copied().unwrap_or(0);
+                buckets.entry(layer).or_default().push(*cell);
+            }
+            let mut cur_x = 0.0_f64;
+            for (_, layer_cells) in buckets {
+                let col_w = layer_cells
+                    .iter()
+                    .map(|c| c.layout.width.unwrap_or(default_dimensions(&c.kind).0))
+                    .fold(340.0_f64, f64::max);
+                let total_h: f64 = layer_cells
+                    .iter()
+                    .map(|c| estimate_cell_height(&c.kind, &c.content, &c.layout))
+                    .sum::<f64>()
+                    + gap_y * layer_cells.len().saturating_sub(1) as f64;
+                let mut cur_y = (-total_h / 2.0).round();
+                for cell in layer_cells {
+                    let (dw, _) = default_dimensions(&cell.kind);
+                    let w = cell.layout.width.unwrap_or(dw);
+                    let h = estimate_cell_height(&cell.kind, &cell.content, &cell.layout);
+                    placed.insert(cell.id.clone(), (cur_x.round(), cur_y.round(), w, h));
+                    cur_y += h + gap_y;
+                }
+                cur_x += col_w + gap_x;
+            }
+        }
+        _ => unreachable!(),
+    }
+
+    let mut patches: Vec<CellLayoutPatch> = visible
+        .iter()
+        .filter_map(|cell| {
+            let &(x, y, w, _) = placed.get(&cell.id)?;
+            Some(CellLayoutPatch {
+                id: cell.id.clone(),
+                x: Some(x),
+                y: Some(y),
+                width: Some(w),
+                height: None,
+                clear_height: false,
+                color: None,
+                z_index: None,
+                collapsed: None,
+            })
+        })
+        .collect();
+
+    // 重新拟合每个分组框以继续包裹其成员卡片
+    for (group, members) in group_members {
+        let mut min_x = f64::INFINITY;
+        let mut min_y = f64::INFINITY;
+        let mut max_x = f64::NEG_INFINITY;
+        let mut max_y = f64::NEG_INFINITY;
+        let mut matched = 0usize;
+        for member_id in &members {
+            if let Some(&(mx, my, mw, mh)) = placed.get(member_id) {
+                matched += 1;
+                min_x = min_x.min(mx);
+                min_y = min_y.min(my);
+                max_x = max_x.max(mx + mw);
+                max_y = max_y.max(my + mh);
+            }
+        }
+        if matched > 0 {
+            let pad_x = 36.0;
+            let pad_top = 56.0;
+            let pad_bottom = 36.0;
+            patches.push(CellLayoutPatch {
+                id: group.id.clone(),
+                x: Some((min_x - pad_x).round()),
+                y: Some((min_y - pad_top).round()),
+                width: Some(((max_x - min_x) + pad_x * 2.0).max(280.0).round()),
+                height: Some(((max_y - min_y) + pad_top + pad_bottom).max(180.0).round()),
+                clear_height: false,
+                color: None,
+                z_index: None,
+                collapsed: None,
+            });
+        }
+    }
+
+    Ok(patches)
 }
 
 /// 存储里的一行 cell。
@@ -1787,6 +2257,11 @@ mod tests {
                 serde_json::json!({"agent_id": "", "agent_path": ""}),
             ),
             (AgentCell::NAME, serde_json::Value::Null),
+            (
+                AcpCell::NAME,
+                serde_json::json!({"session_id": "", "title": "", "harness_id": "", "harness_name": ""}),
+            ),
+            (AcpCell::NAME, serde_json::Value::Null),
         ];
         for (kind, body) in cases {
             let encoded = encode_json(kind, &body).unwrap().unwrap();
@@ -1831,6 +2306,45 @@ mod tests {
             1
         );
         assert_eq!(rebuilt[1].id.as_deref(), Some("a1"));
+    }
+
+    #[test]
+    fn acp_cell_projects_title_and_transcript_and_survives_rebuild() {
+        let body = AcpBody {
+            session_id: "s1".into(),
+            title: "重构解析器".into(),
+            harness_id: "codex".into(),
+            harness_name: "Codex".into(),
+            transcript: "**用户**\n\n修复空指针\n\n**助手**\n\n已补上判空。".into(),
+        };
+        let encoded = AcpCell::encode(&body).unwrap();
+        assert_eq!(AcpCell::decode(&encoded).unwrap(), body);
+        assert_eq!(
+            AcpCell::decode(r#"{"session_id":"s1"}"#).unwrap().label(),
+            "s1"
+        );
+
+        let session = cell("p1", AcpCell::NAME, &encoded);
+        let projected = project([&session]);
+        assert!(
+            projected.contains("> ACP: `Codex · 重构解析器`"),
+            "{projected}"
+        );
+        assert!(projected.contains("修复空指针"), "{projected}");
+        assert!(projected.contains("已补上判空。"), "{projected}");
+        assert!(!projected.contains("session_id"), "{projected}");
+
+        let rebuilt = rebuild(
+            &[session],
+            "e",
+            &format!("前言\n\n{projected}\n\n后记"),
+            &[],
+        );
+        assert_eq!(
+            rebuilt.iter().filter(|c| c.kind == AcpCell::NAME).count(),
+            1
+        );
+        assert_eq!(rebuilt[1].id.as_deref(), Some("p1"));
     }
 
     #[test]

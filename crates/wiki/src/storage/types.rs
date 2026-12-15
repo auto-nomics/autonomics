@@ -252,6 +252,23 @@ pub trait WikiEntryStorage: Send + Sync {
         let _ = (agent_id, agent_path, transcript);
         Ok(Vec::new())
     }
+    /// Returns true if any live entry has an `acp` cell referencing the
+    /// given ACP `session_id`.
+    async fn has_acp_cells(&self, session_id: &str) -> Result<bool> {
+        let _ = session_id;
+        Ok(false)
+    }
+    /// Refresh the title, harness and plain-text transcript of every `acp`
+    /// cell referencing `session_id`, with the same projection/search rules
+    /// as [`WikiEntryStorage::sync_agent_cells`].
+    async fn sync_acp_cells(
+        &self,
+        session_id: &str,
+        body: &crate::cells::AcpBody,
+    ) -> Result<Vec<String>> {
+        let _ = (session_id, body);
+        Ok(Vec::new())
+    }
     /// 版本历史(新→旧),只有元信息;正文用
     /// [`WikiEntryStorage::get_version`] 取。
     async fn list_versions(&self, id: uuid::Uuid) -> Result<Vec<EntryVersionSummary>>;

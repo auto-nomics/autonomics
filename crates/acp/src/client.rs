@@ -565,6 +565,8 @@ mod tests {
             default_cwd: None,
             auth_method: None,
             permission_mode: crate::types::PermissionMode::Ask,
+            description: None,
+            tags: vec![],
             attach_mcp: true,
             enabled: true,
         };
@@ -594,6 +596,8 @@ mod tests {
             default_cwd: None,
             auth_method: None,
             permission_mode: crate::types::PermissionMode::Ask,
+            description: None,
+            tags: vec![],
             attach_mcp: false,
             enabled: true,
         };

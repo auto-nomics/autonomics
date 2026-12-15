@@ -13,7 +13,7 @@ use crate::service::WikiHandle;
 
 #[tool(
     name = "wiki_edit",
-    description = "Edit a single Markdown cell: replace an exact old_string \
+    description = "Edit a single Markdown (md) or annotation (note) cell: replace an exact old_string \
                    with new_string (fuzzy line matching: exact / rstrip / trim / \
                    Unicode-normalised, same engine as the VFS edit tool). Fails without \
                    writing when the pattern is not found or is ambiguous. Keep the \
@@ -24,7 +24,7 @@ pub struct WikiEditInput {
     pub id: Option<String>,
     #[desc = "Exact entry title (preferred)"]
     pub title: Option<String>,
-    #[desc = "Target Markdown cell ID from wiki_get; optional for an entry with a single Markdown cell"]
+    #[desc = "Target md or note cell ID from wiki_get; optional for an entry with a single md/note cell"]
     pub cell_id: Option<String>,
     #[desc = "Revision returned by wiki_get; required when specifying a cell ID"]
     pub expected_revision: Option<i64>,

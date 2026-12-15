@@ -113,6 +113,12 @@ fn main() -> color_eyre::Result<()> {
         return commands::serve::run_serve(args);
     }
 
+    // MCP stdio bridge subcommands must keep stdout 100% pure JSON-RPC —
+    // dispatch before frontend logging initialization.
+    if let Some(Command::Mcp(args)) = cli.command {
+        return commands::mcp::run_mcp(args);
+    }
+
     // Determine nocapture: true if any subcommand (or the default Tui) has it.
     let nocapture = match &cli.command {
         Some(Command::Tui(args)) => args.nocapture,
@@ -130,7 +136,9 @@ fn main() -> color_eyre::Result<()> {
             runtime.block_on(commands::bib::run_bib(bib))
         }
         Some(Command::Run(args)) => commands::run::run_headless(args),
-        // Serve was taken above (`if let Some(Command::Serve(..))`).
-        Some(Command::Serve(_)) => unreachable!("dispatched before init_frontend_logging"),
+        // Serve and Mcp were taken above before init_frontend_logging.
+        Some(Command::Serve(_)) | Some(Command::Mcp(_)) => {
+            unreachable!("dispatched before init_frontend_logging")
+        }
     }
 }

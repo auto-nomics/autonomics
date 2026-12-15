@@ -61,6 +61,13 @@
   "reading": {
     "editMeta": "Edit title and tags",
     "editMetaDescription": "The title, aliases and tags belong to the entry; its body is edited in the cells.",
+    "properties": "Properties",
+    "toggleProperties": "Toggle entry properties",
+    "infoDrawerButton": "Properties & links",
+    "infoDrawerTitle": "Properties, links & history",
+    "storedDrawerButton": "Stored ({{count}})",
+    "storedDrawerTitle": "Stored cards ({{count}})",
+    "closeDrawer": "Close sidebar",
     "editTags": "Edit tags",
     "editAliases": "Edit aliases",
     "addTagPlaceholder": "Add tag, press Enter",

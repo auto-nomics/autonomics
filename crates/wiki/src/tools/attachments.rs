@@ -28,10 +28,11 @@ fn markdown_ref(meta: &crate::storage::types::AttachmentMeta) -> String {
 
 #[tool(
     name = "wiki_attach_image",
-    description = "Attach an image (base64, at most 50 MiB) to a wiki entry. Validate file \
+    description = "Attach an image (base64, at most 50 MiB) to a wiki entry. Validates file \
                    signatures and static SVG content (png/jpg/jpeg/gif/webp/svg/bmp/avif); bytes are stored \
-                   in the blob backend and metadata links it to the entry. Returns the \
-                   attachment id and a portable wiki-attach://entry-id/attachment-id markdown image reference."
+                   in the blob backend and metadata links it to the entry. Returns the attachment id, \
+                   `cell_body` for inserting a dedicated `image` card via `wiki_write_cell` (kind: \"image\", body: `cell_body`), \
+                   and a portable wiki-attach:// markdown image reference for inline use."
 )]
 pub struct WikiAttachImageInput {
     #[desc = "Fallback entry id (UUID string) when the title is unavailable or does not resolve"]
@@ -63,11 +64,17 @@ impl ToolFunction for WikiAttachImageTool {
             .await
             .map_err(tool_err)?;
         Ok(ToolResult::success_json(json!({
+            "entry_id": meta.entry_id,
             "attachment_id": meta.id,
             "filename": meta.filename,
             "mime": meta.mime,
             "size": meta.size,
             "sha256": meta.sha256,
+            "cell_body": {
+                "entry_id": meta.entry_id,
+                "attachment_id": meta.id,
+                "filename": meta.filename,
+            },
             "markdown": markdown_ref(&meta),
         })))
     }

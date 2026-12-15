@@ -2,6 +2,7 @@
 //! storage access, model-config API, and the SSE event stream.
 
 mod acp;
+mod acp_mcp_skills;
 mod agents;
 mod auth;
 mod context;
@@ -11,6 +12,8 @@ mod events;
 mod gui;
 mod hydration;
 mod lifecycle;
+pub(crate) mod mcp;
+pub(crate) mod mcp_relay;
 mod model_config;
 mod router;
 mod settings;

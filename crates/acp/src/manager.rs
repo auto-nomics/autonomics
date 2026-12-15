@@ -7,7 +7,7 @@
 //! attaches Autonomics's local Streamable HTTP `/mcp` server when supported,
 //! and broadcasts typed [`AcpGatewayEvent`] updates for SSE fan-out.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,25 +20,57 @@ use tokio_util::sync::CancellationToken;
 use crate::client::{
     AcpProcess, AcpProcessChannels, InboundNotification, InboundRequest, probe_harness,
 };
+use crate::dialect::{
+    command_only_prompt, escape_context_commands, is_withheld_command, merge_scanned_skills,
+};
 use crate::error::{AcpError, Result};
+use crate::instructions::{
+    InstructionsInput, InstructionsLaunch, antigravity_takes_system_prompt, cursor_opening_rule,
+    deliver_instructions, session_open_meta,
+};
+use crate::mcp::antigravity::{agy_auth_route, diagnose_before_resume, record_agy_cursor};
+use crate::mcp::credentials::CredentialVault;
+use crate::mcp::delivery::{
+    DeliveryContext, LaunchedMcp, deliver as deliver_mcp, launch_tools_changed, relay_origin,
+    session_view as mcp_session_view, set_relay_origin,
+};
+use crate::mcp::host_list::HostMcp;
+use crate::mcp::relay::Relay;
+use crate::mcp::shared_process::{HostEnvironment, SharedMcpProcesses};
+use crate::mcp::types::SessionMcpView;
 use crate::presets::{
     builtin_presets, default_auth_method_for, expand_tilde, preset_to_harness_input,
+    resolve_executable,
 };
 use crate::protocol::{
-    ParsedSessionUpdate, PermissionWireWrite, build_http_mcp_server, build_initialize_params,
-    evaluate_auto_permission, format_permission_result, is_auth_required_error,
+    ParsedSessionUpdate, PermissionWireWrite, build_initialize_params, evaluate_auto_permission,
+    filter_mcp_servers_for_capabilities, format_permission_result, is_auth_required_error,
     parse_config_options, parse_initialize_result, parse_permission_request, parse_session_setup,
     parse_session_update, resolve_permission_wire_write,
 };
 use crate::registry::AcpRegistryClient;
+use crate::skills::discovery::{SkillScanRequest, scan_skills_with, scanned_commands};
+use crate::skills::install::{
+    ConflictResolution, InstallSkillRequest, ManagedSkillInstall, SkillInstallOutcome,
+    SkillInstallSource, SkillScope as InstallSkillScope, install_skill_resolving, list_installed,
+    recover_stale_staging, uninstall_skill_resolving,
+};
+use crate::skills::launch::{SkillRoot, load_skill_roots, skill_roots_loader_for};
+use crate::skills::linked::{
+    LinkedSkillProject, linked_skills_delta, linked_skills_section, scan_linked_skill_project,
+    sync_linked_skills_folder,
+};
+use crate::skills::types::SkillDiscoveryResult;
 use crate::storage::{AcpStorage, StoredSessionRow, validate_harness_input};
 use crate::types::{
     AcpGatewayEvent, AgentCapabilitiesView, AgentInfo, AvailableCommand, ConfigOption,
     CreateSessionRequest, DiscoverHarnessesResult, HarnessConfig, HarnessInput, HarnessPreset,
     PendingPermission, PermissionDecision, PermissionMode, PlanEntry, PresetAvailability,
     ProbeResult, RegistryAgentEntry, SessionDetail, SessionModelsState, SessionModesState,
-    SessionStatus, SessionSummary, UpdateSessionRequest, UsageInfo,
+    SessionStatus, SessionSummary, ToolCallDigest, TurnOutcome, TurnProgress, UpdateSessionRequest,
+    UsageInfo,
 };
+use crate::version::VersionCache;
 
 const EVENT_CHANNEL_CAPACITY: usize = 1024;
 const INIT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -59,11 +91,11 @@ pub struct McpEndpointConfig {
 }
 
 impl McpEndpointConfig {
-    fn resolve_http_server(&self) -> Option<Value> {
+    /// Resolve the bound gateway origin (`http://127.0.0.1:<port>`).
+    pub fn resolve_origin(&self) -> Option<String> {
         let addr = self.addr.load_full()?;
         let normalized = normalize_loopback_addr(&addr);
-        let url = format!("http://{normalized}/mcp");
-        Some(build_http_mcp_server(&url, &self.bearer_token))
+        Some(format!("http://{normalized}"))
     }
 }
 
@@ -92,9 +124,25 @@ struct PendingPermissionEntry {
     tx: oneshot::Sender<PermissionDecision>,
 }
 
+/// Caller-owned handle returned by [`AcpManager::send_prompt_tracked`].
+///
+/// Unlike [`AcpManager::subscribe`] (a lossy broadcast channel intended for UI
+/// fan-out), `outcome` is a dedicated oneshot guaranteed to deliver the
+/// terminal [`TurnOutcome`] once the turn finishes.
+pub struct TrackedTurn {
+    pub session_id: String,
+    pub turn_id: String,
+    pub progress: mpsc::UnboundedReceiver<TurnProgress>,
+    pub outcome: oneshot::Receiver<TurnOutcome>,
+}
+
 struct ActiveTurn {
     turn_id: String,
     cancel: CancellationToken,
+    progress_tx: Option<mpsc::UnboundedSender<TurnProgress>>,
+    outcome_tx: Option<oneshot::Sender<TurnOutcome>>,
+    assistant_segments: Vec<String>,
+    tool_call_order: Vec<String>,
 }
 
 struct LiveSessionState {
@@ -122,8 +170,25 @@ struct LiveSession {
     external_session_id: String,
     process: Arc<AcpProcess>,
     mcp_attached: bool,
+    tools_off: Option<String>,
     agent_info: Option<AgentInfo>,
     capabilities: AgentCapabilitiesView,
+    /// `_meta` of the harness's `agentCapabilities` (Grok lists its built-in
+    /// commands there, Antigravity advertises `systemPrompt.append`).
+    initialize_meta: Option<Value>,
+    /// Snapshot of host-list MCP delivery for drift detection & `/mcp` tray.
+    launched_mcp: Mutex<Option<LaunchedMcp>>,
+    /// Launch artifacts for standing instructions; released on shutdown/exit.
+    instructions_launch: Option<InstructionsLaunch>,
+    /// Instructions/linked-skill fallback prepended to the first prompt when
+    /// the harness has no native standing-instructions channel.
+    prompt_prefix: Mutex<Option<String>>,
+    /// Linked skill roots snapshot for hot-update deltas across turns.
+    linked_skills_snapshot: Mutex<Option<String>>,
+    /// Skill roots loaded natively by the harness (kept out of fallback index).
+    native_skill_roots: Vec<SkillRoot>,
+    /// Session's linked skill directories.
+    linked_skill_roots: Vec<String>,
     state: Mutex<LiveSessionState>,
     pump_cmd_tx: mpsc::UnboundedSender<PumpCommand>,
 }
@@ -133,31 +198,125 @@ pub struct AcpManager {
     storage: Arc<AcpStorage>,
     registry: AcpRegistryClient,
     default_cwd: PathBuf,
+    state_dir: PathBuf,
+    home_dir: PathBuf,
     mcp: Option<McpEndpointConfig>,
+    host_mcp: Arc<HostMcp>,
+    relay: Arc<Relay>,
+    versions: VersionCache,
     live: RwLock<HashMap<String, Arc<LiveSession>>>,
     starting: Mutex<HashSet<String>>,
     events: broadcast::Sender<AcpGatewayEvent>,
 }
 
 impl AcpManager {
-    /// Create a new manager backed by `storage`. Resets any sessions left in
-    /// transient statuses from an earlier daemon run to `stopped`.
+    /// Create a new manager backed by `storage` with an isolated temporary
+    /// state directory (suitable for tests and ephemeral runs).
     pub async fn new(
         storage: AcpStorage,
         default_cwd: PathBuf,
         mcp: Option<McpEndpointConfig>,
     ) -> Result<Arc<Self>> {
+        let state_dir =
+            std::env::temp_dir().join(format!("autonomics-acp-{}", uuid::Uuid::new_v4()));
+        Self::with_state_dir(storage, default_cwd, state_dir, mcp).await
+    }
+
+    /// Create a new manager backed by `storage` and a persistent `state_dir`
+    /// (for the sealed MCP credential vault, file-sync ledger, skill install
+    /// ledger, and per-session instruction scratch files).
+    pub async fn with_state_dir(
+        storage: AcpStorage,
+        default_cwd: PathBuf,
+        state_dir: PathBuf,
+        mcp: Option<McpEndpointConfig>,
+    ) -> Result<Arc<Self>> {
         storage.reset_transient_statuses().await?;
+        let storage = Arc::new(storage);
+        let home_dir = resolve_home_dir();
+        let mcp_dir = state_dir.join("mcp");
+        let skills_dir = state_dir.join("skills");
+        let _ = std::fs::create_dir_all(&mcp_dir);
+        let _ = std::fs::create_dir_all(&skills_dir);
+        let _ = recover_stale_staging(&skills_dir);
+
+        let vault = Arc::new(CredentialVault::open(&mcp_dir)?);
+        let host_mcp = HostMcp::new(
+            Arc::clone(&storage),
+            vault,
+            state_dir.clone(),
+            home_dir.clone(),
+        );
+        let relay = Arc::new(Relay::new(
+            host_mcp.clone(),
+            SharedMcpProcesses::new(HostEnvironment::default()),
+        ));
+        host_mcp.attach_relay(Arc::clone(&relay)).await;
+
+        if let Some(origin) = mcp.as_ref().and_then(McpEndpointConfig::resolve_origin) {
+            set_relay_origin(&origin);
+        }
+
         let (events, _) = broadcast::channel(EVENT_CHANNEL_CAPACITY);
         Ok(Arc::new(Self {
-            storage: Arc::new(storage),
+            storage,
             registry: AcpRegistryClient::default(),
             default_cwd,
+            state_dir,
+            home_dir,
             mcp,
+            host_mcp,
+            relay,
+            versions: VersionCache::new(),
             live: RwLock::new(HashMap::new()),
             starting: Mutex::new(HashSet::new()),
             events,
         }))
+    }
+
+    /// Default working directory configured for new ACP sessions.
+    pub fn default_cwd(&self) -> &Path {
+        &self.default_cwd
+    }
+
+    /// Persistent state directory for MCP credentials, ledgers, and scratch files.
+    pub fn state_dir(&self) -> &Path {
+        &self.state_dir
+    }
+
+    /// Resolved user home directory used for harness config & skill discovery.
+    pub fn home_dir(&self) -> &Path {
+        &self.home_dir
+    }
+
+    /// Host-managed MCP server registry & OAuth sign-in coordinator.
+    pub fn host_mcp(&self) -> &Arc<HostMcp> {
+        &self.host_mcp
+    }
+
+    /// Loopback MCP relay engine (mounted by the gateway at `/mcp-relay/*`).
+    pub fn relay(&self) -> &Arc<Relay> {
+        &self.relay
+    }
+
+    /// Broadcast a `McpServersChanged` event to SSE subscribers.
+    pub fn emit_mcp_servers_changed(&self) {
+        self.emit(AcpGatewayEvent::McpServersChanged);
+    }
+
+    /// Broadcast a `SkillsChanged` event to SSE subscribers.
+    pub fn emit_skills_changed(&self) {
+        self.emit(AcpGatewayEvent::SkillsChanged);
+    }
+
+    fn sync_relay_origin(&self) {
+        if let Some(origin) = self
+            .mcp
+            .as_ref()
+            .and_then(McpEndpointConfig::resolve_origin)
+        {
+            set_relay_origin(&origin);
+        }
     }
 
     /// Subscribe to real-time [`AcpGatewayEvent`] updates.
@@ -240,6 +399,43 @@ impl AcpManager {
             .get_harness(id)
             .await?
             .ok_or_else(|| AcpError::NotFound(format!("harness `{id}` not found")))
+    }
+
+    /// Resolve a configured harness by exact ID, case-insensitive display name,
+    /// or unique preset slug.
+    pub async fn find_harness(&self, id_or_name: &str) -> Result<HarnessConfig> {
+        let needle = id_or_name.trim();
+        if needle.is_empty() {
+            return Err(AcpError::InvalidConfig(
+                "harness identifier must not be empty".into(),
+            ));
+        }
+        let all = self.storage.list_harnesses().await?;
+        if let Some(exact) = all.iter().find(|h| h.id == needle) {
+            return Ok(exact.clone());
+        }
+        if let Some(by_name) = all.iter().find(|h| h.name.eq_ignore_ascii_case(needle)) {
+            return Ok(by_name.clone());
+        }
+        let preset_matches: Vec<&HarnessConfig> = all
+            .iter()
+            .filter(|h| {
+                h.preset
+                    .as_deref()
+                    .is_some_and(|p| p.eq_ignore_ascii_case(needle))
+            })
+            .collect();
+        if preset_matches.len() == 1 {
+            return Ok(preset_matches[0].clone());
+        }
+        let enabled_preset_matches: Vec<&HarnessConfig> =
+            preset_matches.into_iter().filter(|h| h.enabled).collect();
+        if enabled_preset_matches.len() == 1 {
+            return Ok(enabled_preset_matches[0].clone());
+        }
+        Err(AcpError::NotFound(format!(
+            "harness `{needle}` not found (use exact id, name, or unique preset)"
+        )))
     }
 
     pub async fn create_harness(&self, input: &HarnessInput) -> Result<HarnessConfig> {
@@ -325,6 +521,27 @@ impl AcpManager {
             modes: None,
             models: None,
             last_error: None,
+            created_by_agent: req
+                .created_by_agent
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned),
+            wiki_entry_id: req
+                .wiki_entry_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned),
+            mcp_delivered: None,
+            mcp_resume_cursor: None,
+            linked_skill_roots: resolve_additional_dirs(&req.linked_skill_roots)?,
+            standing_instructions: req
+                .standing_instructions
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned),
             created_at: now,
             updated_at: now,
         };
@@ -346,6 +563,21 @@ impl AcpManager {
         let live_sess = self.live.read().await.get(id).cloned();
         let summary = self.build_summary(row.clone(), live_sess.as_deref()).await;
 
+        let harness_preset = self
+            .storage
+            .get_harness(&row.harness_id)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|h| h.preset);
+        let scanned = self
+            .scanned_session_commands(
+                harness_preset.as_deref(),
+                Path::new(&row.cwd),
+                &row.linked_skill_roots,
+            )
+            .await;
+
         if let Some(live) = live_sess {
             let st = live.state.lock().await;
             let pending_permissions = st
@@ -353,6 +585,11 @@ impl AcpManager {
                 .values()
                 .map(|entry| entry.info.clone())
                 .collect();
+            let available_commands = if st.available_commands.is_empty() {
+                scanned
+            } else {
+                merge_scanned_skills(harness_preset.as_deref(), &st.available_commands, &scanned)
+            };
             Ok(SessionDetail {
                 summary,
                 agent_info: live.agent_info.clone().or(row.agent_info),
@@ -360,7 +597,7 @@ impl AcpManager {
                 config_options: st.config_options.clone(),
                 modes: st.modes.clone(),
                 models: st.models.clone(),
-                available_commands: st.available_commands.clone(),
+                available_commands,
                 plan: st.plan.clone(),
                 usage: st.usage.clone(),
                 pending_permissions,
@@ -375,7 +612,7 @@ impl AcpManager {
                 config_options: row.config_options,
                 modes: row.modes,
                 models: row.models,
-                available_commands: vec![],
+                available_commands: scanned,
                 plan: vec![],
                 usage: None,
                 pending_permissions: vec![],
@@ -390,7 +627,7 @@ impl AcpManager {
         id: &str,
         req: UpdateSessionRequest,
     ) -> Result<SessionSummary> {
-        let updated = self
+        let mut updated = self
             .storage
             .update_session_metadata(
                 id,
@@ -399,6 +636,21 @@ impl AcpManager {
                 req.attach_mcp,
             )
             .await?;
+        if let Some(roots) = req.linked_skill_roots {
+            let resolved = resolve_additional_dirs(&roots)?;
+            self.storage
+                .update_session_linked_skill_roots(id, &resolved)
+                .await?;
+            updated.linked_skill_roots = resolved;
+        }
+        if let Some(instructions) = req.standing_instructions {
+            let trimmed = instructions.trim();
+            let next = (!trimmed.is_empty()).then(|| trimmed.to_string());
+            self.storage
+                .update_session_standing_instructions(id, next.as_deref())
+                .await?;
+            updated.standing_instructions = next;
+        }
         let live_sess = self.live.read().await.get(id).cloned();
         if let Some(live) = &live_sess
             && let Some(mode) = req.permission_mode
@@ -415,6 +667,9 @@ impl AcpManager {
 
     pub async fn delete_session(&self, id: &str) -> Result<()> {
         let _ = self.stop_session_internal(id, false).await;
+        self.relay.grants.revoke(id).await;
+        let linked_dir = self.state_dir.join("linked-skills").join(id);
+        let _ = tokio::fs::remove_dir_all(&linked_dir).await;
         self.storage.delete_session(id).await?;
         self.emit(AcpGatewayEvent::SessionDeleted {
             session_id: id.to_string(),
@@ -425,6 +680,37 @@ impl AcpManager {
     // ── Live Session Control ─────────────────────────────────────────
 
     pub async fn send_prompt(self: &Arc<Self>, session_id: &str, text: String) -> Result<String> {
+        self.send_prompt_internal(session_id, text, None, None)
+            .await
+    }
+
+    /// Start an ACP turn and return a reliable [`TrackedTurn`] carrying
+    /// structured progress updates and a guaranteed terminal [`TurnOutcome`].
+    pub async fn send_prompt_tracked(
+        self: &Arc<Self>,
+        session_id: &str,
+        text: String,
+    ) -> Result<TrackedTurn> {
+        let (progress_tx, progress) = mpsc::unbounded_channel();
+        let (outcome_tx, outcome) = oneshot::channel();
+        let turn_id = self
+            .send_prompt_internal(session_id, text, Some(progress_tx), Some(outcome_tx))
+            .await?;
+        Ok(TrackedTurn {
+            session_id: session_id.to_string(),
+            turn_id,
+            progress,
+            outcome,
+        })
+    }
+
+    async fn send_prompt_internal(
+        self: &Arc<Self>,
+        session_id: &str,
+        text: String,
+        progress_tx: Option<mpsc::UnboundedSender<TurnProgress>>,
+        outcome_tx: Option<oneshot::Sender<TurnOutcome>>,
+    ) -> Result<String> {
         let trimmed = text.trim();
         if trimmed.is_empty() {
             return Err(AcpError::InvalidConfig(
@@ -432,9 +718,101 @@ impl AcpManager {
             ));
         }
 
+        // Enforce withheld slash commands before launching or prompting.
+        if let Some(cmd) = command_only_prompt(trimmed)
+            && let Some(row) = self.storage.get_session(session_id).await?
+            && let Some(harness) = self.storage.get_harness(&row.harness_id).await?
+            && is_withheld_command(harness.preset.as_deref(), cmd)
+        {
+            return Err(AcpError::InvalidConfig(format!(
+                "`/{cmd}` is not supported in Autonomics ACP sessions"
+            )));
+        }
+
+        // Check host MCP drift on an idle live session: restart it cleanly so
+        // the next turn sees the updated host MCP set.
+        let existing = self.live.read().await.get(session_id).cloned();
+        if let Some(existing) = existing {
+            let idle = existing.state.lock().await.active_turn.is_none();
+            if idle {
+                let cwd = existing.state.lock().await.cwd.clone();
+                let preset = existing.harness_preset.as_deref().unwrap_or("");
+                let drifted = {
+                    let mut guard = existing.launched_mcp.lock().await;
+                    match guard.as_mut() {
+                        Some(launched) => {
+                            launch_tools_changed(&self.host_mcp, launched, preset, Some(&cwd))
+                                .await
+                                .unwrap_or(false)
+                        }
+                        None => false,
+                    }
+                };
+                if drifted {
+                    let _ = self.stop_session_internal(session_id, false).await;
+                    if let Ok(ev) = self
+                        .storage
+                        .append_event(
+                            session_id,
+                            None,
+                            "notice",
+                            &json!({
+                                "message": "Host MCP servers changed; restarting harness to apply updates."
+                            }),
+                        )
+                        .await
+                    {
+                        self.emit(AcpGatewayEvent::SessionEvent {
+                            session_id: session_id.to_string(),
+                            event: ev,
+                        });
+                    }
+                }
+            }
+        }
+
         let live = self.ensure_live_session(session_id).await?;
         let turn_id = uuid::Uuid::new_v4().to_string();
         let cancel = CancellationToken::new();
+
+        // Build wire prompt text: consume one-shot standing instructions /
+        // linked-skills fallback prefix, and append any mid-session linked
+        // skill deltas while keeping the user's raw prompt in `user_prompt`.
+        let mut wire_prefix_parts: Vec<String> = Vec::new();
+        if let Some(prefix) = live.prompt_prefix.lock().await.take()
+            && !prefix.is_empty()
+        {
+            wire_prefix_parts.push(escape_context_commands(
+                live.harness_preset.as_deref(),
+                &prefix,
+            ));
+        }
+        if !live.linked_skill_roots.is_empty() {
+            let projects = scan_linked_projects(&live.linked_skill_roots);
+            let unloaded: &[LinkedSkillProject] = if live.native_skill_roots.is_empty() {
+                &projects
+            } else {
+                &[]
+            };
+            let current_section = linked_skills_section(&projects, unloaded);
+            let delta = {
+                let mut prev = live.linked_skills_snapshot.lock().await;
+                let out = linked_skills_delta(prev.as_deref(), current_section.as_deref());
+                *prev = current_section;
+                out
+            };
+            if let Some(delta) = delta {
+                wire_prefix_parts.push(escape_context_commands(
+                    live.harness_preset.as_deref(),
+                    &delta,
+                ));
+            }
+        }
+        let wire_text = if wire_prefix_parts.is_empty() {
+            text.clone()
+        } else {
+            format!("{}\n\n{text}", wire_prefix_parts.join("\n\n"))
+        };
 
         {
             let mut st = live.state.lock().await;
@@ -446,6 +824,10 @@ impl AcpManager {
             st.active_turn = Some(ActiveTurn {
                 turn_id: turn_id.clone(),
                 cancel: cancel.clone(),
+                progress_tx,
+                outcome_tx,
+                assistant_segments: Vec::new(),
+                tool_call_order: Vec::new(),
             });
             st.status = SessionStatus::Running;
             st.last_error = None;
@@ -477,7 +859,9 @@ impl AcpManager {
         let sid = session_id.to_string();
         let tid = turn_id.clone();
         tokio::spawn(async move {
-            manager.execute_turn(sid, tid, text, live, cancel).await;
+            manager
+                .execute_turn(sid, tid, wire_text, live, cancel)
+                .await;
         });
 
         Ok(turn_id)
@@ -547,12 +931,60 @@ impl AcpManager {
             }
         };
 
-        {
+        let (outcome_tx, outcome) = {
             let mut st = live.state.lock().await;
-            st.active_turn = None;
+            let active = st.active_turn.take();
             st.status = next_status;
             st.last_error = error_msg.clone();
-        }
+
+            let (outcome_tx, assistant_text, tool_call_order) = match active {
+                Some(turn) => (
+                    turn.outcome_tx,
+                    turn.assistant_segments.join("\n\n"),
+                    turn.tool_call_order,
+                ),
+                None => (None, String::new(), Vec::new()),
+            };
+            let mut tool_calls = Vec::with_capacity(st.tool_calls.len());
+            let mut seen_ids = HashSet::new();
+            let mut touched_paths = Vec::new();
+            for id in tool_call_order {
+                if let Some(raw) = st.tool_calls.get(&id) {
+                    seen_ids.insert(id);
+                    let digest = extract_tool_call_digest(raw);
+                    for path in &digest.locations {
+                        if !touched_paths.contains(path) {
+                            touched_paths.push(path.clone());
+                        }
+                    }
+                    tool_calls.push(digest);
+                }
+            }
+            for (id, raw) in &st.tool_calls {
+                if seen_ids.contains(id) {
+                    continue;
+                }
+                let digest = extract_tool_call_digest(raw);
+                for path in &digest.locations {
+                    if !touched_paths.contains(path) {
+                        touched_paths.push(path.clone());
+                    }
+                }
+                tool_calls.push(digest);
+            }
+            let outcome = TurnOutcome {
+                session_id: session_id.clone(),
+                turn_id: turn_id.clone(),
+                stop_reason: stop_reason.clone(),
+                assistant_text,
+                tool_calls,
+                plan: st.plan.clone(),
+                usage: st.usage.clone(),
+                touched_paths,
+                error: error_msg.clone(),
+            };
+            (outcome_tx, outcome)
+        };
         if drop_live {
             self.live.write().await.remove(&session_id);
         }
@@ -591,6 +1023,10 @@ impl AcpManager {
                 session_id: session_id.clone(),
                 event: ev,
             });
+        }
+
+        if let Some(tx) = outcome_tx {
+            let _ = tx.send(outcome);
         }
 
         self.emit(AcpGatewayEvent::TurnFinished {
@@ -644,6 +1080,9 @@ impl AcpManager {
                     live.capabilities.close_session,
                 )
                 .await;
+            if let Some(launch) = &live.instructions_launch {
+                launch.release().await;
+            }
         }
         let _ = self
             .storage
@@ -906,11 +1345,238 @@ impl AcpManager {
                     live.capabilities.close_session,
                 )
                 .await;
+            if let Some(launch) = &live.instructions_launch {
+                launch.release().await;
+            }
             let _ = self
                 .storage
                 .update_session_status(&live.session_id, SessionStatus::Stopped, None)
                 .await;
         }
+        self.relay.close().await;
+    }
+
+    // ── Session MCP View, Restart & Command / Skill APIs ─────────────
+
+    /// Snapshot the session's MCP servers (host-delivered, bridged, suppressed,
+    /// harness-own, and drift since launch) for the `/mcp` tray.
+    pub async fn session_mcp_view(&self, session_id: &str) -> Result<SessionMcpView> {
+        let row = self
+            .storage
+            .get_session(session_id)
+            .await?
+            .ok_or_else(|| AcpError::NotFound(format!("session `{session_id}` not found")))?;
+        let harness = self.get_harness(&row.harness_id).await?;
+        let preset = harness.preset.as_deref().unwrap_or("");
+        let effective_env = build_effective_env(&harness.env, &harness.env_remove);
+        let live_sess = self.live.read().await.get(session_id).cloned();
+        let running = live_sess.is_some();
+        let launched = if let Some(live) = &live_sess {
+            live.launched_mcp.lock().await.clone()
+        } else {
+            row.mcp_delivered
+                .as_ref()
+                .and_then(|val| serde_json::from_value::<LaunchedMcp>(val.clone()).ok())
+        };
+        let ctx = DeliveryContext {
+            preset,
+            cwd: Path::new(&row.cwd),
+            env: &effective_env,
+            workspace_key: Some(&row.cwd),
+            version: None,
+            research: row.attach_mcp && self.mcp.is_some(),
+            session_id,
+        };
+        mcp_session_view(&self.host_mcp, launched.as_ref(), &ctx, running).await
+    }
+
+    /// Restart a running session (or start a stopped one) to pick up updated
+    /// MCP servers, standing instructions, or linked skill roots.
+    pub async fn restart_session(self: &Arc<Self>, session_id: &str) -> Result<SessionDetail> {
+        self.stop_session_internal(session_id, false).await?;
+        let _ = self.ensure_live_session(session_id).await?;
+        self.get_session(session_id).await
+    }
+
+    /// Return the session's available slash commands and skills.
+    ///
+    /// When the session is live, merges its reported commands with scanned disk
+    /// skills (according to dialect rules). When stopped, returns disk-scanned
+    /// skills; if `probe_if_stopped` is true, also starts a short-lived ACP
+    /// probe session to collect `available_commands_update`, then shuts it down.
+    pub async fn discover_commands(
+        &self,
+        session_id: &str,
+        probe_if_stopped: bool,
+    ) -> Result<Vec<AvailableCommand>> {
+        let row = self
+            .storage
+            .get_session(session_id)
+            .await?
+            .ok_or_else(|| AcpError::NotFound(format!("session `{session_id}` not found")))?;
+        let harness = self.get_harness(&row.harness_id).await?;
+        let preset = harness.preset.as_deref();
+        let scanned = self
+            .scanned_session_commands(preset, Path::new(&row.cwd), &row.linked_skill_roots)
+            .await;
+        if let Some(live) = self.live.read().await.get(session_id).cloned() {
+            let st = live.state.lock().await;
+            return Ok(if st.available_commands.is_empty() {
+                scanned
+            } else {
+                merge_scanned_skills(preset, &st.available_commands, &scanned)
+            });
+        }
+        if !probe_if_stopped {
+            return Ok(scanned);
+        }
+        // Dormant probe: spawn an ephemeral session, wait briefly for
+        // `available_commands_update`, then close & kill it cleanly.
+        let input = harness_to_input(&harness);
+        let Ok((process, mut channels)) = AcpProcess::spawn(&input, Path::new(&row.cwd), None)
+        else {
+            return Ok(scanned);
+        };
+        let init_ok = process
+            .rpc
+            .call(
+                "initialize",
+                build_initialize_params(),
+                Some(Duration::from_secs(10)),
+            )
+            .await
+            .ok()
+            .and_then(|v| parse_initialize_result(&v));
+        let Some(init) = init_ok.filter(|i| i.protocol_version == 1) else {
+            process.shutdown(None, false).await;
+            return Ok(scanned);
+        };
+        let init_meta = init
+            .capabilities
+            .raw
+            .get("_meta")
+            .cloned()
+            .filter(Value::is_object);
+        let setup_val = process
+            .rpc
+            .call(
+                "session/new",
+                json!({ "cwd": row.cwd, "mcpServers": [] }),
+                Some(Duration::from_secs(10)),
+            )
+            .await
+            .ok();
+        let ext_sid = setup_val
+            .as_ref()
+            .and_then(|v| parse_session_setup(v).session_id);
+        let mut reported = Vec::new();
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(1200);
+        while let Ok(Some(notif)) =
+            tokio::time::timeout_at(deadline, channels.notifications.recv()).await
+        {
+            if notif.method == "session/update"
+                && let Some(update) = notif.params.get("update")
+                && let ParsedSessionUpdate::AvailableCommandsUpdate(items) =
+                    parse_session_update(update)
+            {
+                reported =
+                    crate::dialect::classify_reported_commands(preset, &items, init_meta.as_ref());
+                break;
+            }
+        }
+        process
+            .shutdown(ext_sid.as_deref(), init.capabilities.close_session)
+            .await;
+        Ok(if reported.is_empty() {
+            scanned
+        } else {
+            merge_scanned_skills(preset, &reported, &scanned)
+        })
+    }
+
+    /// Scan all skill roots visible to external ACP harnesses on this host.
+    pub async fn scan_skills(
+        &self,
+        cwd: Option<&Path>,
+        extra_roots: Vec<PathBuf>,
+        presets: Vec<String>,
+        refresh: bool,
+    ) -> SkillDiscoveryResult {
+        let req = SkillScanRequest {
+            home: self.home_dir.clone(),
+            cwd: cwd.map(Path::to_path_buf),
+            env: std::env::vars().collect(),
+            extra_roots,
+            presets,
+        };
+        scan_skills_with(&req, refresh).await
+    }
+
+    /// List skills installed through Autonomics's managed skill ledger.
+    pub fn list_installed_skills(&self) -> Result<Vec<ManagedSkillInstall>> {
+        list_installed(&self.state_dir.join("skills"))
+    }
+
+    /// Transactionally install a skill into the canonical root and target
+    /// harness provider roots, updating the managed ledger.
+    pub async fn install_skill(
+        &self,
+        source: SkillInstallSource,
+        scope: InstallSkillScope,
+        providers: Vec<String>,
+        copies: bool,
+        resolution: ConflictResolution,
+    ) -> Result<SkillInstallOutcome> {
+        let req = InstallSkillRequest {
+            source,
+            scope,
+            providers,
+            home: self.home_dir.clone(),
+            env: std::env::vars().collect(),
+            ledger_dir: self.state_dir.join("skills"),
+            copies,
+        };
+        let outcome = install_skill_resolving(&req, resolution).await?;
+        crate::skills::discovery::clear_skill_scan_cache();
+        self.emit(AcpGatewayEvent::SkillsChanged);
+        Ok(outcome)
+    }
+
+    /// Transactionally remove a ledger-managed skill from its canonical root
+    /// and all recorded provider placements.
+    pub async fn uninstall_skill(
+        &self,
+        name: &str,
+        scope: &InstallSkillScope,
+        resolution: ConflictResolution,
+    ) -> Result<Vec<PathBuf>> {
+        let removed =
+            uninstall_skill_resolving(name, scope, &self.state_dir.join("skills"), resolution)
+                .await?;
+        crate::skills::discovery::clear_skill_scan_cache();
+        self.emit(AcpGatewayEvent::SkillsChanged);
+        Ok(removed)
+    }
+
+    async fn scanned_session_commands(
+        &self,
+        preset: Option<&str>,
+        cwd: &Path,
+        linked_skill_roots: &[String],
+    ) -> Vec<AvailableCommand> {
+        let Some(preset_id) = preset else {
+            return Vec::new();
+        };
+        let extra_roots: Vec<PathBuf> = linked_skill_roots.iter().map(PathBuf::from).collect();
+        let req = SkillScanRequest {
+            home: self.home_dir.clone(),
+            cwd: Some(cwd.to_path_buf()),
+            env: std::env::vars().collect(),
+            extra_roots,
+            presets: vec![preset_id.to_string()],
+        };
+        let discovered = scan_skills_with(&req, false).await;
+        scanned_commands(preset_id, &discovered.skills)
     }
 
     // ── Internal process boot & pump ─────────────────────────────────
@@ -949,11 +1615,107 @@ impl AcpManager {
             .await?;
         self.emit_session_summary(session_id).await;
 
-        let input = harness_to_input(&harness);
-        let (stderr_tx, stderr_rx) = mpsc::unbounded_channel();
-        let (process, channels) =
-            match AcpProcess::spawn(&input, Path::new(&row.cwd), Some(stderr_tx)) {
-                Ok(pair) => pair,
+        let preset = harness.preset.as_deref().unwrap_or("");
+        let cwd_path = Path::new(&row.cwd);
+        let mut spawn_input = harness_to_input(&harness);
+        let effective_env = build_effective_env(&harness.env, &harness.env_remove);
+
+        // 0a. Probe CLI version when preset uses version-gated features.
+        let cli_version = if should_probe_version(preset, &spawn_input.command) {
+            let program = resolve_executable(&spawn_input.command)
+                .unwrap_or_else(|| PathBuf::from(&spawn_input.command));
+            self.versions
+                .version_of(&program, &[], cwd_path, &effective_env)
+                .await
+        } else {
+            None
+        };
+
+        // 0b. Dynamic skill-root injection + linked-skills fallback index.
+        let linked_projects = scan_linked_projects(&row.linked_skill_roots);
+        let mut candidate_skill_roots: Vec<SkillRoot> = Vec::new();
+        if !linked_projects.is_empty() {
+            let linked_dir = self.state_dir.join("linked-skills").join(session_id);
+            if sync_linked_skills_folder(&linked_dir, &linked_projects).is_ok() {
+                candidate_skill_roots.push(SkillRoot::linked("linked", &linked_dir));
+            }
+        }
+        let mut native_skill_roots: Vec<SkillRoot> = Vec::new();
+        if !candidate_skill_roots.is_empty()
+            && let Some(loader) = skill_roots_loader_for(preset)
+            && let Some(skill_launch) = load_skill_roots(
+                loader,
+                &candidate_skill_roots,
+                cli_version.as_deref(),
+                &effective_env,
+            )
+        {
+            native_skill_roots = skill_launch.loaded;
+            spawn_input.args.extend(skill_launch.args);
+            for (k, v) in skill_launch.env {
+                spawn_input.env.insert(k, v);
+            }
+        }
+        let unloaded: &[LinkedSkillProject] = if native_skill_roots.is_empty() {
+            &linked_projects
+        } else {
+            &[]
+        };
+        let linked_section = linked_skills_section(&linked_projects, unloaded);
+        let mut combined_instructions = String::new();
+        if let Some(standing) = row
+            .standing_instructions
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            combined_instructions.push_str(standing);
+        }
+        if let Some(section) = &linked_section {
+            if !combined_instructions.is_empty() {
+                combined_instructions.push_str("\n\n");
+            }
+            combined_instructions.push_str(section);
+        }
+
+        // 0c. Standing instructions delivery (native channel or prompt fallback).
+        let mut instructions_launch: Option<InstructionsLaunch> = None;
+        let mut prompt_prefix: Option<String> = None;
+        if !combined_instructions.is_empty() {
+            let instr_env = build_effective_env(&spawn_input.env, &spawn_input.env_remove);
+            match deliver_instructions(
+                preset,
+                InstructionsInput {
+                    session_id,
+                    text: &combined_instructions,
+                    env: &instr_env,
+                    cwd: cwd_path,
+                    version: cli_version.as_deref(),
+                    data_dir: &self.state_dir,
+                },
+            )
+            .await
+            {
+                Ok(Some(launch)) => {
+                    spawn_input.args.extend(launch.args.iter().cloned());
+                    for (k, v) in &launch.env {
+                        if k == "OPENCODE_CONFIG_CONTENT" {
+                            merge_opencode_config_env(&mut spawn_input.env, v);
+                        } else {
+                            spawn_input.env.insert(k.clone(), v.clone());
+                        }
+                    }
+                    for key in &launch.env_remove {
+                        spawn_input.env.remove(key);
+                        if !spawn_input.env_remove.contains(key) {
+                            spawn_input.env_remove.push(key.clone());
+                        }
+                    }
+                    instructions_launch = Some(launch);
+                }
+                Ok(None) => {
+                    prompt_prefix = Some(combined_instructions.clone());
+                }
                 Err(err) => {
                     let _ = self
                         .storage
@@ -966,7 +1728,66 @@ impl AcpManager {
                     self.emit_session_summary(session_id).await;
                     return Err(err);
                 }
-            };
+            }
+        }
+
+        // 0d. Host MCP + Research MCP delivery.
+        self.sync_relay_origin();
+        let research_mcp = row.attach_mcp && self.mcp.is_some() && !relay_origin().is_empty();
+        let delivery_env = build_effective_env(&spawn_input.env, &spawn_input.env_remove);
+        let delivery = match deliver_mcp(
+            &self.host_mcp,
+            &self.relay,
+            &DeliveryContext {
+                preset,
+                cwd: cwd_path,
+                env: &delivery_env,
+                workspace_key: Some(&row.cwd),
+                version: cli_version.as_deref(),
+                research: research_mcp,
+                session_id,
+            },
+        )
+        .await
+        {
+            Ok(d) => d,
+            Err(err) => {
+                if let Some(launch) = &instructions_launch {
+                    launch.release().await;
+                }
+                let _ = self
+                    .storage
+                    .update_session_status(session_id, SessionStatus::Error, Some(&err.to_string()))
+                    .await;
+                self.emit_session_summary(session_id).await;
+                return Err(err);
+            }
+        };
+        for (k, v) in &delivery.env {
+            spawn_input.env.insert(k.clone(), v.clone());
+        }
+        for key in &delivery.env_remove {
+            spawn_input.env.remove(key);
+            if !spawn_input.env_remove.contains(key) {
+                spawn_input.env_remove.push(key.clone());
+            }
+        }
+
+        let (stderr_tx, stderr_rx) = mpsc::unbounded_channel();
+        let (process, channels) = match AcpProcess::spawn(&spawn_input, cwd_path, Some(stderr_tx)) {
+            Ok(pair) => pair,
+            Err(err) => {
+                if let Some(launch) = &instructions_launch {
+                    launch.release().await;
+                }
+                let _ = self
+                    .storage
+                    .update_session_status(session_id, SessionStatus::Error, Some(&err.to_string()))
+                    .await;
+                self.emit_session_summary(session_id).await;
+                return Err(err);
+            }
+        };
         let process = Arc::new(process);
 
         // 1. ACP v1 `initialize`
@@ -978,6 +1799,9 @@ impl AcpManager {
             Ok(v) => v,
             Err(err) => {
                 process.shutdown(None, false).await;
+                if let Some(launch) = &instructions_launch {
+                    launch.release().await;
+                }
                 let _ = self
                     .storage
                     .update_session_status(session_id, SessionStatus::Error, Some(&err.to_string()))
@@ -990,6 +1814,9 @@ impl AcpManager {
             Some(o) if o.protocol_version == 1 => o,
             Some(o) => {
                 process.shutdown(None, false).await;
+                if let Some(launch) = &instructions_launch {
+                    launch.release().await;
+                }
                 let msg = format!(
                     "harness negotiated unsupported ACP protocol version {}",
                     o.protocol_version
@@ -1003,6 +1830,9 @@ impl AcpManager {
             }
             None => {
                 process.shutdown(None, false).await;
+                if let Some(launch) = &instructions_launch {
+                    launch.release().await;
+                }
                 let msg = "harness `initialize` response missing protocolVersion".to_string();
                 let _ = self
                     .storage
@@ -1011,6 +1841,38 @@ impl AcpManager {
                 self.emit_session_summary(session_id).await;
                 return Err(AcpError::Protocol(msg));
             }
+        };
+
+        let initialize_meta = init
+            .capabilities
+            .raw
+            .get("_meta")
+            .cloned()
+            .filter(Value::is_object);
+
+        // Verify Antigravity supports `systemPrompt.append` when standing
+        // instructions require session `_meta`.
+        let session_meta_supported = if instructions_launch
+            .as_ref()
+            .is_some_and(|l| l.takes_session_meta)
+        {
+            if !antigravity_takes_system_prompt(initialize_meta.as_ref()) {
+                process.shutdown(None, false).await;
+                if let Some(launch) = &instructions_launch {
+                    launch.release().await;
+                }
+                let msg = "Antigravity cannot take this chat's standing instructions, so it did not start"
+                    .to_string();
+                let _ = self
+                    .storage
+                    .update_session_status(session_id, SessionStatus::Error, Some(&msg))
+                    .await;
+                self.emit_session_summary(session_id).await;
+                return Err(AcpError::Protocol(msg));
+            }
+            true
+        } else {
+            true
         };
 
         // 2. Optional pre-session `authenticate` when explicitly configured
@@ -1032,6 +1894,9 @@ impl AcpManager {
                 .await
             {
                 process.shutdown(None, false).await;
+                if let Some(launch) = &instructions_launch {
+                    launch.release().await;
+                }
                 let msg = format!("ACP authenticate `{method_id}` failed: {err}");
                 let _ = self
                     .storage
@@ -1043,21 +1908,14 @@ impl AcpManager {
             authenticated = true;
         }
 
-        // 3. Optional ARE HTTP MCP attachment
-        let mut mcp_servers = Vec::new();
-        let mut mcp_attached = false;
-        if row.attach_mcp
-            && init.capabilities.mcp_http
-            && let Some(mcp_cfg) = &self.mcp
-            && let Some(server_entry) = mcp_cfg.resolve_http_server()
-        {
-            mcp_servers.push(server_entry);
-            mcp_attached = true;
-        }
+        // 3. Filter delivered MCP servers by declared ACP `mcpCapabilities`
+        let mcp_servers =
+            filter_mcp_servers_for_capabilities(&delivery.servers, &init.capabilities);
+        let mcp_attached = !mcp_servers.is_empty();
 
         let (pump_cmd_tx, pump_cmd_rx) = mpsc::unbounded_channel();
 
-        let build_setup_params = |extra_session_id: Option<&str>| {
+        let build_setup_params = |extra_session_id: Option<&str>, is_resume: bool| {
             let mut obj = serde_json::Map::new();
             if let Some(sid) = extra_session_id {
                 obj.insert("sessionId".into(), Value::String(sid.to_string()));
@@ -1076,22 +1934,85 @@ impl AcpManager {
                     ),
                 );
             }
+            if let Some(meta) = session_open_meta(
+                instructions_launch.as_ref(),
+                is_resume,
+                session_meta_supported,
+            ) {
+                obj.insert("_meta".into(), meta);
+            }
             Value::Object(obj)
         };
 
-        // 4. `session/resume`, `session/load`, or `session/new` (with auth retry)
+        // 4. `session/resume`, `session/load`, or `session/new` (with auth retry,
+        //    Antigravity resumeCursor guard, and Cursor opening-rule guard).
         let mut setup = None;
+        let mut resumed_existing = false;
         let mut resumed_notice: Option<String> = None;
-        if let Some(prev_ext_id) = &row.external_session_id {
+        let auth_route = agy_auth_route(resolved_auth.as_deref());
+        let allow_resume = if preset == "antigravity" && row.external_session_id.is_some() {
+            if let Some(reason) = diagnose_before_resume(
+                row.mcp_resume_cursor.as_deref(),
+                auth_route,
+                &delivery.orca_server_names,
+            ) {
+                tracing::info!(
+                    session_id,
+                    ?reason,
+                    "Antigravity resume cursor invalidated; starting fresh session"
+                );
+                resumed_notice = Some(
+                    "MCP servers or auth route changed since the last run; started a fresh Antigravity session."
+                        .to_string(),
+                );
+                false
+            } else {
+                true
+            }
+        } else {
+            true
+        };
+
+        let around_open = instructions_launch
+            .as_ref()
+            .is_some_and(|l| l.around_session_open);
+
+        if allow_resume && let Some(prev_ext_id) = &row.external_session_id {
             if init.capabilities.resume_session {
+                let rule_guard = if around_open {
+                    match cursor_opening_rule(cwd_path, &combined_instructions).await {
+                        Ok(g) => Some(g),
+                        Err(err) => {
+                            process.shutdown(None, false).await;
+                            if let Some(launch) = &instructions_launch {
+                                launch.release().await;
+                            }
+                            let _ = self
+                                .storage
+                                .update_session_status(
+                                    session_id,
+                                    SessionStatus::Error,
+                                    Some(&err.to_string()),
+                                )
+                                .await;
+                            self.emit_session_summary(session_id).await;
+                            return Err(err);
+                        }
+                    }
+                } else {
+                    None
+                };
                 let res = process
                     .rpc
                     .call(
                         "session/resume",
-                        build_setup_params(Some(prev_ext_id)),
+                        build_setup_params(Some(prev_ext_id), true),
                         Some(SETUP_TIMEOUT),
                     )
                     .await;
+                if let Some(g) = rule_guard {
+                    g.undo().await;
+                }
                 match res {
                     Ok(val) => {
                         let mut parsed = parse_session_setup(&val);
@@ -1099,6 +2020,7 @@ impl AcpManager {
                             parsed.session_id = Some(prev_ext_id.clone());
                         }
                         setup = Some(parsed);
+                        resumed_existing = true;
                     }
                     Err(err) => {
                         tracing::info!(session_id, error = %err, "ACP session/resume failed; falling back to session/new");
@@ -1108,16 +2030,42 @@ impl AcpManager {
                     }
                 }
             } else if init.capabilities.load_session {
+                let rule_guard = if around_open {
+                    match cursor_opening_rule(cwd_path, &combined_instructions).await {
+                        Ok(g) => Some(g),
+                        Err(err) => {
+                            process.shutdown(None, false).await;
+                            if let Some(launch) = &instructions_launch {
+                                launch.release().await;
+                            }
+                            let _ = self
+                                .storage
+                                .update_session_status(
+                                    session_id,
+                                    SessionStatus::Error,
+                                    Some(&err.to_string()),
+                                )
+                                .await;
+                            self.emit_session_summary(session_id).await;
+                            return Err(err);
+                        }
+                    }
+                } else {
+                    None
+                };
                 let _ = pump_cmd_tx.send(PumpCommand::SetSuppressReplay(true));
                 let res = process
                     .rpc
                     .call(
                         "session/load",
-                        build_setup_params(Some(prev_ext_id)),
+                        build_setup_params(Some(prev_ext_id), true),
                         Some(SETUP_TIMEOUT),
                     )
                     .await;
                 let _ = pump_cmd_tx.send(PumpCommand::SetSuppressReplay(false));
+                if let Some(g) = rule_guard {
+                    g.undo().await;
+                }
                 match res {
                     Ok(val) => {
                         let mut parsed = parse_session_setup(&val);
@@ -1125,6 +2073,7 @@ impl AcpManager {
                             parsed.session_id = Some(prev_ext_id.clone());
                         }
                         setup = Some(parsed);
+                        resumed_existing = true;
                     }
                     Err(err) => {
                         tracing::info!(session_id, error = %err, "ACP session/load failed; falling back to session/new");
@@ -1139,9 +2088,36 @@ impl AcpManager {
         let setup = match setup {
             Some(s) => s,
             None => {
+                let rule_guard = if around_open {
+                    match cursor_opening_rule(cwd_path, &combined_instructions).await {
+                        Ok(g) => Some(g),
+                        Err(err) => {
+                            process.shutdown(None, false).await;
+                            if let Some(launch) = &instructions_launch {
+                                launch.release().await;
+                            }
+                            let _ = self
+                                .storage
+                                .update_session_status(
+                                    session_id,
+                                    SessionStatus::Error,
+                                    Some(&err.to_string()),
+                                )
+                                .await;
+                            self.emit_session_summary(session_id).await;
+                            return Err(err);
+                        }
+                    }
+                } else {
+                    None
+                };
                 let first = process
                     .rpc
-                    .call("session/new", build_setup_params(None), Some(SETUP_TIMEOUT))
+                    .call(
+                        "session/new",
+                        build_setup_params(None, false),
+                        Some(SETUP_TIMEOUT),
+                    )
                     .await;
                 let val = match first {
                     Ok(v) => v,
@@ -1160,7 +2136,13 @@ impl AcpManager {
                             )
                             .await
                         {
+                            if let Some(g) = rule_guard {
+                                g.undo().await;
+                            }
                             process.shutdown(None, false).await;
+                            if let Some(launch) = &instructions_launch {
+                                launch.release().await;
+                            }
                             let msg = format!("ACP authenticate `{method_id}` failed: {auth_err}");
                             let _ = self
                                 .storage
@@ -1171,12 +2153,22 @@ impl AcpManager {
                         }
                         match process
                             .rpc
-                            .call("session/new", build_setup_params(None), Some(SETUP_TIMEOUT))
+                            .call(
+                                "session/new",
+                                build_setup_params(None, false),
+                                Some(SETUP_TIMEOUT),
+                            )
                             .await
                         {
                             Ok(v) => v,
                             Err(retry_err) => {
+                                if let Some(g) = rule_guard {
+                                    g.undo().await;
+                                }
                                 process.shutdown(None, false).await;
+                                if let Some(launch) = &instructions_launch {
+                                    launch.release().await;
+                                }
                                 let _ = self
                                     .storage
                                     .update_session_status(
@@ -1191,7 +2183,13 @@ impl AcpManager {
                         }
                     }
                     Err(err) => {
+                        if let Some(g) = rule_guard {
+                            g.undo().await;
+                        }
                         process.shutdown(None, false).await;
+                        if let Some(launch) = &instructions_launch {
+                            launch.release().await;
+                        }
                         let _ = self
                             .storage
                             .update_session_status(
@@ -1204,12 +2202,18 @@ impl AcpManager {
                         return Err(err);
                     }
                 };
+                if let Some(g) = rule_guard {
+                    g.undo().await;
+                }
                 parse_session_setup(&val)
             }
         };
 
         let Some(external_session_id) = setup.session_id else {
             process.shutdown(None, false).await;
+            if let Some(launch) = &instructions_launch {
+                launch.release().await;
+            }
             let msg =
                 "harness `session/new` returned no sessionId; check harness login".to_string();
             let _ = self
@@ -1234,14 +2238,58 @@ impl AcpManager {
             )
             .await?;
 
+        // Persist delivered MCP snapshot and (for Antigravity) the resume cursor.
+        let mcp_delivered_val = serde_json::to_value(&delivery.launched).ok();
+        let next_agy_cursor = if preset == "antigravity" {
+            let startup_model = setup
+                .models
+                .as_ref()
+                .map(|m| m.current_model_id.as_str())
+                .or_else(|| {
+                    setup
+                        .config_options
+                        .iter()
+                        .find(|opt| opt.category.as_deref() == Some("model"))
+                        .map(|opt| opt.current_value.as_str())
+                });
+            Some(record_agy_cursor(
+                if resumed_existing {
+                    row.mcp_resume_cursor.as_deref()
+                } else {
+                    None
+                },
+                auth_route,
+                &delivery.orca_server_names,
+                startup_model,
+            ))
+        } else {
+            row.mcp_resume_cursor.clone()
+        };
+        let _ = self
+            .storage
+            .update_session_mcp(
+                session_id,
+                mcp_delivered_val.as_ref(),
+                next_agy_cursor.as_deref(),
+            )
+            .await;
+
         let live = Arc::new(LiveSession {
             session_id: session_id.to_string(),
             harness_preset: harness.preset.clone(),
             external_session_id,
             process,
             mcp_attached,
+            tools_off: delivery.tools_off.clone(),
             agent_info: init.agent_info,
             capabilities: init.capabilities,
+            initialize_meta,
+            launched_mcp: Mutex::new(Some(delivery.launched)),
+            instructions_launch,
+            prompt_prefix: Mutex::new(prompt_prefix),
+            linked_skills_snapshot: Mutex::new(linked_section),
+            native_skill_roots,
+            linked_skill_roots: row.linked_skill_roots.clone(),
             state: Mutex::new(LiveSessionState {
                 status: SessionStatus::Idle,
                 permission_mode: row.permission_mode,
@@ -1383,6 +2431,9 @@ impl AcpManager {
             };
             if removed {
                 manager.cancel_pending_permissions(&live).await;
+                if let Some(launch) = &live.instructions_launch {
+                    launch.release().await;
+                }
                 let was_running = {
                     let st = live.state.lock().await;
                     st.active_turn.is_some()
@@ -1455,10 +2506,35 @@ impl AcpManager {
                     return;
                 }
                 self.flush_text_buffers(live, turn_id.as_deref()).await;
-                let merged = {
+                let (merged, progress_tx) = {
                     let mut st = live.state.lock().await;
-                    merge_tool_call(&mut st.tool_calls, raw)
+                    let merged = merge_tool_call(&mut st.tool_calls, raw);
+                    let tc_id = merged
+                        .get("toolCallId")
+                        .or_else(|| merged.get("tool_call_id"))
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned);
+                    let ptx = if let Some(turn) = &mut st.active_turn {
+                        if let Some(id) = tc_id
+                            && !turn.tool_call_order.contains(&id)
+                        {
+                            turn.tool_call_order.push(id);
+                        }
+                        turn.progress_tx.clone()
+                    } else {
+                        None
+                    };
+                    (merged, ptx)
                 };
+                if let Some(tx) = progress_tx {
+                    let digest = extract_tool_call_digest(&merged);
+                    let _ = tx.send(TurnProgress::ToolCall {
+                        tool_call_id: digest.tool_call_id,
+                        title: digest.title,
+                        tool_kind: digest.kind,
+                        status: digest.status,
+                    });
+                }
                 if let Ok(ev) = self
                     .storage
                     .append_event(&live.session_id, turn_id.as_deref(), "tool_call", &merged)
@@ -1476,9 +2552,25 @@ impl AcpManager {
                 });
             }
             ParsedSessionUpdate::Plan(entries) => {
-                {
+                let progress_tx = {
                     let mut st = live.state.lock().await;
                     st.plan = entries.clone();
+                    st.active_turn.as_ref().and_then(|t| t.progress_tx.clone())
+                };
+                if let Some(tx) = progress_tx {
+                    let completed = entries
+                        .iter()
+                        .filter(|e| e.status.eq_ignore_ascii_case("completed"))
+                        .count();
+                    let in_progress = entries
+                        .iter()
+                        .filter(|e| e.status.eq_ignore_ascii_case("in_progress"))
+                        .count();
+                    let _ = tx.send(TurnProgress::PlanUpdated {
+                        total: entries.len(),
+                        completed,
+                        in_progress,
+                    });
                 }
                 if !suppress_replay
                     && let Ok(ev) = self
@@ -1553,7 +2645,14 @@ impl AcpManager {
                     modes,
                 });
             }
-            ParsedSessionUpdate::AvailableCommandsUpdate(commands) => {
+            ParsedSessionUpdate::AvailableCommandsUpdate(items) => {
+                // ACP lists commands and skills together; the harness's own
+                // dialect says which rows are skills.
+                let commands = crate::dialect::classify_reported_commands(
+                    live.harness_preset.as_deref(),
+                    &items,
+                    live.initialize_meta.as_ref(),
+                );
                 {
                     let mut st = live.state.lock().await;
                     st.available_commands = commands.clone();
@@ -1605,7 +2704,7 @@ impl AcpManager {
             &req.params,
             now_ms(),
         );
-        let (mode, cwd, additional_dirs, turn_id, turn_cancel) = {
+        let (mode, cwd, additional_dirs, turn_id, turn_cancel, progress_tx) = {
             let st = live.state.lock().await;
             (
                 st.permission_mode,
@@ -1613,6 +2712,7 @@ impl AcpManager {
                 st.additional_dirs.clone(),
                 st.active_turn.as_ref().map(|t| t.turn_id.clone()),
                 st.active_turn.as_ref().map(|t| t.cancel.clone()),
+                st.active_turn.as_ref().and_then(|t| t.progress_tx.clone()),
             )
         };
 
@@ -1624,6 +2724,13 @@ impl AcpManager {
                 .process
                 .rpc
                 .respond_ok(req.rpc_id, format_permission_result(&decision));
+            if let Some(tx) = &progress_tx {
+                let _ = tx.send(TurnProgress::PermissionResolved {
+                    request_id: request_id.clone(),
+                    auto_approved: true,
+                    outcome: format_decision_label(&decision),
+                });
+            }
             if let Ok(ev) = self
                 .storage
                 .append_event(
@@ -1685,6 +2792,11 @@ impl AcpManager {
                 event: ev,
             });
         }
+        if let Some(tx) = &progress_tx {
+            let _ = tx.send(TurnProgress::PermissionRequested {
+                permission: permission.clone(),
+            });
+        }
         self.emit(AcpGatewayEvent::PermissionRequested {
             session_id: live.session_id.clone(),
             permission: permission.clone(),
@@ -1704,6 +2816,14 @@ impl AcpManager {
                 .process
                 .rpc
                 .respond_ok(req.rpc_id, format_permission_result(&decision));
+
+            if let Some(tx) = &progress_tx {
+                let _ = tx.send(TurnProgress::PermissionResolved {
+                    request_id: request_id.clone(),
+                    auto_approved: false,
+                    outcome: format_decision_label(&decision),
+                });
+            }
 
             let next_status = {
                 let mut st = live.state.lock().await;
@@ -1755,10 +2875,15 @@ impl AcpManager {
     async fn flush_text_buffers(&self, live: &Arc<LiveSession>, turn_id: Option<&str>) {
         let (thought, assistant) = {
             let mut st = live.state.lock().await;
-            (
-                std::mem::take(&mut st.thought_buf),
-                std::mem::take(&mut st.assistant_buf),
-            )
+            let thought = std::mem::take(&mut st.thought_buf);
+            let assistant = std::mem::take(&mut st.assistant_buf);
+            if !assistant.is_empty()
+                && let Some(turn) = &mut st.active_turn
+                && turn_id.is_none_or(|tid| turn.turn_id == tid)
+            {
+                turn.assistant_segments.push(assistant.clone());
+            }
+            (thought, assistant)
         };
         if !thought.is_empty()
             && let Ok(ev) = self
@@ -1835,6 +2960,11 @@ impl AcpManager {
                     live: true,
                     pending_permissions_count: st.pending_permissions.len(),
                     last_error: st.last_error.clone().or(row.last_error),
+                    created_by_agent: row.created_by_agent,
+                    wiki_entry_id: row.wiki_entry_id,
+                    linked_skill_roots: row.linked_skill_roots,
+                    standing_instructions: row.standing_instructions,
+                    tools_off: live.tools_off.clone(),
                     created_at: row.created_at,
                     updated_at: row.updated_at,
                 }
@@ -1854,6 +2984,11 @@ impl AcpManager {
                 live: false,
                 pending_permissions_count: 0,
                 last_error: row.last_error,
+                created_by_agent: row.created_by_agent,
+                wiki_entry_id: row.wiki_entry_id,
+                linked_skill_roots: row.linked_skill_roots,
+                standing_instructions: row.standing_instructions,
+                tools_off: None,
                 created_at: row.created_at,
                 updated_at: row.updated_at,
             },
@@ -1887,8 +3022,68 @@ fn harness_to_input(h: &HarnessConfig) -> HarnessInput {
         default_cwd: h.default_cwd.clone(),
         auth_method: h.auth_method.clone(),
         permission_mode: h.permission_mode,
+        description: h.description.clone(),
+        tags: h.tags.clone(),
         attach_mcp: h.attach_mcp,
         enabled: h.enabled,
+    }
+}
+
+fn format_decision_label(decision: &PermissionDecision) -> String {
+    match decision {
+        PermissionDecision::Selected { option_id } => format!("selected:{option_id}"),
+        PermissionDecision::Cancelled => "cancelled".to_string(),
+    }
+}
+
+fn extract_tool_call_digest(raw: &Value) -> ToolCallDigest {
+    let tool_call_id = raw
+        .get("toolCallId")
+        .or_else(|| raw.get("tool_call_id"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let title = raw
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("Tool call")
+        .to_string();
+    let kind = raw
+        .get("kind")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned);
+    let status = raw
+        .get("status")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned);
+    let mut locations = Vec::new();
+    if let Some(arr) = raw.get("locations").and_then(Value::as_array) {
+        for loc in arr {
+            if let Some(p) = loc.get("path").and_then(Value::as_str)
+                && !p.is_empty()
+                && !locations.iter().any(|existing| existing == p)
+            {
+                locations.push(p.to_string());
+            }
+        }
+    }
+    if let Some(arr) = raw.get("content").and_then(Value::as_array) {
+        for item in arr {
+            if item.get("type").and_then(Value::as_str) == Some("diff")
+                && let Some(p) = item.get("path").and_then(Value::as_str)
+                && !p.is_empty()
+                && !locations.iter().any(|existing| existing == p)
+            {
+                locations.push(p.to_string());
+            }
+        }
+    }
+    ToolCallDigest {
+        tool_call_id,
+        title,
+        kind,
+        status,
+        locations,
     }
 }
 
@@ -1991,6 +3186,96 @@ fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
+fn resolve_home_dir() -> PathBuf {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+}
+
+fn build_effective_env(
+    overrides: &BTreeMap<String, String>,
+    removals: &[String],
+) -> BTreeMap<String, String> {
+    let mut env: BTreeMap<String, String> = std::env::vars().collect();
+    for key in removals {
+        env.remove(key);
+    }
+    for (k, v) in overrides {
+        env.insert(k.clone(), v.clone());
+    }
+    env
+}
+
+fn scan_linked_projects(roots: &[String]) -> Vec<LinkedSkillProject> {
+    roots
+        .iter()
+        .filter_map(|raw| {
+            let path = Path::new(raw);
+            if !path.is_dir() {
+                return None;
+            }
+            let name = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("linked");
+            let skills_dir = if path.join("skills").is_dir() {
+                path.join("skills")
+            } else {
+                path.to_path_buf()
+            };
+            let proj = scan_linked_skill_project(name, &skills_dir);
+            (!proj.skills.is_empty()).then_some(proj)
+        })
+        .collect()
+}
+
+fn should_probe_version(preset: &str, command: &str) -> bool {
+    let base = Path::new(command)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(command);
+    if matches!(base, "sh" | "bash" | "zsh" | "dash" | "env") {
+        return false;
+    }
+    matches!(
+        preset,
+        "grok"
+            | "omp"
+            | "opencode"
+            | "opencode2"
+            | "antigravity"
+            | "kimi"
+            | "codex"
+            | "claude-code"
+            | "cursor"
+            | "dsh"
+            | "copilot"
+            | "hermes"
+    )
+}
+
+fn merge_opencode_config_env(env: &mut BTreeMap<String, String>, incoming: &str) {
+    let Some(existing) = env.get("OPENCODE_CONFIG_CONTENT").cloned() else {
+        env.insert("OPENCODE_CONFIG_CONTENT".to_string(), incoming.to_string());
+        return;
+    };
+    let (Ok(Value::Object(mut base)), Ok(Value::Object(patch))) = (
+        serde_json::from_str::<Value>(&existing),
+        serde_json::from_str::<Value>(incoming),
+    ) else {
+        env.insert("OPENCODE_CONFIG_CONTENT".to_string(), incoming.to_string());
+        return;
+    };
+    for (k, v) in patch {
+        base.insert(k, v);
+    }
+    if let Ok(merged) = serde_json::to_string(&Value::Object(base)) {
+        env.insert("OPENCODE_CONFIG_CONTENT".to_string(), merged);
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -2042,6 +3327,8 @@ mod tests {
                 default_cwd: None,
                 auth_method: Some("cached_token".into()),
                 permission_mode: PermissionMode::Ask,
+                description: Some("Copilot test harness".into()),
+                tags: vec!["coding".into()],
                 attach_mcp: false,
                 enabled: true,
             })
@@ -2056,6 +3343,10 @@ mod tests {
                 additional_dirs: vec![],
                 permission_mode: Some(PermissionMode::Ask),
                 attach_mcp: Some(false),
+                created_by_agent: None,
+                wiki_entry_id: None,
+                linked_skill_roots: vec![],
+                standing_instructions: None,
             })
             .await
             .unwrap();
@@ -2118,6 +3409,293 @@ mod tests {
         let detail = manager.get_session(&sid).await.unwrap();
         assert_eq!(detail.config_options[0].current_value, "off");
         assert_eq!(detail.models.unwrap().current_model_id, "gpt-5-mini");
+
+        manager.stop_session(&sid).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn send_prompt_tracked_collects_progress_outcome_and_touched_paths() {
+        assert_eq!(
+            PermissionMode::AutoAllowAll.clamp_to_max(PermissionMode::Ask),
+            PermissionMode::Ask
+        );
+        assert_eq!(
+            PermissionMode::Ask.clamp_to_max(PermissionMode::AutoAllowAll),
+            PermissionMode::Ask
+        );
+        assert_eq!(
+            PermissionMode::AutoAllowAll.clamp_to_max(PermissionMode::AutoAllowWorkspace),
+            PermissionMode::AutoAllowWorkspace
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let storage = AcpStorage::open_in_memory().await.unwrap();
+        let manager = AcpManager::new(storage, dir.path().to_path_buf(), None)
+            .await
+            .unwrap();
+
+        let script = r#"
+            IFS= read -r init_line
+            printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"tracked-mock","title":"Tracked Mock","version":"1.0"},"agentCapabilities":{"sessionCapabilities":{"close":{}}},"authMethods":[]}}'
+            IFS= read -r new_line
+            printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"ext-tracked"}}'
+            IFS= read -r prompt_line
+            printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-tracked","update":{"sessionUpdate":"plan","entries":[{"content":"Analyze cohort","status":"completed"}]}}}'
+            printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-tracked","update":{"sessionUpdate":"tool_call","toolCallId":"tc-1","title":"Write report","kind":"edit","status":"in_progress","locations":[{"path":"results/report.md"}]}}}'
+            printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-tracked","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-1","status":"completed","content":[{"type":"diff","path":"results/table.csv","oldText":"","newText":"a,b\n1,2\n"}]}}}'
+            printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-tracked","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Report generated."}}}}'
+            printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+            IFS= read -r close_line
+            printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{}}'
+        "#;
+
+        let harness = manager
+            .create_harness(&HarnessInput {
+                name: "Tracked Bio Harness".into(),
+                preset: Some("codex".into()),
+                command: "sh".into(),
+                args: vec!["-c".into(), script.into()],
+                env: BTreeMap::new(),
+                env_remove: vec![],
+                default_cwd: None,
+                auth_method: None,
+                permission_mode: PermissionMode::AutoAllowWorkspace,
+                description: Some("Bioinformatics Python/R runner".into()),
+                tags: vec!["bioinformatics".into(), "python".into()],
+                attach_mcp: false,
+                enabled: true,
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(
+            manager
+                .find_harness("tracked bio harness")
+                .await
+                .unwrap()
+                .id,
+            harness.id
+        );
+        assert_eq!(manager.find_harness("codex").await.unwrap().id, harness.id);
+
+        let session = manager
+            .create_session(CreateSessionRequest {
+                harness_id: harness.id.clone(),
+                title: Some("Cohort analysis".into()),
+                cwd: Some(dir.path().display().to_string()),
+                additional_dirs: vec![],
+                permission_mode: Some(PermissionMode::AutoAllowWorkspace),
+                attach_mcp: Some(false),
+                created_by_agent: Some("/root/researcher".into()),
+                wiki_entry_id: Some("wiki-1".into()),
+                linked_skill_roots: vec![],
+                standing_instructions: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            session.summary.created_by_agent.as_deref(),
+            Some("/root/researcher")
+        );
+        assert_eq!(session.summary.wiki_entry_id.as_deref(), Some("wiki-1"));
+
+        let mut tracked = manager
+            .send_prompt_tracked(&session.summary.id, "generate report".into())
+            .await
+            .unwrap();
+
+        let outcome = tokio::time::timeout(Duration::from_secs(5), &mut tracked.outcome)
+            .await
+            .expect("tracked turn timed out")
+            .expect("outcome channel closed");
+
+        assert_eq!(outcome.stop_reason, "end_turn");
+        assert_eq!(outcome.assistant_text, "Report generated.");
+        assert_eq!(outcome.tool_calls.len(), 1);
+        assert_eq!(outcome.tool_calls[0].title, "Write report");
+        assert_eq!(outcome.tool_calls[0].status.as_deref(), Some("completed"));
+        assert!(
+            outcome
+                .touched_paths
+                .contains(&"results/report.md".to_string())
+        );
+        assert!(
+            outcome
+                .touched_paths
+                .contains(&"results/table.csv".to_string())
+        );
+        assert_eq!(outcome.plan.len(), 1);
+
+        let mut progress_items = Vec::new();
+        while let Ok(item) = tracked.progress.try_recv() {
+            progress_items.push(item);
+        }
+        assert!(
+            progress_items.iter().any(|p| matches!(
+                p,
+                TurnProgress::PlanUpdated {
+                    total: 1,
+                    completed: 1,
+                    ..
+                }
+            )),
+            "expected PlanUpdated progress: {progress_items:?}"
+        );
+        assert!(
+            progress_items.iter().any(
+                |p| matches!(p, TurnProgress::ToolCall { title, .. } if title == "Write report")
+            ),
+            "expected ToolCall progress: {progress_items:?}"
+        );
+
+        manager.stop_session(&session.summary.id).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn standing_instructions_withheld_commands_and_mcp_drift_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = AcpStorage::open_in_memory().await.unwrap();
+        let manager = AcpManager::new(storage, dir.path().to_path_buf(), None)
+            .await
+            .unwrap();
+
+        // Add a plain stdio host MCP server so the session receives it.
+        manager
+            .host_mcp()
+            .add(
+                &[crate::mcp::types::McpServerInput::Command {
+                    name: "bio-mcp".into(),
+                    command: "uvx".into(),
+                    args: vec!["bio-mcp".into()],
+                    env: vec![],
+                }],
+                true,
+                None,
+                vec![],
+            )
+            .await
+            .unwrap();
+
+        // Mock harness that records each launch's mcpServers and echoes the prompt.
+        let counter_file = dir.path().join("launches.log");
+        let script = format!(
+            r#"
+            echo "launch" >> "{counter}"
+            IFS= read -r init_line
+            printf '%s\n' '{{"jsonrpc":"2.0","id":1,"result":{{"protocolVersion":1,"agentInfo":{{"name":"mock","version":"1.0"}},"agentCapabilities":{{"sessionCapabilities":{{"close":{{}}}}}}}}}}'
+            IFS= read -r new_line
+            printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"sessionId":"ext-drift"}}}}'
+            while IFS= read -r req; do
+                case "$req" in
+                    *'"method":"session/prompt"'*)
+                        req_id=$(printf '%s' "$req" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+                        printf '%s\n' '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"ext-drift","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"ok"}}}}}}}}'
+                        printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"end_turn"}}}}\n' "$req_id"
+                        ;;
+                    *'"method":"session/close"'*)
+                        req_id=$(printf '%s' "$req" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+                        printf '{{"jsonrpc":"2.0","id":%s,"result":{{}}}}\n' "$req_id"
+                        exit 0
+                        ;;
+                esac
+            done
+            "#,
+            counter = counter_file.display()
+        );
+
+        let harness = manager
+            .create_harness(&HarnessInput {
+                name: "Copilot Drift Mock".into(),
+                preset: Some("copilot".into()),
+                command: "sh".into(),
+                args: vec!["-c".into(), script],
+                env: BTreeMap::new(),
+                env_remove: vec![],
+                default_cwd: None,
+                auth_method: None,
+                permission_mode: PermissionMode::AutoAllowAll,
+                description: None,
+                tags: vec![],
+                attach_mcp: false,
+                enabled: true,
+            })
+            .await
+            .unwrap();
+
+        let session = manager
+            .create_session(CreateSessionRequest {
+                harness_id: harness.id.clone(),
+                title: Some("Drift test".into()),
+                cwd: Some(dir.path().display().to_string()),
+                additional_dirs: vec![],
+                permission_mode: Some(PermissionMode::AutoAllowAll),
+                attach_mcp: Some(false),
+                created_by_agent: None,
+                wiki_entry_id: None,
+                linked_skill_roots: vec![],
+                standing_instructions: Some("Always cite sources.".into()),
+            })
+            .await
+            .unwrap();
+        let sid = session.summary.id.clone();
+
+        // Withheld command `/autopilot` on copilot is refused before launch.
+        let withheld = manager.send_prompt(&sid, "/autopilot".into()).await;
+        assert!(withheld.is_err(), "withheld slash command must be rejected");
+
+        // Turn 1 starts the harness once.
+        let t1 = manager
+            .send_prompt_tracked(&sid, "hello".into())
+            .await
+            .unwrap();
+        let o1 = tokio::time::timeout(Duration::from_secs(5), t1.outcome)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(o1.stop_reason, "end_turn");
+        assert_eq!(
+            std::fs::read_to_string(&counter_file)
+                .unwrap()
+                .lines()
+                .count(),
+            1
+        );
+
+        // Mutate the delivered host MCP server -> session_mcp_view reports drift.
+        let server_id = manager.host_mcp().list().await.unwrap().servers[0]
+            .id
+            .clone();
+        manager
+            .host_mcp()
+            .set_enabled(&server_id, false)
+            .await
+            .unwrap();
+        let view = manager.session_mcp_view(&sid).await.unwrap();
+        assert!(view.running);
+        assert!(view.restart_recommended);
+        assert_eq!(
+            view.changes.get("bio-mcp"),
+            Some(&crate::mcp::types::McpDriftKind::Removed)
+        );
+
+        // Turn 2 automatically restarts the harness to apply the MCP change.
+        let t2 = manager
+            .send_prompt_tracked(&sid, "second turn".into())
+            .await
+            .unwrap();
+        let o2 = tokio::time::timeout(Duration::from_secs(5), t2.outcome)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(o2.stop_reason, "end_turn");
+        assert_eq!(
+            std::fs::read_to_string(&counter_file)
+                .unwrap()
+                .lines()
+                .count(),
+            2,
+            "drift must restart the harness before the next turn"
+        );
 
         manager.stop_session(&sid).await.unwrap();
     }

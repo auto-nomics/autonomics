@@ -29,6 +29,8 @@ export type AcpStreamingBuffer = {
 
 export type AcpStoreState = {
   revision: number;
+  mcpRevision: number;
+  skillsRevision: number;
   loaded: boolean;
   loading: boolean;
   error: string | null;
@@ -42,6 +44,8 @@ export type AcpStoreState = {
 
 let state: AcpStoreState = {
   revision: 0,
+  mcpRevision: 0,
+  skillsRevision: 0,
   loaded: false,
   loading: false,
   error: null,
@@ -402,6 +406,12 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
     }
     case "tool_call":
       // Persisted `session_event` carries the merged tool_call snapshot.
+      return;
+    case "mcp_servers_changed":
+      emit({ mcpRevision: state.mcpRevision + 1 });
+      return;
+    case "skills_changed":
+      emit({ skillsRevision: state.skillsRevision + 1 });
       return;
   }
 }

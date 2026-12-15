@@ -1904,6 +1904,31 @@ pub fn bib_library_registrations(
 /// let tools = bib_all_registrations(Arc::new(shared));
 /// # }
 /// ```
+/// Strictly read-only bibliography tools safe to expose to external ACP
+/// harnesses over the gateway's Research Information Layer `/mcp` endpoint.
+pub fn bib_read_registrations(shared: Arc<BibShared>) -> Vec<ToolRegistration> {
+    use agentik_core::tools::ToolRegistration as R;
+    let file_storage = shared.file_storage.clone();
+    vec![
+        R::from(BibListCollectionTool {
+            bib: shared.bib.clone(),
+        }),
+        R::from(BibSearchLibraryTool {
+            bib: shared.bib.clone(),
+        }),
+        R::from(BibGetArticleTool {
+            bib: shared.bib.clone(),
+        }),
+        R::from(BibResolveCitekeysTool {
+            bib: shared.bib.clone(),
+        }),
+        R::from(BibReadFigureTool {
+            bib: shared.bib.clone(),
+            storage: file_storage,
+        }),
+    ]
+}
+
 pub fn bib_all_registrations(shared: Arc<BibShared>) -> Vec<ToolRegistration> {
     let file_storage = shared.file_storage.clone().unwrap_or_else(|| {
         // A host that never attached storage still gets the read-only tools;

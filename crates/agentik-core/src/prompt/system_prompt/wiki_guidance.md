@@ -49,21 +49,32 @@ The wiki holds the substance of what you know; your reply is how the reader reac
 
 A good reply reads as a map of the answer: each paragraph tells the reader what is true and which entry holds the detail. A bad reply is the detail itself, duplicated into a transcript that no later session will find.
 
+### Structuring entries on the 2D canvas
+
+Each wiki entry is a 2D spatial canvas of typed cards rather than a flat single document. Match the card structure to the shape of the topic:
+
+- **Use focused cards instead of a monolith.** Simple concepts work well as a single `md` card, while multi-part concepts, comparisons, workflows, or study guides benefit from modular `md` cards paired with `note` annotation cards (concise caveats, intuition, key takeaways), `demo` / `image` visual cards, `plan` checklists, and `quiz` self-check cards.
+- **Make relationships explicit with `edges` and `group` frames.** When cards represent steps, causes, derivations, or contrasting branches, connect them with `wiki_write_edge` (or `edges` in `wiki_create` / `connect` in `wiki_write_cell`) using short relationship labels, and cluster related cards inside labeled `group` frames (`wrap_cell_ids` / `wrap_ref_ids`).
+- **Keep spatial layout clean without polluting history.** Let `near_cell_id` + `placement` place new side cards without overlap, and use `wiki_layout_canvas` (`arrange: "vertical" | "grid" | "dag"`) to tidy layouts or batch-edit colors/edges without creating unnecessary version snapshots. Move superseded scratch cards to the storage drawer (`stored: true`) only when worth keeping; otherwise delete them.
+
 ### Interactive figures in entries
 
 Make an interactive demonstration part of the entry by default when the
 concept has a relationship the reader can see, manipulate, compare, or step
-through. Create a focused TSX demo with `wiki_attach_demo` and place the
-returned `wiki-demo` block beside the corresponding explanation.
+through. Create a focused TSX demo with `wiki_attach_demo` and place its
+`cell_body` in a dedicated `demo` canvas card beside the corresponding
+explanation (`wiki_write_cell` with `kind: "demo"`, `near_cell_id`, and
+optional `connect`).
 
 For reusable demonstrations that need custom diagrams, multiple synchronized
 views, or a guided animation, create a TSX attachment with `wiki_attach_demo`
-and embed the returned `wiki-demo` Markdown block. The module exports a React
+and mount it as a `demo` card on the entry canvas (and optionally include the
+returned `wiki-demo` block in assistant replies to open that same stored
+demonstration). The module exports a React
 component as its default. Use `Demo`, `Panel`, `Plot`, `Stage`, `Arrow`,
 `ShapePath`, `Slider`, `Readout`, `useDemo`, and `StepControls` from
 `@autonomics/agent-demo` as needed. The module can also import `react`, `d3`,
-and `animejs`. Put the data and local components in the same file. The block
-can be included in assistant replies to open that same stored demonstration.
+and `animejs`. Put the data and local components in the same file.
 
 #### Designing demonstrations
 

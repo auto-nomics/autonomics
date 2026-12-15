@@ -2,22 +2,26 @@
   "palette": {
     "title": "搜索与命令面板",
     "description": "Ctrl+K 打开 · 统一搜索标签页、命令与知识库 · Tab 筛选 · Enter 执行。",
-    "placeholderAll": "搜索标签页、命令或知识库…（> 命令，# 知识库，@ 标签页）",
+    "placeholderAll": "搜索标签页、命令、知识库或 Agent…（> 命令，# 知识库，@ 标签页，& Agent）",
     "placeholderCommands": "输入并执行命令…",
     "placeholderWiki": "搜索知识库（BM25 全文，支持 tag:标签）…",
     "placeholderTabs": "跳转到已打开的标签页…",
+    "placeholderAgents": "搜索 Agent（按名称模糊匹配）…",
     "empty": "没有匹配的结果",
     "emptyCommands": "没有匹配的命令",
     "emptyWiki": "没有匹配的知识库词条",
     "emptyTabs": "没有匹配的已打开标签页",
+    "emptyAgents": "没有匹配的 Agent",
     "emptyHint": "尝试更换关键词，或按 Tab 调整筛选范围。",
     "emptyTagsHint": "没有同时包含全部所选标签的词条。",
     "searchingWiki": "正在检索知识库…",
+    "searchingAgents": "正在检索 Agent…",
     "resultSummary": "{{count}} 条结果",
     "seeMore": "查看更多",
     "moreTabs": "还有 {{count}} 个已打开标签页",
     "moreCommands": "还有 {{count}} 条命令",
     "moreWiki": "还有 {{count}} 条知识库词条",
+    "moreAgents": "还有 {{count}} 个 Agent",
     "clearScopeAria": "{{scope}}，点击显示全部",
     "createEntry": "新建词条「{{title}}」",
     "editorCategory": "editor",
@@ -26,18 +30,21 @@
       "all": "全部",
       "tabs": "标签页",
       "commands": "命令",
-      "wiki": "知识库"
+      "wiki": "知识库",
+      "agents": "Agent"
     },
     "sections": {
       "tabs": "打开的标签页",
       "commands": "命令",
       "wiki": "知识库",
-      "wikiRecent": "最近知识库词条"
+      "wikiRecent": "最近知识库词条",
+      "agents": "Agent"
     },
     "badges": {
       "currentTab": "当前标签",
       "split": "分屏",
-      "doesNotExist": "尚不存在"
+      "doesNotExist": "尚不存在",
+      "agent": "Agent"
     },
     "categories": {
       "view": "视图",
@@ -69,7 +76,8 @@
       "filter": "筛选",
       "showAll": "显示全部",
       "commands": "命令",
-      "wiki": "知识库"
+      "wiki": "知识库",
+      "agents": "Agent"
     }
   },
   "commandCenter": {
@@ -81,6 +89,7 @@
     "quickOpen": "统一搜索标签页、命令与知识库",
     "openCommandPalette": "执行命令",
     "wikiSearch": "检索知识库",
+    "agentSearch": "检索 Agent",
     "toggleSecondarySidebar": "切换辅助侧边栏",
     "resetViewLocations": "重置视图位置",
     "toggleSidebar": "切换侧边栏",

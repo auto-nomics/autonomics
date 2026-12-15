@@ -14,6 +14,7 @@ import {
   ListChecks,
   PenTool,
   Play,
+  Plug,
   StickyNote,
   Upload,
 } from "lucide-react";
@@ -40,6 +41,7 @@ import {
   type Task,
 } from "./task-board";
 import {
+  acpOf,
   agentOf,
   attachmentOf,
   groupOf,
@@ -75,6 +77,8 @@ export function KindIcon({ kind, className }: { kind: string; className?: string
       return <FileQuestion className={className} />;
     case "agent":
       return <Bot className={className} />;
+    case "acp":
+      return <Plug className={className} />;
     default:
       return <FileText className={className} />;
   }
@@ -106,6 +110,12 @@ export function cellSummary(cell: WikiCell): string {
   if (cell.kind === "agent") {
     const a = agentOf(cell);
     return a ? `Agent · ${leafName(a.agent_path) || a.agent_path || a.agent_id}` : "空 Agent";
+  }
+  if (cell.kind === "acp") {
+    const a = acpOf(cell);
+    if (!a) return "空 ACP 会话";
+    const name = a.title || a.session_id;
+    return a.harness_name ? `ACP · ${a.harness_name} · ${name}` : `ACP · ${name}`;
   }
   if (cell.kind === "plan") {
     const p = planOf(cell);

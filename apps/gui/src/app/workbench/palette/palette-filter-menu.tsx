@@ -1,6 +1,6 @@
 /**
  * Orca-inspired Filter Popover & Active Filter Chips for the unified Ctrl+K
- * palette. Supports switching search scope (All / Tabs / Commands / Wiki) and
+ * palette. Supports switching search scope (All / Tabs / Commands / Wiki / Agents) and
  * adding/toggling Knowledge Base tag filters (AND semantics).
  */
 
@@ -14,6 +14,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  Bot,
   BookOpen,
   Check,
   Layers,
@@ -46,6 +47,7 @@ const SCOPE_OPTIONS: readonly ScopeOption[] = [
   { id: "tabs", labelKey: "palette.scopes.tabs", shortcut: "@", icon: Layers },
   { id: "commands", labelKey: "palette.scopes.commands", shortcut: ">", icon: Terminal },
   { id: "wiki", labelKey: "palette.scopes.wiki", shortcut: "#", icon: BookOpen },
+  { id: "agents", labelKey: "palette.scopes.agents", shortcut: "&", icon: Bot },
 ];
 
 export const PaletteFilterMenu = forwardRef<

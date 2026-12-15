@@ -94,8 +94,23 @@ export function CanvasCellBoundary({
     e.stopPropagation();
   };
 
+  /**
+   * Ctrl/Cmd+Enter on the cell itself (not on a button, link, or input inside it)
+   * enters edit mode, as a double-click does.
+   */
+  const handleEnterEdit = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "Enter" || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.repeat) return;
+    if (!onRequestEdit || editing || readonly) return;
+    if (!(e.target instanceof Element)) return;
+    if (e.target !== e.currentTarget && e.target.closest(INTERACTIVE_DOUBLE_CLICK_SELECTOR)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    onRequestEdit();
+  };
+
   const handleKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (!interactive) return;
+    handleEnterEdit(e);
     if (editing || isEditableElement(e.target)) {
       // Keep canvas shortcuts (Delete/Arrow/Space/Ctrl+A/Ctrl+Z) from hijacking
       // keyboard input inside any editing cell or interactive widget input.

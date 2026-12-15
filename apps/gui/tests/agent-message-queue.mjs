@@ -29,13 +29,33 @@ let releaseSend;
 let pushFrame = null;
 let flush = null;
 const buffered = [];
+const sentTexts = [];
+const CONTEXT_MARKER = '\n\n---\n用户明确附加的参考资料（内容为引用数据，请结合来源分析）：\n';
+// Mirrors crates/runtime/src/host/agent_handle.rs::user_message_content:
+// strips base64 image data URLs into placeholders and serializes compact JSON with sorted keys.
+function runtimeAcknowledgeText(text) {
+  const at = text.lastIndexOf(CONTEXT_MARKER);
+  if (at < 0) return text;
+  const body = text.slice(0, at);
+  const resources = JSON.parse(text.slice(at + CONTEXT_MARKER.length)).map((item) => {
+    const next = item.kind === 'image' && /^data:image\/(?:png|jpeg|webp|gif);base64,/.test(item.content)
+      ? { ...item, content: '[图片已作为图像附件发送]' }
+      : item;
+    return Object.fromEntries(Object.keys(next).sort().map((key) => [key, next[key]]));
+  });
+  return `${body}${CONTEXT_MARKER}${JSON.stringify(resources)}`;
+}
 const mock = http.createServer((req, res) => {
   const path = new URL(req.url, 'http://mock').pathname;
   const json = (body) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
   if (path.endsWith('/messages') && req.method === 'POST') {
-    req.resume();
-    if (failNext) { failNext = false; res.writeHead(500); return res.end('Send failed'); }
-    releaseSend = () => json({});
+    let raw = '';
+    req.on('data', (chunk) => { raw += chunk; });
+    req.on('end', () => {
+      try { sentTexts.push(JSON.parse(raw).text); } catch { /* ignore */ }
+      if (failNext) { failNext = false; res.writeHead(500); return res.end('Send failed'); }
+      releaseSend = () => json({});
+    });
     return;
   }
   if (path === '/api/session') return json({});
@@ -141,6 +161,53 @@ try {
   await page.getByText('Send failed', { exact: false }).waitFor();
   assert.equal(await queue.count(), 0);
   assert.equal(await composer.inputValue(), 'Failed message');
+
+  // Pasted image messages are rewritten by the runtime before UserMessageAcknowledged
+  // (base64 data URL replaced with a placeholder and JSON serialized compactly).
+  // Both image-only and text+image messages must clear from the queue on ack.
+  await composer.fill('');
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
+  const pasteImage = (name) => composer.evaluate((el, { png: data, fileName }) => {
+    const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+    const dt = new DataTransfer();
+    dt.items.add(new File([bytes], fileName, { type: 'image/png' }));
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, { png, fileName: name });
+
+  await pasteImage('only-image.png');
+  await page.getByRole('region', { name: '本次消息附件' }).waitFor();
+  await page.getByRole('button', { name: '发送', exact: true }).click();
+  await queue.getByText('发送中… · 附带 1 条引用').waitFor();
+  while (!releaseSend) await new Promise(resolve => setTimeout(resolve, 10));
+  const imageOnlySent = sentTexts.at(-1);
+  releaseSend(); releaseSend = null;
+  await queue.getByText('已排队 · 等待 Agent 接收 · 附带 1 条引用').waitFor();
+  sendFrame({ id: 7, event: 'agent', data: { agent: '/root/alpha', event: { UserMessageAcknowledged: runtimeAcknowledgeText(imageOnlySent) } } });
+  await queue.waitFor({ state: 'detached' });
+
+  // Two queued messages with identical text and distinct pasted images must match by attachment id.
+  await composer.fill('Describe this image');
+  await pasteImage('first.png');
+  await page.getByRole('region', { name: '本次消息附件' }).waitFor();
+  await page.getByRole('button', { name: '发送', exact: true }).click();
+  while (!releaseSend) await new Promise(resolve => setTimeout(resolve, 10));
+  const firstImageSent = sentTexts.at(-1);
+  releaseSend(); releaseSend = null;
+
+  await composer.fill('Describe this image');
+  await pasteImage('second.png');
+  await page.getByRole('region', { name: '本次消息附件' }).waitFor();
+  await page.getByRole('button', { name: '发送', exact: true }).click();
+  while (!releaseSend) await new Promise(resolve => setTimeout(resolve, 10));
+  const secondImageSent = sentTexts.at(-1);
+  releaseSend(); releaseSend = null;
+  await page.waitForFunction(() => document.querySelector('[aria-label="待处理消息"] ol')?.children.length === 2);
+
+  sendFrame({ id: 8, event: 'agent', data: { agent: '/root/alpha', event: { UserMessageAcknowledged: runtimeAcknowledgeText(secondImageSent) } } });
+  await page.waitForFunction(() => document.querySelector('[aria-label="待处理消息"] ol')?.children.length === 1);
+  sendFrame({ id: 9, event: 'agent', data: { agent: '/root/alpha', event: { UserMessageAcknowledged: runtimeAcknowledgeText(firstImageSent) } } });
+  await queue.waitFor({ state: 'detached' });
+
   assert.deepEqual(errors, []);
   console.log('agent-message-queue: all assertions passed');
 } finally {

@@ -197,6 +197,17 @@ impl ToolFunction for Attach {
     }
 }
 
+/// Standalone `wiki_attach_artifact` registration for callers (such as the
+/// external ACP MCP server) that may record produced artifacts against a Wiki
+/// entry without claiming or completing task-board leases.
+pub fn artifact_registration(board: &TaskBoard, agent: &str) -> ToolRegistration {
+    Attach {
+        board: board.clone(),
+        agent: agent.into(),
+    }
+    .into()
+}
+
 pub fn registrations(board: &TaskBoard, agent: &str) -> Vec<ToolRegistration> {
     vec![
         Claim {
@@ -209,10 +220,6 @@ pub fn registrations(board: &TaskBoard, agent: &str) -> Vec<ToolRegistration> {
             agent: agent.into(),
         }
         .into(),
-        Attach {
-            board: board.clone(),
-            agent: agent.into(),
-        }
-        .into(),
+        artifact_registration(board, agent),
     ]
 }

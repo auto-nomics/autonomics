@@ -50,12 +50,29 @@ const PROMPT_BROWSER: &str = concat!("\n", include_str!("system_prompt/sections/
 
 const PROMPT_FILESYSTEM: &str = concat!("\n", include_str!("system_prompt/sections/filesystem.md"));
 
+const PROMPT_ACP_ORCHESTRATION: &str = concat!(
+    "\n",
+    include_str!("system_prompt/sections/acp_orchestration.md")
+);
+
 const PROMPT_GENERAL: &str = concat!("\n", include_str!("system_prompt/sections/general.md"));
 
 /// Build the unified system prompt covering every tool group exposed by the
 /// single agent template.
 pub fn system_prompt() -> String {
-    [
+    assemble_system_prompt(false)
+}
+
+/// [`system_prompt`] plus the external ACP harness orchestration section.
+///
+/// Only use this when an ACP manager is installed on the runtime so agents
+/// never see `acp_*` guidance without the matching tools.
+pub fn system_prompt_with_acp() -> String {
+    assemble_system_prompt(true)
+}
+
+fn assemble_system_prompt(acp: bool) -> String {
+    let mut sections = vec![
         PROMPT_HEADER,
         PROMPT_BIBLIOGRAPHY,
         PROMPT_OPENGWAS,
@@ -72,9 +89,12 @@ pub fn system_prompt() -> String {
         PROMPT_WIKI_ENTRY_RULES,
         PROMPT_FILESYSTEM,
         PROMPT_BROWSER,
-        PROMPT_GENERAL,
-    ]
-    .concat()
+    ];
+    if acp {
+        sections.push(PROMPT_ACP_ORCHESTRATION);
+    }
+    sections.push(PROMPT_GENERAL);
+    sections.concat()
 }
 
 /// Alias for [`system_prompt`].
@@ -156,5 +176,24 @@ mod wiki_entry_content_tests {
     fn unified_prompt_includes_wiki_write_guidance() {
         let prompt = super::system_prompt();
         assert!(prompt.contains("### Knowledge Base (Curation)"));
+    }
+
+    /// ACP orchestration is opt-in: the unified prompt stays stable, and the
+    /// section is appended exactly once when requested.
+    #[test]
+    fn acp_orchestration_guidance_is_opt_in() {
+        let plain = super::system_prompt();
+        assert!(!plain.contains("### External Execution Harnesses (ACP Orchestration)"));
+
+        let with_acp = super::system_prompt_with_acp();
+        assert_eq!(
+            with_acp.matches("### External Execution Harnesses (ACP Orchestration)").count(),
+            1
+        );
+        // The ACP section sits before the general guidelines, like every other
+        // tool-group section.
+        let acp_at = with_acp.find("### External Execution Harnesses").unwrap();
+        let general_at = with_acp.find("## Guidelines").unwrap();
+        assert!(acp_at < general_at);
     }
 }

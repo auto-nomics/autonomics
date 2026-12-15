@@ -494,6 +494,11 @@ async fn registrations_cover_all_tools() {
     assert!(
         write
             .iter()
+            .any(|tool| tool.definition.name == "wiki_layout_canvas")
+    );
+    assert!(
+        write
+            .iter()
             .any(|tool| tool.definition.name == "wiki_patch_demo")
     );
     assert!(
@@ -1214,4 +1219,277 @@ async fn editing_a_legacy_entry_materializes_its_first_cell() {
     let after = json_of(get.execute(json!({"id": id})).await.unwrap());
     assert_eq!(after["cells"][0]["id"], result["cell_id"]);
     assert_eq!(after["content"], "New body");
+}
+
+#[tokio::test]
+async fn canvas_tools_create_connect_edit_note_stow_and_layout() {
+    let storage = Arc::new(
+        TursoWikiStorage::open_in_memory()
+            .await
+            .unwrap()
+            .with_blob_store(wiki::storage::blob::MemoryBlobStore::new()),
+    );
+    let handle = Arc::new(start(storage));
+    let read = wiki_read_registrations(handle.clone());
+    let write = wiki_write_registrations(handle.clone());
+    let find = |name: &str| {
+        read.iter()
+            .chain(&write)
+            .find(|reg| reg.definition.name == name)
+            .unwrap_or_else(|| panic!("missing tool {name}"))
+            .implementation
+            .as_ref()
+    };
+
+    // 1. wiki_create: multi-cell canvas with ref_id, edges, auto DAG layout, and group wrap_ref_ids
+    let created = json_of(
+        find("wiki_create")
+            .execute(json!({
+                "title": "Linear Algebra Canvas",
+                "cells": [
+                    { "ref_id": "core", "kind": "md", "body": "# Vector Spaces\nCore definitions." },
+                    { "ref_id": "caveat", "kind": "note", "body": "Watch out for basis dependence." },
+                    { "ref_id": "grp", "kind": "group", "body": { "label": "Foundations" }, "wrap_ref_ids": ["core", "caveat"] }
+                ],
+                "edges": [
+                    { "from": "core", "to": "caveat", "label": "caveat", "color": "3" }
+                ]
+            }))
+            .await
+            .unwrap(),
+    );
+    let entry_id = created["id"].as_str().unwrap().to_string();
+    let core_id = created["cell_refs"]["core"].as_str().unwrap().to_string();
+    let caveat_id = created["cell_refs"]["caveat"].as_str().unwrap().to_string();
+    let grp_id = created["cell_refs"]["grp"].as_str().unwrap().to_string();
+    let edge_id = created["edge_ids"][0].as_str().unwrap().to_string();
+
+    // 2. wiki_get(summary_only: true) returns compact previews, layouts, edges, and omits full content/body
+    let summary = json_of(
+        find("wiki_get")
+            .execute(json!({ "title": "Linear Algebra Canvas", "summary_only": true }))
+            .await
+            .unwrap(),
+    );
+    assert!(summary.get("content").is_none());
+    assert_eq!(summary["edges"].as_array().unwrap().len(), 1);
+    let summary_cells = summary["cells"].as_array().unwrap();
+    assert_eq!(summary_cells.len(), 3);
+    assert!(summary_cells[0].get("body").is_none());
+    assert_eq!(summary_cells[0]["preview"], "Vector Spaces");
+    // DAG auto-layout placed `caveat` to the right of `core`
+    let core_x = summary_cells[0]["layout"]["x"].as_f64().unwrap();
+    let caveat_x = summary_cells[1]["layout"]["x"].as_f64().unwrap();
+    assert!(
+        caveat_x > core_x,
+        "DAG layout should put target in next column"
+    );
+    // Group wraps both `core` and `caveat`
+    let grp_x = summary_cells[2]["layout"]["x"].as_f64().unwrap();
+    let grp_w = summary_cells[2]["layout"]["width"].as_f64().unwrap();
+    assert!(grp_x < core_x);
+    assert!(grp_x + grp_w > caveat_x);
+
+    // 3. wiki_get(cell_id) returns only connected edges
+    let single = json_of(
+        find("wiki_get")
+            .execute(json!({ "id": entry_id, "cell_id": grp_id }))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(single["edges"].as_array().unwrap().len(), 0);
+    let single_core = json_of(
+        find("wiki_get")
+            .execute(json!({ "id": entry_id, "cell_id": core_id }))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(single_core["edges"].as_array().unwrap().len(), 1);
+
+    // 4. wiki_edit and wiki_patch work on `note` cells
+    let rev = summary["revision"].as_i64().unwrap();
+    let edited_note = json_of(
+        find("wiki_edit")
+            .execute(json!({
+                "id": entry_id,
+                "cell_id": caveat_id,
+                "expected_revision": rev,
+                "old_string": "Watch out for basis dependence.",
+                "new_string": "Basis choice changes coordinates, not the linear map."
+            }))
+            .await
+            .unwrap(),
+    );
+    let rev = edited_note["revision"].as_i64().unwrap();
+    let patched_note = json_of(
+        find("wiki_patch")
+            .execute(json!({
+                "id": entry_id,
+                "cell_id": caveat_id,
+                "expected_revision": rev,
+                "patch": "*** Begin Patch\n*** Update File: note\n@@\n-Basis choice changes coordinates, not the linear map.\n+Basis choice changes coordinates, not the underlying map.\n*** End Patch"
+            }))
+            .await
+            .unwrap(),
+    );
+    let rev = patched_note["revision"].as_i64().unwrap();
+
+    // 5. wiki_write_cell insert with near_cell_id + connect + returned layout & edge_id
+    let inserted = json_of(
+        find("wiki_write_cell")
+            .execute(json!({
+                "id": entry_id,
+                "expected_revision": rev,
+                "operation": "insert",
+                "kind": "md",
+                "body": "## Eigenvalues\n$Av = \\lambda v$",
+                "near_cell_id": core_id,
+                "placement": "below",
+                "connect": { "label": "leads to", "direction": "from_near" }
+            }))
+            .await
+            .unwrap(),
+    );
+    let eigen_id = inserted["cell_id"].as_str().unwrap().to_string();
+    let rev = inserted["revision"].as_i64().unwrap();
+    assert!(inserted["layout"]["y"].as_f64().is_some());
+    assert!(inserted["edge_id"].as_str().is_some());
+
+    // 6. wiki_write_cell converts md <-> note and supports stored archive/restore
+    let converted = json_of(
+        find("wiki_write_cell")
+            .execute(json!({
+                "id": entry_id,
+                "expected_revision": rev,
+                "operation": "update",
+                "cell_id": caveat_id,
+                "kind": "md"
+            }))
+            .await
+            .unwrap(),
+    );
+    let rev = converted["revision"].as_i64().unwrap();
+    let stowed = json_of(
+        find("wiki_write_cell")
+            .execute(json!({
+                "id": entry_id,
+                "expected_revision": rev,
+                "operation": "update",
+                "cell_id": eigen_id,
+                "stored": true
+            }))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(stowed["stored"], true);
+    let rev = stowed["revision"].as_i64().unwrap();
+
+    // Self-loop and stowed endpoints fail with ValidationFailed (not ExecutionFailed)
+    let self_loop = find("wiki_write_edge")
+        .execute(json!({
+            "id": entry_id,
+            "operation": "upsert",
+            "from_cell_id": core_id,
+            "to_cell_id": core_id
+        }))
+        .await;
+    assert!(validation_message(self_loop).contains("自身"));
+
+    let stowed_edge = find("wiki_write_edge")
+        .execute(json!({
+            "id": entry_id,
+            "operation": "upsert",
+            "from_cell_id": core_id,
+            "to_cell_id": eigen_id
+        }))
+        .await;
+    assert!(validation_message(stowed_edge).contains("收纳"));
+
+    // 7. wiki_write_edge partial update preserves endpoints/color while changing label
+    let updated_edge = json_of(
+        find("wiki_write_edge")
+            .execute(json!({
+                "id": entry_id,
+                "operation": "upsert",
+                "edge_id": edge_id,
+                "label": "key insight"
+            }))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(updated_edge["edge"]["label"], "key insight");
+    assert_eq!(updated_edge["edge"]["color"], "3");
+    assert_eq!(updated_edge["edge"]["from_cell_id"], core_id);
+
+    // Restore eigen_id back to canvas
+    let restored_cell = json_of(
+        find("wiki_write_cell")
+            .execute(json!({
+                "id": entry_id,
+                "expected_revision": rev,
+                "operation": "update",
+                "cell_id": eigen_id,
+                "stored": false
+            }))
+            .await
+            .unwrap(),
+    );
+    let rev_before_layout = restored_cell["revision"].as_i64().unwrap();
+
+    // 8. wiki_layout_canvas arranges, colors, wraps group, and upserts edge WITHOUT bumping revision
+    let laid_out = json_of(
+        find("wiki_layout_canvas")
+            .execute(json!({
+                "id": entry_id,
+                "arrange": "grid",
+                "columns": 2,
+                "cell_layouts": [
+                    { "cell_id": core_id, "color": "4" },
+                    { "cell_id": grp_id, "wrap_cell_ids": [core_id, eigen_id], "color": "2" }
+                ],
+                "edges_upsert": [
+                    { "from_cell_id": core_id, "to_cell_id": eigen_id, "label": "spectral" }
+                ]
+            }))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(laid_out["edges"].as_array().unwrap().len(), 2);
+    let after_layout = json_of(
+        find("wiki_get")
+            .execute(json!({ "id": entry_id }))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(
+        after_layout["revision"].as_i64().unwrap(),
+        rev_before_layout,
+        "wiki_layout_canvas must not create redundant version snapshots"
+    );
+    let core_after = after_layout["cells"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == core_id)
+        .unwrap();
+    assert_eq!(core_after["layout"]["color"], "4");
+
+    // 9. wiki_attach_image returns cell_body ready for wiki_write_cell(kind: "image")
+    let tiny_svg = base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        b"<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'></svg>",
+    );
+    let img = json_of(
+        find("wiki_attach_image")
+            .execute(json!({
+                "id": entry_id,
+                "filename": "basis.svg",
+                "data_base64": tiny_svg
+            }))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(img["cell_body"]["entry_id"], entry_id);
+    assert_eq!(img["cell_body"]["filename"], "basis.svg");
+    assert_eq!(img["cell_body"]["attachment_id"], img["attachment_id"]);
 }

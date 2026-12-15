@@ -51,6 +51,10 @@ async fn empty_cells_keep_their_ids_and_can_be_filled_later() {
             "agent",
             serde_json::json!({"agent_id": "", "agent_path": ""}),
         ),
+        (
+            "acp",
+            serde_json::json!({"session_id": "", "title": "", "harness_id": "", "harness_name": ""}),
+        ),
     ];
     let inputs: Vec<CellInput> = empty
         .iter()
@@ -63,13 +67,13 @@ async fn empty_cells_keep_their_ids_and_can_be_filled_later() {
     storage.set_cells(current, &inputs).await.unwrap();
 
     let saved = storage.list_cells(id).await.unwrap();
-    assert_eq!(saved.len(), 6);
+    assert_eq!(saved.len(), 7);
     assert_eq!(
         saved.iter().map(|c| c.kind.as_str()).collect::<Vec<_>>(),
-        vec!["md", "plan", "image", "demo", "quiz", "agent"]
+        vec!["md", "plan", "image", "demo", "quiz", "agent", "acp"]
     );
     let unique_ids: std::collections::HashSet<&str> = saved.iter().map(|c| c.id.as_str()).collect();
-    assert_eq!(unique_ids.len(), 6);
+    assert_eq!(unique_ids.len(), 7);
     for cell in &saved {
         assert_eq!(
             wiki::cells::CellBody::parse(&cell.kind, &cell.content)
@@ -758,4 +762,73 @@ async fn canvas_layout_edges_note_group_and_lightweight_patch_round_trip() {
         .unwrap();
     assert_eq!(storage.list_edges(id).await.unwrap().len(), 1);
     assert_eq!(storage.list_cells(id).await.unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn acp_cell_hydrates_on_save_and_syncs_transcript_without_bumping_mtime() {
+    use std::sync::{Arc, Mutex};
+    use wiki::cells::AcpBody;
+    use wiki::service::{AcpCellSource, AcpSnapshotFuture};
+
+    struct FakeAcp(Mutex<AcpBody>);
+    impl AcpCellSource for FakeAcp {
+        fn snapshot<'a>(&'a self, session_id: &'a str) -> AcpSnapshotFuture<'a> {
+            let body = self.0.lock().unwrap().clone();
+            Box::pin(async move { (body.session_id == session_id).then_some(body) })
+        }
+    }
+
+    let source = Arc::new(FakeAcp(Mutex::new(AcpBody {
+        session_id: "acp-s1".into(),
+        title: "解析器优化".into(),
+        harness_id: "codex".into(),
+        harness_name: "Codex".into(),
+        transcript: "**用户**\n\n检查内存分配\n\n**助手**\n\n已用小向量消除热点分配。".into(),
+    })));
+
+    let wiki_store = Arc::new(TursoWikiStorage::open_in_memory().await.unwrap());
+    let wiki = wiki::service::start(wiki_store.clone());
+    wiki.set_acp_source(source.clone()).await.unwrap();
+
+    let entry_id = uuid::Uuid::new_v4();
+    wiki.create_entry(entry(entry_id, "性能记录", ""))
+        .await
+        .unwrap();
+    let initial = wiki.get_entry(entry_id).await.unwrap();
+    let acp_content =
+        wiki::cells::encode_json("acp", &serde_json::json!({ "session_id": "acp-s1" }))
+            .unwrap()
+            .unwrap();
+    let saved = wiki
+        .set_cells(
+            entry_id,
+            vec![cell("md", "实验背景"), cell("acp", &acp_content)],
+            initial.mtime,
+        )
+        .await
+        .unwrap();
+    let versions_before = wiki.list_versions(entry_id).await.unwrap().len();
+
+    let hits = wiki.search("小向量", 10).await.unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].entry_id, entry_id.to_string());
+
+    {
+        let mut body = source.0.lock().unwrap();
+        body.title = "解析器内存优化".into();
+        body.transcript
+            .push_str("\n\n**助手**\n\n补充结论：基准测试吞吐提升三倍。");
+    }
+    let updated = wiki.sync_acp_cells("acp-s1".into()).await.unwrap();
+    assert_eq!(updated, vec![entry_id.to_string()]);
+
+    let hits = wiki.search("吞吐提升", 10).await.unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].entry_id, entry_id.to_string());
+    let after = wiki.get_entry(entry_id).await.unwrap();
+    assert_eq!(after.mtime, saved.mtime);
+    assert_eq!(
+        wiki.list_versions(entry_id).await.unwrap().len(),
+        versions_before
+    );
 }

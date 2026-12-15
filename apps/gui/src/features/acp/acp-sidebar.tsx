@@ -52,7 +52,7 @@ import { AgentStatusIcon, leafName } from "@/features/agent";
 import { AcpAgentIcon } from "./acp-agent-icon";
 import { AcpInspector, reportAcpError } from "./acp-inspector";
 import { acpAgentStatus } from "./acp-transcript";
-import type { PermissionMode } from "./acp-types";
+import type { PermissionMode, SessionDetail } from "./acp-types";
 
 const selectClass =
   "h-8 w-full rounded-md border border-input bg-background px-2 text-sm";
@@ -61,6 +61,8 @@ export function NewAcpSessionDialog(props: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   initialHarnessId?: string;
+  /** When supplied, receives the newly created session instead of opening a workbench tab. */
+  onCreated?: (detail: SessionDetail) => void;
 }) {
   const { t } = useTranslation("acp");
   const acp = useAcpState();
@@ -135,7 +137,11 @@ export function NewAcpSessionDialog(props: {
       });
       cacheAcpSessionDetail(detail);
       props.onOpenChange(false);
-      openAcpSessionTab(detail.id, detail.title);
+      if (props.onCreated) {
+        props.onCreated(detail);
+      } else {
+        openAcpSessionTab(detail.id, detail.title);
+      }
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : String(cause));
     } finally {

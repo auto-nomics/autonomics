@@ -194,6 +194,23 @@ export function tagResourceLinks(html: string): string {
   });
 }
 
+const WIKI_MD_CACHE_MAX = 200;
+const wikiMdHtmlCache = new Map<string, string>();
+
+function wikiMdCacheKey(text: string, entryId?: string): string {
+  return `${i18n.language}\0${entryId ?? ""}\0${text}`;
+}
+
+function writeWikiMdCache(key: string, html: string) {
+  if (wikiMdHtmlCache.has(key)) {
+    wikiMdHtmlCache.delete(key);
+  } else if (wikiMdHtmlCache.size >= WIKI_MD_CACHE_MAX) {
+    const oldest = wikiMdHtmlCache.keys().next().value;
+    if (oldest !== undefined) wikiMdHtmlCache.delete(oldest);
+  }
+  wikiMdHtmlCache.set(key, html);
+}
+
 /**
  * Stream/async-friendly hook: keeps the last rendered HTML on screen
  * while the next frame renders. Views that scan the rendered DOM
@@ -201,16 +218,23 @@ export function tagResourceLinks(html: string): string {
  * on the returned HTML, not the source text.
  */
 export function useWikiMarkdown(text: string, entryId?: string): string {
-  const [html, setHtml] = useState("");
+  const key = wikiMdCacheKey(text, entryId);
+  const [html, setHtml] = useState(() => wikiMdHtmlCache.get(key) ?? "");
   useEffect(() => {
+    const cached = wikiMdHtmlCache.get(key);
+    if (cached !== undefined) {
+      setHtml(cached);
+      return;
+    }
     let cancelled = false;
     renderWikiMarkdown(text, entryId).then((next) => {
+      writeWikiMdCache(key, next);
       if (!cancelled) setHtml(next);
     });
     return () => {
       cancelled = true;
     };
-  }, [text, entryId]);
+  }, [key, text, entryId]);
   return html;
 }
 

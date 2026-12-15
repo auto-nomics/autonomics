@@ -9,6 +9,7 @@
 //! `title` 二选一([`resolve_entry`]),标题精确匹配未删除词条。
 
 mod attachments;
+mod canvas_layout;
 mod cell_write;
 mod citations;
 mod create;
@@ -28,6 +29,7 @@ mod restore_version;
 mod search;
 mod tasks;
 mod update;
+pub use tasks::artifact_registration;
 pub use tasks::registrations as task_registrations;
 mod versions;
 
@@ -35,9 +37,12 @@ pub use attachments::{
     WikiAttachImageInput, WikiAttachImageTool, WikiAttachmentsInput, WikiAttachmentsTool,
     WikiDetachInput, WikiDetachTool, WikiGetAttachmentInput, WikiGetAttachmentTool,
 };
+pub use canvas_layout::{WikiLayoutCanvasInput, WikiLayoutCanvasTool};
+pub use cell_write::{WikiWriteCellInput, WikiWriteCellTool};
 pub use citations::{WikiCitationsInput, WikiCitationsTool};
 pub use create::{WikiCreateInput, WikiCreateTool};
 pub use delete::{WikiDeleteInput, WikiDeleteTool};
+pub use edge_write::{WikiWriteEdgeInput, WikiWriteEdgeTool};
 pub use edit::{WikiEditInput, WikiEditTool};
 pub use get::{WikiGetInput, WikiGetTool};
 pub use links::{WikiLinksInput, WikiLinksTool};
@@ -56,7 +61,7 @@ use std::sync::Arc;
 use agentik_core::tools::{ToolError, ToolRegistration};
 use serde_json::json;
 
-use crate::cells::{CellBody, CellInput, encode_json};
+use crate::cells::{CellBody, CellInput, CellLayout, encode_json};
 use crate::error::Error;
 use crate::service::WikiHandle;
 use crate::storage::error::Error as StorageError;
@@ -185,6 +190,167 @@ fn encode_body(kind: &str, body: &serde_json::Value) -> Result<String, ToolError
         .map_err(|err| validation(format!("无效的 {kind} 正文: {err}")))
 }
 
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize, schemars::JsonSchema, Default)]
+pub struct CellLayoutInput {
+    /// X coordinate on the 2D canvas (pixels).
+    pub x: Option<f64>,
+    /// Y coordinate on the 2D canvas (pixels).
+    pub y: Option<f64>,
+    /// Card width in pixels (default 768 for content cards, 340 for note, 860 for group).
+    pub width: Option<f64>,
+    /// Fixed card height in pixels; omit for auto-height on md/note/plan/quiz cards.
+    pub height: Option<f64>,
+    /// When true, clears any fixed height so the card returns to auto-fit height.
+    pub clear_height: Option<bool>,
+    /// Color preset ("1".."6"), CSS hex color, or "" to clear.
+    pub color: Option<String>,
+    /// Stacking order on the canvas.
+    pub z_index: Option<i64>,
+    /// Whether the card is collapsed into a compact header bar.
+    pub collapsed: Option<bool>,
+}
+
+pub(super) fn apply_layout_input(target: &mut CellLayout, ov: CellLayoutInput) {
+    if let Some(x) = ov.x {
+        target.x = Some(x);
+    }
+    if let Some(y) = ov.y {
+        target.y = Some(y);
+    }
+    if let Some(w) = ov.width {
+        target.width = Some(w);
+    }
+    if ov.clear_height == Some(true) {
+        target.height = None;
+    } else if let Some(h) = ov.height {
+        target.height = Some(h);
+    }
+    if let Some(color) = ov.color {
+        target.color = color.trim().to_string();
+    }
+    if let Some(z) = ov.z_index {
+        target.z_index = z;
+    }
+    if let Some(collapsed) = ov.collapsed {
+        target.collapsed = collapsed;
+    }
+}
+
+pub(super) fn validate_edge_side(side: &str) -> Result<String, ToolError> {
+    let s = side.trim().to_ascii_lowercase();
+    match s.as_str() {
+        "" | "auto" => Ok("auto".into()),
+        "top" | "right" | "bottom" | "left" => Ok(s),
+        _ => Err(validation(format!(
+            "无效的锚点方向 {side:?}，仅支持 auto/top/right/bottom/left"
+        ))),
+    }
+}
+
+pub(super) fn validate_edge_end(end: &str, default: &str) -> Result<String, ToolError> {
+    let s = end.trim().to_ascii_lowercase();
+    match s.as_str() {
+        "" => Ok(default.into()),
+        "none" | "arrow" => Ok(s),
+        _ => Err(validation(format!(
+            "无效的箭头样式 {end:?}，仅支持 none/arrow"
+        ))),
+    }
+}
+
+pub(super) fn validate_edge_style(style: &str) -> Result<String, ToolError> {
+    let s = style.trim().to_ascii_lowercase();
+    match s.as_str() {
+        "" | "bezier" => Ok("bezier".into()),
+        "straight" | "step" => Ok(s),
+        _ => Err(validation(format!(
+            "无效的连线曲线样式 {style:?}，仅支持 bezier/straight/step"
+        ))),
+    }
+}
+
+fn cell_preview(body: &CellBody) -> String {
+    let first_line = |text: &str, fallback: &str| -> String {
+        let line = text
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or("");
+        let stripped = line.trim_start_matches('#').trim();
+        let trimmed: String = stripped.chars().take(120).collect();
+        if trimmed.is_empty() {
+            fallback.to_string()
+        } else {
+            trimmed
+        }
+    };
+    match body {
+        CellBody::Md(text) => first_line(text, "(empty md)"),
+        CellBody::Note(text) => first_line(text, "(empty note)"),
+        CellBody::Group(g) => {
+            if g.label.trim().is_empty() {
+                "(unnamed group)".into()
+            } else {
+                g.label.trim().to_string()
+            }
+        }
+        CellBody::Plan(p) => {
+            if let Some(first) = p.steps.first() {
+                format!("Plan ({} steps): {}", p.steps.len(), first.title)
+            } else {
+                format!("Plan ({} steps)", p.steps.len())
+            }
+        }
+        CellBody::Image(img) => format!("Image: {}", img.filename),
+        CellBody::Demo(demo) => format!("Demo: {}", demo.filename),
+        CellBody::Quiz(Some(q)) => {
+            let text = match q {
+                crate::quiz::Quiz::A1 { question, .. }
+                | crate::quiz::Quiz::A2 { question, .. }
+                | crate::quiz::Quiz::X { question, .. } => question.as_str(),
+                crate::quiz::Quiz::A3 { main_question, .. } => main_question.as_str(),
+                crate::quiz::Quiz::B { questions, .. } => questions
+                    .first()
+                    .map(|item| item.question_text.as_str())
+                    .unwrap_or(""),
+            };
+            let fallback = if q.id().is_empty() { "(quiz)" } else { q.id() };
+            first_line(text, fallback)
+        }
+        CellBody::Quiz(None) => "(empty quiz)".into(),
+        CellBody::Agent(a) => {
+            if !a.agent_path.trim().is_empty() {
+                format!("Agent: {}", a.agent_path)
+            } else if !a.agent_id.trim().is_empty() {
+                format!("Agent: {}", a.agent_id)
+            } else {
+                "(unbound agent)".into()
+            }
+        }
+        CellBody::Acp(p) => {
+            if p.is_empty() {
+                "(unbound acp session)".into()
+            } else if p.harness_name.trim().is_empty() {
+                format!("ACP: {}", p.label())
+            } else {
+                format!("ACP: {} · {}", p.harness_name, p.label())
+            }
+        }
+    }
+}
+
+fn cell_summary_json(cell: &crate::cells::Cell) -> Result<serde_json::Value, ToolError> {
+    let body = CellBody::parse(&cell.kind, &cell.content).map_err(svc_err)?;
+    Ok(json!({
+        "id": (!cell.id.is_empty()).then_some(&cell.id),
+        "position": cell.position,
+        "kind": body.kind(),
+        "preview": cell_preview(&body),
+        "stored": cell.stored,
+        "layout": cell.layout,
+    }))
+}
+
 fn cell_json(cell: &crate::cells::Cell) -> Result<serde_json::Value, ToolError> {
     let body = CellBody::parse(&cell.kind, &cell.content).map_err(svc_err)?;
     Ok(json!({
@@ -258,9 +424,9 @@ impl EditableCells {
                 ));
             }
         };
-        if self.cells[index].kind != "md" {
+        if !matches!(self.cells[index].kind.as_str(), "md" | "note") {
             return Err(validation(
-                "文本编辑只适用于 Markdown cell，请使用 wiki_write_cell 编辑计划",
+                "文本编辑只适用于 Markdown (md) 或批注 (note) cell，请使用 wiki_write_cell 编辑其他类型卡片",
             ));
         }
         Ok(index)
@@ -349,6 +515,10 @@ pub fn wiki_write_registrations(handle: Arc<WikiHandle>) -> Vec<ToolRegistration
         }
         .into(),
         edge_write::WikiWriteEdgeTool {
+            handle: handle.clone(),
+        }
+        .into(),
+        canvas_layout::WikiLayoutCanvasTool {
             handle: handle.clone(),
         }
         .into(),

@@ -202,6 +202,12 @@ impl RuntimeHost {
         self.model_resolver = Some(resolver);
     }
 
+    /// Install the external ACP harness & session manager into [`SharedInfra`]
+    /// so ACP-capable built-in agents can orchestrate external harnesses directly.
+    pub fn set_acp(&mut self, acp: Arc<acp::AcpManager>) {
+        self.infra.acp.store(Some(acp));
+    }
+
     /// Receive the next event from any registered agent.
     ///
     /// This also handles delegation plumbing:

@@ -54,6 +54,12 @@ export function gridSpacingForZoom(zoom: number): number {
   return 20;
 }
 
+/** Kinds whose card hosts a live session (`agent`, `acp`) or a mounted iframe
+ *  (`demo`): never virtualized away and laid out to fill a fullscreen/tile. */
+export function isLiveCellKind(kind: string): boolean {
+  return kind === "agent" || kind === "acp" || kind === "demo" || kind === "excalidraw";
+}
+
 export function defaultNodeDimensions(kind: string): { width: number; height: number; fixedHeight: boolean } {
   switch (kind) {
     case "note":
@@ -70,6 +76,8 @@ export function defaultNodeDimensions(kind: string): { width: number; height: nu
     case "excalidraw":
       return { width: 768, height: 480, fixedHeight: true };
     case "agent":
+      return { width: 768, height: 560, fixedHeight: true };
+    case "acp":
       return { width: 768, height: 560, fixedHeight: true };
     default:
       return { width: 768, height: 220, fixedHeight: false };

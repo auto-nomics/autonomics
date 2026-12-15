@@ -3,8 +3,9 @@
 // built from the same agent components.
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Square, Terminal } from "lucide-react";
+import { RefreshCw, Server, Square, Terminal } from "lucide-react";
 import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -13,6 +14,8 @@ import { Switch } from "@/components/ui/switch";
 import { useWorkbenchRuntime } from "@/app/workbench/runtime-context";
 import { AgentPlan, InspectorHeading, InspectorViewToggles } from "@/features/agent";
 import {
+  fetchAcpSessionMcp,
+  restartAcpSession,
   setAcpConfigOption,
   setAcpMode,
   setAcpModel,
@@ -20,7 +23,7 @@ import {
   updateAcpSession,
 } from "./acp-api";
 import { loadAcpSessionDetail, useAcpState } from "./acp-store";
-import type { ConfigOption, PermissionMode, SessionDetail } from "./acp-types";
+import type { ConfigOption, PermissionMode, SessionDetail, SessionMcpView } from "./acp-types";
 
 export function reportAcpError(cause: unknown) {
   toast.error(cause instanceof Error ? cause.message : String(cause));
@@ -129,12 +132,31 @@ export function AcpInspector({ sessionId }: { sessionId: string | null }) {
   const detail = sessionId ? acp.details[sessionId] : undefined;
   const [busy, setBusy] = useState(false);
   const [diagOpen, setDiagOpen] = useState(false);
+  const [mcpView, setMcpView] = useState<SessionMcpView | null>(null);
 
   const hasDetail = Boolean(detail);
 
   useEffect(() => {
     if (sessionId && !hasDetail) void loadAcpSessionDetail(sessionId);
   }, [sessionId, hasDetail]);
+
+  useEffect(() => {
+    if (!sessionId) {
+      setMcpView(null);
+      return;
+    }
+    let active = true;
+    void fetchAcpSessionMcp(sessionId)
+      .then((view) => {
+        if (active) setMcpView(view);
+      })
+      .catch(() => {
+        if (active) setMcpView(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [sessionId, acp.mcpRevision, detail?.live, detail?.attach_mcp]);
 
   if (!sessionId) {
     return (
@@ -273,6 +295,65 @@ export function AcpInspector({ sessionId }: { sessionId: string | null }) {
                   onCheckedChange={(checked) => void run(() => updateAcpSession(detail.id, { attach_mcp: Boolean(checked) }))}
                 />
               </SettingRow>
+            </CardContent>
+          </Card>
+        </section>
+
+        <section data-testid="acp-session-mcp-tray">
+          <InspectorHeading>{t("inspector.mcpServers")}</InspectorHeading>
+          <Card size="sm" className="gap-0 py-0">
+            <CardContent className="space-y-2 p-2.5 text-xs">
+              {mcpView?.ignores_session_mcp ? (
+                <p className="text-[11px] text-muted-foreground">{mcpView.ignores_session_mcp}</p>
+              ) : !mcpView || mcpView.servers.length === 0 ? (
+                <p className="text-[11px] text-muted-foreground">{t("inspector.mcpEmpty")}</p>
+              ) : (
+                <div className="space-y-1.5">
+                  {mcpView.servers.map((srv) => (
+                    <div
+                      key={`${srv.source ?? "other"}:${srv.name}`}
+                      className="flex items-center justify-between gap-2"
+                    >
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <Server className="size-3 shrink-0 text-muted-foreground" />
+                        <span className="truncate font-mono text-[11px]">{srv.name}</span>
+                        {srv.source && (
+                          <span className="text-[10px] text-muted-foreground">{srv.source}</span>
+                        )}
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        {srv.change && (
+                          <Badge variant="destructive" className="px-1 py-0 text-[9px]">
+                            {t(`inspector.mcpDrift.${srv.change}`)}
+                          </Badge>
+                        )}
+                        <Badge variant="outline" className="px-1 py-0 text-[9px]">
+                          {t(`inspector.mcpStatus.${srv.status}`)}
+                        </Badge>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {mcpView?.restart_recommended && (
+                <Button
+                  size="xs"
+                  variant="secondary"
+                  className="w-full"
+                  disabled={busy}
+                  onClick={() =>
+                    void run(async () => {
+                      await restartAcpSession(detail.id);
+                      await loadAcpSessionDetail(detail.id);
+                      const next = await fetchAcpSessionMcp(detail.id);
+                      setMcpView(next);
+                    })
+                  }
+                >
+                  <RefreshCw className="size-3" />
+                  {t("inspector.restartToApplyMcp")}
+                </Button>
+              )}
             </CardContent>
           </Card>
         </section>

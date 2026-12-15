@@ -39,6 +39,7 @@ pub(super) fn routes() -> Router<GatewayState> {
         .route("/acp/sessions/{id}/config", put(set_config_option))
         .route("/acp/sessions/{id}/mode", put(set_mode))
         .route("/acp/sessions/{id}/model", put(set_model))
+        .merge(super::acp_mcp_skills::routes())
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -52,17 +53,32 @@ pub(crate) struct PromptAcceptedResponse {
     pub turn_id: String,
 }
 
-fn map_err(err: acp::AcpError) -> GatewayError {
-    let status = match &err {
-        acp::AcpError::InvalidConfig(_) => StatusCode::BAD_REQUEST,
-        acp::AcpError::NotFound(_) => StatusCode::NOT_FOUND,
-        acp::AcpError::Conflict(_) | acp::AcpError::Busy(_) => StatusCode::CONFLICT,
-        acp::AcpError::Timeout(_) => StatusCode::GATEWAY_TIMEOUT,
-        acp::AcpError::Cancelled => StatusCode::CONFLICT,
-        acp::AcpError::Process(_) | acp::AcpError::Protocol(_) => StatusCode::BAD_GATEWAY,
-        acp::AcpError::Storage(_) => StatusCode::INTERNAL_SERVER_ERROR,
-    };
-    GatewayError::Status(status, err.to_string())
+pub(super) fn map_err(err: acp::AcpError) -> GatewayError {
+    match err {
+        acp::AcpError::Mcp { code, message } => {
+            let status = match code {
+                acp::mcp::types::McpErrorCode::ServerGone => StatusCode::NOT_FOUND,
+                acp::mcp::types::McpErrorCode::ServerNameTaken
+                | acp::mcp::types::McpErrorCode::ServerStale => StatusCode::CONFLICT,
+                acp::mcp::types::McpErrorCode::ServersNotYet => StatusCode::SERVICE_UNAVAILABLE,
+                _ => StatusCode::BAD_REQUEST,
+            };
+            GatewayError::Coded(status, code.as_str(), message)
+        }
+        other => {
+            let status = match &other {
+                acp::AcpError::InvalidConfig(_) => StatusCode::BAD_REQUEST,
+                acp::AcpError::NotFound(_) => StatusCode::NOT_FOUND,
+                acp::AcpError::Conflict(_) | acp::AcpError::Busy(_) => StatusCode::CONFLICT,
+                acp::AcpError::Timeout(_) => StatusCode::GATEWAY_TIMEOUT,
+                acp::AcpError::Cancelled => StatusCode::CONFLICT,
+                acp::AcpError::Process(_) | acp::AcpError::Protocol(_) => StatusCode::BAD_GATEWAY,
+                acp::AcpError::Storage(_) => StatusCode::INTERNAL_SERVER_ERROR,
+                acp::AcpError::Mcp { .. } => unreachable!(),
+            };
+            GatewayError::Status(status, other.to_string())
+        }
+    }
 }
 
 #[utoipa::path(

@@ -7,15 +7,21 @@
 //! switching, and local HTTP MCP injection.
 
 pub mod client;
+pub mod dialect;
 pub mod error;
+pub mod instructions;
+pub mod jsonc;
 pub mod manager;
+pub mod mcp;
 pub mod presets;
 pub mod protocol;
 pub mod registry;
+pub mod skills;
 pub mod storage;
 pub mod types;
+pub mod version;
 
 pub use error::{AcpError, Result};
-pub use manager::{AcpManager, McpEndpointConfig};
+pub use manager::{AcpManager, McpEndpointConfig, TrackedTurn};
 pub use storage::AcpStorage;
 pub use types::*;

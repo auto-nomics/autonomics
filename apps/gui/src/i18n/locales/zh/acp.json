@@ -193,13 +193,101 @@
     "usageLabel": "上下文 {{used}} / {{size}}",
     "modeLabel": "模式",
     "modelLabel": "模型",
-    "turnStopped": "回合结束：{{reason}}"
+    "turnStopped": "回合结束：{{reason}}",
+    "skillsGroup": "技能 (Skills)",
+    "commandsGroup": "斜杠命令"
+  },
+  "sectionTabs": {
+    "harnesses": "外部 Harness",
+    "mcp": "MCP 服务",
+    "skills": "Skills 技能"
+  },
+  "mcp": {
+    "subtitle": "宿主机统一托管的 MCP 服务列表，自动分发给各外部 ACP Harness。敏感请求头与 OAuth 令牌加密密封于本地 Vault，仅通过本机回环中继按会话授予最小权限令牌注入。",
+    "addServer": "添加 MCP 服务",
+    "addMode": {
+      "paste": "粘贴配置 / CLI 命令",
+      "http": "HTTP / SSE 地址",
+      "command": "Stdio 命令"
+    },
+    "pasteNamePlaceholder": "可选：覆盖服务名称",
+    "pastePlaceholder": "粘贴 URL、启动命令、mcpServers JSON 片段，或 claude/codex mcp add 命令行…",
+    "namePlaceholder": "服务名称（例如 linear、pubmed）",
+    "sealedHeaders": "密封 HTTP 请求头（加密保存，绝不透传给子进程）",
+    "sealedEnv": "环境变量",
+    "addSecretRow": "添加一行",
+    "secretValuePlaceholder": "值",
+    "addedCount": "已添加 {{count}} 个 MCP 服务。",
+    "deleted": "已移除 MCP 服务「{{name}}」。",
+    "importedOne": "已导入 MCP 服务「{{name}}」。",
+    "empty": "尚未配置任何宿主机 MCP 服务。点击上方「添加 MCP 服务」或从下方检测到的 Harness 配置导入。",
+    "sharedProcess": "共享进程",
+    "shareAcrossSessions": "跨会话共享单个 Stdio 进程",
+    "enabledFor": "启用范围：",
+    "signIn": "登录授权",
+    "signOut": "退出登录",
+    "signedIn": "OAuth 登录授权成功。",
+    "signInWaiting": "请在浏览器完成 OAuth 授权，或手动粘贴回调地址：",
+    "openAuthPage": "打开授权页面",
+    "pasteCallbackPlaceholder": "粘贴回调地址（http://127.0.0.1:.../mcp-relay/oauth/callback?...）",
+    "completeSignIn": "完成授权",
+    "signInState": {
+      "signed_out": "待登录",
+      "signed_in": "已登录",
+      "expired": "已过期",
+      "unreadable": "密钥不可读"
+    },
+    "probeOk": "{{count}} 个工具 · {{ms}} ms",
+    "probeFail": "探测失败",
+    "fileSyncTitle": "CLI 配置文件同步",
+    "fileSyncHint": "允许将 Autonomics 桥接条目同步写入仅读取自有配置文件的 CLI Harness。",
+    "discoveredTitle": "从本机 Harness 配置中发现",
+    "import": "导入"
+  },
+  "skills": {
+    "searchPlaceholder": "按名称、描述或目标 Harness 搜索技能…",
+    "install": "安装技能",
+    "installNow": "安装",
+    "installing": "安装中…",
+    "installedToast": "技能「{{name}}」状态：{{status}}。",
+    "uninstalledToast": "已卸载技能「{{name}}」。",
+    "uninstall": "卸载",
+    "source": {
+      "git_hub": "GitHub 仓库",
+      "local_dir": "本地目录",
+      "archive": "压缩包 (.tar.gz / .zip)"
+    },
+    "githubSubpathPlaceholder": "可选子路径（例如 skills/my-skill）",
+    "scopeLabel": "安装范围：",
+    "scopeGlobal": "全局 (~/.agents/skills)",
+    "scopeWorkspace": "工作区",
+    "targetProviders": "同步链接到目标 Harness：",
+    "managedTitle": "受管安装记录（{{count}}）",
+    "managedBadge": "受管",
+    "discoveredCount": "共发现 {{count}} 个技能",
+    "rootsScanned": "已扫描 {{count}} 个目录源",
+    "empty": "未在各 Harness 技能目录中发现可用技能。"
   },
   "inspector": {
     "harness": "Harness",
     "context": "上下文",
     "cost": "费用",
     "cwd": "工作目录",
-    "sessionSettings": "会话设置"
+    "sessionSettings": "会话设置",
+    "mcpServers": "会话 MCP (/mcp)",
+    "mcpEmpty": "当前会话未挂载 MCP 服务。",
+    "restartToApplyMcp": "重启会话以应用 MCP 变更",
+    "mcpStatus": {
+      "not_started": "待启动",
+      "unreported": "运行中",
+      "connected": "已连接",
+      "failed": "失败",
+      "needs_auth": "需登录",
+      "disabled": "已停用"
+    },
+    "mcpDrift": {
+      "changed": "已变更",
+      "removed": "已移除"
+    }
   }
 }

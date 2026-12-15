@@ -47,6 +47,26 @@ export function DemoPlayer({ title, loadSource, actions, autoRun = true, entryId
       if (type === "controls") {
         setSteps(Array.isArray(payload) ? payload.slice(0, 40).map(step => typeof step === "string" ? step.slice(0, 120) : "") : null);
       }
+      if (type === "keydown" && payload && typeof payload === "object") {
+        const data = payload as Record<string, unknown>;
+        const key = typeof data.key === "string" ? data.key : "";
+        const code = typeof data.code === "string" ? data.code : "";
+        if ((key || code) && container.current) {
+          container.current.dispatchEvent(
+            new KeyboardEvent("keydown", {
+              key,
+              code,
+              ctrlKey: Boolean(data.ctrlKey),
+              metaKey: Boolean(data.metaKey),
+              shiftKey: Boolean(data.shiftKey),
+              altKey: Boolean(data.altKey),
+              repeat: Boolean(data.repeat),
+              bubbles: true,
+              cancelable: true,
+            }),
+          );
+        }
+      }
     };
     const fullscreenChange = () => setFullscreen(window.document.fullscreenElement === container.current);
     window.addEventListener("message", message);
@@ -174,6 +194,7 @@ export function DemoPlayer({ title, loadSource, actions, autoRun = true, entryId
             onChange={event => {
               control("step", Number(event.currentTarget.value));
               event.currentTarget.value = "";
+              event.currentTarget.blur();
             }}>
             <option value="" disabled>{t("demo.steps")}</option>
             {steps.map((step, index) => <option key={index} value={index}>{step || index + 1}</option>)}

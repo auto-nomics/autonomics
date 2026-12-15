@@ -11,7 +11,7 @@ arc-swap.workspace = true
 chrono.workspace = true
 futures.workspace = true
 libc.workspace = true
-reqwest = { version = "0.13", features = ["json"] }
+reqwest = { version = "0.13", features = ["json", "stream"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -21,6 +21,22 @@ tracing.workspace = true
 turso.workspace = true
 uuid = { workspace = true, features = ["v4", "serde"] }
 utoipa = { version = "5", optional = true }
+# Host MCP registry: sealed credential vault, keyed server-set digests, relay
+# grant tokens, and the loopback relay's upstream calls.
+aes-gcm.workspace = true
+base64 = "0.22"
+hmac = "0.12"
+async-trait.workspace = true
+sha2.workspace = true
+zeroize.workspace = true
+# Agents' own MCP config files (Codex and Grok write TOML) and skill sources.
+toml.workspace = true
+url = "2"
+# Skill discovery and install: folder scans, `.tar.gz` / `.zip` archives.
+flate2 = "1"
+tar = "0.4"
+walkdir = "2"
+zip.workspace = true
 
 [features]
 default = []

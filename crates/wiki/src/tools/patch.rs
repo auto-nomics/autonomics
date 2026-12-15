@@ -14,9 +14,9 @@ use crate::service::WikiHandle;
 #[tool(
     name = "wiki_patch",
     description = "Apply a Codex-format multi-hunk patch (*** Begin Patch / *** Update \
-                   File / @@ context / -old +new / *** End Patch) to one Markdown cell \
-                   in a single atomic write. All hunks target that cell — file \
-                   names inside the patch are ignored, Add/Delete File hunks are \
+                   File / @@ context / -old +new / *** End Patch) to one Markdown (md) or \
+                   annotation (note) cell in a single atomic write. All hunks target that cell — \
+                   file names inside the patch are ignored, Add/Delete File hunks are \
                    rejected. Fuzzy line matching, same engine as the VFS patch tool."
 )]
 pub struct WikiPatchInput {
@@ -24,7 +24,7 @@ pub struct WikiPatchInput {
     pub id: Option<String>,
     #[desc = "Exact entry title (preferred)"]
     pub title: Option<String>,
-    #[desc = "Target Markdown cell ID from wiki_get; optional for an entry with a single Markdown cell"]
+    #[desc = "Target md or note cell ID from wiki_get; optional for an entry with a single md/note cell"]
     pub cell_id: Option<String>,
     #[desc = "Revision returned by wiki_get; required when specifying a cell ID"]
     pub expected_revision: Option<i64>,

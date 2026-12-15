@@ -19,6 +19,7 @@ bib-base = { path = "../bib-base" }
 bib-types = { path = "../bib-types" }
 vfs = { path = "../vfs" }
 axum = { version = "0.8", features = ["macros", "ws"] }
+async-trait.workspace = true
 tokio.workspace = true
 tokio-util = { version = "0.7", features = ["rt"] }
 futures.workspace = true
