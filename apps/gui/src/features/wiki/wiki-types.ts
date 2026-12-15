@@ -80,6 +80,15 @@ export interface DemoSourceResponse extends DemoAttachmentResponse {
   source: string;
 }
 
+export interface ExcalidrawAttachmentResponse {
+  attachment: AttachmentMeta;
+  markdown: string;
+}
+
+export interface ExcalidrawSourceResponse extends ExcalidrawAttachmentResponse {
+  source: string;
+}
+
 /** 链接目标:REST 已把 id 批量解析成词条名(查不到时 title 回退为 id)。 */
 export interface WikiLinkRef {
   id: string;

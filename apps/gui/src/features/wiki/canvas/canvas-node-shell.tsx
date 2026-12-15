@@ -259,7 +259,7 @@ export function CanvasNodeShell({
 
   // LOD placeholder when zoomed far out (keep images, groups, focused/editing/maximized, and alwaysKeepLoaded mounted)
   const showLodPlaceholder =
-    zoomedOut && !editing && !focused && !maximized && !isGroup && cell.kind !== "image" && !collapsed;
+    zoomedOut && !editing && !focused && !maximized && !isGroup && cell.kind !== "image" && cell.kind !== "excalidraw" && !collapsed;
 
   const accent = colorToCss(cell.layout?.color);
   const computedZ = isGroup ? -Math.max(1, Math.round(rect.width * rect.height)) : zIndex;
@@ -553,7 +553,7 @@ export function CanvasNodeShell({
                 onRequestPan={maximized ? undefined : onRequestPan}
                 onRequestEdit={() => onRequestEdit(cell)}
                 className={`wiki-canvas-node-content ${fixedHeight ? "is-fixed-height" : ""} ${
-                  maximized && cell.kind === "agent" ? "is-fill" : ""
+                  maximized && (cell.kind === "agent" || cell.kind === "excalidraw") ? "is-fill" : ""
                 } ${showLodPlaceholder && alwaysKeepLoaded ? "hidden" : ""}`}
               >
                 {children}

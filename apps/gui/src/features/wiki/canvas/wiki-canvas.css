@@ -1308,3 +1308,43 @@
   backdrop-filter: blur(8px);
   box-shadow: 0 8px 24px rgb(0 0 0 / 24%);
 }
+
+/* ── Excalidraw drawing cell ─────────────────────────────────────── */
+/* A drawing's static preview fills its card; the tools sit in the corner
+   and show on hover or focus, like the image lightroom controls. */
+[data-wiki-excalidraw-view] > img {
+  background: var(--background);
+}
+
+.wiki-drawing-tools {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  background: color-mix(in oklab, var(--background) 82%, transparent);
+  opacity: 0;
+  transition: opacity 120ms ease;
+  pointer-events: none;
+}
+
+[data-wiki-excalidraw-view]:hover .wiki-drawing-tools,
+[data-wiki-excalidraw-view]:focus-within .wiki-drawing-tools,
+.wiki-canvas-node.is-focused [data-wiki-excalidraw-view] .wiki-drawing-tools,
+.wiki-tiling-pane.is-focused [data-wiki-excalidraw-view] .wiki-drawing-tools {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.wiki-canvas-node-content:not(.is-fill) [data-wiki-excalidraw-view],
+.wiki-tiling-pane-body:not(.is-fill) [data-wiki-excalidraw-view],
+[data-wiki-visual-mount] [data-wiki-excalidraw-view] {
+  min-height: 220px;
+}
+
+[data-wiki-visual-mount] [data-wiki-excalidraw-view] {
+  max-height: 70vh;
+}
+

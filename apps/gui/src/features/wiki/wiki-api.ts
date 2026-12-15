@@ -7,6 +7,8 @@ import type {
   DemoAttachmentResponse,
   DemoSourceResponse,
   EntrySummary,
+  ExcalidrawAttachmentResponse,
+  ExcalidrawSourceResponse,
   RecycleItem,
   SearchHit,
   LinkGraph,
@@ -318,6 +320,21 @@ export async function saveWikiDemo(
   return await gatewayRequest("POST", `/wiki/entries/${encodeURIComponent(entryId)}/demos`, {
     filename, source, previous_attachment_id: previousAttachmentId,
   }) as DemoAttachmentResponse;
+}
+
+export function getWikiExcalidraw(entryId: string, attachmentId: string): Promise<ExcalidrawSourceResponse> {
+  return get(`/wiki/entries/${encodeURIComponent(entryId)}/attachments/${encodeURIComponent(attachmentId)}/excalidraw`);
+}
+
+export async function saveWikiExcalidraw(
+  entryId: string,
+  filename: string,
+  source: string,
+  previousAttachmentId?: string,
+): Promise<ExcalidrawAttachmentResponse> {
+  return await gatewayRequest("POST", `/wiki/entries/${encodeURIComponent(entryId)}/excalidraw`, {
+    filename, source, previous_attachment_id: previousAttachmentId,
+  }) as ExcalidrawAttachmentResponse;
 }
 
 export function formatTime(unix?: number | null): string {

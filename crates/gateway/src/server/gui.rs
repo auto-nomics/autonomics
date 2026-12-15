@@ -1,5 +1,6 @@
 use axum::{
     Router,
+    extract::Path,
     http::{StatusCode, header},
     response::{Html, IntoResponse},
     routing::get,
@@ -9,6 +10,10 @@ const GUI_INDEX: &str = include_str!("../../gui-dist/index.html");
 const GUI_JAVASCRIPT: &str = include_str!("../../gui-dist/assets/gui.js");
 const GUI_WORKER: &str = include_str!("../../gui-dist/assets/gui.mjs");
 const GUI_STYLESHEET: &str = include_str!("../../gui-dist/assets/gui.css");
+
+// Generated next to the copied bundle by `npm run build:gateway`.
+#[path = "../../gui-dist/gui-fonts.rs"]
+mod fonts;
 
 /// The browser frontend.
 ///
@@ -22,6 +27,7 @@ pub fn router() -> Router {
         .route("/assets/gui.js", get(gui_javascript))
         .route("/assets/gui.mjs", get(gui_worker))
         .route("/assets/gui.css", get(gui_stylesheet))
+        .route("/excalidraw/fonts/{*path}", get(excalidraw_font))
 }
 
 async fn gui_index() -> Html<&'static str> {
@@ -58,6 +64,23 @@ async fn gui_stylesheet() -> impl IntoResponse {
     )
 }
 
+/// A font Excalidraw resolves through `EXCALIDRAW_ASSET_PATH`. Only the
+/// embedded files are served: the Gateway reads nothing from disk, and the
+/// editor never falls back to its public CDN for what is listed here.
+async fn excalidraw_font(Path(path): Path<String>) -> axum::response::Response {
+    let Some((_, bytes)) = fonts::FONT_FILES.iter().find(|(name, _)| *name == path) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    (
+        [
+            (header::CONTENT_TYPE, "font/woff2"),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        *bytes,
+    )
+        .into_response()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -92,6 +115,51 @@ mod tests {
                 .await
                 .unwrap();
             assert!(response.status().is_success(), "{uri}");
+        }
+    }
+
+    #[tokio::test]
+    async fn serves_only_the_embedded_drawing_fonts() {
+        let (name, bytes) = fonts::FONT_FILES
+            .iter()
+            .find(|(name, _)| name.starts_with("Excalifont/"))
+            .expect("the bundle carries Excalifont");
+        assert!(bytes.starts_with(b"wOF2"));
+        assert!(
+            fonts::FONT_FILES
+                .iter()
+                .all(|(name, _)| name.contains('/') && !name.contains("..")),
+            "font names are family/file"
+        );
+        let response = router()
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/excalidraw/fonts/{name}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "font/woff2");
+        assert_eq!(
+            axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .as_ref(),
+            *bytes
+        );
+        for path in [
+            "/excalidraw/fonts/Excalifont/missing.woff2",
+            "/excalidraw/fonts/../index.html",
+            "/excalidraw/fonts/Excalifont/../../Cargo.toml",
+        ] {
+            let response = router()
+                .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
         }
     }
 }

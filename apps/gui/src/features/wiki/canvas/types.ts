@@ -67,6 +67,7 @@ export function defaultNodeDimensions(kind: string): { width: number; height: nu
     case "image":
       return { width: 768, height: 420, fixedHeight: false };
     case "demo":
+    case "excalidraw":
       return { width: 768, height: 480, fixedHeight: true };
     case "agent":
       return { width: 768, height: 560, fixedHeight: true };

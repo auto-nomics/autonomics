@@ -167,6 +167,13 @@ pub enum WikiCommand {
         previous_id: Option<uuid::Uuid>,
         reply: oneshot::Sender<Result<AttachmentMeta>>,
     },
+    AttachExcalidraw {
+        entry_id: uuid::Uuid,
+        filename: String,
+        source: String,
+        previous_id: Option<uuid::Uuid>,
+        reply: oneshot::Sender<Result<AttachmentMeta>>,
+    },
     ListAttachments {
         entry_id: uuid::Uuid,
         reply: oneshot::Sender<Result<Vec<AttachmentMeta>>>,
@@ -271,6 +278,7 @@ impl WikiCommand {
             WikiCommand::SearchFiltered { .. } => "SearchFiltered",
             WikiCommand::AttachImage { .. } => "AttachImage",
             WikiCommand::AttachDemo { .. } => "AttachDemo",
+            WikiCommand::AttachExcalidraw { .. } => "AttachExcalidraw",
             WikiCommand::ListAttachments { .. } => "ListAttachments",
             WikiCommand::GetAttachment { .. } => "GetAttachment",
             WikiCommand::DetachAttachment { .. } => "DetachAttachment",
@@ -306,6 +314,29 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
             }
         }
         Ok(self.store.attach_demo(entry_id, filename, source).await?)
+    }
+
+    async fn save_excalidraw(
+        &self,
+        entry_id: uuid::Uuid,
+        filename: String,
+        source: String,
+        previous_id: Option<uuid::Uuid>,
+    ) -> Result<AttachmentMeta> {
+        if let Some(previous_id) = previous_id {
+            let previous = previous_id.to_string();
+            let attachments = self.store.list_attachments(entry_id).await?;
+            if !attachments
+                .iter()
+                .any(|meta| meta.id == previous && meta.mime == crate::attachments::EXCALIDRAW_MIME)
+            {
+                return Err(crate::storage::error::Error::NotFound(previous).into());
+            }
+        }
+        Ok(self
+            .store
+            .attach_excalidraw(entry_id, filename, source)
+            .await?)
     }
 
     pub fn new(
@@ -439,6 +470,48 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
     }
 
     /// 控制循环:一次一条命令,存储访问严格串行。最后一个句柄 drop、
+    /// Populate the searchable `text` summary line on `excalidraw` cells from
+    /// their stored `.excalidraw` JSON attachment so BM25 indexes drawing labels
+    /// regardless of whether the cell was written via the GUI, REST, or tools.
+    async fn hydrate_excalidraw_cells(
+        &self,
+        entry_id: Option<uuid::Uuid>,
+        cells: &mut [CellInput],
+    ) {
+        use crate::cells::{CellKind, ExcalidrawCell};
+
+        for cell in cells.iter_mut().filter(|c| c.kind == ExcalidrawCell::NAME) {
+            let Ok(body) = ExcalidrawCell::decode(&cell.content) else {
+                continue;
+            };
+            if body.attachment_id.trim().is_empty() {
+                continue;
+            }
+            let Ok(attachment_id) = uuid::Uuid::parse_str(&body.attachment_id) else {
+                continue;
+            };
+            let Some(owner_id) = uuid::Uuid::parse_str(&body.entry_id).ok().or(entry_id) else {
+                continue;
+            };
+            let Ok((meta, bytes)) = self.store.get_attachment(owner_id, attachment_id).await else {
+                continue;
+            };
+            if meta.mime != crate::attachments::EXCALIDRAW_MIME {
+                continue;
+            }
+            let Ok(source) = String::from_utf8(bytes) else {
+                continue;
+            };
+            let text = crate::attachments::extract_excalidraw_text(&source);
+            cell.content = crate::attachments::excalidraw_markdown_ref(
+                &body.entry_id,
+                &body.attachment_id,
+                &body.filename,
+                &text,
+            );
+        }
+    }
+
     /// 通道关闭后退出。回执 send 失败只说明接收端已 drop
     /// (fire-and-forget),无需上报。
     async fn run(mut self) {
@@ -455,6 +528,7 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
                     reply,
                 } => {
                     self.hydrate_agent_cells(None, &mut cells).await;
+                    self.hydrate_excalidraw_cells(None, &mut cells).await;
                     let result = self
                         .store
                         .create_entry_with_cells(entry.clone(), &cells)
@@ -596,6 +670,7 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
                             ));
                         }
                         self.hydrate_agent_cells(Some(id), &mut cells).await;
+                        self.hydrate_excalidraw_cells(Some(id), &mut cells).await;
                         entry.mtime = chrono::Utc::now()
                             .timestamp()
                             .max(entry.mtime.saturating_add(1));
@@ -748,6 +823,23 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
                 } => {
                     let result = self
                         .save_demo(entry_id, filename, source, previous_id)
+                        .await;
+                    if result.is_ok() {
+                        self.notify(WikiChange::AttachmentChanged {
+                            id: entry_id.to_string(),
+                        });
+                    }
+                    let _ = reply.send(result);
+                }
+                WikiCommand::AttachExcalidraw {
+                    entry_id,
+                    filename,
+                    source,
+                    previous_id,
+                    reply,
+                } => {
+                    let result = self
+                        .save_excalidraw(entry_id, filename, source, previous_id)
                         .await;
                     if result.is_ok() {
                         self.notify(WikiChange::AttachmentChanged {
@@ -1267,6 +1359,39 @@ impl WikiHandle {
             reply,
         })
         .await
+    }
+
+    pub async fn attach_excalidraw(
+        &self,
+        entry_id: uuid::Uuid,
+        filename: String,
+        source: String,
+        previous_id: Option<uuid::Uuid>,
+    ) -> Result<AttachmentMeta> {
+        crate::attachments::validate_excalidraw(&filename, &source)?;
+        self.call(|reply| WikiCommand::AttachExcalidraw {
+            entry_id,
+            filename,
+            source,
+            previous_id,
+            reply,
+        })
+        .await
+    }
+
+    pub async fn get_excalidraw(
+        &self,
+        entry_id: uuid::Uuid,
+        attachment_id: uuid::Uuid,
+    ) -> Result<(AttachmentMeta, String)> {
+        let (meta, data) = self.get_attachment(entry_id, attachment_id).await?;
+        if meta.mime != crate::attachments::EXCALIDRAW_MIME {
+            return Err(crate::storage::error::Error::NotFound(attachment_id.to_string()).into());
+        }
+        let source = String::from_utf8(data).map_err(|error| {
+            crate::storage::error::Error::CorruptRow(format!("invalid excalidraw scene: {error}"))
+        })?;
+        Ok((meta, source))
     }
 
     pub async fn get_demo(

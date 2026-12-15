@@ -1,10 +1,11 @@
 import { useLayoutEffect, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { WikiDemoBlock } from "./demo-attachment";
+import { WikiExcalidrawBlock } from "./excalidraw-cell";
 
-const codeSelector = 'pre > code[class~="language-wiki-demo" i]';
+const codeSelector = 'pre > code[class~="language-wiki-demo" i], pre > code[class~="language-wiki-excalidraw" i]';
 
-type MountedBlock = { host: HTMLElement; source: string; key: number; wasHidden: HTMLElement["hidden"] };
+type MountedBlock = { host: HTMLElement; source: string; drawing: boolean; key: number; wasHidden: HTMLElement["hidden"] };
 
 export function WikiVisualBlocks({ root }: {
   root: RefObject<HTMLElement | null>;
@@ -25,9 +26,10 @@ export function WikiVisualBlocks({ root }: {
       for (const code of container.querySelectorAll(codeSelector)) {
         const pre = code.parentElement!;
         const source = code.textContent ?? "";
+        const drawing = code.classList.contains("language-wiki-excalidraw");
         const previous = mounts.get(pre);
         if (previous && previous.host.previousSibling === pre) {
-          next.set(pre, source === previous.source ? previous : { ...previous, source });
+          next.set(pre, source === previous.source && drawing === previous.drawing ? previous : { ...previous, source, drawing });
           continue;
         }
         if (previous) detach(pre, previous);
@@ -37,7 +39,7 @@ export function WikiVisualBlocks({ root }: {
         pre.after(host);
         const wasHidden = pre.hidden;
         pre.hidden = true;
-        next.set(pre, { host, source, key: ++key, wasHidden });
+        next.set(pre, { host, source, drawing, key: ++key, wasHidden });
       }
       const previous = Array.from(mounts.values());
       const current = Array.from(next.values());
@@ -65,5 +67,6 @@ export function WikiVisualBlocks({ root }: {
     };
   }, [root]);
 
-  return blocks.map(({ host, source, key }) => createPortal(<WikiDemoBlock source={source} />, host, key));
+  return blocks.map(({ host, source, drawing, key }) => createPortal(
+    drawing ? <WikiExcalidrawBlock source={source} /> : <WikiDemoBlock source={source} />, host, key));
 }

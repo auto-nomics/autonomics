@@ -34,7 +34,7 @@ struct CellLayoutInput {
 
 #[tool(
     name = "wiki_write_cell",
-    description = "Insert, replace, move, or delete a single Wiki canvas cell. Read wiki_get first and pass its revision. Supports md, note (annotation card), group ({label}), plan ({steps, notes}), image, demo, quiz, and agent cells. When inserting without explicit layout x/y, the server automatically places the cell without overlapping existing cells (optionally relative to near_cell_id). A cell or plan step linked to tasks or artifacts cannot be deleted or renamed."
+    description = "Insert, replace, move, or delete a single Wiki canvas cell. Read wiki_get first and pass its revision. Supports md, note (annotation card), group ({label}), plan ({steps, notes}), image, demo, excalidraw ({entry_id, attachment_id, filename} drawing), quiz, and agent cells. When inserting without explicit layout x/y, the server automatically places the cell without overlapping existing cells (optionally relative to near_cell_id). A cell or plan step linked to tasks or artifacts cannot be deleted or renamed."
 )]
 pub struct WikiWriteCellInput {
     #[desc = "Entry UUID as a fallback when the title is not available"]
@@ -47,9 +47,9 @@ pub struct WikiWriteCellInput {
     operation: Operation,
     #[desc = "Target cell ID for update, move, or delete"]
     cell_id: Option<String>,
-    #[desc = "Cell kind for insert: md, note, group, plan, image, demo, quiz, or agent"]
+    #[desc = "Cell kind for insert: md, note, group, plan, image, demo, excalidraw, quiz, or agent"]
     kind: Option<String>,
-    #[desc = "Cell body matching kind (string for md/note; {label} for group; {steps, notes} for plan; {entry_id, attachment_id, filename} for image/demo; MedQuiz JSON for quiz; {agent_id, agent_path} for agent), required for insert and update"]
+    #[desc = "Cell body matching kind (string for md/note; {label} for group; {steps, notes} for plan; {entry_id, attachment_id, filename} for image/demo/excalidraw; MedQuiz JSON for quiz; {agent_id, agent_path} for agent), required for insert and update"]
     body: Option<Value>,
     #[desc = "Zero-based final logical order position for move or insert. Insert defaults to the end"]
     position: Option<usize>,

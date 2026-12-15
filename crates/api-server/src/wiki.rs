@@ -215,6 +215,11 @@ pub fn router(handle: Arc<WikiHandle>) -> Router {
             get(download_attachment),
         )
         .route("/entries/{id}/demos", post(save_demo))
+        .route("/entries/{id}/excalidraw", post(save_excalidraw))
+        .route(
+            "/entries/{id}/attachments/{attachment_id}/excalidraw",
+            get(read_excalidraw),
+        )
         .route(
             "/entries/{id}/attachments/{attachment_id}/demo",
             get(read_demo),
@@ -742,6 +747,80 @@ pub(crate) struct SaveDemoBody {
     previous_attachment_id: Option<String>,
 }
 
+#[derive(Deserialize, utoipa::ToSchema)]
+pub(crate) struct SaveExcalidrawBody {
+    filename: String,
+    source: String,
+    previous_attachment_id: Option<String>,
+}
+
+fn excalidraw_markdown(meta: &wiki::storage::types::AttachmentMeta, source: &str) -> String {
+    wiki::attachments::excalidraw_markdown_ref(
+        &meta.entry_id,
+        &meta.id,
+        &meta.filename,
+        &wiki::attachments::extract_excalidraw_text(source),
+    )
+}
+
+#[utoipa::path(post, path = "/api/v1/wiki/entries/{id}/excalidraw", tag = "wiki-attachments",
+    operation_id = "wiki_save_excalidraw",
+    summary = "Create a Wiki Excalidraw drawing attachment or save a new immutable revision",
+    params(("id" = String, Path, description = "Entry UUID")),
+    request_body = SaveExcalidrawBody,
+    responses((status = 201, body = crate::wiki_openapi::ExcalidrawAttachmentResponse),
+        (status = 400, body = ApiError), (status = 404, body = ApiError)),
+)]
+async fn save_excalidraw(
+    State(handle): State<Arc<WikiHandle>>,
+    Path(id): Path<String>,
+    Json(body): Json<SaveExcalidrawBody>,
+) -> Result<(StatusCode, Json<Value>), ApiErr> {
+    let entry_id = parse_uuid(&id, "entry")?;
+    let previous = body
+        .previous_attachment_id
+        .as_deref()
+        .map(|id| parse_uuid(id, "attachment"))
+        .transpose()?;
+    let markdown_source = body.source.clone();
+    let meta = handle
+        .attach_excalidraw(entry_id, body.filename, body.source, previous)
+        .await
+        .map_err(api_err)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({
+            "attachment": meta_json(&meta),
+            "markdown": excalidraw_markdown(&meta, &markdown_source)
+        })),
+    ))
+}
+
+#[utoipa::path(get, path = "/api/v1/wiki/entries/{id}/attachments/{attachment_id}/excalidraw",
+    tag = "wiki-attachments", operation_id = "wiki_read_excalidraw",
+    summary = "Read the stored JSON scene of a Wiki Excalidraw drawing",
+    params(("id" = String, Path, description = "Entry UUID"), ("attachment_id" = String, Path, description = "Attachment UUID")),
+    responses((status = 200, body = crate::wiki_openapi::ExcalidrawSourceResponse),
+        (status = 400, body = ApiError), (status = 404, body = ApiError)),
+)]
+async fn read_excalidraw(
+    State(handle): State<Arc<WikiHandle>>,
+    Path((entry_id, attachment_id)): Path<(String, String)>,
+) -> ApiResult {
+    let (meta, source) = handle
+        .get_excalidraw(
+            parse_uuid(&entry_id, "entry")?,
+            parse_uuid(&attachment_id, "attachment")?,
+        )
+        .await
+        .map_err(api_err)?;
+    Ok(Json(json!({
+        "attachment": meta_json(&meta),
+        "source": source,
+        "markdown": excalidraw_markdown(&meta, &source)
+    })))
+}
+
 #[utoipa::path(post, path = "/api/v1/wiki/entries/{id}/demos", tag = "wiki-attachments",
     operation_id = "wiki_save_demo",
     summary = "Create a Wiki TSX demo attachment or save a new immutable revision",
@@ -801,7 +880,7 @@ async fn read_demo(
 
 #[utoipa::path(method(get), path = "/api/v1/wiki/entries/{id}/attachments/{attachment_id}/raw", tag = "wiki-attachments",
     operation_id = "wiki_download_attachment",
-    summary = "Get attachment bytes; demo sources download as inert files",
+    summary = "Get attachment bytes; demo sources and drawing scenes download as inert files",
     params(("id" = String, Path, /* Entry UUID */), ("attachment_id" = String, Path, /* Attachment UUID */), ("If-None-Match" = Option<String>, Header, /* ETag from a previous download */)),
     responses((status = 200, description = "Attachment bytes", body = String, content_type = "application/octet-stream"), (status = 304, description = "Not modified"), (status = 400, description = "Invalid input", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry or attachment not found", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
 )]
@@ -850,10 +929,15 @@ async fn download_attachment(
         return Ok((StatusCode::NOT_MODIFIED, response_headers).into_response());
     }
     let demo = meta.mime == wiki::attachments::DEMO_MIME;
+    // A scene is JSON: handed over as a file, never run as a document.
+    let drawing = meta.mime == wiki::attachments::EXCALIDRAW_MIME;
+    let inert = demo || drawing;
     response_headers.insert(
         header::CONTENT_TYPE,
         (if demo {
             "text/plain; charset=utf-8"
+        } else if drawing {
+            "application/json; charset=utf-8"
         } else {
             &meta.mime
         })
@@ -869,7 +953,7 @@ async fn download_attachment(
         header::CONTENT_DISPOSITION,
         format!(
             "{}; filename=\"{filename}\"",
-            if demo { "attachment" } else { "inline" }
+            if inert { "attachment" } else { "inline" }
         )
         .parse()
         .map_err(|_| internal("invalid filename").into_response())?,

@@ -552,7 +552,7 @@ export function CanvasTilingView({
           editing={editingHere}
           readonly={readonly}
           onRequestEdit={() => onEditCell(cell.id)}
-          className={`wiki-tiling-pane-body ${cell.kind === "agent" ? "is-fill" : ""}`}
+          className={`wiki-tiling-pane-body ${cell.kind === "agent" || cell.kind === "excalidraw" ? "is-fill" : ""}`}
         >
           {renderCellBody(cell, editingHere, cell.kind === "agent" || isMaximized)}
         </CanvasCellBoundary>

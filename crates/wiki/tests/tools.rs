@@ -484,8 +484,8 @@ async fn registrations_cover_all_tools() {
     let handle = Arc::new(start(storage));
     let read = wiki_read_registrations(handle.clone());
     let write = wiki_write_registrations(handle);
-    assert_eq!(read.len(), 10);
-    assert_eq!(write.len(), 14);
+    assert_eq!(read.len(), 11);
+    assert_eq!(write.len(), 16);
     assert!(
         write
             .iter()
@@ -504,6 +504,20 @@ async fn registrations_cover_all_tools() {
         write
             .iter()
             .any(|tool| tool.definition.name == "wiki_attach_demo")
+    );
+    assert!(
+        read.iter()
+            .any(|tool| tool.definition.name == "wiki_get_excalidraw")
+    );
+    assert!(
+        write
+            .iter()
+            .any(|tool| tool.definition.name == "wiki_attach_excalidraw")
+    );
+    assert!(
+        write
+            .iter()
+            .any(|tool| tool.definition.name == "wiki_patch_excalidraw")
     );
     // 定义齐全:名字与参数 schema 均非空。
     for reg in read.iter().chain(write.iter()) {
@@ -638,6 +652,155 @@ async fn demo_tools_roundtrip_revisions_and_protect_snapshots() {
         })).await.is_err()
     );
     assert_eq!(handle.list_attachments(owner).await.unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn excalidraw_tools_roundtrip_revisions_and_search() {
+    let storage = Arc::new(
+        TursoWikiStorage::open_in_memory()
+            .await
+            .unwrap()
+            .with_blob_store(wiki::storage::blob::MemoryBlobStore::new()),
+    );
+    let handle = Arc::new(start(storage));
+    let create = WikiCreateTool {
+        handle: handle.clone(),
+    };
+    let write = wiki_write_registrations(handle.clone());
+    let read = wiki_read_registrations(handle.clone());
+    let save = &write
+        .iter()
+        .find(|reg| reg.definition.name == "wiki_attach_excalidraw")
+        .unwrap()
+        .implementation;
+    let get = &read
+        .iter()
+        .find(|reg| reg.definition.name == "wiki_get_excalidraw")
+        .unwrap()
+        .implementation;
+    let patch = &write
+        .iter()
+        .find(|reg| reg.definition.name == "wiki_patch_excalidraw")
+        .unwrap()
+        .implementation;
+    let write_cell = &write
+        .iter()
+        .find(|reg| reg.definition.name == "wiki_write_cell")
+        .unwrap()
+        .implementation;
+    let search = &read
+        .iter()
+        .find(|reg| reg.definition.name == "wiki_search")
+        .unwrap()
+        .implementation;
+
+    create
+        .execute(json!({ "title": "绘图词条", "content": "" }))
+        .await
+        .unwrap();
+
+    // Reject malicious SVG/HTML dataURL in embedded files.
+    let bad = save
+        .execute(json!({
+            "title": "绘图词条",
+            "filename": "bad.excalidraw",
+            "source": r#"{"type":"excalidraw","elements":[],"files":{"x":{"mimeType":"image/svg+xml","dataURL":"data:image/svg+xml;base64,AAAA"}}}"#,
+        }))
+        .await;
+    assert!(bad.is_err());
+
+    let scene = "{\n  \"type\": \"excalidraw\",\n  \"elements\": [\n    {\"type\": \"rectangle\", \"id\": \"a\", \"x\": 0, \"y\": 0, \"width\": 180, \"height\": 70},\n    {\"type\": \"text\", \"id\": \"t1\", \"x\": 20, \"y\": 20, \"text\": \"单细胞质控流程\"},\n    {\"type\": \"image\", \"id\": \"img1\", \"fileId\": \"f1\"}\n  ],\n  \"files\": {\n    \"f1\": {\"mimeType\": \"image/png\", \"dataURL\": \"data:image/png;base64,iVBORw0KGgo=\"}\n  }\n}";
+    let original = json_of(
+        save.execute(json!({
+            "title": "绘图词条",
+            "filename": "pipeline.excalidraw",
+            "source": scene,
+        }))
+        .await
+        .unwrap(),
+    );
+    let owner: uuid::Uuid = original["entry_id"].as_str().unwrap().parse().unwrap();
+    let att_id = original["attachment_id"].as_str().unwrap();
+    assert_eq!(original["mime"], wiki::attachments::EXCALIDRAW_MIME);
+
+    // Default read strips base64 files and returns an image_files index.
+    let stripped = json_of(
+        get.execute(json!({ "title": "绘图词条", "attachment_id": att_id }))
+            .await
+            .unwrap(),
+    );
+    let stripped_scene: serde_json::Value =
+        serde_json::from_str(stripped["source"].as_str().unwrap()).unwrap();
+    assert_eq!(stripped_scene["files"], json!({}));
+    assert_eq!(stripped_scene["image_files"]["f1"]["mime"], "image/png");
+
+    // include_files=true returns the raw scene with base64 data intact.
+    let full = json_of(
+        get.execute(json!({
+            "title": "绘图词条",
+            "attachment_id": att_id,
+            "include_files": true,
+        }))
+        .await
+        .unwrap(),
+    );
+    assert_eq!(full["source"], scene);
+
+    // Attach to an excalidraw cell via wiki_write_cell; its text becomes searchable via BM25.
+    let wiki_get = &read
+        .iter()
+        .find(|reg| reg.definition.name == "wiki_get")
+        .unwrap()
+        .implementation;
+    let doc = json_of(wiki_get.execute(json!({ "id": owner })).await.unwrap());
+    write_cell
+        .execute(json!({
+            "title": "绘图词条",
+            "expected_revision": doc["revision"],
+            "operation": "insert",
+            "kind": "excalidraw",
+            "body": original["cell_body"],
+        }))
+        .await
+        .unwrap();
+
+    let hits = json_of(
+        search
+            .execute(json!({ "query": "单细胞质控流程" }))
+            .await
+            .unwrap(),
+    );
+    assert!(
+        hits["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|hit| hit["title"] == "绘图词条"),
+        "expected drawing text to be indexed by BM25: {hits}"
+    );
+
+    // Patching creates a new immutable revision while preserving the previous one.
+    let patched = json_of(
+        patch
+            .execute(json!({
+                "id": owner,
+                "attachment_id": att_id,
+                "patch": "*** Begin Patch\n*** Update File: pipeline.excalidraw\n@@\n-    {\"type\": \"text\", \"id\": \"t1\", \"x\": 20, \"y\": 20, \"text\": \"单细胞质控流程\"},\n+    {\"type\": \"text\", \"id\": \"t1\", \"x\": 20, \"y\": 20, \"text\": \"差异表达分析\"},\n*** End Patch"
+            }))
+            .await
+            .unwrap(),
+    );
+    let patched_id = patched["attachment_id"].as_str().unwrap();
+    assert_ne!(patched_id, att_id);
+    assert_eq!(patched["previous_attachment_id"], att_id);
+
+    // Referenced original drawing cannot be detached.
+    assert!(
+        handle
+            .detach_attachment(owner, att_id.parse().unwrap())
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]

@@ -12,6 +12,7 @@ import {
   FolderKanban,
   Image as ImageIcon,
   ListChecks,
+  PenTool,
   Play,
   StickyNote,
   Upload,
@@ -68,6 +69,8 @@ export function KindIcon({ kind, className }: { kind: string; className?: string
       return <ImageIcon className={className} />;
     case "demo":
       return <Play className={className} />;
+    case "excalidraw":
+      return <PenTool className={className} />;
     case "quiz":
       return <FileQuestion className={className} />;
     case "agent":
@@ -94,6 +97,7 @@ export function cellSummary(cell: WikiCell): string {
   if (owned) return owned.filename;
   if (cell.kind === "image") return "空图片";
   if (cell.kind === "demo") return "空演示";
+  if (cell.kind === "excalidraw") return "空绘图";
   if (cell.kind === "group") return groupOf(cell).label || "未命名分组";
   if (cell.kind === "quiz") {
     const q = quizOf(cell);

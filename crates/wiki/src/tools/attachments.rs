@@ -75,7 +75,7 @@ impl ToolFunction for WikiAttachImageTool {
 
 #[tool(
     name = "wiki_attachments",
-    description = "List a wiki entry's image and TSX demo attachments (metadata only). Read demo source with wiki_get_demo or fetch raw bytes with wiki_get_attachment."
+    description = "List a wiki entry's image, TSX demo and Excalidraw drawing attachments (metadata only). Read demo source with wiki_get_demo, drawings with wiki_get_excalidraw, or fetch raw bytes with wiki_get_attachment."
 )]
 pub struct WikiAttachmentsInput {
     #[desc = "Fallback entry id (UUID string) when the title is unavailable or does not resolve"]

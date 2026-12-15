@@ -266,6 +266,21 @@ pub(crate) struct DemoSourceResponse {
 
 #[derive(utoipa::ToSchema)]
 #[allow(dead_code)]
+pub(crate) struct ExcalidrawAttachmentResponse {
+    attachment: AttachmentResponse,
+    markdown: String,
+}
+
+#[derive(utoipa::ToSchema)]
+#[allow(dead_code)]
+pub(crate) struct ExcalidrawSourceResponse {
+    attachment: AttachmentResponse,
+    markdown: String,
+    source: String,
+}
+
+#[derive(utoipa::ToSchema)]
+#[allow(dead_code)]
 pub(crate) struct DetachResponse {
     detached: bool,
     attachment_id: String,
@@ -297,6 +312,8 @@ pub(crate) struct DetachResponse {
         crate::wiki::download_attachment,
         crate::wiki::save_demo,
         crate::wiki::read_demo,
+        crate::wiki::save_excalidraw,
+        crate::wiki::read_excalidraw,
         crate::wiki::detach_attachment,
         crate::wiki::list_tasks,
         crate::wiki::create_task,
@@ -343,7 +360,7 @@ pub(crate) struct DetachResponse {
         (name = "wiki-versions", description = "Version snapshots and rollback"),
         (name = "wiki-search", description = "BM25 search"),
         (name = "wiki-links", description = "Links, mentions and the entry graph"),
-        (name = "wiki-attachments", description = "Image and TSX demo attachments"),
+        (name = "wiki-attachments", description = "Image, TSX demo and Excalidraw drawing attachments"),
         (name = "wiki-tasks", description = "Task board tasks and artifacts"),
         (name = "wiki-cells", description = "Structured entry cells"),
     )
@@ -442,6 +459,119 @@ mod tests {
             to_bytes(raw.into_body(), 1 << 20).await.unwrap().as_ref(),
             source.as_bytes()
         );
+    }
+
+    #[tokio::test]
+    async fn excalidraw_drawing_roundtrip_and_inert_download() {
+        use axum::body::{Body, to_bytes};
+        use axum::http::{Request, StatusCode, header};
+        use std::sync::Arc;
+        use tower::ServiceExt;
+        use wiki::storage::blob::MemoryBlobStore;
+        use wiki::storage::turso_wiki_storage::TursoWikiStorage;
+
+        let storage = TursoWikiStorage::open_in_memory()
+            .await
+            .unwrap()
+            .with_blob_store(MemoryBlobStore::new());
+        let handle = Arc::new(wiki::service::start(Arc::new(storage)));
+        let id = uuid::Uuid::new_v4().to_string();
+        handle
+            .create_entry(wiki::storage::types::KnowledgeEntryData {
+                id: id.clone(),
+                title: "Drawing".into(),
+                alias: vec![],
+                tags: vec![],
+                content: String::new(),
+                ctime: 1,
+                mtime: 1,
+            })
+            .await
+            .unwrap();
+        let app = crate::wiki::router(handle);
+        let scene = r#"{"type":"excalidraw","elements":[{"type":"rectangle","x":0,"y":0,"width":120,"height":60},{"type":"text","x":10,"y":10,"text":"样本测序"}]}"#;
+        let save = |source: &str, previous: Option<&str>| {
+            let app = app.clone();
+            let id = id.clone();
+            let source = source.to_string();
+            let previous = previous.map(str::to_string);
+            async move {
+                app.oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri(format!("/entries/{id}/excalidraw"))
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .body(Body::from(
+                            json!({ "filename": "pipeline.excalidraw", "source": source,
+                                    "previous_attachment_id": previous })
+                            .to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap()
+            }
+        };
+        let created = save(scene, None).await;
+        assert_eq!(created.status(), StatusCode::CREATED);
+        let body: serde_json::Value =
+            serde_json::from_slice(&to_bytes(created.into_body(), 1 << 20).await.unwrap()).unwrap();
+        let drawing = body["attachment"]["attachment_id"].as_str().unwrap();
+        let markdown = body["markdown"].as_str().unwrap();
+        assert!(markdown.contains("wiki-excalidraw://"));
+        assert!(markdown.contains("title pipeline"));
+        assert!(markdown.contains("text 样本测序"));
+
+        let read = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/entries/{id}/attachments/{drawing}/excalidraw"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(read.status(), StatusCode::OK);
+        let read: serde_json::Value =
+            serde_json::from_slice(&to_bytes(read.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(read["source"], scene);
+
+        let raw = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/entries/{id}/attachments/{drawing}/raw"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            raw.headers()[header::CONTENT_TYPE],
+            "application/json; charset=utf-8"
+        );
+        assert_eq!(
+            raw.headers()[header::CONTENT_DISPOSITION],
+            "attachment; filename=\"pipeline.excalidraw\""
+        );
+
+        // A revision must name a drawing of the same entry.
+        assert_eq!(
+            save(scene, Some(&uuid::Uuid::new_v4().to_string()))
+                .await
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+        let bad = save(r#"{"type":"excalidraw","elements":[{"x":1}]}"#, None).await;
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+        let revision = save(scene, Some(drawing)).await;
+        assert_eq!(revision.status(), StatusCode::CREATED);
+        let revision: serde_json::Value =
+            serde_json::from_slice(&to_bytes(revision.into_body(), 1 << 20).await.unwrap())
+                .unwrap();
+        let next = revision["attachment"]["attachment_id"].as_str().unwrap();
+        assert_ne!(next, drawing);
     }
 
     const METHODS: &[&str] = &[

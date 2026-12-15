@@ -16,6 +16,7 @@ mod delete;
 mod demos;
 mod edge_write;
 mod edit;
+mod excalidraw;
 mod get;
 mod links;
 mod list;
@@ -315,6 +316,7 @@ pub fn wiki_read_registrations(handle: Arc<WikiHandle>) -> Vec<ToolRegistration>
         }
         .into(),
         demos::GetDemoTool(handle.clone()).into(),
+        excalidraw::GetExcalidrawTool(handle.clone()).into(),
         WikiVersionsTool { handle }.into(),
     ]
 }
@@ -364,6 +366,8 @@ pub fn wiki_write_registrations(handle: Arc<WikiHandle>) -> Vec<ToolRegistration
         .into(),
         demos::AttachDemoTool(handle.clone()).into(),
         demos::PatchDemoTool(handle.clone()).into(),
+        excalidraw::AttachExcalidrawTool(handle.clone()).into(),
+        excalidraw::PatchExcalidrawTool(handle.clone()).into(),
         WikiDetachTool {
             handle: handle.clone(),
         }

@@ -279,6 +279,56 @@ impl CellKind for DemoCell {
     }
 }
 
+/// Drawing cell (Excalidraw): its Markdown is the `wiki-excalidraw` fence
+/// that names the scene, shows its title and carries the text of its elements.
+pub struct ExcalidrawCell;
+
+impl CellKind for ExcalidrawCell {
+    const NAME: &'static str = "excalidraw";
+    type Body = AttachmentBody;
+
+    fn decode(content: &str) -> Result<AttachmentBody> {
+        if content.trim().is_empty() {
+            return Ok(AttachmentBody::default());
+        }
+        let mut lines = content.lines().map(str::trim);
+        if lines
+            .next()
+            .map(|line| !line.starts_with("```wiki-excalidraw"))
+            != Some(false)
+        {
+            return Err(bad("a drawing cell is a wiki-excalidraw block"));
+        }
+        let uri = lines.next().unwrap_or_default();
+        let title = lines
+            .find(|line| line.to_ascii_lowercase().starts_with("title "))
+            .map(|line| line[6..].trim())
+            .unwrap_or("drawing")
+            .to_string();
+        let (entry_id, attachment_id) = uri
+            .strip_prefix("wiki-excalidraw://")
+            .and_then(attachment_of)
+            .ok_or_else(|| bad("a drawing cell points at a wiki attachment"))?;
+        Ok(AttachmentBody {
+            entry_id,
+            attachment_id,
+            filename: format!("{title}.excalidraw"),
+        })
+    }
+
+    fn encode(body: &AttachmentBody) -> Result<String> {
+        if body.attachment_id.trim().is_empty() {
+            return Ok(String::new());
+        }
+        Ok(crate::attachments::excalidraw_markdown_ref(
+            &body.entry_id,
+            &body.attachment_id,
+            &body.filename,
+            "",
+        ))
+    }
+}
+
 /// Quiz cell: one question, stored as MedQuiz keeps it (JSON). An empty cell
 /// stores an empty string and decodes to `None`. The body shows a filled quiz
 /// as Markdown, see [`cell_text`].
@@ -505,6 +555,10 @@ impl AttachmentInfo {
     pub fn is_demo(&self) -> bool {
         self.mime == crate::attachments::DEMO_MIME
     }
+
+    pub fn is_excalidraw(&self) -> bool {
+        self.mime == crate::attachments::EXCALIDRAW_MIME
+    }
 }
 
 /// An attachment reference found in Markdown: where it is and what it names.
@@ -523,6 +577,7 @@ fn references_in(entry_id: &str, text: &str, attachments: &[AttachmentInfo]) -> 
     for (kind, prefix) in [
         (ImageCell::NAME, "wiki-attach://"),
         (DemoCell::NAME, "wiki-demo://"),
+        (ExcalidrawCell::NAME, "wiki-excalidraw://"),
     ] {
         let mut at = 0;
         while let Some(start) = text[at..].find(prefix) {
@@ -557,6 +612,12 @@ fn references_in(entry_id: &str, text: &str, attachments: &[AttachmentInfo]) -> 
                 continue;
             };
             let filename = info.filename.clone();
+            let kind = match (kind, info.mime.as_str()) {
+                // A stored cell takes the kind of the attachment it owns.
+                (ImageCell::NAME, crate::attachments::DEMO_MIME) => DemoCell::NAME,
+                (ImageCell::NAME, crate::attachments::EXCALIDRAW_MIME) => ExcalidrawCell::NAME,
+                _ => kind,
+            };
             found.push(Reference {
                 from,
                 to: end,
@@ -577,6 +638,7 @@ fn references_in(entry_id: &str, text: &str, attachments: &[AttachmentInfo]) -> 
 fn reference_markdown(kind: &str, body: &AttachmentBody) -> String {
     match kind {
         DemoCell::NAME => DemoCell::encode(body),
+        ExcalidrawCell::NAME => ExcalidrawCell::encode(body),
         _ => ImageCell::encode(body),
     }
     .unwrap_or_default()
@@ -591,11 +653,11 @@ fn is_standalone(text: &str, from: usize, to: usize) -> bool {
 }
 
 /// The span of the block a reference belongs to: the line it is on, or for a
-/// demo the whole fence from its opening line to its closing one.
+/// demo or drawing the whole fence from its opening line to its closing one.
 fn block_span(content: &str, kind: &str, from: usize, to: usize) -> (usize, usize) {
-    if kind == DemoCell::NAME {
+    if matches!(kind, DemoCell::NAME | ExcalidrawCell::NAME) {
         let open = content[..from]
-            .rmatch_indices("\n```wiki-demo")
+            .rmatch_indices("\n```")
             .next()
             .map(|(at, _)| at + 1)
             .unwrap_or(0);
@@ -615,7 +677,7 @@ fn block_span(content: &str, kind: &str, from: usize, to: usize) -> (usize, usiz
     }
 }
 
-/// Turn a body of Markdown into cells. A demo block, or an image that stands
+/// Turn a body of Markdown into cells. A demo or drawing block, or an image that stands
 /// on its own line, becomes a cell of its kind in the flow of the entry. An
 /// image written inside a sentence stays in the Markdown, and the attachment
 /// is owned by a stored image cell instead. Attachments the text never names
@@ -626,7 +688,8 @@ pub fn from_body(entry_id: &str, content: &str, attachments: &[AttachmentInfo]) 
     let mut inline = Vec::new();
     let references = references_in(entry_id, content, attachments);
     for reference in &references {
-        if reference.kind != DemoCell::NAME && !is_standalone(content, reference.from, reference.to)
+        if !matches!(reference.kind, DemoCell::NAME | ExcalidrawCell::NAME)
+            && !is_standalone(content, reference.from, reference.to)
         {
             inline.push(reference.clone());
             continue;
@@ -660,6 +723,8 @@ pub fn from_body(entry_id: &str, content: &str, attachments: &[AttachmentInfo]) 
         }
         let kind = if info.is_demo() {
             DemoCell::NAME
+        } else if info.is_excalidraw() {
+            ExcalidrawCell::NAME
         } else {
             ImageCell::NAME
         };
@@ -868,6 +933,7 @@ pub const CELL_KINDS: &[&str] = &[
     PlanCell::NAME,
     ImageCell::NAME,
     DemoCell::NAME,
+    ExcalidrawCell::NAME,
     QuizCell::NAME,
     AgentCell::NAME,
 ];
@@ -881,6 +947,7 @@ pub enum CellBody {
     Plan(PlanBody),
     Image(AttachmentBody),
     Demo(AttachmentBody),
+    Excalidraw(AttachmentBody),
     Quiz(Option<crate::quiz::Quiz>),
     Agent(AgentBody),
 }
@@ -894,6 +961,7 @@ impl CellBody {
             PlanCell::NAME => Ok(Self::Plan(PlanCell::decode(content)?)),
             ImageCell::NAME => Ok(Self::Image(ImageCell::decode(content)?)),
             DemoCell::NAME => Ok(Self::Demo(DemoCell::decode(content)?)),
+            ExcalidrawCell::NAME => Ok(Self::Excalidraw(ExcalidrawCell::decode(content)?)),
             QuizCell::NAME => Ok(Self::Quiz(QuizCell::decode(content)?)),
             AgentCell::NAME => Ok(Self::Agent(AgentCell::decode(content)?)),
             // 没有已知类型认领的正文都按 Markdown 读。
@@ -909,6 +977,7 @@ impl CellBody {
             Self::Plan(_) => PlanCell::NAME,
             Self::Image(_) => ImageCell::NAME,
             Self::Demo(_) => DemoCell::NAME,
+            Self::Excalidraw(_) => ExcalidrawCell::NAME,
             Self::Quiz(_) => QuizCell::NAME,
             Self::Agent(_) => AgentCell::NAME,
         }
@@ -919,7 +988,9 @@ impl CellBody {
             Self::Md(text) | Self::Note(text) => serde_json::json!(text),
             Self::Group(group) => serde_json::json!(group),
             Self::Plan(plan) => serde_json::json!(plan),
-            Self::Image(body) | Self::Demo(body) => serde_json::json!(body),
+            Self::Image(body) | Self::Demo(body) | Self::Excalidraw(body) => {
+                serde_json::json!(body)
+            }
             Self::Quiz(quiz) => serde_json::json!(quiz),
             Self::Agent(agent) => serde_json::json!(agent),
         }
@@ -953,6 +1024,9 @@ pub fn encode_json(kind: &str, body: &serde_json::Value) -> Option<Result<String
         DemoCell::NAME => serde_json::from_value::<AttachmentBody>(body.clone())
             .map_err(Into::into)
             .and_then(|owned| DemoCell::encode(&owned)),
+        ExcalidrawCell::NAME => serde_json::from_value::<AttachmentBody>(body.clone())
+            .map_err(Into::into)
+            .and_then(|owned| ExcalidrawCell::encode(&owned)),
         QuizCell::NAME => {
             if body.is_null() || body.as_object().is_some_and(|map| map.is_empty()) {
                 QuizCell::encode(&None)
@@ -1189,7 +1263,7 @@ pub fn default_dimensions(kind: &str) -> (f64, f64) {
         PlanCell::NAME => (768.0, 260.0),
         QuizCell::NAME => (768.0, 280.0),
         ImageCell::NAME => (768.0, 420.0),
-        DemoCell::NAME => (768.0, 480.0),
+        DemoCell::NAME | ExcalidrawCell::NAME => (768.0, 480.0),
         AgentCell::NAME => (768.0, 560.0),
         _ => (768.0, 220.0),
     }
@@ -1265,7 +1339,10 @@ pub fn auto_place_layout(
         x: Some(x.round()),
         y: Some(y.round()),
         width: Some(def_w),
-        height: if matches!(kind, GroupCell::NAME | DemoCell::NAME | AgentCell::NAME) {
+        height: if matches!(
+            kind,
+            GroupCell::NAME | DemoCell::NAME | ExcalidrawCell::NAME | AgentCell::NAME
+        ) {
             Some(def_h)
         } else {
             None
@@ -1627,6 +1704,60 @@ mod tests {
     }
 
     #[test]
+    fn a_drawing_cell_keeps_its_block_text_and_owns_its_attachment() {
+        const DRAWING: &str = "44444444-4444-4444-8444-444444444444";
+        let block = crate::attachments::excalidraw_markdown_ref(
+            ENTRY,
+            DRAWING,
+            "架构.excalidraw",
+            "入口\n出口",
+        );
+        let body = ExcalidrawCell::decode(&block).unwrap();
+        assert_eq!(body.attachment_id, DRAWING);
+        assert_eq!(body.filename, "架构.excalidraw");
+        let cell = cell("d1", ExcalidrawCell::NAME, &block);
+        assert_eq!(project([&cell]), block, "the text shows in the body");
+
+        let mut owned = attachments();
+        owned.push(AttachmentInfo {
+            id: DRAWING.into(),
+            mime: crate::attachments::EXCALIDRAW_MIME.into(),
+            filename: "架构.excalidraw".into(),
+        });
+        // A block in the whole-document editor is cut into a cell of its own.
+        let cut = from_body(ENTRY, &format!("前言\n\n{block}\n\n后记"), &owned);
+        assert_eq!(
+            cut.iter()
+                .filter(|cell| !cell.stored)
+                .map(|cell| cell.kind.as_str())
+                .collect::<Vec<_>>(),
+            vec!["md", ExcalidrawCell::NAME, "md"]
+        );
+        assert_eq!(
+            cut.iter()
+                .find(|cell| cell.kind == ExcalidrawCell::NAME)
+                .unwrap()
+                .content,
+            block
+        );
+        // An attachment the body never names gets a stored drawing cell.
+        let stored = from_body(ENTRY, "只有文字", &owned);
+        let drawing = stored
+            .iter()
+            .find(|cell| cell.kind == ExcalidrawCell::NAME)
+            .unwrap();
+        assert!(drawing.stored);
+        assert!(crate::attachments::references(
+            &drawing.content,
+            ENTRY,
+            ENTRY,
+            DRAWING
+        ));
+        assert!(ExcalidrawCell::decode("```wiki-demo\nwiki-demo://a/b\n```").is_err());
+        assert!(ExcalidrawCell::decode("```wiki-excalidraw\nnope\n```").is_err());
+    }
+
+    #[test]
     fn every_cell_kind_round_trips_an_empty_default() {
         let cases = [
             (MdCell::NAME, serde_json::json!("")),
@@ -1643,6 +1774,10 @@ mod tests {
             ),
             (
                 DemoCell::NAME,
+                serde_json::json!({"entry_id": "", "attachment_id": "", "filename": ""}),
+            ),
+            (
+                ExcalidrawCell::NAME,
                 serde_json::json!({"entry_id": "", "attachment_id": "", "filename": ""}),
             ),
             (QuizCell::NAME, serde_json::Value::Null),

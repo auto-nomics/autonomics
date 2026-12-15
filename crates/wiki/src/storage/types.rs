@@ -345,6 +345,13 @@ pub trait WikiAttachmentStorage: Send + Sync {
         filename: String,
         source: String,
     ) -> Result<AttachmentMeta>;
+    /// Persist a new, immutable Excalidraw scene (`.excalidraw` JSON).
+    async fn attach_excalidraw(
+        &self,
+        entry_id: uuid::Uuid,
+        filename: String,
+        source: String,
+    ) -> Result<AttachmentMeta>;
     /// 词条的全部附件(按创建时间升序)。
     async fn list_attachments(&self, entry_id: uuid::Uuid) -> Result<Vec<AttachmentMeta>>;
     /// 取附件元数据与内容;附件不存在返回 [`Error::NotFound`]。

@@ -12,7 +12,7 @@ export type CellKindDef = {
   insertable?: boolean;
 };
 
-/** An image or demo cell owns one attachment of its entry. */
+/** An image, demo or drawing cell owns one attachment of its entry. */
 export type AttachmentBody = { entry_id: string; attachment_id: string; filename: string };
 
 /** An agent cell references an existing agent in `agent.db` (handle only) plus
@@ -47,6 +47,7 @@ export const CELL_KINDS: CellKindDef[] = [
   { name: "plan", label: "计划", description: "带链接的步骤清单，可为每一步向 Agent 发任务。", emptyBody: () => ({ steps: [], notes: "" }) },
   { name: "image", label: "图片", description: "词条拥有的一张图片。", emptyBody: () => ({ entry_id: "", attachment_id: "", filename: "" }) },
   { name: "demo", label: "演示", description: "词条拥有的一个可运行的演示。", emptyBody: () => ({ entry_id: "", attachment_id: "", filename: "" }) },
+  { name: "excalidraw", label: "绘图", description: "用 Excalidraw 绘制流程图、架构图与示意图。", emptyBody: () => ({ entry_id: "", attachment_id: "", filename: "" }) },
   { name: "quiz", label: "题目", description: "一道 MedQuiz 格式的题目，可作答并判分。", emptyBody: () => null },
   { name: "agent", label: "Agent", description: "新建或引用一个 Agent 对话，编辑模式下可直接继续对话。", emptyBody: () => ({ agent_id: "", agent_path: "" }) },
 ];
@@ -54,16 +55,16 @@ export const CELL_KINDS: CellKindDef[] = [
 /** The kinds the insert menu offers. */
 export const INSERTABLE: CellKindDef[] = CELL_KINDS.filter(kind => kind.insertable !== false);
 
-/** The attachment an image or demo cell owns; `null` for any other kind. */
+/** The attachment an image, demo or drawing cell owns; `null` for any other kind. */
 export function attachmentOf(cell: { kind: string; body: unknown }): AttachmentBody | null {
-  if (cell.kind !== "image" && cell.kind !== "demo") return null;
+  if (cell.kind !== "image" && cell.kind !== "demo" && cell.kind !== "excalidraw") return null;
   const body = (cell.body ?? {}) as Partial<AttachmentBody>;
   if (!body.attachment_id) return null;
   return { entry_id: body.entry_id ?? "", attachment_id: body.attachment_id, filename: body.filename ?? "" };
 }
 
 /**
- * The Markdown an image or demo cell is shown by: the same reference a text
+ * The Markdown an image, demo or drawing cell is shown by: the same reference a text
  * cell would hold, so it renders, previews and plays the same way.
  */
 export function markdownOf(cell: { kind: string; body: unknown }): string {
@@ -72,6 +73,10 @@ export function markdownOf(cell: { kind: string; body: unknown }): string {
   if (cell.kind === "demo") {
     const title = owned.filename.replace(/\.tsx$/i, "");
     return ["```wiki-demo", `wiki-demo://${owned.entry_id}/${owned.attachment_id}`, `title ${title}`, "```"].join("\n");
+  }
+  if (cell.kind === "excalidraw") {
+    const title = owned.filename.replace(/\.excalidraw$/i, "");
+    return ["```wiki-excalidraw", `wiki-excalidraw://${owned.entry_id}/${owned.attachment_id}`, `title ${title}`, "```"].join("\n");
   }
   return `![${owned.filename}](` + `wiki-attach://${owned.entry_id}/${owned.attachment_id})`;
 }

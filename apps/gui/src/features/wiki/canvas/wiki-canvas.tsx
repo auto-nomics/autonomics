@@ -25,6 +25,7 @@ import {
 import { AgentCell } from "../agent-cell";
 import { QuizCellEditor, QuizView } from "../quiz-cell";
 import { DemoAttachment, DemoCellEditor } from "../demo-attachment";
+import { ExcalidrawCellEditor, ExcalidrawCellView } from "../excalidraw-cell";
 import { WikiMarkdownEditor } from "../markdown-editor";
 import {
   getCells,
@@ -185,6 +186,8 @@ export function WikiCanvas({
   onSaved: () => void;
   onStoredBridgeChange?: (bridge: StoredCellsBridge) => void;
 }) {
+  const onSavedRef = useRef(onSaved);
+  onSavedRef.current = onSaved;
   const wrapperRef = useRef<HTMLDivElement>(null);
   const [wrapperSize, setWrapperSize] = useState<{ width: number; height: number }>({ width: 1000, height: 700 });
 
@@ -606,7 +609,7 @@ export function WikiCanvas({
         latestRef.current = { mtime: saved.mtime, cells: saved.cells, edges: savedEdges };
         setDoc(saved);
         setEdges(savedEdges);
-        onSaved();
+        onSavedRef.current();
       } catch (cause) {
         toast.error((cause as Error).message);
         void fetchDocument();
@@ -629,14 +632,14 @@ export function WikiCanvas({
       }
       setDoc((prev) => (prev ? { ...prev, mtime: res.mtime, edges: res.edges } : prev));
       setEdges(res.edges);
-      onSaved();
+      onSavedRef.current();
     } catch (cause) {
       toast.error((cause as Error).message);
       void fetchDocument();
     } finally {
       writingRef.current = false;
     }
-  }, [entry.id, fetchDocument, onSaved]);
+  }, [entry.id, fetchDocument]);
 
   const queueCanvasPatch = useCallback(
     (patch: { layouts?: CellLayoutPatch[]; edgesUpsert?: CanvasEdgeInput[]; edgeIdsDelete?: string[] }, immediate = false) => {
@@ -692,7 +695,7 @@ export function WikiCanvas({
         setEdges(savedEdges);
         historyRef.current.push(snapshotOf(saved.cells, savedEdges));
         setHistoryTick((t) => t + 1);
-        onSaved();
+        onSavedRef.current();
         return saved;
       } catch (cause) {
         toast.error((cause as Error).message);
@@ -703,7 +706,7 @@ export function WikiCanvas({
         setSaving(false);
       }
     },
-    [entry.id, fetchDocument, flushCanvasPatch, onSaved, snapshotOf],
+    [entry.id, fetchDocument, flushCanvasPatch, snapshotOf],
   );
 
   // Apply local layout updates optimistically
@@ -887,7 +890,8 @@ export function WikiCanvas({
         setSelectedEdgeId(null);
         if (
           options?.openEditor !== false &&
-          (kind === "md" || kind === "note" || kind === "group" || (kind === "agent" && options?.body === undefined))
+          (kind === "md" || kind === "note" || kind === "group" || kind === "excalidraw"
+            || (kind === "agent" && options?.body === undefined))
         ) {
           if (kind === "md" || kind === "note") {
             editOpenRef.current = true;
@@ -909,7 +913,18 @@ export function WikiCanvas({
     editOpenRef.current = false;
     setCellDraft(entry.id, null);
     setEditingCellId(null);
+    // A drawing editor that opened maximized gives the viewport and focus back.
+    if (drawingMaximizedRef.current) {
+      drawingMaximizedRef.current = false;
+      exitMaximizeRef.current?.();
+    }
   }, [entry.id]);
+
+  // A drawing is edited at 1:1: inside a scaled canvas the editor's pointer
+  // coordinates would not match its own. Maximizing is declared below.
+  const drawingMaximizedRef = useRef(false);
+  const enterMaximizeRef = useRef<(cellId: string) => void>(() => {});
+  const exitMaximizeRef = useRef<((options?: { restoreViewport?: boolean; focusWrapper?: boolean }) => void) | null>(null);
 
   // Start editing a cell
   const startEditCell = useCallback(
@@ -933,9 +948,13 @@ export function WikiCanvas({
         editOpenRef.current = false;
         setCellDraft(entry.id, null);
       }
+      if (target.kind === "excalidraw" && viewMode === "canvas") {
+        drawingMaximizedRef.current = maximizedCellId !== cellId;
+        enterMaximizeRef.current(cellId);
+      }
       setEditingCellId(cellId);
     },
-    [entry.id, nodeRects, readonly, visibleCells, zoomToBBox],
+    [entry.id, maximizedCellId, nodeRects, readonly, viewMode, visibleCells, zoomToBBox],
   );
 
   // Update body of a single cell
@@ -1017,6 +1036,8 @@ export function WikiCanvas({
     [maximizedCellId, nodeRects, scheduleCameraFrame, viewMode, visibleCells],
   );
 
+  enterMaximizeRef.current = enterMaximize;
+
   const exitMaximize = useCallback(
     (options?: { restoreViewport?: boolean; focusWrapper?: boolean }) => {
       const shouldRestore = options?.restoreViewport !== false;
@@ -1035,6 +1056,7 @@ export function WikiCanvas({
     },
     [scheduleCameraFrame, viewMode],
   );
+  exitMaximizeRef.current = exitMaximize;
 
   const toggleMaximize = useCallback(
     (cellId: string) => {
@@ -1353,10 +1375,15 @@ export function WikiCanvas({
         return;
       }
 
+      const editingDrawing = Boolean(
+        editingCellId && visibleCells.some((c) => c.id === editingCellId && c.kind === "excalidraw"),
+      );
+
       if (
         isMaximizeKey &&
         !e.repeat &&
         maximizedCellId &&
+        !editingDrawing &&
         !editableActive &&
         (activeInCanvas || document.activeElement === document.body || !document.activeElement)
       ) {
@@ -2183,12 +2210,15 @@ export function WikiCanvas({
     };
   }, [scale, viewport.x, viewport.y, wrapperSize.height, wrapperSize.width]);
 
+  // Agent, demo and drawing cells stay mounted whatever the viewport shows:
+  // their content (a conversation, a sandbox, a rendered preview) is costly to rebuild.
   const renderedCells = useMemo(() => {
     return visibleCells.filter((cell, idx) => {
       const key = cellKey(cell, idx);
       if (
         cell.kind === "agent" ||
         cell.kind === "demo" ||
+        cell.kind === "excalidraw" ||
         editingCellId === cell.id ||
         maximizedCellId === cell.id ||
         selectedIds.has(cell.id)
@@ -2343,6 +2373,40 @@ export function WikiCanvas({
         />
       ) : (
         <p className="m-0 text-sm text-muted-foreground">空演示卡片，双击编写 TSX 演示源码</p>
+      );
+    }
+
+    if (cell.kind === "excalidraw") {
+      if (editingHere) {
+        return (
+          <ExcalidrawCellEditor
+            key={cell.id}
+            entryId={entry.id}
+            attachmentId={owned?.attachment_id}
+            initialFilename={owned?.filename}
+            saving={saving}
+            onCancel={closeEdit}
+            onSave={async (result) => {
+              const attachmentId = result.attachment.attachment_id ?? result.attachment.id ?? "";
+              const ok = await updateCellBody(cell.id, {
+                entry_id: entry.id,
+                attachment_id: attachmentId,
+                filename: result.attachment.filename,
+              });
+              if (ok) closeEdit();
+              return ok;
+            }}
+          />
+        );
+      }
+      return owned ? (
+        <ExcalidrawCellView
+          key={`${owned.entry_id}/${owned.attachment_id}`}
+          body={owned}
+          onEdit={() => startEditCell(cell.id)}
+        />
+      ) : (
+        <p className="m-0 text-sm text-muted-foreground" data-wiki-excalidraw-empty="">空绘图卡片，双击开始绘制</p>
       );
     }
 
@@ -2567,7 +2631,7 @@ export function WikiCanvas({
               isPanning={isHoldingSpace}
               zoomedOut={zoomedOut}
               readonly={readonly}
-              alwaysKeepLoaded={cell.kind === "agent" || cell.kind === "demo" || editingHere || isMaximized}
+              alwaysKeepLoaded={cell.kind === "agent" || cell.kind === "demo" || cell.kind === "excalidraw" || editingHere || isMaximized}
               onMeasuredHeight={handleMeasuredHeight}
               onPointerDownNode={handleNodePointerDown}
               onRequestPan={startPanDrag}

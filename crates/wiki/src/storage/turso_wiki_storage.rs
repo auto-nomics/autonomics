@@ -1699,6 +1699,23 @@ impl WikiAttachmentStorage for TursoWikiStorage {
         .await
     }
 
+    async fn attach_excalidraw(
+        &self,
+        entry_id: uuid::Uuid,
+        filename: String,
+        source: String,
+    ) -> Result<AttachmentMeta> {
+        crate::attachments::validate_excalidraw(&filename, &source)?;
+        self.store_attachment(
+            entry_id,
+            filename,
+            source.into_bytes(),
+            crate::attachments::EXCALIDRAW_MIME,
+            "excalidraw",
+        )
+        .await
+    }
+
     async fn list_attachments(&self, entry_id: uuid::Uuid) -> Result<Vec<AttachmentMeta>> {
         let conn = self.locked().await;
         let mut rows = conn
@@ -2353,9 +2370,9 @@ async fn protect_cell_anchors(
     Ok(())
 }
 
-/// Cut any standalone `wiki-demo` fence or `wiki-attach://` image out of
-/// non-stored Markdown cells on write so agent/legacy Markdown edits always
-/// materialize real `demo` / `image` cells immediately.
+/// Cut any standalone `wiki-demo` / `wiki-excalidraw` fence or `wiki-attach://`
+/// image out of non-stored Markdown cells on write so agent/legacy Markdown
+/// edits always materialize real `demo` / `excalidraw` / `image` cells.
 async fn split_embedded_cells_in_txn(
     conn: &Connection,
     entry_id: &str,
@@ -2366,7 +2383,9 @@ async fn split_embedded_cells_in_txn(
     let needs_split = cells.iter().any(|cell| {
         !cell.stored
             && cell.kind == crate::cells::MdCell::NAME
-            && (cell.content.contains("```wiki-demo") || cell.content.contains("](wiki-attach://"))
+            && (cell.content.contains("```wiki-demo")
+                || cell.content.contains("```wiki-excalidraw")
+                || cell.content.contains("](wiki-attach://"))
     });
     if !needs_split {
         return Ok(cells);
@@ -2390,7 +2409,9 @@ async fn split_embedded_cells_in_txn(
             continue;
         }
         if cell.kind == crate::cells::MdCell::NAME
-            && (cell.content.contains("```wiki-demo") || cell.content.contains("](wiki-attach://"))
+            && (cell.content.contains("```wiki-demo")
+                || cell.content.contains("```wiki-excalidraw")
+                || cell.content.contains("](wiki-attach://"))
         {
             let mut pieces = crate::cells::from_body(entry_id, &cell.content, &attachments);
             if let Some(piece) = pieces
@@ -2590,7 +2611,8 @@ async fn split_embedded_attachments(conn: &Connection) -> Result<()> {
             "SELECT c.entry_id, c.id FROM wiki_cells c
              JOIN entries e ON e.id = c.entry_id
              WHERE e.deleted_at IS NULL AND c.kind = 'md' AND c.stored = 0
-               AND (c.content LIKE '%```wiki-demo%' OR c.content LIKE '%](wiki-attach://%')
+               AND (c.content LIKE '%```wiki-demo%' OR c.content LIKE '%```wiki-excalidraw%'
+                 OR c.content LIKE '%](wiki-attach://%')
              ORDER BY c.entry_id, c.position",
             (),
         )

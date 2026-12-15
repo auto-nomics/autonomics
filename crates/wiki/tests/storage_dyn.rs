@@ -189,6 +189,20 @@ impl WikiAttachmentStorage for FakeStorage {
         Ok(meta)
     }
 
+    async fn attach_excalidraw(
+        &self,
+        entry_id: uuid::Uuid,
+        filename: String,
+        source: String,
+    ) -> Result<AttachmentMeta> {
+        wiki::attachments::validate_excalidraw(&filename, &source)?;
+        let mut meta = self
+            .attach_image(entry_id, filename, source.into_bytes())
+            .await?;
+        meta.mime = wiki::attachments::EXCALIDRAW_MIME.into();
+        Ok(meta)
+    }
+
     async fn list_attachments(&self, _entry_id: uuid::Uuid) -> Result<Vec<AttachmentMeta>> {
         Ok(Vec::new())
     }
