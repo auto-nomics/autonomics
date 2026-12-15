@@ -6,14 +6,13 @@ const codeSelector = 'pre > code[class~="language-wiki-demo" i]';
 
 type MountedBlock = { host: HTMLElement; source: string; key: number; wasHidden: HTMLElement["hidden"] };
 
-export function WikiVisualBlocks({ root, splitPreview = false }: {
+export function WikiVisualBlocks({ root }: {
   root: RefObject<HTMLElement | null>;
-  splitPreview?: boolean;
 }) {
   const [blocks, setBlocks] = useState<MountedBlock[]>([]);
 
   useLayoutEffect(() => {
-    const container = splitPreview ? root.current?.querySelector(".vditor-preview") : root.current;
+    const container = root.current;
     if (!container) return;
     const mounts = new Map<HTMLElement, MountedBlock>();
     let key = 0;
@@ -64,7 +63,7 @@ export function WikiVisualBlocks({ root, splitPreview = false }: {
       observer.disconnect();
       for (const [pre, mount] of mounts) detach(pre, mount);
     };
-  }, [root, splitPreview]);
+  }, [root]);
 
   return blocks.map(({ host, source, key }) => createPortal(<WikiDemoBlock source={source} />, host, key));
 }

@@ -579,15 +579,15 @@ try {
   const mdCell = lone.locator('[data-cell-kind="md"]');
   // Double-clicking the cell's text opens the editor too; double-clicking a link does not.
   await mdCell.locator('.wiki-md p').first().dblclick();
-  await mdCell.locator('.wiki-vditor').waitFor({ timeout: 20_000 });
-  await mdCell.getByRole('button', { name: '取消', exact: true }).click();
-  await mdCell.locator('.wiki-vditor').waitFor({ state: 'detached' });
+  await mdCell.locator('.wiki-md-editor').waitFor({ timeout: 20_000 });
+  await mdCell.locator('button[title="取消编辑"]').click();
+  await mdCell.locator('.wiki-md-editor').waitFor({ state: 'detached' });
   // Cancelling closes the editor; the cell stays selected, as in a notebook.
   assert.equal(await mdCell.getAttribute('data-cell-state'), 'command');
   await mdCell.getByRole('button', { name: '编辑', exact: true }).click();
-  await mdCell.locator('.wiki-vditor').waitFor({ timeout: 20_000 });
-  await mdCell.getByRole('button', { name: '保存 cell', exact: true }).click();
-  await mdCell.locator('.wiki-vditor').waitFor({ state: 'detached', timeout: 20_000 });
+  await mdCell.locator('.wiki-md-editor').waitFor({ timeout: 20_000 });
+  await mdCell.locator('button[title="保存 (Shift+Enter)"]').click();
+  await mdCell.locator('.wiki-md-editor').waitFor({ state: 'detached', timeout: 20_000 });
   assert.equal(doc.cells[0].kind, 'md');
   assert.equal(doc.cells[0].body.trim(), ENTRY.content.split('\n\n- [ ] 复核结论')[0], 'the Markdown cell saved its own text');
 

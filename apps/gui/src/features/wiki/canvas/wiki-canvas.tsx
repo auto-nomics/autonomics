@@ -25,7 +25,7 @@ import {
 import { AgentCell } from "../agent-cell";
 import { QuizCellEditor, QuizView } from "../quiz-cell";
 import { DemoAttachment, DemoCellEditor } from "../demo-attachment";
-import { VditorEditor } from "../vditor-editor";
+import { WikiMarkdownEditor } from "../markdown-editor";
 import {
   getCells,
   patchCanvas,
@@ -139,7 +139,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   if (target.isContentEditable) return true;
   const tag = target.tagName;
-  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(target.closest(".vditor"));
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(target.closest(".wiki-md-editor"));
 }
 
 function loadSavedViewport(entryId: string): ViewportState | null {
@@ -206,6 +206,10 @@ export function WikiCanvas({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [editingCellId, setEditingCellId] = useState<string | null>(null);
+  const editingCellIdRef = useRef<string | null>(null);
+  editingCellIdRef.current = editingCellId;
+  const editSessionKeyRef = useRef(0);
+  const uploadInsertChainRef = useRef<Promise<void>>(Promise.resolve());
   const [editingEdgeId, setEditingEdgeId] = useState<string | null>(null);
   const [maximizedCellId, setMaximizedCellId] = useState<string | null>(null);
   const preMaximizeViewportRef = useRef<ViewportState | null>(null);
@@ -671,9 +675,19 @@ export function WikiCanvas({
       writingRef.current = true;
       setSaving(true);
       try {
+        const prevCells = latestRef.current.cells;
         const saved = await putCells(entry.id, latestRef.current.mtime, nextCells, nextEdges);
         const savedEdges = saved.edges ?? [];
         latestRef.current = { mtime: saved.mtime, cells: saved.cells, edges: savedEdges };
+        const curEditId = editingCellIdRef.current;
+        if (curEditId && isTransientId(curEditId)) {
+          const prevIdx = prevCells.findIndex((c) => c.id === curEditId);
+          const materialized = prevIdx >= 0 ? saved.cells[prevIdx] : undefined;
+          if (materialized?.id && materialized.id !== curEditId) {
+            editingCellIdRef.current = materialized.id;
+            setEditingCellId(materialized.id);
+          }
+        }
         setDoc(saved);
         setEdges(savedEdges);
         historyRef.current.push(snapshotOf(saved.cells, savedEdges));
@@ -846,7 +860,28 @@ export function WikiCanvas({
           ]
         : undefined;
 
-      const saved = await writeCells([...flow.map(outgoingCell), created, ...stored.map(outgoingCell)], nextEdges);
+      const currentRects = resolveCellRects(current.cells, measuredHeightsRef.current);
+      const materializeLayout = (cell: WikiCell, idx: number): PutCellInput => {
+        const out = outgoingCell(cell);
+        if (out.layout && typeof out.layout.x === "number" && typeof out.layout.y === "number") {
+          return out;
+        }
+        const r = currentRects.get(cellKey(cell, idx));
+        if (!r) return out;
+        return {
+          ...out,
+          layout: {
+            x: Math.round(r.x),
+            y: Math.round(r.y),
+            width: Math.round(r.width),
+            height: cell.layout?.height ?? null,
+            color: cell.layout?.color ?? "",
+            z_index: cell.layout?.z_index ?? 0,
+            collapsed: Boolean(cell.layout?.collapsed),
+          },
+        };
+      };
+      const saved = await writeCells([...flow.map(materializeLayout), created, ...stored.map(outgoingCell)], nextEdges);
       if (saved) {
         setSelectedIds(new Set([newId]));
         setSelectedEdgeId(null);
@@ -856,6 +891,7 @@ export function WikiCanvas({
         ) {
           if (kind === "md" || kind === "note") {
             editOpenRef.current = true;
+            editSessionKeyRef.current += 1;
             const initialText = String(options?.body ?? "");
             setDraft(initialText);
             setCellDraft(entry.id, initialText);
@@ -889,6 +925,7 @@ export function WikiCanvas({
       }
       if (target.kind === "md" || target.kind === "note") {
         editOpenRef.current = true;
+        editSessionKeyRef.current += 1;
         const text = String(target.body ?? "");
         setDraft(text);
         setCellDraft(entry.id, text);
@@ -924,19 +961,29 @@ export function WikiCanvas({
     }
   }, [closeEdit, editingCellId, updateCellBody]);
 
-  // Image upload while editing Markdown/Note creates an adjacent Image cell
+  // Image upload while editing Markdown/Note creates an adjacent Image cell.
+  // Chained so multi-image pastes serialize cleanly without colliding on writeCells.
   const handleEditorUploadedImage = useCallback(
-    async (meta: { attachment_id?: string; id?: string; filename: string }) => {
+    (meta: { attachment_id?: string; id?: string; filename: string }) => {
       const attachmentId = meta.attachment_id ?? meta.id ?? "";
-      if (!attachmentId || !editingCellId) return;
-      const anchor = nodeRects.get(editingCellId);
-      const pos: Point = anchor ? { x: anchor.x + anchor.width + 40, y: anchor.y } : { x: 0, y: 0 };
-      await createCellAt("image", pos, {
-        body: { entry_id: entry.id, attachment_id: attachmentId, filename: meta.filename },
-        openEditor: false,
-      });
+      if (!attachmentId) return;
+      const run = async () => {
+        const activeId = editingCellIdRef.current;
+        const current = latestRef.current;
+        if (!activeId || !current) return;
+        const rects = resolveCellRects(current.cells, measuredHeightsRef.current);
+        const anchor = rects.get(activeId);
+        const pos: Point = anchor ? { x: anchor.x + anchor.width + 40, y: anchor.y } : { x: 0, y: 0 };
+        await createCellAt("image", pos, {
+          body: { entry_id: entry.id, attachment_id: attachmentId, filename: meta.filename },
+          openEditor: false,
+        });
+      };
+      const next = uploadInsertChainRef.current.then(run, run);
+      uploadInsertChainRef.current = next.then(() => undefined, () => undefined);
+      return next;
     },
-    [createCellAt, editingCellId, entry.id, nodeRects],
+    [createCellAt, entry.id],
   );
 
   // Hyprland-style window maximize: focus the cell at 1:1 scale and expand it in-place
@@ -2299,13 +2346,13 @@ export function WikiCanvas({
       );
     }
 
-    // `md` and `note` share the full Markdown / Vditor editing experience;
+    // `md` and `note` share the native CodeMirror 6 live-preview Markdown editor;
     // Save / Cancel actions hang in the unified top cell chrome bar.
     if (editingHere) {
       return (
         <div className={isFullscreen ? "flex min-h-0 flex-1 flex-col" : "flex min-h-48 flex-col"}>
-          <VditorEditor
-            key={cell.id}
+          <WikiMarkdownEditor
+            key={editSessionKeyRef.current}
             entryId={entry.id}
             initialContent={draft}
             getContent={() => draftRef.current}

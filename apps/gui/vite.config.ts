@@ -48,10 +48,6 @@ export default defineConfig({
           const license = fs.readFileSync(path.resolve(import.meta.dirname, "node_modules/monaco-editor/LICENSE"), "utf8");
           output.code = `/*!\n${license}\n*/\n` + output.code;
         }
-        if (output.type === "chunk" && Object.keys(output.modules).some(id => id.includes("/node_modules/vditor/"))) {
-          const license = fs.readFileSync(path.resolve(import.meta.dirname, "node_modules/vditor/LICENSE"), "utf8");
-          output.code = `/*! Vditor\n${license}\n*/\n` + output.code;
-        }
       }
     },
   }],

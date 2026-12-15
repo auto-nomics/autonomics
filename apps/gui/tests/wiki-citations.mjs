@@ -373,7 +373,7 @@ try {
 
   // ── the cell editor: same marks, source preserved, same navigation ──
   await openCellEditor(wiki);
-  const editorBody = wiki.locator('[contenteditable="true"].vditor-reset:visible').first();
+  const editorBody = wiki.locator('.wiki-md-editor .cm-content').first();
   const editorGroups = editorBody.locator('sup.md-citation-group[data-wiki-link-source]');
   await editorGroups.nth(2).waitFor({ timeout: 15_000 });
   assert.deepEqual(await editorGroups.allTextContents(), GROUPS, 'editor shows the same reference marks');
@@ -391,6 +391,7 @@ try {
   await editorGroups.nth(3).waitFor();
 
   // Typing and converting back to Markdown keeps every original citekey.
+  await editorBody.click();
   await editorBody.press('Control+End');
   await page.keyboard.type(' 引文校对。');
   const draft = await page.waitForFunction(async owner => {
@@ -410,7 +411,7 @@ try {
 
   await backToWiki();
   const saveResponse = page.waitForResponse(response => response.url().endsWith('/entries/entry-1/cells') && response.request().method() === 'PUT');
-  await wiki.getByRole('button', { name: '保存 cell', exact: true }).click();
+  await wiki.locator('button[title="保存 (Shift+Enter)"]').click();
   await saveResponse;
   for (const source of SOURCES) assert.ok(savedContent.includes(source), `saved Markdown keeps ${source}`);
   assert.ok(savedContent.includes('引文校对。'));

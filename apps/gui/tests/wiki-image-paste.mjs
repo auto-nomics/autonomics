@@ -82,8 +82,8 @@ async function mount(page, native = false) {
   await openCellEditor(first(page));
 }
 const first = page => page.locator('[data-wiki-pane="first"]');
-const saveButton = page => first(page).getByRole('button', { name: '保存 cell', exact: true });
-const content = page => first(page).locator('.vditor-ir [contenteditable="true"]');
+const saveButton = page => first(page).locator('button[title="保存 (Shift+Enter)"]');
+const content = page => first(page).locator('.wiki-md-editor .cm-content');
 const draft = page => cellDraft(page, owner);
 async function paste(page, names, variant = 'items', target = content(page)) {
   return target.evaluate((el, { names, variant, pngBase64 }) => {
@@ -99,8 +99,10 @@ async function paste(page, names, variant = 'items', target = content(page)) {
 /** Every upload has finished, so the cell can be saved. */
 async function settled(page) {
   await saveButton(page).waitFor();
-  await page.waitForFunction(() => [...document.querySelectorAll('[data-wiki-pane="first"] button')]
-    .some(button => button.textContent.trim() === '保存 cell' && !button.disabled));
+  await page.waitForFunction(() => {
+    const button = document.querySelector('[data-wiki-pane="first"] button[title="保存 (Shift+Enter)"]');
+    return Boolean(button && !button.disabled);
+  });
 }
 
 try {
@@ -129,7 +131,7 @@ try {
   assert.ok(text.includes('保留原有文字') && text.includes('最后一段'), text);
   assert.deepEqual(entry.cells.map(cell => cell.kind), ['md', 'image']);
   assert.ok(entry.cells[1].body.attachment_id, 'the cell names the attachment it owns');
-  await first(page).locator('.wiki-vditor').waitFor({ state: 'visible' });
+  await first(page).locator('.wiki-md-editor').waitFor({ state: 'visible' });
 
   // Items-only clipboard, ordered multi-image insertion, and edits while
   // uploading: the cell cannot be saved until every upload has finished.
@@ -148,8 +150,8 @@ try {
   assert.ok(edited.includes('保留原有文字') && edited.includes('上传期间继续编辑'), edited);
   assert.ok(!edited.includes('wiki-attach') && !edited.includes('wiki-image-upload:'), edited);
 
-  // Images can be pasted while a rendered paragraph is the event target.
-  const preview = content(page).locator('p').filter({ hasText: '保留原有文字' });
+  // Images can be pasted while a rendered line is the event target.
+  const preview = content(page).locator('.cm-line').filter({ hasText: '保留原有文字' });
   assert.equal(await paste(page, ['preview.png'], 'files', preview), true);
   await until(() => entry.cells.length === 5);
   assert.equal(entry.cells[4].body.filename, 'preview.png');
@@ -188,7 +190,7 @@ try {
   assert.equal(entry.cells.length, 7, 'a cancelled upload leaves no cell');
 
   await saveButton(page).click();
-  await first(page).locator('.wiki-vditor').waitFor({ state: 'detached' });
+  await first(page).locator('.wiki-md-editor').waitFor({ state: 'detached' });
   assert.ok(entry.content.includes('普通文本粘贴') && entry.content.includes('上传期间继续编辑'), entry.content);
   assert.ok(!entry.content.includes('wiki-image-upload:'), entry.content);
   // Shown image cells are part of the entry body.
@@ -201,8 +203,8 @@ try {
   await openCellEditor(first(page));
   hold = true;
   await paste(page, ['closed.png']); await until(() => gates.length === 1);
-  await first(page).getByRole('button', { name: '取消', exact: true }).click();
-  await first(page).locator('.wiki-vditor').waitFor({ state: 'detached' });
+  await first(page).locator('button[title="取消编辑"]').click();
+  await first(page).locator('.wiki-md-editor').waitFor({ state: 'detached' });
   assert.equal(await draft(page), undefined, 'closing the cell releases its draft');
   gates.pop()(); hold = false;
   await page.waitForTimeout(400);
@@ -218,7 +220,7 @@ try {
   await native.waitForFunction(() => [...document.querySelectorAll('[data-wiki-pane="first"] img')].some(img => img.alt === 'desktop.png' && img.naturalWidth > 0));
   const upload = await native.evaluate(() => window.nativeCalls.find(call => call.command === 'upload_wiki_image'));
   assert.equal(upload.args.dataBase64, pngBase64);
-  for (const [mode, selector] of [['ir', '.vditor-ir [contenteditable="true"]'], ['sv', '.vditor-sv']]) {
+  for (const [mode, selector] of [['ir', '.wiki-md-editor[data-wiki-editor-mode="ir"] .cm-content'], ['sv', '.wiki-md-editor[data-wiki-editor-mode="sv"] .cm-content']]) {
     await native.keyboard.press(`Alt+Control+${mode === 'ir' ? '8' : '9'}`);
     await first(native).locator(selector).waitFor({ state: 'visible' });
   }

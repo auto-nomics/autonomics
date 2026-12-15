@@ -1,6 +1,6 @@
 /**
  * Click routing for links rendered inside wiki content (reading view and
- * the Vditor editor). Registered in the capture phase on the content root.
+ * the native Markdown editor). Registered in the capture phase on the content root.
  *
  *  - `bib://ARTICLE_ID` / `wiki://ENTRY_ID` resource links open the
  *    matching record or entry inside the app (a bare `bib://` link opens

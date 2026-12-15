@@ -290,10 +290,10 @@ try {
 
   // ── the cell editor keeps the raw $$…$$ source ──
   await openCellEditor(wiki);
-  await wiki.locator('.vditor-ir .katex').first().waitFor();
+  await wiki.locator('.wiki-md-editor .katex').first().waitFor();
   const draft = await cellDraft(page, 'entry-1');
   assert.ok(draft.includes('$$') && draft.includes('E = mc^2'), `math is edited as raw $$ source: ${draft}`);
-  await wiki.getByRole('button', { name: '取消', exact: true }).click();
+  await wiki.locator('button[title="取消编辑"]').click();
 
   assert.deepEqual(errors, []);
   console.log('wiki katex: ok');

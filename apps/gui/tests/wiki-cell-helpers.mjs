@@ -31,6 +31,7 @@ export async function cellsRoute(entry, route) {
     entry.cells = body.cells.map((cell, index) => ({
       id: cell.id || `cell-${index}-${Math.random().toString(36).slice(2, 8)}`, position: index, kind: cell.kind, body: cell.body,
       stored: Boolean(cell.stored),
+      ...(cell.layout ? { layout: cell.layout } : {}),
     }));
     entry.mtime += 1;
     entry.content = entry.cells.filter(cell => !cell.stored).map(cell => cellText(cell).trim()).join('\n\n');
@@ -45,14 +46,26 @@ export const mdCell = pane => pane.locator('[data-cell-kind="md"]').first();
 
 /** Open the pane's Markdown cell in its editor. */
 export async function openCellEditor(pane) {
-  await mdCell(pane).getByRole('button', { name: '编辑', exact: true }).click();
-  await pane.locator('.wiki-vditor').waitFor();
+  const cell = mdCell(pane);
+  await cell.waitFor();
+  const label = cell.locator('.wiki-canvas-node-label');
+  if (await label.count()) {
+    await label.dblclick({ force: true });
+  } else {
+    await cell.getByRole('button', { name: '编辑', exact: true }).click();
+  }
+  await pane.locator('.wiki-md-editor').waitFor();
 }
 
 /** Save the open cell and wait for the editor to close. */
 export async function saveCell(pane) {
-  await pane.getByRole('button', { name: '保存 cell', exact: true }).click();
-  await pane.locator('.wiki-vditor').waitFor({ state: 'detached' });
+  const canvasSave = pane.locator('button[title="保存 (Shift+Enter)"]');
+  if (await canvasSave.count()) {
+    await canvasSave.click();
+  } else {
+    await pane.getByRole('button', { name: '保存 cell', exact: true }).click();
+  }
+  await pane.locator('.wiki-md-editor').waitFor({ state: 'detached' });
 }
 
 /** The Markdown currently being edited for an entry; `undefined` when no cell is open. */

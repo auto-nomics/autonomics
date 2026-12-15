@@ -11,8 +11,8 @@ export function createCitationNumbering() {
   };
 }
 
-// Comark needs separate tokens for tags and their contents. Vditor joins them
-// into HTML and keeps the original Markdown on the enclosing superscript.
+// Comark needs separate tokens for tags and their contents. The native
+// CodeMirror live-preview editor joins them into HTML on the enclosing superscript.
 export function citationParts(group: string, numberOf: ReturnType<typeof createCitationNumbering>) {
   const refs = group.split(/[ \t]*;[ \t]*@/).map(key => ({ key, number: numberOf(key) }));
   const parts: { type: "html_inline" | "text"; content: string }[] = [];

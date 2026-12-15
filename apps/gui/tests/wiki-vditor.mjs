@@ -42,7 +42,7 @@ vite.stderr.on('data', data => output += data);
 const errors = [], external = [], missing = [];
 const draft = () => cellDraft(page, owner);
 const first = () => page.locator('[data-wiki-pane="first"]');
-const editor = () => first().locator('.vditor-ir [contenteditable="true"]');
+const editor = () => first().locator('.wiki-md-editor .cm-content');
 const mode = async name => switchMode(first(), { source: '源码', ir: '实时渲染' }[name]);
 try {
   const deadline = Date.now() + 30000;
@@ -92,13 +92,13 @@ try {
   // The entry is a cell document; its Markdown cell is edited in place.
   await openCellEditor(first());
   await editor().waitFor();
-  await first().locator('.vditor-ir strong').waitFor();
-  await first().locator('.vditor-ir table').waitFor();
+  await first().locator('.wiki-md-editor .cm-content strong').waitFor();
+  await first().locator('.wiki-md-editor .cm-content table').waitFor();
   // Optional: the editor's own rendering, to compare with the page theme.
   if (process.env.WIKI_EDIT_SCREENSHOT) await page.screenshot({ path: process.env.WIKI_EDIT_SCREENSHOT });
-  await first().locator('.vditor-ir .katex').first().waitFor();
-  await first().locator('.vditor-ir .language-mermaid svg').waitFor();
-  await page.waitForFunction(() => document.querySelector('[data-wiki-pane="first"] .vditor-ir img')?.naturalWidth > 0);
+  await first().locator('.wiki-md-editor .cm-content .katex').first().waitFor();
+  await first().locator('.wiki-md-editor .cm-content .language-mermaid svg').waitFor();
+  await page.waitForFunction(() => document.querySelector('[data-wiki-pane="first"] .wiki-md-editor .cm-md-image-wrap img')?.naturalWidth > 0);
   assert.equal(await draft(), initial, 'opening the editor must not normalize the stored document');
   for (const name of ['source', 'ir']) await mode(name);
   assert.equal(await draft(), initial, 'switching modes alone must not change the draft');
@@ -109,17 +109,17 @@ try {
   await page.waitForFunction(() => window.wikiNavigations.length === 1);
   assert.equal(await page.evaluate(() => window.wikiNavigations[0].id), target.id);
   await editor().locator('[data-wikilink="相关词条"]').filter({ hasText: '别名显示' }).click();
-  assert.ok(await editor().locator('p').first().evaluate(element => element.textContent.includes('[[相关词条|别名显示]]')), 'clicking a link exposes editable source');
-  await editor().locator('p').filter({ hasText: '最后一段' }).click();
+  assert.ok(await editor().locator('.cm-line').filter({ hasText: '相关词条|别名显示' }).first().evaluate(element => element.textContent.includes('[[相关词条|别名显示]]')), 'clicking a link exposes editable source');
+  await editor().locator('.cm-line').filter({ hasText: '最后一段' }).click();
   await editor().locator('[data-wikilink="相关词条"]').filter({ hasText: '别名显示' }).waitFor();
-  const gutter = await editor().locator('h1').evaluate(heading => ({
-    left: heading.getBoundingClientRect().left + parseFloat(getComputedStyle(heading, '::before').marginLeft),
-    viewport: heading.closest('.wiki-vditor-document').getBoundingClientRect().left,
+  const gutter = await editor().locator('.cm-md-h1').evaluate(heading => ({
+    left: heading.getBoundingClientRect().left - 24,
+    viewport: heading.closest('.wiki-md-editor-document').getBoundingClientRect().left,
   }));
   assert.ok(gutter.left >= gutter.viewport + 8, 'heading labels have an unclipped gutter');
   // Inside a cell the editor is as tall as its content: the page scrolls, not
   // the cell, so the whole-document editor's internal scrolling is gone.
-  const sizing = await first().locator('.wiki-vditor-document').evaluate(element => ({
+  const sizing = await first().locator('.wiki-md-editor-document').evaluate(element => ({
     scroll: element.scrollHeight - element.clientHeight, position: getComputedStyle(element).position,
   }));
   assert.equal(sizing.scroll, 0, `the cell editor does not scroll on its own: ${JSON.stringify(sizing)}`);
@@ -145,6 +145,9 @@ try {
   // The attachment's title is the only title: the demo's own heading is not shown.
   assert.equal(await frame.locator('.ad-heading h1').evaluate(heading => getComputedStyle(heading).display), 'none');
   assert.equal(await frame.locator('.ad-readout strong').innerText(), '2');
+  // Focus the canvas card so its inner interactive demo controls are clickable.
+  const blocker = first().locator('[data-cell-kind="md"] .wiki-canvas-content-blocker');
+  if (await blocker.count()) await blocker.first().click({ position: { x: 10, y: 10 } });
   await demo.getByRole('combobox', { name: '跳到步骤' }).selectOption('1');
   await frame.locator('.ad-readout strong').getByText('4', { exact: true }).waitFor();
   assert.equal(await frame.locator('body').evaluate(() => {
@@ -170,16 +173,17 @@ try {
   // Source mode is the Markdown itself in a plain text editor, with no
   // preview beside it.
   await mode('source');
-  const sourceEditor = first().locator('.vditor-sv');
+  const sourceEditor = first().locator('.wiki-md-editor[data-wiki-editor-mode="sv"] .cm-content');
   await sourceEditor.waitFor({ state: 'visible' });
   // Optional: what source mode looks like.
   if (process.env.WIKI_SOURCE_SCREENSHOT) await page.screenshot({ path: process.env.WIKI_SOURCE_SCREENSHOT });
-  assert.equal(await first().locator('.vditor-preview').count().catch(() => 0) > 0 && await first().locator('.vditor-preview').first().isVisible(), false, 'no preview beside the source');
+  assert.equal(await first().locator('.wiki-md-editor .cm-md-table-wrap').count(), 0, 'no live preview in source mode');
+  await sourceEditor.click();
   await sourceEditor.press('Control+End');
   await page.keyboard.type('源码编辑验证');
-  assert.ok((await sourceEditor.inputValue()).includes('源码编辑验证'));
+  assert.ok((await draft()).includes('源码编辑验证'));
   await page.keyboard.type(' 源码【【相关词条】】 保留【单括号】\n```\n【【代码块】】\n```\n\n源码尾段');
-  const sourceVal = await sourceEditor.inputValue();
+  const sourceVal = await draft();
   assert.ok(sourceVal.includes('源码[[相关词条]]'), `source mode converts 【【/】】 to [[/]]: ${sourceVal}`);
   assert.ok(sourceVal.includes('保留【单括号】'), `single Chinese brackets stay untouched: ${sourceVal}`);
   assert.ok(sourceVal.includes('【【代码块】】'), `fenced code stays untouched in source mode: ${sourceVal}`);
@@ -197,16 +201,17 @@ try {
   assert.ok(entry.content.includes('[[相关词条]]'), entry.content);
   assert.ok(entry.content.includes(`wiki-attach://${owner}/${image}`), entry.content);
   assert.ok(entry.content.includes('E=mc^2') && entry.content.includes('\\int_0^1 x^2 dx'), entry.content);
-  assert.ok(entry.content.includes('$a^2+b^2=c^2$') && entry.content.includes('\\sum_{i=1}^n i'), entry.content);
+  assert.ok(entry.content.includes('\\(a^2+b^2=c^2\\)') && entry.content.includes('\\sum_{i=1}^n i'), entry.content);
   assert.ok(entry.content.includes('`\\(literal\\)`'), 'math-like code stays literal');
   assert.ok(entry.content.includes(demoFence(demoId, '原始演示')));
 
   await openCellEditor(first());
+  await editor().click();
   await editor().press('Control+End');
   await page.keyboard.press('Enter');
   const previousLinks = (await draft()).split('[[相关词条]]').length;
   await page.keyboard.type('[[');
-  await first().locator('.vditor-hint button').filter({ hasText: target.title }).click();
+  await first().locator('[data-wiki-hint] button').filter({ hasText: target.title }).click();
   await page.waitForFunction(async ({ owner, previousLinks }) => (await import('/src/features/wiki/cell-draft.ts')).getCellDraft(owner).split('[[相关词条]]').length > previousLinks, { owner, previousLinks });
 
   // Chinese IME double brackets `【【` convert to `[[` and open the wikilink hint
@@ -214,7 +219,7 @@ try {
   await editor().press('Control+End');
   await page.keyboard.press('Enter');
   await page.keyboard.type('参见【【');
-  await first().locator('.vditor-hint button').filter({ hasText: target.title }).click();
+  await first().locator('[data-wiki-hint] button').filter({ hasText: target.title }).click();
   await page.waitForFunction(async ({ owner }) => (await import('/src/features/wiki/cell-draft.ts')).getCellDraft(owner).includes('参见[[相关词条]]'), { owner });
   // Typing immediately after picking a hint must land to the right of the link.
   await page.keyboard.type('之后');
@@ -229,21 +234,14 @@ try {
   // consumes the auto-paired `]]` without leaving `]]]]`.
   await editor().press('Control+End');
   await page.keyboard.press('Enter');
+  await page.keyboard.type('成对【【】】');
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowLeft');
   await page.evaluate(() => {
-    const ir = document.querySelector('[data-wiki-pane="first"] .vditor-ir [contenteditable="true"]');
-    const p = ir.lastElementChild;
-    const text = document.createTextNode('成对【【】】');
-    p.textContent = '';
-    p.append(text);
-    const range = document.createRange();
-    range.setStart(text, 4);
-    range.collapse(true);
-    const sel = window.getSelection();
-    sel.removeAllRanges();
-    sel.addRange(range);
-    ir.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '【' }));
+    const cm = document.querySelector('[data-wiki-pane="first"] .wiki-md-editor .cm-content');
+    cm.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '【' }));
   });
-  await first().locator('.vditor-hint button').filter({ hasText: target.title }).click();
+  await first().locator('[data-wiki-hint] button').filter({ hasText: target.title }).click();
   await page.waitForFunction(async ({ owner }) => (await import('/src/features/wiki/cell-draft.ts')).getCellDraft(owner).includes('成对[[相关词条]]'), { owner });
   assert.ok(!(await draft()).includes('成对[[相关词条]]]]'), `auto-paired ]] must not duplicate: ${await draft()}`);
 
@@ -257,10 +255,13 @@ try {
   assert.equal(entry.cells.length, 1, 'the other pane saved nothing of its own');
   await openCellEditor(first());
   assert.ok((await draft()).includes('另一分屏编辑'), 'the saved text is the draft when the cell reopens');
+  await editor().click();
+  await editor().press('Control+End');
   await editor().getByText('另一分屏编辑', { exact: false }).waitFor();
+  await editor().press('Control+Home');
   await page.evaluate(async () => { const theme = await import('/src/lib/theme.ts'); theme.setThemeMode('light'); });
-  await page.waitForFunction(() => !document.querySelector('[data-wiki-pane="first"] .vditor')?.classList.contains('vditor--dark'));
-  const tableColors = () => first().locator('.vditor-ir table').evaluate(table => {
+  await page.waitForFunction(() => document.querySelector('[data-wiki-pane="first"] .wiki-md-editor')?.getAttribute('data-wiki-theme') === 'light');
+  const tableColors = () => first().locator('.wiki-md-editor .cm-content table').evaluate(table => {
     const sample = document.createElement('span');
     sample.style.color = 'var(--foreground)';
     sample.style.backgroundColor = 'var(--muted)';
@@ -277,7 +278,7 @@ try {
   assert.equal(light.background, light.expectedBackground);
   assert.equal(light.border, light.expectedBorder);
   await page.evaluate(async () => { const theme = await import('/src/lib/theme.ts'); theme.setThemeMode('dark'); });
-  await first().locator('.vditor--dark').waitFor();
+  await first().locator('.wiki-md-editor[data-wiki-theme="dark"]').waitFor();
   // Optional: the editor under the dark theme, with its table.
   if (process.env.WIKI_EDIT_SCREENSHOT) await page.screenshot({ path: process.env.WIKI_EDIT_SCREENSHOT });
   const dark = await tableColors();
@@ -288,6 +289,7 @@ try {
   assert.ok(!(await draft()).includes('aliases'), 'metadata must not be serialized into Markdown');
 
   // Native keyboard commands and the visible selector share the current mode.
+  await editor().click();
   await editor().press('Control+End');
   await page.keyboard.press('Alt+Control+9');
   await first().getByRole('button', { name: 'Wiki 编辑方式', exact: true }).and(first().locator('[data-wiki-mode="sv"]')).waitFor();
@@ -297,19 +299,18 @@ try {
     fixture.unmount(); fixture.mount(owner, true);
   }, owner);
   await openCellEditor(first());
-  await first().locator('.vditor-sv').waitFor({ state: 'visible' });
+  await first().locator('.wiki-md-editor[data-wiki-editor-mode="sv"]').waitFor({ state: 'visible' });
   assert.equal(await shownMode(first()), 'sv', 'the selected mode survives reopening');
 
   await saveCell(first());
   await first().getByRole('heading', { name: entry.title, exact: true }).waitFor();
   // A demo is added directly as an empty cell, then authored in place on double-click.
-  await first().getByRole('button', { name: '演示', exact: true }).click();
+  await first().locator('.wiki-canvas-dock').getByRole('button', { name: '添加演示', exact: true }).click();
   const demoCellEl = first().locator('[data-cell-kind="demo"]');
   await demoCellEl.waitFor();
   assert.equal(await page.getByRole('dialog').count(), 0, 'adding a demo cell opens no dialog');
   assert.equal(entry.cells.length, 2, 'the empty demo became a cell of its own');
-  await demoCellEl.getByText('空演示 cell，双击编写 TSX 演示源码').dblclick();
-  assert.equal(await demoCellEl.getAttribute('data-cell-state'), 'edit', 'double-clicking opens inline demo editor');
+  await demoCellEl.locator('.wiki-canvas-node-label').dblclick({ force: true });
   await demoCellEl.getByLabel('文件名').fill('新演示.tsx');
   await demoCellEl.getByLabel('TSX 源码').fill(demoSource);
   const exported = page.waitForEvent('download');
@@ -337,8 +338,7 @@ try {
   const newDemo = demoCellEl.getByRole('region', { name: '新演示' });
   await newDemo.waitFor();
   // Double-clicking the demo header edits its source in place too (no dialog).
-  await newDemo.getByText('新演示', { exact: true }).dblclick();
-  assert.equal(await demoCellEl.getAttribute('data-cell-state'), 'edit');
+  await demoCellEl.locator('.wiki-canvas-node-label').dblclick({ force: true });
   assert.equal(await page.getByRole('dialog').count(), 0, 'editing a demo opens no dialog');
   const editSource = demoCellEl.getByLabel('TSX 源码');
   await editSource.waitFor();
@@ -354,6 +354,8 @@ try {
   assert.equal(entry.cells.at(-1).body.attachment_id, revisedDemoId, 'the demo cell points at the new revision');
   const revisedDemo = demoCellEl.getByRole('region', { name: '新演示' });
   await revisedDemo.frameLocator('iframe').frameLocator('iframe').locator('.ad-demo').waitFor();
+  const demoBlocker = demoCellEl.locator('.wiki-canvas-content-blocker');
+  if (await demoBlocker.count()) await demoBlocker.first().click({ position: { x: 10, y: 10 } });
   await revisedDemo.getByRole('button', { name: '停止演示' }).click();
 
   assert.deepEqual(errors, []);

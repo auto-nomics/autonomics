@@ -369,15 +369,15 @@ try {
   // A Markdown cell opens in instant-render mode, which shows a link as its
   // source; Ctrl/Cmd+click opens it.
   await openCellEditor(wiki);
-  const editorBody = wiki.locator('[contenteditable="true"].vditor-reset:visible').first();
+  const editorBody = wiki.locator('.wiki-md-editor .cm-content').first();
   const editorSourceLinks = editorBody.locator('[data-type="a"]');
   await editorSourceLinks.first().waitFor({ timeout: 15_000 });
   const sourceHrefs = () => editorSourceLinks.evaluateAll((nodes) => nodes.map((node) => [
-    node.querySelector('.vditor-ir__marker--link')?.textContent,
+    node.dataset.linkHref,
     node.classList.contains('md-resourcelink-source'),
   ]));
   await page.waitForFunction(
-    () => [...document.querySelectorAll('[contenteditable="true"] [data-type="a"]')].some((node) => node.classList.contains('md-resourcelink-source')),
+    () => [...document.querySelectorAll('.wiki-md-editor .cm-content [data-type="a"]')].some((node) => node.classList.contains('md-resourcelink-source')),
     null,
     { timeout: 10_000 },
   );
@@ -394,11 +394,13 @@ try {
 
   // A plain click keeps the caret in the editor and opens nothing.
   const loadsBeforePlain = recordLoads();
-  await editorSourceLinks.first().locator('.vditor-ir__link').click();
+  await editorSourceLinks.first().locator('.cm-md-link-text').click();
   await page.waitForTimeout(600);
   assert.equal(recordLoads(), loadsBeforePlain, 'a plain click edits the link instead of navigating');
 
-  await editorSourceLinks.first().locator('.vditor-ir__link').click({ modifiers: ['Control'] });
+  // Move caret away so the link collapses back to its clickable live widget, then Ctrl+click opens it.
+  await editorBody.press('Control+End');
+  await editorSourceLinks.first().locator('.cm-md-link-text').click({ modifiers: ['Control'] });
   await library().waitFor({ timeout: 10_000 });
   assert.equal(recordLoads(), loadsBeforePlain + 1, 'Ctrl+click opens the record');
   await wikiTab().click();
