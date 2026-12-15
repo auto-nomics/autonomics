@@ -84,6 +84,11 @@ export function CanvasNodeShell({
   const isNote = cell.kind === "note";
   const collapsed = Boolean(cell.layout?.collapsed) && !editing && !maximized && !isGroup;
   const fixedHeight = (typeof cell.layout?.height === "number" && !collapsed) || maximized;
+  // LOD placeholder when zoomed far out (keep images, groups, focused/editing/maximized, and collapsed mounted)
+  const showLodPlaceholder =
+    zoomedOut && !editing && !focused && !maximized && !isGroup && cell.kind !== "image" && !collapsed;
+  // Lock explicit height during LOD placeholder so auto-height cards keep their zoomed-in footprint.
+  const lockHeight = fixedHeight || isGroup || showLodPlaceholder;
   const interactive = !isGroup && (focused || editing || maximized);
   const effectiveRect = maximized && maximizedRect ? maximizedRect : rect;
 
@@ -137,7 +142,7 @@ export function CanvasNodeShell({
 
     if (wasMaximized === maximized) {
       if (!isAnimatingMaximizeRef.current) {
-        const measuredH = fixedHeight || isGroup ? effectiveRect.height : el.offsetHeight || effectiveRect.height;
+        const measuredH = lockHeight ? effectiveRect.height : el.offsetHeight || effectiveRect.height;
         prevRectRef.current = {
           x: effectiveRect.x,
           y: effectiveRect.y,
@@ -172,7 +177,7 @@ export function CanvasNodeShell({
     }
 
     const toHeight =
-      maximized || fixedHeight || isGroup
+      maximized || lockHeight
         ? effectiveRect.height
         : el.offsetHeight > 0
           ? el.offsetHeight
@@ -227,7 +232,7 @@ export function CanvasNodeShell({
       }
       isAnimatingMaximizeRef.current = false;
       el.classList.remove("is-maximize-exiting");
-      if (!maximized && !fixedHeight && !isGroup && cell.id) {
+      if (!maximized && !lockHeight && !collapsed && cell.id) {
         const finalH = Math.round(el.offsetHeight);
         if (finalH > 0) onMeasuredHeight(cell.id, finalH);
       }
@@ -240,12 +245,13 @@ export function CanvasNodeShell({
       isAnimatingMaximizeRef.current = false;
       el.classList.remove("is-maximize-exiting");
     };
-  }, [cell.id, effectiveRect, fixedHeight, isGroup, maximized, onMeasuredHeight]);
+  }, [cell.id, collapsed, effectiveRect, lockHeight, maximized, onMeasuredHeight]);
 
   // Report natural auto-height so edges, snapping, and layout stay accurate.
+  // Skip while showing the LOD placeholder or collapsed bar so they never clobber real measured height.
   useEffect(() => {
     const el = nodeRef.current;
-    if (!el || fixedHeight || maximized || isGroup || !cell.id) return;
+    if (!el || lockHeight || maximized || collapsed || !cell.id) return;
     const ro = new ResizeObserver((entries) => {
       if (isAnimatingMaximizeRef.current) return;
       for (const entry of entries) {
@@ -255,11 +261,7 @@ export function CanvasNodeShell({
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [cell.id, fixedHeight, isGroup, maximized, onMeasuredHeight]);
-
-  // LOD placeholder when zoomed far out (keep images, groups, focused/editing/maximized, and alwaysKeepLoaded mounted)
-  const showLodPlaceholder =
-    zoomedOut && !editing && !focused && !maximized && !isGroup && cell.kind !== "image" && !collapsed;
+  }, [cell.id, collapsed, lockHeight, maximized, onMeasuredHeight]);
 
   const accent = colorToCss(cell.layout?.color);
   const computedZ = isGroup ? -Math.max(1, Math.round(rect.width * rect.height)) : zIndex;
@@ -294,7 +296,7 @@ export function CanvasNodeShell({
       style={{
         transform: `translate(${effectiveRect.x}px, ${effectiveRect.y}px)`,
         width: `${effectiveRect.width}px`,
-        ...(fixedHeight || isGroup ? { height: `${effectiveRect.height}px` } : {}),
+        ...(lockHeight ? { height: `${effectiveRect.height}px` } : {}),
         zIndex: computedZ,
         ...(accent ? ({ "--wiki-canvas-node-color": accent } as React.CSSProperties) : {}),
       }}
@@ -541,6 +543,7 @@ export function CanvasNodeShell({
                 onPointerDown={(e) => onPointerDownNode(e, cell)}
                 onDoubleClick={handleShellDoubleClick}
               >
+                <KindIcon kind={cell.kind} className="shrink-0" />
                 <span className="line-clamp-3">{summary}</span>
               </div>
             )}

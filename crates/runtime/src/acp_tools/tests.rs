@@ -387,6 +387,8 @@ async fn acp_dispatch_abort_cancels_inflight_external_turn() {
             attach_mcp: Some(false),
             created_by_agent: Some("/root/researcher".into()),
             wiki_entry_id: None,
+            linked_skill_roots: vec![],
+            standing_instructions: None,
         })
         .await
         .unwrap();

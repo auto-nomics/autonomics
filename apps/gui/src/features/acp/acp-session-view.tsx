@@ -17,7 +17,7 @@ import {
 import { acpEffortSource, acpModelSource, reportAcpError } from "./acp-inspector";
 import { acpAgentStatus, acpMessages } from "./acp-transcript";
 import { loadAcpSessionDetail, useAcpState } from "./acp-store";
-import type { PendingPermission, SessionDetail } from "./acp-types";
+import type { AvailableCommand, PendingPermission, SessionDetail } from "./acp-types";
 
 /** Namespace prefix for the composer's model pill (`provider:model`). */
 const ACP_MODEL_SPEC = "acp";
@@ -100,27 +100,52 @@ function PermissionGate({ permission, sessionId, onResolved }: {
   );
 }
 
-/** Harness slash commands for the "/" prefix, in the same Command list the
- *  composer uses for its model picker. */
+/** Harness slash commands and skills for `/` (and Codex `$`), grouped into
+ *  Skills and Commands with exact per-harness invocation syntax. */
 function SlashSuggestions({ commands, onPick }: {
-  commands: { name: string; description?: string | null }[];
-  onPick: (name: string) => void;
+  commands: AvailableCommand[];
+  onPick: (command: AvailableCommand) => void;
 }) {
+  const { t } = useTranslation("acp");
+  const skills = commands.filter((c) => c.kind === "skill");
+  const slash = commands.filter((c) => c.kind !== "skill");
+  const formatInvoke = (c: AvailableCommand) =>
+    `${c.invoke_prefix ?? "/"}${c.invoke_name ?? c.name}`;
   return (
     <Command className="min-w-0 flex-1">
-      <CommandList className="max-h-40">
-        <CommandGroup>
-          {commands.map((command) => (
-            <CommandItem
-              key={command.name}
-              value={command.name}
-              onSelect={() => onPick(command.name)}
-            >
-              <span className="font-mono font-medium">/{command.name}</span>
-              {command.description && <span className="truncate text-muted-foreground">{command.description}</span>}
-            </CommandItem>
-          ))}
-        </CommandGroup>
+      <CommandList className="max-h-48">
+        {skills.length > 0 && (
+          <CommandGroup heading={t("session.skillsGroup")}>
+            {skills.map((command) => (
+              <CommandItem
+                key={`skill:${command.name}`}
+                value={`skill:${command.name}`}
+                onSelect={() => onPick(command)}
+              >
+                <span className="font-mono font-medium">{formatInvoke(command)}</span>
+                {command.description && (
+                  <span className="truncate text-muted-foreground">{command.description}</span>
+                )}
+              </CommandItem>
+            ))}
+          </CommandGroup>
+        )}
+        {slash.length > 0 && (
+          <CommandGroup heading={t("session.commandsGroup")}>
+            {slash.map((command) => (
+              <CommandItem
+                key={`cmd:${command.name}`}
+                value={`cmd:${command.name}`}
+                onSelect={() => onPick(command)}
+              >
+                <span className="font-mono font-medium">{formatInvoke(command)}</span>
+                {command.description && (
+                  <span className="truncate text-muted-foreground">{command.description}</span>
+                )}
+              </CommandItem>
+            ))}
+          </CommandGroup>
+        )}
       </CommandList>
     </Command>
   );
@@ -164,11 +189,20 @@ export function AcpSessionBody({
   );
 
   const slashCommands = useMemo(() => {
-    if (!draft.startsWith("/")) return [];
+    if (!draft.startsWith("/") && !draft.startsWith("$")) return [];
+    const prefix = draft[0];
     const query = draft.slice(1).split(/\s+/)[0].toLowerCase();
     return detail.available_commands
-      .filter((command) => command.name.toLowerCase().includes(query))
-      .slice(0, 6);
+      .filter((command) => {
+        const expectedPrefix = command.invoke_prefix ?? "/";
+        if (prefix === "$" && expectedPrefix !== "$") return false;
+        const invokeName = (command.invoke_name ?? command.name).toLowerCase();
+        return (
+          command.name.toLowerCase().includes(query) ||
+          invokeName.includes(query)
+        );
+      })
+      .slice(0, 10);
   }, [detail.available_commands, draft]);
 
   // Shared agent lifecycle vocabulary: drives the status icon, the composer's
@@ -233,7 +267,12 @@ export function AcpSessionBody({
       contextAttachments={
         slashCommands.length > 0 && (
           <div data-composer-popover="" className="flex min-w-0 flex-1 flex-col gap-1 rounded-md border bg-popover p-1">
-            <SlashSuggestions commands={slashCommands} onPick={(name) => setDraft(`/${name} `)} />
+            <SlashSuggestions
+              commands={slashCommands}
+              onPick={(command) =>
+                setDraft(`${command.invoke_prefix ?? "/"}${command.invoke_name ?? command.name} `)
+              }
+            />
           </div>
         )
       }

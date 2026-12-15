@@ -12,6 +12,8 @@ if (!i18next.hasResourceBundle("en", "acp")) {
 export { AcpAgentIcon } from "./acp-agent-icon";
 export { AcpSidebar, NewAcpSessionDialog } from "./acp-sidebar";
 export { AcpHarnessesView } from "./acp-harnesses-view";
+export { AcpMcpPanel } from "./acp-mcp-panel";
+export { AcpSkillsPanel } from "./acp-skills-panel";
 export { AcpSessionBody, AcpSessionView } from "./acp-session-view";
 export { acpAgentStatus } from "./acp-transcript";
 export { createAcpSession } from "./acp-api";

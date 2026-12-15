@@ -259,6 +259,17 @@ pub struct AgentCapabilitiesView {
     pub mcp_http: bool,
     #[serde(default)]
     pub mcp_sse: bool,
+    /// Whether `agentCapabilities.mcpCapabilities` was present at all.
+    ///
+    /// Agents that omit the object (Hermes, Droid) still take HTTP servers,
+    /// so an absent object must never read as "unsupported"; only an explicit
+    /// `false` does.
+    #[serde(default)]
+    pub mcp_capabilities_declared: bool,
+    /// `agentCapabilities._meta.antigravity.systemPrompt.append == true`: the
+    /// agent appends the `session/new` `_meta` text to its system prompt.
+    #[serde(default)]
+    pub antigravity_system_prompt_append: bool,
     #[serde(default)]
     pub raw: Value,
 }
@@ -355,14 +366,57 @@ pub struct SessionModelsState {
     pub available_models: Vec<SessionModelInfo>,
 }
 
+/// Whether a session row the agent reported is one of its slash commands or
+/// one of its skills. ACP flattens both into `available_commands_update`;
+/// [`crate::dialect`] tells them apart per harness.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub enum CommandKind {
+    Command,
+    Skill,
+}
+
+/// Where a command row came from: the running agent's own report, or a scan
+/// of the skill folders this harness reads (before its first message).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub enum CommandSource {
+    Reported,
+    Scanned,
+}
+
+/// One command or skill a session's harness offers, with the text that
+/// invokes it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct AvailableCommand {
+    /// The name as the harness reports it (`skill:my-skill`, `compact`).
     pub name: String,
+    pub kind: CommandKind,
+    pub source: CommandSource,
+    /// What precedes the name to invoke it: `/` for most harnesses, `$` for
+    /// Codex.
+    pub invoke_prefix: String,
+    /// What follows the prefix: the reported name, or `skill:<name>` where
+    /// the harness only expands that form (Pi, Auggie, OMP, Kimi).
+    pub invoke_name: String,
     #[serde(default)]
     pub description: Option<String>,
     #[serde(default)]
     pub input_hint: Option<String>,
+    /// One of the harness's own built-ins rather than a user-installed skill
+    /// or command.
+    #[serde(default)]
+    pub builtin: bool,
+}
+
+impl AvailableCommand {
+    /// The full text that invokes this command in a prompt (`/skill:x`).
+    pub fn invocation(&self) -> String {
+        format!("{}{}", self.invoke_prefix, self.invoke_name)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -497,6 +551,16 @@ pub struct SessionSummary {
     /// Optional Wiki entry UUID this session is bound to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wiki_entry_id: Option<String>,
+    /// Extra skill directories linked into this session at launch.
+    #[serde(default)]
+    pub linked_skill_roots: Vec<String>,
+    /// Optional standing instructions delivered via the harness's native channel
+    /// (or prepended as prompt context when the harness has none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standing_instructions: Option<String>,
+    /// Reason why the harness did not receive session MCP servers, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools_off: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -562,6 +626,10 @@ pub struct CreateSessionRequest {
     pub created_by_agent: Option<String>,
     #[serde(default)]
     pub wiki_entry_id: Option<String>,
+    #[serde(default)]
+    pub linked_skill_roots: Vec<String>,
+    #[serde(default)]
+    pub standing_instructions: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -573,6 +641,10 @@ pub struct UpdateSessionRequest {
     pub permission_mode: Option<PermissionMode>,
     #[serde(default)]
     pub attach_mcp: Option<bool>,
+    #[serde(default)]
+    pub linked_skill_roots: Option<Vec<String>>,
+    #[serde(default)]
+    pub standing_instructions: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -679,6 +751,8 @@ pub enum AcpGatewayEvent {
         stop_reason: String,
         error: Option<String>,
     },
+    McpServersChanged,
+    SkillsChanged,
 }
 
 /// Compact summary of one tool call executed by an external ACP harness during a turn.

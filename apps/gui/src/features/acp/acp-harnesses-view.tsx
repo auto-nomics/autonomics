@@ -48,6 +48,8 @@ import {
   updateAcpHarness,
 } from "./acp-api";
 import { AcpAgentIcon } from "./acp-agent-icon";
+import { AcpMcpPanel } from "./acp-mcp-panel";
+import { AcpSkillsPanel } from "./acp-skills-panel";
 import { NewAcpSessionDialog } from "./acp-sidebar";
 import {
   ensureAcpLoaded,
@@ -915,6 +917,7 @@ export function AcpHarnessesView({ embedded = false }: { embedded?: boolean }) {
   const { t } = useTranslation("acp");
   const acp = useAcpState();
 
+  const [sectionTab, setSectionTab] = useState<"harnesses" | "mcp" | "skills">("harnesses");
   const [query, setQuery] = useState("");
   const [availableSource, setAvailableSource] = useState<AvailableSource>("builtin");
   const [registryEntries, setRegistryEntries] = useState<RegistryAgentEntry[]>([]);
@@ -1315,6 +1318,27 @@ export function AcpHarnessesView({ embedded = false }: { embedded?: boolean }) {
         </div>
       )}
 
+      {/* Sub-navigation: Harnesses | MCP Servers | Skills */}
+      <div className="flex flex-wrap items-center gap-1 border-b pb-2">
+        {(["harnesses", "mcp", "skills"] as const).map((tab) => (
+          <Button
+            key={tab}
+            type="button"
+            size="xs"
+            variant={sectionTab === tab ? "secondary" : "ghost"}
+            onClick={() => setSectionTab(tab)}
+          >
+            {t(`sectionTabs.${tab}`)}
+          </Button>
+        ))}
+      </div>
+
+      {sectionTab === "mcp" ? (
+        <AcpMcpPanel />
+      ) : sectionTab === "skills" ? (
+        <AcpSkillsPanel />
+      ) : (
+        <>
       {/* Compact top toolbar: search + scan & import + add custom */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="relative min-w-[200px] flex-1 sm:max-w-xs">
@@ -1594,6 +1618,8 @@ export function AcpHarnessesView({ embedded = false }: { embedded?: boolean }) {
           )}
         </div>
       </section>
+        </>
+      )}
     </div>
   );
 

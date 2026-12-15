@@ -218,6 +218,35 @@ try {
     "non-matching wiki entry should be filtered out",
   );
 
+  // 4b. The same keystrokes also search persisted agent identities
+  // (`GET /storage/agents?q=…`): the Agents section appears alongside wiki,
+  // and selecting a row resumes that identity and opens its chat tab.
+  const STORED_AGENTS = [
+    { id: "st-1", name: "/root/apeglm-reviewer", config_json: { preferred_model: "sonnet" }, created_at: 1, last_active: 2 },
+    { id: "st-2", name: "/root/unrelated-writer", config_json: {}, created_at: 1, last_active: 1 },
+  ];
+  await page.route(`${origin}/api/v1/storage/agents?*`, (route) => {
+    const q = (new URL(route.request().url()).searchParams.get("q") ?? "").toLowerCase();
+    return route.fulfill({ json: STORED_AGENTS.filter((agent) => agent.name.includes(q)) });
+  });
+  // The query was typed before the route existed, so retype to trigger a search.
+  await input.fill("apegl");
+  await input.fill("apeglm");
+  const agentRow = dialog.getByRole("option", { name: /apeglm-reviewer/ });
+  await agentRow.waitFor();
+  assert.ok(
+    (await dialog.locator('[data-slot="palette-section-header"]').allInnerTexts()).some((h) => /agent/i.test(h)),
+    "expected agents header",
+  );
+  assert.equal(await dialog.getByText("unrelated-writer").count(), 0, "non-matching agent should be filtered out");
+  await agentRow.click();
+  await dialog.waitFor({ state: "detached" });
+  await page.getByRole("tab", { name: /apeglm-reviewer/ }).waitFor();
+  await page.unroute(`${origin}/api/v1/storage/agents?*`);
+  // The selection closed the palette; reopen it for the filter steps.
+  await page.keyboard.press("Control+k");
+  await dialog.waitFor();
+
   // 5. Clear query, press Tab to open Filter popover, toggle 'crispr' tag -> shows filter chip + filtered wiki.
   await input.fill("");
   await page.keyboard.press("Tab");

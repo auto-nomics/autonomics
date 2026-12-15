@@ -1,9 +1,8 @@
 import { applyWikiChange, bumpWikiRevision } from "@/features/wiki/wiki-state";
 import { applyAcpEvent, bumpAcpRevision, refreshAcpOverview } from "@/features/acp";
-import { mergeDraftContext, restoreFailedContextDraft } from "@/features/context/context-draft";
+import { matchesAcknowledgedMessage, mergeDraftContext, parseContextMessage, restoreFailedContextDraft } from "@/features/context";
 import i18n from "@/i18n";
 import { appAlert } from "@/app/app-alert-dialog";
-import { parseContextMessage } from "@/features/context/context-model";
 // Agent runtime store: gateway connection, login, the per-agent event
 // reducer and every agent/context action. The shell (app-view) consumes this
 // hook and renders; no JSX lives here.
@@ -630,7 +629,7 @@ export function useAgentRuntime() {
       } else if (event.UserMessageAcknowledged !== undefined) {
         setQueuedMessages(current => {
           const queue = current[agent] ?? [];
-          const index = queue.findIndex(item => item.text === event.UserMessageAcknowledged);
+          const index = queue.findIndex(item => matchesAcknowledgedMessage(item.text, event.UserMessageAcknowledged));
           return index < 0 ? current : { ...current, [agent]: queue.filter((_, position) => position !== index) };
         });
         appendMessage(agent, makeItem("user", event.UserMessageAcknowledged));
@@ -898,12 +897,13 @@ export function useAgentRuntime() {
     const prepared = parseContextMessage(text);
     if ((!((prepared?.text ?? text).trim()) && !prepared?.resources.some(item => item.kind === "image")) || !path || sendingRef.current.has(path)) return false;
     sendingRef.current.add(path);
-    const pending = { id: makeItem("user", text).id, text: mergeDraftContext(text, context), status: "sending" as const };
+    const payload = mergeDraftContext(text, context);
+    const pending = { id: makeItem("user", text).id, text: payload, status: "sending" as const };
     setQueuedMessages(current => ({ ...current, [path]: [...(current[path] ?? []), pending] }));
     setSendingPaths(current => ({ ...current, [path]: true }));
     setDraftFor(path, "");
     try {
-      await gatewayRequest("POST", `/agents/${path}/messages`, { text: mergeDraftContext(text, context) });
+      await gatewayRequest("POST", `/agents/${path}/messages`, { text: payload });
       setQueuedMessages(current => ({ ...current, [path]: (current[path] ?? []).map(item => item.id === pending.id ? { ...item, status: "queued" } : item) }));
       return true;
     } catch (cause) {

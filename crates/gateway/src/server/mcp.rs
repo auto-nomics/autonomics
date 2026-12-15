@@ -100,6 +100,12 @@ impl McpServer {
             .with_state(self)
     }
 
+    /// Dispatch a single JSON-RPC message for in-process callers (such as the
+    /// loopback MCP relay serving `builtin/autonomics-research`).
+    pub async fn dispatch_rpc(&self, msg: Value) -> Option<Value> {
+        self.dispatch_single(msg).await.map(|(resp, _)| resp)
+    }
+
     async fn dispatch_single(&self, msg: Value) -> Option<(Value, Option<String>)> {
         let Some(obj) = msg.as_object() else {
             return Some((

@@ -327,7 +327,13 @@ export function WorkbenchShell({ runtime }: { runtime: AgentRuntime }) {
           onSpawnAgent={runtime.spawnAgent}
         />
 
-        <CommandPalette />
+        <CommandPalette
+          onOpenAgent={(agent) => {
+            void runtime.resumeAgent(agent)
+              .then(() => openAgentEditor(runtime.agents.find(item => item.agent_id === agent.id)?.path ?? agent.name))
+              .catch(cause => void appAlert({ title: i18n.t("common:alert.operationFailed"), description: String(cause), destructive: true }));
+          }}
+        />
       </main>
     </WorkbenchRuntimeContext.Provider>
   );

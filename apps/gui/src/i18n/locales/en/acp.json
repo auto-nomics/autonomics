@@ -193,13 +193,101 @@
     "usageLabel": "Context {{used}} / {{size}}",
     "modeLabel": "Mode",
     "modelLabel": "Model",
-    "turnStopped": "Turn ended: {{reason}}"
+    "turnStopped": "Turn ended: {{reason}}",
+    "skillsGroup": "Skills",
+    "commandsGroup": "Commands"
+  },
+  "sectionTabs": {
+    "harnesses": "Harnesses",
+    "mcp": "MCP Servers",
+    "skills": "Skills"
+  },
+  "mcp": {
+    "subtitle": "Host-managed MCP servers shared across external ACP harnesses. Saved headers and OAuth tokens stay sealed in the local vault and are injected only through the loopback relay.",
+    "addServer": "Add MCP server",
+    "addMode": {
+      "paste": "Paste config / CLI",
+      "http": "HTTP / SSE URL",
+      "command": "Stdio command"
+    },
+    "pasteNamePlaceholder": "Optional server name override",
+    "pastePlaceholder": "Paste a URL, shell command, mcpServers JSON snippet, or `claude mcp add` / `codex mcp add` lines…",
+    "namePlaceholder": "Server name (e.g. linear, pubmed)",
+    "sealedHeaders": "Sealed HTTP headers (stored encrypted, never passed to harness)",
+    "sealedEnv": "Environment variables",
+    "addSecretRow": "Add row",
+    "secretValuePlaceholder": "Value",
+    "addedCount": "Added {{count}} MCP server(s).",
+    "deleted": "Removed MCP server \"{{name}}\".",
+    "importedOne": "Imported MCP server \"{{name}}\".",
+    "empty": "No host MCP servers configured yet. Click \"Add MCP server\" or import from an existing harness config below.",
+    "sharedProcess": "Shared process",
+    "shareAcrossSessions": "Share one stdio process across sessions",
+    "enabledFor": "Enabled for:",
+    "signIn": "Sign in",
+    "signOut": "Sign out",
+    "signedIn": "OAuth sign-in completed.",
+    "signInWaiting": "Complete OAuth sign-in in your browser, or paste the callback URL below:",
+    "openAuthPage": "Open sign-in page",
+    "pasteCallbackPlaceholder": "Paste callback URL (http://127.0.0.1:.../mcp-relay/oauth/callback?...)",
+    "completeSignIn": "Complete",
+    "signInState": {
+      "signed_out": "Needs sign-in",
+      "signed_in": "Signed in",
+      "expired": "Session expired",
+      "unreadable": "Key unreadable"
+    },
+    "probeOk": "{{count}} tools · {{ms}} ms",
+    "probeFail": "Probe failed",
+    "fileSyncTitle": "CLI config file sync",
+    "fileSyncHint": "Keep Autonomics host MCP bridge entries synchronized inside CLI-only harness config files.",
+    "discoveredTitle": "Discovered in harness configs",
+    "import": "Import"
+  },
+  "skills": {
+    "searchPlaceholder": "Search skills by name, description, or harness…",
+    "install": "Install skill",
+    "installNow": "Install",
+    "installing": "Installing…",
+    "installedToast": "Skill \"{{name}}\" {{status}}.",
+    "uninstalledToast": "Uninstalled skill \"{{name}}\".",
+    "uninstall": "Uninstall",
+    "source": {
+      "git_hub": "GitHub",
+      "local_dir": "Local folder",
+      "archive": "Archive (.tar.gz / .zip)"
+    },
+    "githubSubpathPlaceholder": "Optional subfolder (e.g. skills/my-skill)",
+    "scopeLabel": "Install scope:",
+    "scopeGlobal": "Global (~/.agents/skills)",
+    "scopeWorkspace": "Workspace",
+    "targetProviders": "Link / place for harnesses:",
+    "managedTitle": "Managed installs ({{count}})",
+    "managedBadge": "Managed",
+    "discoveredCount": "{{count}} skills discovered",
+    "rootsScanned": "{{count}} roots scanned",
+    "empty": "No skills found across configured harness skill directories."
   },
   "inspector": {
     "harness": "Harness",
     "context": "Context",
     "cost": "Cost",
     "cwd": "Working directory",
-    "sessionSettings": "Session settings"
+    "sessionSettings": "Session settings",
+    "mcpServers": "Session MCP (/mcp)",
+    "mcpEmpty": "No MCP servers configured for this session.",
+    "restartToApplyMcp": "Restart session to apply MCP changes",
+    "mcpStatus": {
+      "not_started": "Pending",
+      "unreported": "Active",
+      "connected": "Connected",
+      "failed": "Failed",
+      "needs_auth": "Needs auth",
+      "disabled": "Disabled"
+    },
+    "mcpDrift": {
+      "changed": "Changed",
+      "removed": "Removed"
+    }
   }
 }

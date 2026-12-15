@@ -859,6 +859,50 @@ pub fn preset_to_harness_input(preset: &HarnessPreset, use_fallback: bool) -> Ha
     }
 }
 
+/// How a harness takes the MCP servers a session is given (Orca
+/// `AcpLaunchSpec`'s MCP fields).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct McpPresetPolicy {
+    /// Its ACP server ignores a session's MCP servers: its sessions start
+    /// without Autonomics's, and are told why.
+    pub bot_tools_off: Option<&'static str>,
+    /// It rejects a stdio server whose `command` is not an absolute path, so
+    /// the path Autonomics finds is sent and one nothing finds is left out.
+    pub absolute_mcp_commands: bool,
+    /// Its terminal CLI reads only its own MCP file; once the user allows it,
+    /// Autonomics keeps its servers there and sends them to ACP sessions
+    /// directly instead (the synced file bridges stay silent).
+    pub direct_bridged_mcp: bool,
+}
+
+pub fn mcp_policy(preset: &str) -> McpPresetPolicy {
+    let (bot_tools_off, absolute_mcp_commands, direct_bridged_mcp) = match preset {
+        "cline" => (
+            Some("Cline doesn't load the tools Autonomics passes to its chats"),
+            false,
+            false,
+        ),
+        "devin" => (
+            Some("Devin doesn't load the tools Autonomics passes to its chats"),
+            false,
+            false,
+        ),
+        "aug" => (
+            Some("Auggie doesn't load the tools Autonomics passes to its chats"),
+            false,
+            false,
+        ),
+        "dsh" | "qoder-cn" => (None, true, false),
+        "antigravity" => (None, false, true),
+        _ => (None, false, false),
+    };
+    McpPresetPolicy {
+        bot_tools_off,
+        absolute_mcp_commands,
+        direct_bridged_mcp,
+    }
+}
+
 /// Look up the wire-level permission-mode mapping for a preset slug (if any).
 pub fn permission_wire_map_for(preset: Option<&str>) -> Option<PermissionWireMap> {
     let id = preset?;
@@ -1081,6 +1125,19 @@ mod tests {
         let kimi = permission_wire_map_for(Some("kimi")).unwrap();
         assert_eq!(kimi.value_for(PermissionMode::AutoAllowWorkspace), "yolo");
         assert_eq!(kimi.value_for(PermissionMode::AutoAllowAll), "auto");
+    }
+
+    #[test]
+    fn mcp_policies_match_orca_launch_specs() {
+        assert!(mcp_policy("cline").bot_tools_off.is_some());
+        assert!(mcp_policy("devin").bot_tools_off.is_some());
+        assert!(mcp_policy("aug").bot_tools_off.is_some());
+        assert!(mcp_policy("codex").bot_tools_off.is_none());
+        assert!(mcp_policy("dsh").absolute_mcp_commands);
+        assert!(mcp_policy("qoder-cn").absolute_mcp_commands);
+        assert!(!mcp_policy("qoder").absolute_mcp_commands);
+        assert!(mcp_policy("antigravity").direct_bridged_mcp);
+        assert!(!mcp_policy("cursor").direct_bridged_mcp);
     }
 
     #[test]

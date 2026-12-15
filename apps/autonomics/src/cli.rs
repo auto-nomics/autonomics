@@ -12,6 +12,7 @@
 //! keep using flat paths like `tui::cli::{Command, TuiArgs}`.
 
 mod bib;
+mod mcp;
 mod run;
 mod serve;
 mod tui;
@@ -21,6 +22,7 @@ use clap::{Parser, Subcommand};
 pub use bib::{
     BibAction, BibArgs, ExportArgs, InfoArgs, ListArgs, ReextractArgs, RequestsArgs, UploadArgs,
 };
+pub use mcp::{McpAction, McpArgs, McpConnectArgs, McpStdioBridgeArgs};
 pub use run::RunArgs;
 pub use serve::{ServeAction, ServeArgs};
 pub use tui::TuiArgs;
@@ -47,6 +49,10 @@ pub enum Command {
     /// after frontends disconnect). See `status` / `stop` / `restart`
     /// actions.
     Serve(ServeArgs),
+
+    /// MCP stdio bridge subcommands (`connect` and `stdio-bridge`) used by
+    /// external ACP harnesses.
+    Mcp(McpArgs),
 }
 
 #[cfg(test)]

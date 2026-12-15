@@ -9,6 +9,7 @@ use serde_json::json;
 pub enum GatewayError {
     Message(String),
     Status(StatusCode, String),
+    Coded(StatusCode, &'static str, String),
 }
 
 impl From<String> for GatewayError {
@@ -19,11 +20,17 @@ impl From<String> for GatewayError {
 
 impl IntoResponse for GatewayError {
     fn into_response(self) -> Response {
-        let (status, message) = match self {
-            GatewayError::Message(message) => (StatusCode::BAD_REQUEST, message),
-            GatewayError::Status(status, message) => (status, message),
-        };
-        (status, Json(json!({ "error": message }))).into_response()
+        match self {
+            GatewayError::Message(message) => {
+                (StatusCode::BAD_REQUEST, Json(json!({ "error": message }))).into_response()
+            }
+            GatewayError::Status(status, message) => {
+                (status, Json(json!({ "error": message }))).into_response()
+            }
+            GatewayError::Coded(status, code, message) => {
+                (status, Json(json!({ "error": message, "code": code }))).into_response()
+            }
+        }
     }
 }
 

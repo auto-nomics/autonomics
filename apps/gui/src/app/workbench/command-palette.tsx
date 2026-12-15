@@ -4,6 +4,9 @@
  * wiki search (BM25 full-text + tags) into one Orca-inspired surface:
  * - Inset rounded query bar with leading scope chips (`>`, `#`, `@`) and
  *   trailing `Tab`-triggered Filter popover (scope + wiki tags).
+ * - A typed query searches three sources at once: client-side tabs/commands,
+ *   server-side BM25 wiki entries, and persisted agent identities
+ *   (`GET /storage/agents?q=…`, scope chip `&`).
  * - Custom multi-token matcher with inline highlight spans and `shouldFilter={false}`
  *   so client-side tabs/commands interleave smoothly with server-side BM25 wiki hits.
  * - Dynamic-height animated list with scrollbar-gutter alignment, uppercase micro
@@ -23,6 +26,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { gatewayRequest } from "@/gateway";
+import type { StoredAgent } from "@/types";
 import { getEntry, listEntries, searchEntries } from "@/features/wiki/wiki-api";
 import { createWikiEntry } from "@/features/wiki";
 import type { EntrySummary, SearchHit } from "@/features/wiki/wiki-types";
@@ -55,6 +60,7 @@ import {
 } from "./palette/palette-filter-menu";
 import {
   FooterKey,
+  PaletteAgentRow,
   PaletteCommandRow,
   PaletteCreateEntryRow,
   PaletteEmptyState,
@@ -63,6 +69,7 @@ import {
   PaletteSeeMoreRow,
   PaletteTabRow,
   PaletteWikiRow,
+  type PaletteAgentItem,
   type PaletteCommandItem,
   type PaletteTabItem,
   type PaletteWikiItem,
@@ -77,20 +84,31 @@ const CAP_COMMANDS_EMPTY = 5;
 const CAP_COMMANDS_QUERY = 8;
 const CAP_WIKI_EMPTY = 4;
 const CAP_WIKI_QUERY = 8;
+const CAP_AGENTS_QUERY = 4;
 
-type ExpandedSections = { tabs: boolean; commands: boolean; wiki: boolean };
+const AGENT_SEARCH_LIMIT = 20;
+const AGENT_DEBOUNCE_MS = 200;
+
+type ExpandedSections = { tabs: boolean; commands: boolean; wiki: boolean; agents: boolean };
+
 
 function isMacPlatform(): boolean {
   return typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.userAgent);
 }
 
-export function CommandPalette() {
+export function CommandPalette({ onOpenAgent }: { onOpenAgent: (agent: StoredAgent) => void }) {
   const palette = usePaletteState();
   if (!palette.open) return null;
-  return <CommandPaletteContent initialMode={palette.mode} />;
+  return <CommandPaletteContent initialMode={palette.mode} onOpenAgent={onOpenAgent} />;
 }
 
-function CommandPaletteContent({ initialMode }: { initialMode: PaletteMode }) {
+function CommandPaletteContent({
+  initialMode,
+  onOpenAgent,
+}: {
+  initialMode: PaletteMode;
+  onOpenAgent: (agent: StoredAgent) => void;
+}) {
   const { t } = useTranslation("workbench");
   const commands = useAllCommands();
   const state = useWorkbenchState();
@@ -103,6 +121,7 @@ function CommandPaletteContent({ initialMode }: { initialMode: PaletteMode }) {
     tabs: false,
     commands: false,
     wiki: false,
+    agents: false,
   });
   const [selectedValue, setSelectedValue] = useState<string>("");
 
@@ -112,6 +131,11 @@ function CommandPaletteContent({ initialMode }: { initialMode: PaletteMode }) {
   const [wikiResults, setWikiResults] = useState<EntrySummary[] | null>(null);
   const [wikiLoading, setWikiLoading] = useState(false);
   const wikiRunIdRef = useRef(0);
+
+  // Agent async state: persisted identities matched server-side by `q`.
+  const [agentResults, setAgentResults] = useState<StoredAgent[] | null>(null);
+  const [agentsLoading, setAgentsLoading] = useState(false);
+  const agentRunIdRef = useRef(0);
 
   // Refs for focus, gutter alignment & filter menu
   const inputRef = useRef<HTMLInputElement>(null);
@@ -223,6 +247,41 @@ function CommandPaletteContent({ initialMode }: { initialMode: PaletteMode }) {
 
     return () => window.clearTimeout(timer);
   }, [shouldSearchWiki, hasTextQuery, hasTagFilter, parsedQuery.text, effectiveTags]);
+
+  // Debounced identity search for the Agents section. Only text drives it:
+  // the server `q` is an ordered fuzzy match over the agent path, and wiki
+  // tags mean nothing here. Stale replies are dropped by run id.
+  const shouldSearchAgents = scope === "all" || scope === "agents";
+  useEffect(() => {
+    if (!shouldSearchAgents || !hasTextQuery) {
+      agentRunIdRef.current += 1;
+      setAgentsLoading(false);
+      setAgentResults(null);
+      return;
+    }
+
+    const runId = ++agentRunIdRef.current;
+    setAgentsLoading(true);
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const page: unknown = await gatewayRequest(
+            "GET",
+            `/storage/agents?q=${encodeURIComponent(parsedQuery.text)}&limit=${AGENT_SEARCH_LIMIT}`,
+          );
+          if (runId !== agentRunIdRef.current) return;
+          setAgentResults(Array.isArray(page) ? (page as StoredAgent[]) : []);
+        } catch {
+          if (runId !== agentRunIdRef.current) return;
+          setAgentResults([]);
+        } finally {
+          if (runId === agentRunIdRef.current) setAgentsLoading(false);
+        }
+      })();
+    }, AGENT_DEBOUNCE_MS);
+
+    return () => window.clearTimeout(timer);
+  }, [shouldSearchAgents, hasTextQuery, parsedQuery.text]);
 
   // Discoverable tags collected from recent + matched wiki entries.
   const availableTags = useMemo(() => {
@@ -366,6 +425,18 @@ function CommandPaletteContent({ initialMode }: { initialMode: PaletteMode }) {
     }));
   }, [scope, hasTextQuery, hasTagFilter, wikiResults, recentWiki, parsedQuery.tokens]);
 
+  // Build Agent rows. In "all" scope a wiki tag filter narrows to entries,
+  // so agents step aside there; the agents scope always shows them.
+  const agentItems = useMemo<PaletteAgentItem[]>(() => {
+    if (!agentResults) return [];
+    if (scope === "all" && hasTagFilter) return [];
+    return agentResults.map((agent) => ({
+      id: `agent:${agent.id}`,
+      agent,
+      titleRanges: findHighlightRanges(agent.name, parsedQuery.tokens),
+    }));
+  }, [scope, hasTagFilter, agentResults, parsedQuery.tokens]);
+
   // In wiki scope a typed name is also a title the user may want to create,
   // whether or not the search found it.
   const createEntryTitle =
@@ -394,6 +465,12 @@ function CommandPaletteContent({ initialMode }: { initialMode: PaletteMode }) {
   const hiddenCommandsCount = commandItems.length - visibleCommands.length;
   const hiddenWikiCount = wikiItems.length - visibleWiki.length;
 
+  const visibleAgents = useMemo(() => {
+    if (scope === "agents" || expanded.agents) return agentItems;
+    return agentItems.slice(0, CAP_AGENTS_QUERY);
+  }, [scope, expanded.agents, agentItems]);
+  const hiddenAgentsCount = agentItems.length - visibleAgents.length;
+
   // Ordered selectable item IDs for controlled cmdk selection.
   const selectableIds = useMemo(() => {
     const ids: string[] = [];
@@ -401,6 +478,8 @@ function CommandPaletteContent({ initialMode }: { initialMode: PaletteMode }) {
     if (hiddenTabsCount > 0) ids.push("more:tabs");
     for (const item of visibleCommands) ids.push(item.id);
     if (hiddenCommandsCount > 0) ids.push("more:commands");
+    for (const item of visibleAgents) ids.push(item.id);
+    if (hiddenAgentsCount > 0) ids.push("more:agents");
     if (createEntryTitle !== null) ids.push(CREATE_ENTRY_ID);
     for (const item of visibleWiki) ids.push(item.id);
     if (hiddenWikiCount > 0) ids.push("more:wiki");
@@ -410,6 +489,8 @@ function CommandPaletteContent({ initialMode }: { initialMode: PaletteMode }) {
     hiddenTabsCount,
     visibleCommands,
     hiddenCommandsCount,
+    visibleAgents,
+    hiddenAgentsCount,
     createEntryTitle,
     visibleWiki,
     hiddenWikiCount,
@@ -452,7 +533,7 @@ function CommandPaletteContent({ initialMode }: { initialMode: PaletteMode }) {
   }, [showTabDigitShortcuts, isMac, visibleTabs, runAndClose]);
 
   const handleQueryChange = (next: string) => {
-    // Prefix scope triggers (`>`, `#`, `@`) at the start of an empty query in "all" mode.
+    // Prefix scope triggers (`>`, `#`, `@`, `&`) at the start of an empty query in "all" mode.
     if (scope === "all" && query === "" && next.length === 1) {
       if (next === ">") {
         setScope("commands");
@@ -461,6 +542,11 @@ function CommandPaletteContent({ initialMode }: { initialMode: PaletteMode }) {
       }
       if (next === "#") {
         setScope("wiki");
+        setQuery("");
+        return;
+      }
+      if (next === "&") {
+        setScope("agents");
         setQuery("");
         return;
       }
@@ -488,7 +574,9 @@ function CommandPaletteContent({ initialMode }: { initialMode: PaletteMode }) {
     setSelectedTags([]);
   }, []);
 
-  const totalMatches = tabItems.length + commandItems.length + wikiItems.length + (createEntryTitle !== null ? 1 : 0);
+  const totalMatches =
+    tabItems.length + commandItems.length + agentItems.length + wikiItems.length + (createEntryTitle !== null ? 1 : 0);
+  const isSearching = wikiLoading || agentsLoading;
   const showWikiSkeleton =
     (scope === "wiki" || (scope === "all" && hasTagFilter)) &&
     (wikiLoading || (!recentLoaded && isQueryEmpty)) &&
@@ -497,6 +585,7 @@ function CommandPaletteContent({ initialMode }: { initialMode: PaletteMode }) {
   const hasAnyRows =
     visibleTabs.length > 0 ||
     visibleCommands.length > 0 ||
+    visibleAgents.length > 0 ||
     visibleWiki.length > 0 ||
     createEntryTitle !== null;
 
@@ -505,8 +594,10 @@ function CommandPaletteContent({ initialMode }: { initialMode: PaletteMode }) {
       ? t("palette.placeholderCommands")
       : scope === "wiki"
         ? t("palette.placeholderWiki")
-        : scope === "tabs"
-          ? t("palette.placeholderTabs")
+        : scope === "agents"
+          ? t("palette.placeholderAgents")
+          : scope === "tabs"
+            ? t("palette.placeholderTabs")
           : t("palette.placeholderAll");
 
   const scopeChipLabel =
@@ -514,9 +605,11 @@ function CommandPaletteContent({ initialMode }: { initialMode: PaletteMode }) {
       ? t("palette.scopes.commands")
       : scope === "wiki"
         ? t("palette.scopes.wiki")
-        : scope === "tabs"
-          ? t("palette.scopes.tabs")
-          : null;
+        : scope === "agents"
+          ? t("palette.scopes.agents")
+          : scope === "tabs"
+            ? t("palette.scopes.tabs")
+            : null;
 
   return (
     <Dialog
@@ -600,7 +693,7 @@ function CommandPaletteContent({ initialMode }: { initialMode: PaletteMode }) {
             }
             trailing={
               <div className="flex shrink-0 items-center">
-                {wikiLoading ? (
+                {isSearching ? (
                   <Loader2
                     className="mr-1 size-3.5 animate-spin text-muted-foreground/75"
                     aria-label={t("palette.searchingWiki")}
@@ -613,7 +706,7 @@ function CommandPaletteContent({ initialMode }: { initialMode: PaletteMode }) {
                   availableTags={availableTags}
                   onScopeChange={(nextScope) => {
                     setScope(nextScope);
-                    setExpanded({ tabs: false, commands: false, wiki: false });
+                    setExpanded({ tabs: false, commands: false, agents: false, wiki: false });
                   }}
                   onToggleTag={toggleTag}
                   onClearAll={clearAllFilters}
@@ -643,7 +736,9 @@ function CommandPaletteContent({ initialMode }: { initialMode: PaletteMode }) {
                       ? t("palette.emptyTabs")
                       : scope === "commands"
                         ? t("palette.emptyCommands")
-                        : t("palette.empty")
+                        : scope === "agents"
+                          ? t("palette.emptyAgents")
+                          : t("palette.empty")
                 }
                 subtitle={
                   hasTagFilter
@@ -710,6 +805,32 @@ function CommandPaletteContent({ initialMode }: { initialMode: PaletteMode }) {
                   </>
                 ) : null}
 
+                {visibleAgents.length > 0 ? (
+                  <>
+                    <PaletteSectionHeader
+                      label={t("palette.sections.agents")}
+                      count={agentItems.length}
+                    />
+                    {visibleAgents.map((item) => (
+                      <PaletteAgentRow
+                        key={item.id}
+                        item={item}
+                        onSelect={() => runAndClose(() => onOpenAgent(item.agent))}
+                      />
+                    ))}
+                    {hiddenAgentsCount > 0 ? (
+                      <PaletteSeeMoreRow
+                        value="more:agents"
+                        label={t("palette.moreAgents", { count: hiddenAgentsCount })}
+                        onSelect={() => {
+                          setExpanded((prev) => ({ ...prev, agents: true }));
+                          focusInput();
+                        }}
+                      />
+                    ) : null}
+                  </>
+                ) : null}
+
                 {visibleWiki.length > 0 || createEntryTitle !== null ? (
                   <>
                     <PaletteSectionHeader
@@ -760,7 +881,9 @@ function CommandPaletteContent({ initialMode }: { initialMode: PaletteMode }) {
             className="flex items-center justify-between gap-3 border-t border-border/60 py-2.5 pl-[22px] pr-[calc(22px+var(--palette-scrollbar-gutter,0px))] text-[10px] text-muted-foreground/85"
           >
             <span className="hidden truncate tabular-nums @[460px]/palette:inline">
-              {wikiLoading
+              {agentsLoading && !wikiLoading
+                ? t("palette.searchingAgents")
+                : wikiLoading
                 ? t("palette.searchingWiki")
                 : t("palette.resultSummary", { count: totalMatches })}
             </span>
@@ -795,6 +918,10 @@ function CommandPaletteContent({ initialMode }: { initialMode: PaletteMode }) {
                   <span className="hidden items-center gap-[3px] whitespace-nowrap @[520px]/palette:inline-flex">
                     <FooterKey>#</FooterKey>
                     <span>{t("palette.footer.wiki")}</span>
+                  </span>
+                  <span className="hidden items-center gap-[3px] whitespace-nowrap @[520px]/palette:inline-flex">
+                    <FooterKey>&</FooterKey>
+                    <span>{t("palette.footer.agents")}</span>
                   </span>
                 </>
               )}

@@ -21,6 +21,32 @@ const ENTRY = {
   content: '',
 };
 
+const DEMO_ENTRY = {
+  id: 'entry-demo-shortcuts',
+  title: 'Demo Shortcut Canvas',
+  alias: [],
+  tags: ['test'],
+  ctime: 1760000000,
+  mtime: 1760000201,
+  content: '',
+};
+
+const DEMO_SOURCE = `import { Demo, Panel } from "@autonomics/agent-demo";
+
+export default function InteractiveDemo() {
+  return (
+    <Demo title="Interactive Demo">
+      <Panel>
+        <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+          <button id="demo-action-btn" type="button">Trigger Demo Action</button>
+          <input id="demo-slider" type="range" min="0" max="100" defaultValue="40" />
+          <input id="demo-text-input" type="text" defaultValue="hello" />
+        </div>
+      </Panel>
+    </Demo>
+  );
+}`;
+
 const server = spawn(
   process.execPath,
   ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1441', '--strictPort', '--bypass-lock'],
@@ -48,6 +74,7 @@ try {
     viewport: { width: 1280, height: 820 },
   });
   await context.addInitScript(() => {
+    if (window !== window.top) return;
     localStorage.setItem('autonomics.theme', 'dark');
     localStorage.setItem('autonomics.language', 'zh');
   });
@@ -93,6 +120,29 @@ try {
     ],
   };
 
+  const demoDoc = {
+    mtime: DEMO_ENTRY.mtime,
+    cells: [
+      {
+        id: 'cell-demo-1',
+        position: 0,
+        kind: 'demo',
+        body: { entry_id: DEMO_ENTRY.id, attachment_id: 'att-demo-1', filename: 'interactive.tsx' },
+        stored: false,
+        layout: { x: 40, y: 80, width: 440, height: null, color: '', z_index: 1, collapsed: false },
+      },
+      {
+        id: 'cell-demo-note-2',
+        position: 1,
+        kind: 'note',
+        body: '## 演示说明\n\n配合演示卡片测试快捷键。',
+        stored: false,
+        layout: { x: 640, y: 120, width: 320, height: null, color: '3', z_index: 2, collapsed: false },
+      },
+    ],
+    edges: [],
+  };
+
   await context.route('**/api/session', (route) =>
     route.fulfill({ status: 200, json: { authenticated: true, expires_in_secs: 43200 } }),
   );
@@ -120,11 +170,29 @@ try {
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (path === '/api/v1/wiki/entries' && request.method() === 'GET') {
-      await route.fulfill({ json: { entries: [ENTRY] } });
+      await route.fulfill({ json: { entries: [ENTRY, DEMO_ENTRY] } });
       return;
     }
     if (path === `/api/v1/wiki/entries/${ENTRY.id}` && request.method() === 'GET') {
       await route.fulfill({ json: ENTRY });
+      return;
+    }
+    if (path === `/api/v1/wiki/entries/${DEMO_ENTRY.id}` && request.method() === 'GET') {
+      await route.fulfill({ json: DEMO_ENTRY });
+      return;
+    }
+    if (path === `/api/v1/wiki/entries/${DEMO_ENTRY.id}/cells`) {
+      await route.fulfill({ json: { id: DEMO_ENTRY.id, mtime: demoDoc.mtime, cells: demoDoc.cells, edges: demoDoc.edges } });
+      return;
+    }
+    if (path === `/api/v1/wiki/entries/${DEMO_ENTRY.id}/attachments/att-demo-1/demo`) {
+      await route.fulfill({
+        json: {
+          attachment: { attachment_id: 'att-demo-1', filename: 'interactive.tsx' },
+          source: DEMO_SOURCE,
+          markdown: '',
+        },
+      });
       return;
     }
     if (path === `/api/v1/wiki/entries/${ENTRY.id}/cells`) {
@@ -376,6 +444,92 @@ try {
   assert.equal(await pane2.getAttribute('data-maximized'), null, 'tiling pane restored');
   const paneRestoredBox = await pane2.boundingBox();
   assert.ok(paneRestoredBox && Math.abs(paneRestoredBox.width - pane2InitialBox.width) <= 4, 'tiling pane width restored');
+
+  // 6. Demo cell iframe focus: clicking controls inside a selected demo iframe must keep Ctrl+A/S/D & Esc working
+  await page.getByText(DEMO_ENTRY.title, { exact: true }).first().click();
+  const demoWrapper = page.locator('.wiki-canvas-wrapper').last();
+  const demoNode = page.locator('.wiki-canvas-node[data-cell-id="cell-demo-1"]');
+  await demoNode.waitFor({ state: 'visible' });
+  const outerFrame = demoNode.frameLocator('iframe');
+  const innerFrame = outerFrame.frameLocator('iframe');
+  const demoBtn = innerFrame.locator('#demo-action-btn');
+  const demoSlider = innerFrame.locator('#demo-slider');
+  const demoTextInput = innerFrame.locator('#demo-text-input');
+  await demoBtn.waitFor({ state: 'visible' });
+  await page.waitForTimeout(250);
+
+  // Select demo cell first, then click interactive button inside the nested sandboxed iframe
+  const demoBox = await demoNode.boundingBox();
+  assert.ok(demoBox, 'demo node has bounding box');
+  await page.mouse.click(demoBox.x + demoBox.width / 2, demoBox.y + demoBox.height / 2);
+  await page.waitForTimeout(150);
+  await demoBtn.click();
+  await page.waitForTimeout(100);
+  assert.equal(
+    await page.evaluate(() => document.activeElement?.tagName),
+    'IFRAME',
+    'clicking button inside demo moves focus into the demo iframe',
+  );
+
+  // Ctrl+S focuses the demo cell even while focus is inside its iframe
+  const stageBeforeDemoS = await demoWrapper.locator('.wiki-canvas-stage').evaluate((el) => el.style.transform);
+  await page.keyboard.press('Control+KeyS');
+  await page.waitForTimeout(400);
+  const stageAfterDemoS = await demoWrapper.locator('.wiki-canvas-stage').evaluate((el) => el.style.transform);
+  assert.notEqual(stageAfterDemoS, stageBeforeDemoS, 'Ctrl+S works while focus is inside demo iframe');
+
+  // Ctrl+A fits all cells even while focus is inside demo iframe
+  await page.keyboard.press('Control+KeyA');
+  await page.waitForTimeout(400);
+  const stageAfterDemoA = await demoWrapper.locator('.wiki-canvas-stage').evaluate((el) => el.style.transform);
+  assert.notEqual(stageAfterDemoA, stageAfterDemoS, 'Ctrl+A works while focus is inside demo iframe');
+
+  // Ctrl+D maximizes demo cell while focus is inside demo iframe
+  await page.keyboard.press('Control+KeyD');
+  await page.waitForTimeout(450);
+  assert.equal(
+    await demoWrapper.getAttribute('data-maximized-cell-id'),
+    'cell-demo-1',
+    'Ctrl+D maximizes demo cell while focus is inside demo iframe',
+  );
+
+  // Clicking a range slider inside the maximized demo iframe must still allow Ctrl+D to restore
+  await demoSlider.click();
+  await page.waitForTimeout(100);
+  await page.keyboard.press('Control+KeyD');
+  await page.waitForTimeout(450);
+  assert.equal(
+    await demoWrapper.getAttribute('data-maximized-cell-id'),
+    null,
+    'Ctrl+D restores maximized demo cell while slider inside iframe is focused',
+  );
+
+  // Re-maximize, focus button inside iframe, and verify Escape restores
+  await demoBtn.click();
+  await page.waitForTimeout(100);
+  await page.keyboard.press('Control+KeyD');
+  await page.waitForTimeout(450);
+  assert.equal(await demoWrapper.getAttribute('data-maximized-cell-id'), 'cell-demo-1');
+  await demoBtn.click();
+  await page.waitForTimeout(100);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(450);
+  assert.equal(
+    await demoWrapper.getAttribute('data-maximized-cell-id'),
+    null,
+    'Escape restores maximized demo cell while focus is inside demo iframe',
+  );
+
+  // Guard: typing inside a text input in the demo iframe must NOT be hijacked by Ctrl+D
+  await demoTextInput.click();
+  await page.waitForTimeout(100);
+  await page.keyboard.press('Control+KeyD');
+  await page.waitForTimeout(250);
+  assert.equal(
+    await demoWrapper.getAttribute('data-maximized-cell-id'),
+    null,
+    'Ctrl+D does not hijack when a text input inside demo iframe is focused',
+  );
 
   assert.equal(errors.length, 0, `no uncaught page errors: ${errors.join('; ')}`);
   console.log('PASS: Hyprland-style canvas & tiling Ctrl+A/S/D verified');

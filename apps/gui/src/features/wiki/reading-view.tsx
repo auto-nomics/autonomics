@@ -4,7 +4,7 @@
  * one-click create prompts) and copy-able code blocks; every cell is edited
  * on its own. The whole-document editor is the 编辑 side of the switch.
  */
-import { Archive, ChevronDown, ChevronRight, Link2, Loader2, Pencil, Tags, Trash2, X } from "lucide-react";
+import { Archive, ChevronDown, ChevronRight, Loader2, PanelRight, Pencil, Tags, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
@@ -184,7 +184,7 @@ function EditableListProperty({
             disabled={saving}
             value={inputText}
             placeholder={draft.length ? addMorePlaceholder : placeholder}
-            className="h-5 min-w-[6rem] flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/70 disabled:opacity-60"
+            className="h-5 min-w-[4.5rem] flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/70 disabled:opacity-60"
             onCompositionStart={() => { composingRef.current = true; }}
             onCompositionEnd={event => {
               composingRef.current = false;
@@ -331,9 +331,9 @@ export function ReadingView({
   const [metaOpen, setMetaOpen] = useState(false);
   const [propsOpen, setPropsOpen] = useState(() => {
     try {
-      return window.localStorage.getItem("autonomics:wiki-props-open") === "true";
+      return window.localStorage.getItem("autonomics:wiki-sidebar-props-open") !== "false";
     } catch {
-      return false;
+      return true;
     }
   });
   const [rightDrawer, setRightDrawer] = useState<"none" | "stored" | "info">("none");
@@ -347,7 +347,7 @@ export function ReadingView({
     setPropsOpen((prev) => {
       const next = !prev;
       try {
-        window.localStorage.setItem("autonomics:wiki-props-open", String(next));
+        window.localStorage.setItem("autonomics:wiki-sidebar-props-open", String(next));
       } catch {
         // ignore storage errors
       }
@@ -407,6 +407,7 @@ export function ReadingView({
   }
 
   const storedCount = storedBridge?.stored.length ?? 0;
+  const propertyCount = entry.tags.length + entry.alias.length;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -415,35 +416,6 @@ export function ReadingView({
           <div className="flex min-w-0 items-center gap-1.5">
             {navigation}
             <h1 className="min-w-0 truncate text-[15px] leading-6 font-semibold">{entry.title}</h1>
-            <button
-              type="button"
-              aria-expanded={propsOpen}
-              aria-label="展开或折叠词条属性"
-              title="展开或折叠词条属性"
-              onClick={toggleProps}
-              className="ml-1 inline-flex shrink-0 items-center gap-1 rounded-md border border-transparent px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-border hover:bg-accent hover:text-foreground"
-            >
-              {propsOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-              <Tags className="h-3 w-3" />
-              <span>属性</span>
-              {(entry.tags.length > 0 || entry.alias.length > 0) && (
-                <span className="rounded bg-muted px-1 text-[10px]">
-                  {entry.tags.length + entry.alias.length}
-                </span>
-              )}
-            </button>
-            {!propsOpen && entry.tags.length > 0 && (
-              <div className="hidden items-center gap-1 overflow-hidden md:flex">
-                {entry.tags.slice(0, 3).map((tag) => (
-                  <Badge key={tag} variant="secondary" className="px-1.5 py-0 text-[10px]">
-                    {tag}
-                  </Badge>
-                ))}
-                {entry.tags.length > 3 && (
-                  <span className="text-[10px] text-muted-foreground">+{entry.tags.length - 3}</span>
-                )}
-              </div>
-            )}
           </div>
           <span className="flex shrink-0 items-center gap-1">
             {storedCount > 0 && (
@@ -451,25 +423,25 @@ export function ReadingView({
                 size="sm"
                 variant={rightDrawer === "stored" ? "secondary" : "ghost"}
                 className="h-7 gap-1 px-2 text-xs"
-                title="收纳的卡片"
+                title={t("reading.storedDrawerTitle", { count: storedCount })}
                 onClick={() => setRightDrawer((cur) => (cur === "stored" ? "none" : "stored"))}
               >
                 <Archive className="h-3.5 w-3.5" />
-                <span>收纳 ({storedCount})</span>
+                <span>{t("reading.storedDrawerButton", { count: storedCount })}</span>
               </Button>
             )}
-            {footer && (
-              <Button
-                size="sm"
-                variant={rightDrawer === "info" ? "secondary" : "ghost"}
-                className="h-7 gap-1 px-2 text-xs"
-                title="关联链接与版本历史"
-                onClick={() => setRightDrawer((cur) => (cur === "info" ? "none" : "info"))}
-              >
-                <Link2 className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">关联 / 历史</span>
-              </Button>
-            )}
+            <Button
+              size="sm"
+              variant={rightDrawer === "info" ? "secondary" : "ghost"}
+              className="h-7 gap-1 px-2 text-xs"
+              aria-expanded={rightDrawer === "info"}
+              aria-label={t("reading.infoDrawerTitle")}
+              title={t("reading.infoDrawerTitle")}
+              onClick={() => setRightDrawer((cur) => (cur === "info" ? "none" : "info"))}
+            >
+              <PanelRight className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">{t("reading.infoDrawerButton")}</span>
+            </Button>
             <Button
               size="icon-sm"
               variant="ghost"
@@ -486,38 +458,6 @@ export function ReadingView({
         </div>
       </div>
 
-      {/* Collapsible top entry properties bar */}
-      {propsOpen && (
-        <div className="shrink-0 border-b bg-muted/25 px-4 py-2 text-xs" data-wiki-properties-panel="">
-          <div className="wiki-properties max-w-4xl">
-            <EditableListProperty
-              property="tags"
-              entryId={entry.id}
-              values={entry.tags}
-              badgeVariant="secondary"
-              editLabel={t("reading.editTags")}
-              placeholder={t("reading.addTagPlaceholder")}
-              addMorePlaceholder={t("reading.addMorePlaceholder")}
-              onCommit={(tags) => saveProperty({ tags })}
-            />
-            <EditableListProperty
-              property="aliases"
-              entryId={entry.id}
-              values={entry.alias}
-              badgeVariant="outline"
-              editLabel={t("reading.editAliases")}
-              placeholder={t("reading.addAliasPlaceholder")}
-              addMorePlaceholder={t("reading.addMorePlaceholder")}
-              onCommit={(alias) => saveProperty({ alias })}
-            />
-            <div className="flex flex-wrap items-center gap-6 pt-0.5 text-[11px] text-muted-foreground">
-              <span>created: {formatTime(entry.ctime)}</span>
-              <span>modified: {formatTime(entry.mtime)}</span>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Full-viewport 2D spatial canvas + optional slide-over drawer */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <WikiCanvas
@@ -532,8 +472,17 @@ export function ReadingView({
         {rightDrawer !== "none" && (
           <aside className="flex w-80 shrink-0 flex-col border-l bg-background shadow-lg">
             <div className="flex items-center justify-between border-b px-3 py-2 text-xs font-semibold">
-              <span>{rightDrawer === "stored" ? `收纳的卡片 (${storedCount})` : "关联链接与版本历史"}</span>
-              <Button size="icon-xs" variant="ghost" onClick={() => setRightDrawer("none")} aria-label="关闭侧栏">
+              <span>
+                {rightDrawer === "stored"
+                  ? t("reading.storedDrawerTitle", { count: storedCount })
+                  : t("reading.infoDrawerTitle")}
+              </span>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                onClick={() => setRightDrawer("none")}
+                aria-label={t("reading.closeDrawer")}
+              >
                 <X className="h-3.5 w-3.5" />
               </Button>
             </div>
@@ -575,7 +524,66 @@ export function ReadingView({
                   </ul>
                 )
               ) : (
-                footer
+                <div className="space-y-4">
+                  <section data-wiki-properties-panel="" aria-label={t("reading.properties")}>
+                    <button
+                      type="button"
+                      aria-expanded={propsOpen}
+                      aria-label={t("reading.toggleProperties")}
+                      title={t("reading.toggleProperties")}
+                      onClick={toggleProps}
+                      className="flex w-full items-center gap-1.5 text-sm font-semibold text-foreground transition-colors hover:text-foreground/85"
+                    >
+                      {propsOpen ? (
+                        <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+                      ) : (
+                        <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
+                      )}
+                      <Tags className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span>{t("reading.properties")}</span>
+                      {propertyCount > 0 && (
+                        <span className="text-xs font-normal text-muted-foreground">{propertyCount}</span>
+                      )}
+                    </button>
+                    {propsOpen && (
+                      <div className="wiki-properties mt-2 text-xs">
+                        <EditableListProperty
+                          property="tags"
+                          entryId={entry.id}
+                          values={entry.tags}
+                          badgeVariant="secondary"
+                          editLabel={t("reading.editTags")}
+                          placeholder={t("reading.addTagPlaceholder")}
+                          addMorePlaceholder={t("reading.addMorePlaceholder")}
+                          onCommit={(tags) => saveProperty({ tags })}
+                        />
+                        <EditableListProperty
+                          property="aliases"
+                          entryId={entry.id}
+                          values={entry.alias}
+                          badgeVariant="outline"
+                          editLabel={t("reading.editAliases")}
+                          placeholder={t("reading.addAliasPlaceholder")}
+                          addMorePlaceholder={t("reading.addMorePlaceholder")}
+                          onCommit={(alias) => saveProperty({ alias })}
+                        />
+                        <div className="wiki-properties-row" data-property="created">
+                          <span className="wiki-properties-key">created</span>
+                          <span className="wiki-properties-value text-[11px] text-muted-foreground">
+                            {formatTime(entry.ctime)}
+                          </span>
+                        </div>
+                        <div className="wiki-properties-row" data-property="modified">
+                          <span className="wiki-properties-key">modified</span>
+                          <span className="wiki-properties-value text-[11px] text-muted-foreground">
+                            {formatTime(entry.mtime)}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                  </section>
+                  {footer && <div className="border-t pt-4">{footer}</div>}
+                </div>
               )}
             </div>
           </aside>

@@ -8,6 +8,31 @@ export { sandboxChannel, controlChannel };
 
 const literal = (value: string) => JSON.stringify(value).replace(/</g, "\\u003c");
 
+const NON_TEXT_INPUT_TYPES = '["range","checkbox","radio","button","submit","reset","color","file","image"]';
+
+function buildShortcutProbe(embeddedCheck: string): string {
+  return (
+    `(()=>{if(!(${embeddedCheck}))return;` +
+    `const nonText=new Set(${NON_TEXT_INPUT_TYPES});` +
+    `const isText=(t)=>{if(!(t instanceof Element))return false;` +
+    `if(t instanceof HTMLElement&&t.isContentEditable)return true;` +
+    `if(t.tagName==="TEXTAREA")return true;` +
+    `if(t.tagName==="INPUT")return !nonText.has((t.getAttribute("type")||"text").toLowerCase());` +
+    `return false;};` +
+    `addEventListener("keydown",e=>{` +
+    `if(e.defaultPrevented||e.isComposing)return;` +
+    `const t=e.target;const ae=document.activeElement;` +
+    `if(isText(t)||isText(ae))return;` +
+    `const mod=e.ctrlKey||e.metaKey;const k=(e.key||"").toLowerCase();` +
+    `const isCanvasMod=mod&&!e.shiftKey&&!e.altKey&&(e.code==="KeyA"||k==="a"||e.code==="KeyS"||k==="s"||e.code==="KeyD"||k==="d");` +
+    `const isEsc=!mod&&!e.shiftKey&&!e.altKey&&e.key==="Escape"&&!(t instanceof Element&&t.tagName==="SELECT")&&!(ae instanceof Element&&ae.tagName==="SELECT");` +
+    `if(!isCanvasMod&&!isEsc)return;` +
+    `if(isCanvasMod)e.preventDefault();` +
+    `parent.postMessage({channel:"${sandboxChannel}",type:"keydown",payload:{key:e.key,code:e.code,ctrlKey:e.ctrlKey,metaKey:e.metaKey,shiftKey:e.shiftKey,altKey:e.altKey,repeat:e.repeat}},"*");` +
+    `});})();`
+  );
+}
+
 /**
  * Build the document a demo runs in. `title` is the attachment's title: it
  * names the exported file and is the only title a demo shows.
@@ -38,12 +63,14 @@ export async function buildDemoDocument(source: string, title = "demo"): Promise
     `const ro=new ResizeObserver(report);` +
     `const root=document.getElementById("demo-root");if(root)ro.observe(root);else ro.observe(document.body);` +
     `addEventListener("load",report);requestAnimationFrame(report);})();`;
+  const innerShortcutProbe = buildShortcutProbe("window.parent!==window.top");
+  const outerShortcutProbe = buildShortcutProbe("window.parent!==window");
   const inner = head + "<style>html,body{margin:0;padding:0;overflow:hidden;scrollbar-width:none;background:transparent}html::-webkit-scrollbar,body::-webkit-scrollbar{display:none}body{color:#eef5fa;font-family:system-ui,sans-serif;color-scheme:dark}*{box-sizing:border-box}#demo-root>*{border-radius:0!important;border:0!important;box-shadow:none!important}" +
     // A demo's own heading repeats the attachment's title, which the wiki already
     // shows on the frame; the attachment's title is the only one.
     "#demo-root .ad-heading h1{display:none}" +
     runtime.style.replace(/<\/style/gi, "<\\/style") +
-    '</style><body><div id="demo-root"></div><script>for(const code of [' + literal(diagnosticProbe) + "," + literal(runtime.script) + "," + literal(invocation) + "," + literal(resizeProbe) +
+    '</style><body><div id="demo-root"></div><script>for(const code of [' + literal(diagnosticProbe) + "," + literal(runtime.script) + "," + literal(invocation) + "," + literal(resizeProbe) + "," + literal(innerShortcutProbe) +
     "]){const script=document.createElement('script');script.textContent=code;document.body.append(script)}</script>";
   // The outer document is titled by the attachment, so the tab of an exported
   // file carries the same title as the attachment in the wiki.
@@ -55,5 +82,5 @@ export async function buildDemoDocument(source: string, title = "demo"): Promise
     'addEventListener("message",event=>{' +
     `if(event.source===parent&&event.data?.channel==="${controlChannel}")frame.contentWindow.postMessage(event.data,"*");` +
     `if(event.source===frame.contentWindow&&event.data?.channel==="${sandboxChannel}")parent.postMessage(event.data,"*");` +
-    "});frame.srcdoc=" + literal(inner) + ";</script>";
+    "});" + outerShortcutProbe + "frame.srcdoc=" + literal(inner) + ";</script>";
 }

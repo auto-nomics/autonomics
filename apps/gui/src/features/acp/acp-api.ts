@@ -1,18 +1,34 @@
 import { gatewayRequest } from "@/gateway";
 import type {
+  AvailableCommand,
   ConfigOption,
   CreateSessionRequest,
+  DiscoveredMcpServer,
   DiscoverHarnessesResult,
   HarnessConfig,
   HarnessInput,
   HarnessPreset,
+  InstallSkillScope,
+  ManagedSkillInstall,
+  McpHostList,
+  McpProbeReport,
+  McpServerDetails,
+  McpServerInput,
+  McpServerView,
+  McpSignInProgress,
+  McpWorkspaces,
   PermissionDecision,
   ProbeResult,
   RegistryAgentEntry,
   SessionDetail,
+  SessionMcpView,
   SessionModelsState,
   SessionModesState,
   SessionSummary,
+  SkillDiscoveryResult,
+  SkillInstallOutcome,
+  SkillInstallSource,
+  SkillProviderView,
   UpdateSessionRequest,
 } from "./acp-types";
 
@@ -117,4 +133,183 @@ export function setAcpModel(sessionId: string, modelId: string): Promise<Session
   return gatewayRequest("PUT", `/acp/sessions/${encodeURIComponent(sessionId)}/model`, {
     model_id: modelId,
   });
+}
+
+// ---------------------------------------------------------------------------
+// Session MCP, Restart & Commands
+// ---------------------------------------------------------------------------
+
+export function fetchAcpSessionMcp(sessionId: string): Promise<SessionMcpView> {
+  return gatewayRequest("GET", `/acp/sessions/${encodeURIComponent(sessionId)}/mcp`);
+}
+
+export function restartAcpSession(sessionId: string): Promise<SessionDetail> {
+  return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(sessionId)}/restart`);
+}
+
+export function fetchAcpSessionCommands(
+  sessionId: string,
+  probe = false,
+): Promise<AvailableCommand[]> {
+  const qs = probe ? "?probe=true" : "";
+  return gatewayRequest("GET", `/acp/sessions/${encodeURIComponent(sessionId)}/commands${qs}`);
+}
+
+// ---------------------------------------------------------------------------
+// Host MCP Registry
+// ---------------------------------------------------------------------------
+
+export function fetchAcpMcpServers(): Promise<McpHostList> {
+  return gatewayRequest("GET", "/acp/mcp/servers");
+}
+
+export function addAcpMcpServers(req: {
+  servers: McpServerInput[];
+  name_given?: boolean;
+  workspaces?: McpWorkspaces;
+  agents_off?: string[];
+}): Promise<McpServerView[]> {
+  return gatewayRequest("POST", "/acp/mcp/servers", req);
+}
+
+export function importAcpMcpPaste(text: string, name?: string): Promise<McpServerView[]> {
+  return gatewayRequest("POST", "/acp/mcp/servers/import-paste", {
+    text,
+    ...(name ? { name } : {}),
+  });
+}
+
+export function fetchDiscoveredAcpMcpServers(): Promise<DiscoveredMcpServer[]> {
+  return gatewayRequest("GET", "/acp/mcp/servers/discovered");
+}
+
+export function importDiscoveredAcpMcpServer(key: string): Promise<McpServerView> {
+  return gatewayRequest("POST", "/acp/mcp/servers/import-discovered", { key });
+}
+
+export function fetchAcpMcpServerDetails(id: string): Promise<McpServerDetails> {
+  return gatewayRequest("GET", `/acp/mcp/servers/${encodeURIComponent(id)}`);
+}
+
+export function updateAcpMcpServer(
+  id: string,
+  version: string,
+  input: McpServerInput,
+): Promise<McpServerView> {
+  return gatewayRequest("PUT", `/acp/mcp/servers/${encodeURIComponent(id)}`, {
+    version,
+    input,
+  });
+}
+
+export function deleteAcpMcpServer(id: string): Promise<void> {
+  return gatewayRequest("DELETE", `/acp/mcp/servers/${encodeURIComponent(id)}`);
+}
+
+export function setAcpMcpEnabled(id: string, enabled: boolean): Promise<McpServerView> {
+  return gatewayRequest("PUT", `/acp/mcp/servers/${encodeURIComponent(id)}/enabled`, { enabled });
+}
+
+export function setAcpMcpSharedProcess(id: string, enabled: boolean): Promise<McpServerView> {
+  return gatewayRequest("PUT", `/acp/mcp/servers/${encodeURIComponent(id)}/shared-process`, {
+    enabled,
+  });
+}
+
+export function setAcpMcpAgentEnabled(
+  id: string,
+  agent: string,
+  enabled: boolean,
+): Promise<McpServerView> {
+  return gatewayRequest(
+    "PUT",
+    `/acp/mcp/servers/${encodeURIComponent(id)}/agents/${encodeURIComponent(agent)}`,
+    { enabled },
+  );
+}
+
+export function setAcpMcpWorkspaces(
+  id: string,
+  workspaces: McpWorkspaces,
+  base?: McpWorkspaces,
+): Promise<McpServerView> {
+  return gatewayRequest("PUT", `/acp/mcp/servers/${encodeURIComponent(id)}/workspaces`, {
+    workspaces,
+    ...(base ? { base } : {}),
+  });
+}
+
+export function probeAcpMcpServer(id: string): Promise<McpProbeReport> {
+  return gatewayRequest("POST", `/acp/mcp/servers/${encodeURIComponent(id)}/probe`);
+}
+
+export function startAcpMcpSignIn(id: string): Promise<McpSignInProgress> {
+  return gatewayRequest("POST", `/acp/mcp/servers/${encodeURIComponent(id)}/sign-in`, {});
+}
+
+export function fetchAcpMcpSignInProgress(id: string): Promise<McpSignInProgress> {
+  return gatewayRequest("GET", `/acp/mcp/servers/${encodeURIComponent(id)}/sign-in`);
+}
+
+export function completeAcpMcpSignInCallback(
+  id: string,
+  pasted: string,
+): Promise<McpServerView> {
+  return gatewayRequest("POST", `/acp/mcp/servers/${encodeURIComponent(id)}/sign-in/callback`, {
+    pasted,
+  });
+}
+
+export function signOutAcpMcpServer(id: string): Promise<McpServerView> {
+  return gatewayRequest("POST", `/acp/mcp/servers/${encodeURIComponent(id)}/sign-out`);
+}
+
+export function setAcpMcpFileSyncConsent(
+  agent: string,
+  enabled: boolean,
+): Promise<Record<string, boolean>> {
+  return gatewayRequest("PUT", `/acp/mcp/file-sync/${encodeURIComponent(agent)}`, { enabled });
+}
+
+// ---------------------------------------------------------------------------
+// Skills Discovery & Transactional Install
+// ---------------------------------------------------------------------------
+
+export function fetchAcpSkills(opts?: {
+  cwd?: string;
+  preset?: string;
+  refresh?: boolean;
+}): Promise<SkillDiscoveryResult> {
+  const params = new URLSearchParams();
+  if (opts?.cwd) params.set("cwd", opts.cwd);
+  if (opts?.preset) params.set("preset", opts.preset);
+  if (opts?.refresh) params.set("refresh", "true");
+  const qs = params.toString();
+  return gatewayRequest("GET", qs ? `/acp/skills?${qs}` : "/acp/skills");
+}
+
+export function fetchAcpSkillProviders(): Promise<SkillProviderView[]> {
+  return gatewayRequest("GET", "/acp/skills/providers");
+}
+
+export function fetchInstalledAcpSkills(): Promise<ManagedSkillInstall[]> {
+  return gatewayRequest("GET", "/acp/skills/installed");
+}
+
+export function installAcpSkill(req: {
+  source: SkillInstallSource;
+  scope: InstallSkillScope;
+  providers: string[];
+  copies?: boolean;
+  conflict_resolution?: "replace_unmodified" | "replace_and_discard_local" | "cancel";
+}): Promise<SkillInstallOutcome> {
+  return gatewayRequest("POST", "/acp/skills/install", req);
+}
+
+export function uninstallAcpSkill(req: {
+  name: string;
+  scope: InstallSkillScope;
+  conflict_resolution?: "replace_unmodified" | "replace_and_discard_local" | "cancel";
+}): Promise<{ removed_paths: string[] }> {
+  return gatewayRequest("POST", "/acp/skills/uninstall", req);
 }

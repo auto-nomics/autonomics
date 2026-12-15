@@ -30,6 +30,14 @@ pub enum AcpError {
 
     #[error("storage error: {0}")]
     Storage(String),
+
+    /// A host MCP server operation refused with one of the typed codes the
+    /// GUI and the `autonomics mcp` CLI act on (Orca's `McpServersError`).
+    #[error("{message}")]
+    Mcp {
+        code: crate::mcp::types::McpErrorCode,
+        message: String,
+    },
 }
 
 pub type Result<T> = std::result::Result<T, AcpError>;

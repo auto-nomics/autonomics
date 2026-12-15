@@ -297,9 +297,10 @@ async fn start_model_gateway(
     let token = uuid::Uuid::new_v4().simple().to_string();
     let addr_slot: Arc<ArcSwapOption<String>> = Arc::new(ArcSwapOption::default());
     let acp_storage = acp::AcpStorage::open(&config.acp_db_path).await.unwrap();
-    let acp_manager = acp::AcpManager::new(
+    let acp_manager = acp::AcpManager::with_state_dir(
         acp_storage,
         config.data_dir.clone(),
+        config.data_dir.join("acp-state"),
         Some(acp::McpEndpointConfig {
             addr: addr_slot.clone(),
             bearer_token: token.clone(),
@@ -307,6 +308,15 @@ async fn start_model_gateway(
     )
     .await
     .unwrap();
+    acp_manager
+        .relay()
+        .register_builtin(
+            acp::mcp::relay::BUILTIN_RESEARCH,
+            Arc::new(crate::server::mcp_relay::BuiltinResearchMcp(
+                crate::server::mcp::McpServer::from_infra(&host.infra(), "test"),
+            )),
+        )
+        .await;
     host.set_acp(acp_manager.clone());
     crate::hub::spawn_acp_event_bridge(hub.clone(), acp_manager.clone());
     let state = GatewayState {

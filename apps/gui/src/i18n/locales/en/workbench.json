@@ -2,22 +2,26 @@
   "palette": {
     "title": "Search & command palette",
     "description": "Ctrl+K to open · search tabs, commands, and knowledge base · Tab to filter · Enter to open.",
-    "placeholderAll": "Jump to tabs, commands, or knowledge base… (> commands, # wiki, @ tabs)",
+    "placeholderAll": "Search tabs, commands, knowledge base or agents… (> commands, # wiki, @ tabs, & agents)",
     "placeholderCommands": "Run a command…",
     "placeholderWiki": "Search knowledge base (BM25 full-text, or tag:name)…",
     "placeholderTabs": "Jump to an open tab…",
+    "placeholderAgents": "Search agents (fuzzy name match)…",
     "empty": "No matching results",
     "emptyCommands": "No matching commands",
     "emptyWiki": "No matching knowledge base entries",
     "emptyTabs": "No matching open tabs",
+    "emptyAgents": "No matching agents",
     "emptyHint": "Try another keyword, or press Tab to adjust filters.",
     "emptyTagsHint": "No entries matched all selected tags.",
     "searchingWiki": "Searching knowledge base…",
+    "searchingAgents": "Searching agents…",
     "resultSummary": "{{count}} results",
     "seeMore": "See more",
     "moreTabs": "{{count}} more open tabs",
     "moreCommands": "{{count}} more commands",
     "moreWiki": "{{count}} more knowledge base entries",
+    "moreAgents": "{{count}} more agents",
     "clearScopeAria": "{{scope}}, show everything",
     "createEntry": "Create entry \"{{title}}\"",
     "editorCategory": "editor",
@@ -26,18 +30,21 @@
       "all": "All",
       "tabs": "Open Tabs",
       "commands": "Commands",
-      "wiki": "Knowledge Base"
+      "wiki": "Knowledge Base",
+      "agents": "Agents"
     },
     "sections": {
       "tabs": "Open Tabs",
       "commands": "Commands",
       "wiki": "Knowledge Base",
-      "wikiRecent": "Recent Knowledge Base"
+      "wikiRecent": "Recent Knowledge Base",
+      "agents": "Agents"
     },
     "badges": {
       "currentTab": "Current Tab",
       "split": "Split",
-      "doesNotExist": "New"
+      "doesNotExist": "New",
+      "agent": "Agent"
     },
     "categories": {
       "view": "View",
@@ -69,7 +76,8 @@
       "filter": "Filter",
       "showAll": "Show everything",
       "commands": "Commands",
-      "wiki": "Wiki"
+      "wiki": "Wiki",
+      "agents": "Agents"
     }
   },
   "commandCenter": {
@@ -81,6 +89,7 @@
     "quickOpen": "Search tabs, commands, and knowledge base",
     "openCommandPalette": "Run command",
     "wikiSearch": "Search knowledge base",
+    "agentSearch": "Search agents",
     "toggleSecondarySidebar": "Toggle secondary side bar",
     "resetViewLocations": "Reset view locations",
     "toggleSidebar": "Toggle side bar",

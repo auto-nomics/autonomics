@@ -53,6 +53,14 @@ pub(super) struct AcpDispatchInput {
     /// Optional additional host directories exposed to the harness (when supported).
     #[serde(default)]
     additional_dirs: Option<Vec<String>>,
+    /// Optional skill directories linked into a new ACP session (injected natively
+    /// when supported, or summarized via the bounded 12KB linked-skills index).
+    #[serde(default)]
+    extra_skill_roots: Option<Vec<String>>,
+    /// Optional standing instructions delivered via the harness's native channel
+    /// (or prepended as prompt context when the harness has no native channel).
+    #[serde(default)]
+    standing_instructions: Option<String>,
     /// Optional permission mode for a new session (`ask`, `auto_allow_workspace`, or
     /// `auto_allow_all`). Always clamped to at most the harness's configured policy.
     #[serde(default)]
@@ -344,6 +352,8 @@ impl AcpDispatchTool {
                 attach_mcp: Some(harness.attach_mcp),
                 created_by_agent: Some(self.caller_path.clone()),
                 wiki_entry_id: requested_wiki_entry.clone(),
+                linked_skill_roots: input.extra_skill_roots.unwrap_or_default(),
+                standing_instructions: input.standing_instructions,
             };
             match self.acp.create_session(create_req).await {
                 Ok(detail) => (detail.summary, clamped),

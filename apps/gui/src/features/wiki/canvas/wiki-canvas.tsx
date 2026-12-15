@@ -92,8 +92,47 @@ import {
 
 const VIEWPORT_STORAGE_PREFIX = "autonomics:wiki-canvas-vp:";
 const TILING_STORAGE_PREFIX = "autonomics:wiki-canvas-tiling:";
+const HEIGHTS_STORAGE_PREFIX = "autonomics:wiki-canvas-heights:";
 const MAXIMIZE_GAP = 10;
 const MAXIMIZE_TOP_GAP = 32;
+
+type SavedMeasuredHeights = Record<string, { h: number; w: number }>;
+
+function loadSavedMeasuredHeights(entryId: string): SavedMeasuredHeights {
+  try {
+    const raw = window.localStorage.getItem(HEIGHTS_STORAGE_PREFIX + entryId);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const out: SavedMeasuredHeights = {};
+    for (const [id, value] of Object.entries(parsed)) {
+      if (
+        value &&
+        typeof value === "object" &&
+        typeof (value as { h?: unknown }).h === "number" &&
+        typeof (value as { w?: unknown }).w === "number" &&
+        (value as { h: number }).h > 0 &&
+        (value as { w: number }).w > 0
+      ) {
+        out[id] = { h: (value as { h: number }).h, w: (value as { w: number }).w };
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function saveMeasuredHeights(entryId: string, heights: SavedMeasuredHeights) {
+  try {
+    if (Object.keys(heights).length === 0) {
+      window.localStorage.removeItem(HEIGHTS_STORAGE_PREFIX + entryId);
+    } else {
+      window.localStorage.setItem(HEIGHTS_STORAGE_PREFIX + entryId, JSON.stringify(heights));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
 
 type CanvasViewMode = "canvas" | "tiling";
 
@@ -138,11 +177,27 @@ const outgoingCell = (cell: WikiCell): PutCellInput => ({
 
 const shownOf = (cells: WikiCell[]) => cells.filter((cell) => !cell.stored);
 
+const NON_TEXT_INPUT_TYPES = new Set([
+  "range",
+  "checkbox",
+  "radio",
+  "button",
+  "submit",
+  "reset",
+  "color",
+  "file",
+  "image",
+]);
+
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   if (target.isContentEditable) return true;
   const tag = target.tagName;
-  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(target.closest(".vditor"));
+  if (tag === "TEXTAREA" || tag === "SELECT") return true;
+  if (tag === "INPUT") {
+    return !NON_TEXT_INPUT_TYPES.has((target.getAttribute("type") ?? "text").toLowerCase());
+  }
+  return Boolean(target.closest(".vditor"));
 }
 
 function loadSavedViewport(entryId: string): ViewportState | null {
@@ -203,7 +258,6 @@ export function WikiCanvas({
   const zoomCenterRef = useRef<Point | null>(null);
   const rafRef = useRef<number>(0);
   const lastFrameTimeRef = useRef<number>(0);
-  const [zoomMultiplier, setZoomMultiplier] = useState(1);
 
   // Selection, focus, editing, dragging
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
@@ -245,6 +299,8 @@ export function WikiCanvas({
 
   // Auto-measured heights for unfixed-height cards
   const measuredHeightsRef = useRef<Map<string, number>>(new Map());
+  const savedHeightsRef = useRef<SavedMeasuredHeights>({});
+  const heightsSaveTimerRef = useRef<number | null>(null);
   const [measureVersion, setMeasureVersion] = useState(0);
 
   // Local undo/redo history for canvas operations
@@ -360,8 +416,6 @@ export function WikiCanvas({
         vpRef.current = { ...tgt };
         setViewport({ ...tgt });
         zoomCenterRef.current = null;
-        const finalScale = Math.pow(2, tgt.zoom);
-        setZoomMultiplier(Math.sqrt(1 / finalScale));
         saveViewport(entry.id, tgt);
       }
     };
@@ -372,6 +426,7 @@ export function WikiCanvas({
     return () => {
       if (rafRef.current) window.cancelAnimationFrame(rafRef.current);
       if (patchTimerRef.current) window.clearTimeout(patchTimerRef.current);
+      if (heightsSaveTimerRef.current) window.clearTimeout(heightsSaveTimerRef.current);
     };
   }, []);
 
@@ -382,7 +437,6 @@ export function WikiCanvas({
       targetVpRef.current = { ...clamped };
       zoomCenterRef.current = null;
       setViewport(clamped);
-      setZoomMultiplier(Math.sqrt(1 / Math.pow(2, clamped.zoom)));
       saveViewport(entry.id, clamped);
     },
     [entry.id],
@@ -453,6 +507,15 @@ export function WikiCanvas({
     );
     const next: WikiCells = { ...raw, cells: normalizedCells };
     const nextEdges = next.edges ?? [];
+    for (const cell of normalizedCells) {
+      if (!cell.id || measuredHeightsRef.current.has(cell.id)) continue;
+      const saved = savedHeightsRef.current[cell.id];
+      if (!saved) continue;
+      const width = cell.layout?.width ?? defaultNodeDimensions(cell.kind).width;
+      if (Math.abs(saved.w - width) < 2) {
+        measuredHeightsRef.current.set(cell.id, saved.h);
+      }
+    }
     latestRef.current = { mtime: next.mtime, cells: normalizedCells, edges: nextEdges };
     setDoc(next);
     setEdges(nextEdges);
@@ -468,7 +531,12 @@ export function WikiCanvas({
     if (loadedForRef.current !== entry.id) {
       loadedForRef.current = entry.id;
       latestRef.current = null;
+      if (heightsSaveTimerRef.current) {
+        window.clearTimeout(heightsSaveTimerRef.current);
+        heightsSaveTimerRef.current = null;
+      }
       measuredHeightsRef.current.clear();
+      savedHeightsRef.current = loadSavedMeasuredHeights(entry.id);
       historyRef.current.clear();
       setDoc(null);
       setEdges([]);
@@ -786,12 +854,33 @@ export function WikiCanvas({
   }, [applyHistorySnapshot]);
 
   // Measured height callback
-  const handleMeasuredHeight = useCallback((cellId: string, height: number) => {
-    const prev = measuredHeightsRef.current.get(cellId);
-    if (prev !== undefined && Math.abs(prev - height) < 2) return;
-    measuredHeightsRef.current.set(cellId, height);
-    setMeasureVersion((v) => v + 1);
-  }, []);
+  const handleMeasuredHeight = useCallback(
+    (cellId: string, height: number) => {
+      const prev = measuredHeightsRef.current.get(cellId);
+      if (prev !== undefined && Math.abs(prev - height) < 2) return;
+      measuredHeightsRef.current.set(cellId, height);
+      setMeasureVersion((v) => v + 1);
+      const targetEntryId = entry.id;
+      if (heightsSaveTimerRef.current) window.clearTimeout(heightsSaveTimerRef.current);
+      heightsSaveTimerRef.current = window.setTimeout(() => {
+        heightsSaveTimerRef.current = null;
+        if (loadedForRef.current !== targetEntryId) return;
+        const cells = latestRef.current?.cells ?? [];
+        const snapshot: SavedMeasuredHeights = {};
+        for (const cell of cells) {
+          if (!cell.id || cell.stored) continue;
+          const h = measuredHeightsRef.current.get(cell.id);
+          if (typeof h === "number" && h > 0) {
+            const w = cell.layout?.width ?? defaultNodeDimensions(cell.kind).width;
+            snapshot[cell.id] = { h, w };
+          }
+        }
+        savedHeightsRef.current = snapshot;
+        saveMeasuredHeights(targetEntryId, snapshot);
+      }, 250);
+    },
+    [entry.id],
+  );
 
   // Cell creation at a specific world coordinate (and optional incoming edge)
   const createCellAt = useCallback(
@@ -1302,6 +1391,10 @@ export function WikiCanvas({
         }
         return wrapper.matches(":hover") ? null : hoveredCellIdRef.current;
       };
+      const targetCellId =
+        e.target instanceof Element
+          ? (e.target.closest<HTMLElement>("[data-cell-id]")?.dataset.cellId ?? null)
+          : null;
 
       if (e.key === "Escape" && maximizedCellId && !editingCellId && !editableActive) {
         e.preventDefault();
@@ -1321,6 +1414,28 @@ export function WikiCanvas({
         return;
       }
 
+      // A maximized cell takes canvas focus itself, so Ctrl/Cmd+Enter always edits it.
+      if (
+        e.key === "Enter" &&
+        mod &&
+        !e.shiftKey &&
+        !e.altKey &&
+        !e.repeat &&
+        maximizedCellId &&
+        viewMode === "canvas" &&
+        !editingCellId &&
+        !editableActive &&
+        !readonly &&
+        activeInCanvas
+      ) {
+        const maximizedTarget = visibleCells.find((c) => c.id === maximizedCellId);
+        if (maximizedTarget) {
+          e.preventDefault();
+          startEditCell(maximizedTarget.id);
+          return;
+        }
+      }
+
       if (
         isMaximizeKey &&
         !e.repeat &&
@@ -1331,7 +1446,7 @@ export function WikiCanvas({
       ) {
         const hoveredId = getHoveredCellId();
         const hoveredTarget = hoveredId ? visibleCells.find((c) => c.id === hoveredId && c.kind !== "group") : null;
-        const fallbackId = selectedIds.size === 1 ? Array.from(selectedIds)[0] : editingCellId;
+        const fallbackId = targetCellId ?? (selectedIds.size === 1 ? Array.from(selectedIds)[0] : editingCellId);
         const target =
           hoveredTarget ??
           (fallbackId ? visibleCells.find((c) => c.id === fallbackId && c.kind !== "group") : null);
@@ -1353,6 +1468,7 @@ export function WikiCanvas({
       ) {
         if (isFitAllKey) {
           e.preventDefault();
+          if (!focusedInside) wrapper.focus({ preventScroll: true });
           zoomToFitAll();
           return;
         }
@@ -1361,6 +1477,7 @@ export function WikiCanvas({
           const hoveredRect = nodeRects.get(hoveredId);
           if (hoveredRect) {
             e.preventDefault();
+            if (!focusedInside) wrapper.focus({ preventScroll: true });
             setSelectedIds(new Set([hoveredId]));
             setSelectedEdgeId(null);
             zoomToBBox(rectToBBox(hoveredRect));
@@ -1369,8 +1486,20 @@ export function WikiCanvas({
         }
         if (selectedIds.size > 0) {
           e.preventDefault();
+          if (!focusedInside) wrapper.focus({ preventScroll: true });
           zoomToSelection();
           return;
+        }
+        if (targetCellId) {
+          const targetRect = nodeRects.get(targetCellId);
+          if (targetRect) {
+            e.preventDefault();
+            if (!focusedInside) wrapper.focus({ preventScroll: true });
+            setSelectedIds(new Set([targetCellId]));
+            setSelectedEdgeId(null);
+            zoomToBBox(rectToBBox(targetRect));
+            return;
+          }
         }
       }
 
@@ -1380,7 +1509,44 @@ export function WikiCanvas({
         return;
       }
 
+      // Ctrl/Cmd+Enter on the focused tile enters its edit mode, like double-click.
+      if (
+        e.key === "Enter" &&
+        mod &&
+        !e.shiftKey &&
+        !e.altKey &&
+        !e.repeat &&
+        viewMode === "tiling" &&
+        focusedTileCellId &&
+        !readonly
+      ) {
+        const tileCell = visibleCells.find((c) => c.id === focusedTileCellId);
+        if (tileCell) {
+          e.preventDefault();
+          startEditCell(tileCell.id);
+          return;
+        }
+      }
+
       if (!focusedInside || maximizedCellId || editingCellId || editingEdgeId || editableActive) return;
+
+      if (
+        e.key === "Enter" &&
+        mod &&
+        !e.shiftKey &&
+        !e.altKey &&
+        !e.repeat &&
+        selectedIds.size === 1 &&
+        !readonly
+      ) {
+        const focusedId = Array.from(selectedIds)[0];
+        const focusedCell = visibleCells.find((c) => c.id === focusedId);
+        if (focusedCell) {
+          e.preventDefault();
+          startEditCell(focusedCell.id);
+          return;
+        }
+      }
 
       if (!mod && !e.altKey && !e.shiftKey && keyLower === "t") {
         e.preventDefault();
@@ -1402,6 +1568,7 @@ export function WikiCanvas({
         setSelectedIds(new Set());
         setSelectedEdgeId(null);
         setConnectionDropMenu(null);
+        wrapper.focus({ preventScroll: true });
       } else if ((e.key === "Backspace" || e.key === "Delete") && !readonly) {
         e.preventDefault();
         deleteSelection();
@@ -2122,6 +2289,8 @@ export function WikiCanvas({
   // Viewport culling with generous margin so scrolling feels seamless
   const scale = Math.pow(2, viewport.zoom);
   const zoomedOut = viewport.zoom <= ZOOM_BREAKPOINT;
+  // Derived every frame so zoom-compensated UI (labels, LOD titles) scales smoothly during zoom animation.
+  const zoomMultiplier = Math.sqrt(1 / Math.pow(2, viewport.zoom));
   const gridSpacing = gridSpacingForZoom(viewport.zoom);
   const patternSize = gridSpacing * scale;
   const patternOffsetX = wrapperSize.width / 2 - (viewport.x % gridSpacing) * scale;

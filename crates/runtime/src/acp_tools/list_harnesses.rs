@@ -42,10 +42,27 @@ impl ToolFunction for AcpListHarnessesTool {
                 )));
             }
         };
+        let discovered_skills = self
+            .acp
+            .scan_skills(Some(self.acp.default_cwd()), Vec::new(), Vec::new(), false)
+            .await;
         let filtered: Vec<_> = harnesses
             .into_iter()
             .filter(|h| include_disabled || h.enabled)
             .map(|h| {
+                let preset_id = h.preset.as_deref().unwrap_or("");
+                let policy = acp::presets::mcp_policy(preset_id);
+                let visible_skills: Vec<String> = if preset_id.is_empty() {
+                    Vec::new()
+                } else {
+                    discovered_skills
+                        .skills
+                        .iter()
+                        .filter(|s| s.visible_to.iter().any(|p| p == preset_id))
+                        .map(|s| s.name.clone())
+                        .take(24)
+                        .collect()
+                };
                 // Intentionally omit raw `env` so secrets are never leaked into LLM context.
                 json!({
                     "id": h.id,
@@ -56,6 +73,8 @@ impl ToolFunction for AcpListHarnessesTool {
                     "default_cwd": h.default_cwd,
                     "permission_mode": h.permission_mode,
                     "attach_mcp": h.attach_mcp,
+                    "mcp_supported": policy.bot_tools_off.is_none(),
+                    "visible_skills": visible_skills,
                     "enabled": h.enabled,
                 })
             })

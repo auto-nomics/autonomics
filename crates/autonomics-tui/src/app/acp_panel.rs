@@ -195,6 +195,8 @@ impl App {
                         attach_mcp: None,
                         created_by_agent: None,
                         wiki_entry_id: None,
+                        linked_skill_roots: Vec::new(),
+                        standing_instructions: None,
                     };
                     let res = client
                         .acp_create_session(&req)
