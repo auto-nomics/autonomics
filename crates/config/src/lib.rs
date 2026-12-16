@@ -41,10 +41,10 @@ pub use bootstrap::{
 pub use export::ImportReport;
 pub use secret::{REDACTED, SecretBox, is_sealed};
 pub use sections::{
-    ConfigSource, FieldOrigin, FieldSpec, Kind, Resolved, RuntimeAgentConfig, RuntimeDisplayConfig,
-    RuntimeGatewayConfig, RuntimeHttpConfig, RuntimeMemoryConfig, RuntimeOAuthConfig,
-    RuntimeTectonicConfig, SECTIONS, Section, SectionSpec, resolve, resolve_values, spec, validate,
-    validate_values,
+    ConfigSource, ExternalResourcesConfig, FieldOrigin, FieldSpec, Kind, Resolved,
+    RuntimeAgentConfig, RuntimeDisplayConfig, RuntimeGatewayConfig, RuntimeHttpConfig,
+    RuntimeMemoryConfig, RuntimeOAuthConfig, RuntimeTectonicConfig, SECTIONS, Section, SectionSpec,
+    resolve, resolve_values, spec, validate, validate_values,
 };
 pub use store::{ConfigStore, DISPLAY_KEYS, ENV_CONFIG_KEY_FILE, KEY_FILE, is_redacted, scope};
 

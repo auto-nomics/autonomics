@@ -94,7 +94,7 @@ pub use query::{
     ArxivSource, BiorxivSource, CrossrefSource, LiteratureGateway, LiteratureSource,
     OpenAlexSource, PubmedSource, S2Source, SourceBatch,
 };
-pub use shared::BibShared;
+pub use shared::{BibShared, ExternalResourceCredentials};
 pub use stored_files::{
     StoredFulltext, VFS_PREFIX, attachment_figure_object_path, extracted_attachment_object_path,
     extracted_object_path, figure_object_path, sanitize_figure_name, scan_image_refs,

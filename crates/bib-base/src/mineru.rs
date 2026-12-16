@@ -97,38 +97,85 @@ struct ExtractResultItem {
 
 // --- Extractor ---------------------------------------------------------------
 
+#[derive(Clone)]
+struct MineruAuth {
+    api_url: String,
+    api_key: Option<String>,
+}
+
+impl MineruAuth {
+    fn new(api_url: Option<&str>, api_key: Option<&str>) -> Self {
+        Self {
+            api_url: api_url
+                .map(str::trim)
+                .filter(|url| !url.is_empty())
+                .map(|url| url.trim_end_matches('/').to_owned())
+                .unwrap_or_else(|| DEFAULT_API_URL.to_owned()),
+            api_key: api_key
+                .map(str::trim)
+                .filter(|key| !key.is_empty())
+                .map(str::to_owned),
+        }
+    }
+}
+
 /// Cloud [`TextExtractor`] backed by the MinerU v4 API.
 pub struct MineruExtractor {
     client: reqwest::Client,
-    api_url: String,
-    api_key: Option<String>,
+    auth: std::sync::RwLock<MineruAuth>,
     /// Ensures the "key missing" warning is logged once, not per upload.
     warned_missing_key: AtomicBool,
 }
 
 impl MineruExtractor {
+    /// Build with explicit optional API URL and API key.
+    pub fn new(client: reqwest::Client, api_url: Option<&str>, api_key: Option<&str>) -> Self {
+        Self {
+            client,
+            auth: std::sync::RwLock::new(MineruAuth::new(api_url, api_key)),
+            warned_missing_key: AtomicBool::new(false),
+        }
+    }
+
     /// Build from `MINERU_API_URL` / `MINERU_API_KEY` environment variables.
     ///
     /// Missing key is not an error here — the extractor just reports
     /// `Err` on every call so the fallback chain takes over.
     pub fn from_env(client: reqwest::Client) -> Self {
-        Self {
-            client,
-            api_url: std::env::var("MINERU_API_URL")
-                .ok()
-                .filter(|url| !url.trim().is_empty())
-                .unwrap_or_else(|| DEFAULT_API_URL.to_owned()),
-            api_key: std::env::var("MINERU_API_KEY")
-                .ok()
-                .filter(|key| !key.trim().is_empty()),
-            warned_missing_key: AtomicBool::new(false),
+        let url = std::env::var("MINERU_API_URL").ok();
+        let key = std::env::var("MINERU_API_KEY").ok();
+        Self::new(client, url.as_deref(), key.as_deref())
+    }
+
+    /// Update the MinerU API URL and API key live without restarting.
+    pub fn update_credentials(&self, api_url: Option<&str>, api_key: Option<&str>) {
+        let next = MineruAuth::new(api_url, api_key);
+        let configured = next.api_key.is_some();
+        *self.auth.write().expect("mineru auth lock poisoned") = next;
+        if configured {
+            self.warned_missing_key.store(false, Ordering::Relaxed);
         }
     }
 
+    pub fn has_api_key(&self) -> bool {
+        self.auth
+            .read()
+            .expect("mineru auth lock poisoned")
+            .api_key
+            .is_some()
+    }
+
     /// Run the v4 upload → poll → download flow and return the zip output.
-    async fn extract_markdown(&self, pdf_bytes: Vec<u8>, api_key: &str) -> Result<MineruZipOutput> {
+    async fn extract_markdown(
+        &self,
+        pdf_bytes: Vec<u8>,
+        api_url: &str,
+        api_key: &str,
+    ) -> Result<MineruZipOutput> {
         let deadline = tokio::time::Instant::now() + OVERALL_DEADLINE;
-        let zip_url = self.submit_and_poll(pdf_bytes, api_key, deadline).await?;
+        let zip_url = self
+            .submit_and_poll(pdf_bytes, api_url, api_key, deadline)
+            .await?;
         let zip_bytes = self.download_zip(&zip_url).await?;
         markdown_from_zip(&zip_bytes)
     }
@@ -138,11 +185,12 @@ impl MineruExtractor {
     async fn submit_and_poll(
         &self,
         pdf_bytes: Vec<u8>,
+        api_url: &str,
         api_key: &str,
         deadline: tokio::time::Instant,
     ) -> Result<String> {
         // Step 1: request a presigned upload URL for one "upload.pdf".
-        let batch_url = format!("{}/api/v4/file-urls/batch", self.api_url);
+        let batch_url = format!("{api_url}/api/v4/file-urls/batch");
         let request = BatchUploadRequest {
             // Fixed name: the result zip nests entries as upload/full.md,
             // which markdown_from_zip matches by suffix.
@@ -205,10 +253,7 @@ impl MineruExtractor {
         }
 
         // Step 3: poll every 5 s until done/failed.
-        let result_url = format!(
-            "{}/api/v4/extract-results/batch/{}",
-            self.api_url, data.batch_id
-        );
+        let result_url = format!("{api_url}/api/v4/extract-results/batch/{}", data.batch_id);
         let mut attempts = 0;
         loop {
             if tokio::time::Instant::now() >= deadline {
@@ -313,7 +358,8 @@ impl TextExtractor for MineruExtractor {
                 "MinerU only extracts PDFs; other formats go to the local chain".into(),
             ));
         }
-        let Some(api_key) = self.api_key.as_deref() else {
+        let auth = self.auth.read().expect("mineru auth lock poisoned").clone();
+        let Some(api_key) = auth.api_key.as_deref() else {
             if !self.warned_missing_key.swap(true, Ordering::Relaxed) {
                 tracing::warn!(
                     "MINERU_API_KEY is not set — cloud extraction unavailable, using the local chain"
@@ -321,7 +367,9 @@ impl TextExtractor for MineruExtractor {
             }
             return Err(Error::Unknown("MINERU_API_KEY is not set".into()));
         };
-        let output = self.extract_markdown(content.to_vec(), api_key).await?;
+        let output = self
+            .extract_markdown(content.to_vec(), &auth.api_url, api_key)
+            .await?;
         Ok(ExtractedText {
             text: output.markdown,
             format: TextFormat::Markdown,
@@ -522,14 +570,19 @@ mod tests {
 
     #[tokio::test]
     async fn non_pdf_rejected_without_key_check() {
-        let extractor = MineruExtractor {
-            client: reqwest::Client::new(),
-            api_url: DEFAULT_API_URL.to_owned(),
-            api_key: None,
-            warned_missing_key: AtomicBool::new(false),
-        };
+        let extractor = MineruExtractor::new(reqwest::Client::new(), None, None);
         let error = extractor.extract(b"hi", FileFormat::Txt).await.unwrap_err();
         assert!(error.to_string().contains("PDF"));
+    }
+
+    #[test]
+    fn credentials_update_live() {
+        let extractor = MineruExtractor::new(reqwest::Client::new(), None, None);
+        assert!(!extractor.has_api_key());
+        extractor.update_credentials(Some("https://example.org/"), Some("k-1"));
+        assert!(extractor.has_api_key());
+        extractor.update_credentials(None, None);
+        assert!(!extractor.has_api_key());
     }
 
     #[tokio::test]

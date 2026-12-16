@@ -88,10 +88,22 @@ const SELECT_COLUMNS: &str = "
 // Client
 // ---------------------------------------------------------------------------
 
+fn auth_header_value(token: Option<&str>) -> Result<Option<header::HeaderValue>> {
+    let Some(raw) = token.map(str::trim).filter(|t| !t.is_empty()) else {
+        return Ok(None);
+    };
+    let full = format!("Bearer {raw}");
+    let mut auth = header::HeaderValue::from_str(&full)
+        .map_err(|e| OpengwasError::InvalidToken(format!("invalid token: {e}")))?;
+    auth.set_sensitive(true);
+    Ok(Some(auth))
+}
+
 pub struct OpengwasClient {
     client: Client,
+    auth: std::sync::RwLock<Option<header::HeaderValue>>,
     /// Directory used to persist the gwasinfo SQLite cache.
-    cache_dir: PathBuf,
+    cache_dir: std::sync::RwLock<PathBuf>,
     /// On-disk SQLite cache handle for gwasinfo metadata. Initialised lazily
     /// on first access via [`ensure_db_loaded`](Self::ensure_db_loaded).
     /// Wrapped in a `Mutex<Option<…>>` so [`clear_disk_cache`](Self::clear_disk_cache)
@@ -139,25 +151,62 @@ impl OpengwasClient {
             Some(t) => Some(t.to_string()),
             None => std::env::var("OPENGWAS_TOKEN").ok(),
         };
-        let full = format!(
-            "Bearer {}",
-            token.ok_or_else(|| {
-                OpengwasError::InvalidToken(
-                    "no token provided and OPENGWAS_TOKEN env var not set".into(),
-                )
-            })?
-        );
-        let mut headers = header::HeaderMap::new();
-        let mut auth = header::HeaderValue::from_str(&full)
-            .map_err(|e| OpengwasError::InvalidToken(format!("invalid token: {e}")))?;
-        auth.set_sensitive(true);
-        headers.insert(header::AUTHORIZATION, auth);
-        let client = Client::builder().default_headers(headers).build()?;
+        let token = token.filter(|t| !t.trim().is_empty()).ok_or_else(|| {
+            OpengwasError::InvalidToken(
+                "no token provided and OPENGWAS_TOKEN env var not set".into(),
+            )
+        })?;
+        let auth = auth_header_value(Some(&token))?;
+        let client = Client::builder().build()?;
         Ok(Self {
             client,
-            cache_dir: cache_dir.into(),
+            auth: std::sync::RwLock::new(auth),
+            cache_dir: std::sync::RwLock::new(cache_dir.into()),
             db: Mutex::new(None),
         })
+    }
+
+    /// Create a client whose Bearer token and cache directory can be updated
+    /// live without restarting. Unlike [`with_cache_dir`](Self::with_cache_dir),
+    /// an absent token is allowed at construction time so callers can install a
+    /// token later via [`update_credentials`](Self::update_credentials).
+    pub fn with_dynamic_auth(token: Option<&str>, cache_dir: Option<PathBuf>) -> Result<Self> {
+        let auth = auth_header_value(token)?;
+        let client = Client::builder().build()?;
+        Ok(Self {
+            client,
+            auth: std::sync::RwLock::new(auth),
+            cache_dir: std::sync::RwLock::new(cache_dir.unwrap_or_else(default_cache_dir)),
+            db: Mutex::new(None),
+        })
+    }
+
+    /// Update the OpenGWAS Bearer token and optional cache directory live.
+    pub fn update_credentials(
+        &self,
+        token: Option<&str>,
+        cache_dir: Option<PathBuf>,
+    ) -> Result<()> {
+        let next_auth = auth_header_value(token)?;
+        *self.auth.write().expect("opengwas auth lock poisoned") = next_auth;
+        let next_dir = cache_dir.unwrap_or_else(default_cache_dir);
+        let mut dir_guard = self
+            .cache_dir
+            .write()
+            .expect("opengwas cache_dir lock poisoned");
+        if *dir_guard != next_dir {
+            *dir_guard = next_dir;
+            *self.db.lock().unwrap() = None;
+        }
+        Ok(())
+    }
+
+    /// Whether a Bearer token is currently installed on this client.
+    pub fn has_token(&self) -> bool {
+        self.auth
+            .read()
+            .expect("opengwas auth lock poisoned")
+            .is_some()
     }
 
     /// Create a client without authentication that persists the gwasinfo
@@ -166,19 +215,35 @@ impl OpengwasClient {
         let client = Client::builder().build()?;
         Ok(Self {
             client,
-            cache_dir: cache_dir.into(),
+            auth: std::sync::RwLock::new(None),
+            cache_dir: std::sync::RwLock::new(cache_dir.into()),
             db: Mutex::new(None),
         })
     }
 
     /// Return the directory used for the persistent gwasinfo cache.
-    pub fn cache_dir(&self) -> &Path {
-        &self.cache_dir
+    pub fn cache_dir(&self) -> PathBuf {
+        self.cache_dir
+            .read()
+            .expect("opengwas cache_dir lock poisoned")
+            .clone()
     }
 
     /// Return the full path of the on-disk gwasinfo cache file.
     pub fn cache_file_path(&self) -> PathBuf {
-        self.cache_dir.join(CACHE_FILE_NAME)
+        self.cache_dir().join(CACHE_FILE_NAME)
+    }
+
+    fn apply_auth(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        let auth = self
+            .auth
+            .read()
+            .expect("opengwas auth lock poisoned")
+            .clone();
+        match auth {
+            Some(header) => req.header(header::AUTHORIZATION, header),
+            None => req,
+        }
     }
 
     // =======================================================================
@@ -188,7 +253,7 @@ impl OpengwasClient {
     /// Open (or create) the on-disk SQLite cache at [`Self::cache_file_path`]
     /// and ensure the `gwasinfo` table and its indexes exist.
     fn init_db(&self) -> Result<Arc<Mutex<Connection>>> {
-        std::fs::create_dir_all(&self.cache_dir)?;
+        std::fs::create_dir_all(self.cache_dir())?;
         let path = self.cache_file_path();
         let conn = Connection::open(&path)?;
         conn.execute_batch(
@@ -368,28 +433,32 @@ impl OpengwasClient {
 
     async fn get(&self, path: &str) -> Result<Value> {
         let url = format!("{BASE_URL}{path}");
-        let resp = self.client.get(&url).send().await?;
+        let resp = self.apply_auth(self.client.get(&url)).send().await?;
         resp.error_for_status_ref()?;
         Ok(resp.json().await?)
     }
 
     async fn get_raw(&self, path: &str) -> Result<String> {
         let url = format!("{BASE_URL}{path}");
-        let resp = self.client.get(&url).send().await?;
+        let resp = self.apply_auth(self.client.get(&url)).send().await?;
         resp.error_for_status_ref()?;
         Ok(resp.text().await?)
     }
 
     async fn post_json<T: serde::Serialize + ?Sized>(&self, path: &str, body: &T) -> Result<Value> {
         let url = format!("{BASE_URL}{path}");
-        let resp = self.client.post(&url).json(body).send().await?;
+        let resp = self
+            .apply_auth(self.client.post(&url))
+            .json(body)
+            .send()
+            .await?;
         resp.error_for_status_ref()?;
         Ok(resp.json().await?)
     }
 
     async fn delete(&self, path: &str) -> Result<Value> {
         let url = format!("{BASE_URL}{path}");
-        let resp = self.client.delete(&url).send().await?;
+        let resp = self.apply_auth(self.client.delete(&url)).send().await?;
         resp.error_for_status_ref()?;
         Ok(resp.json().await?)
     }
@@ -889,7 +958,11 @@ impl OpengwasClient {
         }
 
         let url = format!("{BASE_URL}/edit/upload");
-        let resp = self.client.post(&url).multipart(form).send().await?;
+        let resp = self
+            .apply_auth(self.client.post(&url))
+            .multipart(form)
+            .send()
+            .await?;
         resp.error_for_status_ref()?;
         Ok(resp.json().await?)
     }
@@ -953,7 +1026,7 @@ impl OpengwasClient {
         storage: &LocalStore,
         path: &str,
     ) -> Result<u64> {
-        let resp = self.client.get(url).send().await?;
+        let resp = self.apply_auth(self.client.get(url)).send().await?;
         resp.error_for_status_ref()?;
 
         let bytes = resp.bytes().await?;
@@ -987,7 +1060,7 @@ impl OpengwasClient {
     {
         use futures::StreamExt;
 
-        let resp = self.client.get(url).send().await?;
+        let resp = self.apply_auth(self.client.get(url)).send().await?;
         resp.error_for_status_ref()?;
 
         let total = resp.content_length();
@@ -1204,6 +1277,27 @@ mod tests {
         let path = client.cache_file_path();
         assert!(path.starts_with(tmp.path()));
         assert_eq!(path.file_name().unwrap(), "gwasinfo.sqlite");
+    }
+
+    #[test]
+    fn dynamic_auth_updates_token_and_cache_dir_live() {
+        let tmp1 = TempDir::new().unwrap();
+        let tmp2 = TempDir::new().unwrap();
+        let client = OpengwasClient::with_dynamic_auth(None, Some(tmp1.path().to_path_buf()))
+            .expect("client without token");
+        assert!(!client.has_token());
+        assert_eq!(client.cache_dir(), tmp1.path());
+
+        client
+            .update_credentials(Some("jwt-token"), Some(tmp2.path().to_path_buf()))
+            .expect("install token");
+        assert!(client.has_token());
+        assert_eq!(client.cache_dir(), tmp2.path());
+
+        client
+            .update_credentials(None, Some(tmp2.path().to_path_buf()))
+            .expect("clear token");
+        assert!(!client.has_token());
     }
 
     #[ignore]

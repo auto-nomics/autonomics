@@ -62,7 +62,7 @@ struct Pace {
 #[derive(Clone)]
 pub struct S2Client {
     client: Client,
-    api_key: Option<String>,
+    api_key: Arc<std::sync::RwLock<Option<String>>>,
     pace: Arc<Mutex<Pace>>,
     graph_base: String,
     reco_base: String,
@@ -105,16 +105,25 @@ impl S2Client {
     /// Provide an API key for higher rate limits.
     ///
     /// The key is sent as the `x-api-key` header on every request.
-    pub fn with_api_key(mut self, key: impl Into<String>) -> Self {
-        self.api_key = Some(key.into()).filter(|key| !key.trim().is_empty());
+    pub fn with_api_key(self, key: impl Into<String>) -> Self {
+        self.set_api_key(Some(&key.into()));
         self
+    }
+
+    /// Update the Semantic Scholar API key live across all clones of this client.
+    pub fn set_api_key(&self, key: Option<&str>) {
+        let next = key
+            .map(str::trim)
+            .filter(|k| !k.is_empty())
+            .map(str::to_owned);
+        *self.api_key.write().expect("s2 api_key lock poisoned") = next;
     }
 
     /// Provide a custom `reqwest::Client` (e.g. for timeouts, proxy).
     pub fn with_client(client: Client) -> Self {
         Self {
             client,
-            api_key: None,
+            api_key: Arc::new(std::sync::RwLock::new(None)),
             pace: Arc::new(Mutex::new(Pace::default())),
             graph_base: env_endpoint("ENDPOINT_S2_GRAPH_URL", GRAPH_BASE),
             reco_base: env_endpoint("ENDPOINT_S2_RECO_URL", RECO_BASE),
@@ -142,7 +151,10 @@ impl S2Client {
     }
 
     pub fn has_api_key(&self) -> bool {
-        self.api_key.is_some()
+        self.api_key
+            .read()
+            .expect("s2 api_key lock poisoned")
+            .is_some()
     }
 
     // -----------------------------------------------------------------------
@@ -237,7 +249,12 @@ impl S2Client {
         for attempt in 0..=self.max_retries {
             self.enforce_rate_limit().await?;
             let mut req = self.client.request(method.clone(), &url);
-            if let Some(key) = &self.api_key {
+            let api_key = self
+                .api_key
+                .read()
+                .expect("s2 api_key lock poisoned")
+                .clone();
+            if let Some(key) = api_key {
                 req = req.header("x-api-key", key);
             }
             if let Some(body) = body {

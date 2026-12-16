@@ -106,9 +106,15 @@ impl TextExtractor for FallbackChainExtractor {
 /// Uses the bundled Zotero document-worker first. Reads `MINERU_API_URL` / `MINERU_API_KEY` from the environment; without
 /// a key, PDFs require a successful Zotero SDT extraction.
 pub fn default_extractor(http: reqwest::Client) -> Arc<dyn TextExtractor> {
+    default_extractor_with_mineru(Arc::new(MineruExtractor::from_env(http)))
+}
+
+/// Build the default Zotero SDT → MinerU extraction chain over a caller-held
+/// [`MineruExtractor`] handle so credentials can be refreshed live.
+pub fn default_extractor_with_mineru(mineru: Arc<MineruExtractor>) -> Arc<dyn TextExtractor> {
     Arc::new(FallbackChainExtractor::new(
         Arc::new(ZoteroExtractor),
-        Arc::new(MineruExtractor::from_env(http)),
+        mineru,
     ))
 }
 

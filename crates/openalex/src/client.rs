@@ -234,13 +234,22 @@ impl ListParams {
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct OpenAlexClient {
     client: Client,
     base_url: String,
-    api_key: Option<String>,
+    api_key: std::sync::Arc<std::sync::RwLock<Option<String>>>,
     last_request: std::sync::Arc<tokio::sync::Mutex<Option<std::time::Instant>>>,
     quota: std::sync::Arc<std::sync::RwLock<Option<bib_types::discovery::SourceQuota>>>,
+}
+
+impl std::fmt::Debug for OpenAlexClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OpenAlexClient")
+            .field("base_url", &self.base_url)
+            .field("api_key_configured", &self.has_api_key())
+            .finish_non_exhaustive()
+    }
 }
 
 impl OpenAlexClient {
@@ -259,8 +268,21 @@ impl OpenAlexClient {
     /// Cursor continuation beyond the first page requires an API key.
     pub fn has_api_key(&self) -> bool {
         self.api_key
-            .as_ref()
-            .is_some_and(|key| !key.trim().is_empty())
+            .read()
+            .expect("openalex api_key lock poisoned")
+            .is_some()
+    }
+
+    /// Update the OpenAlex API key live across all clones of this client.
+    pub fn set_api_key(&self, api_key: Option<&str>) {
+        let next = api_key
+            .map(str::trim)
+            .filter(|key| !key.is_empty())
+            .map(str::to_owned);
+        *self
+            .api_key
+            .write()
+            .expect("openalex api_key lock poisoned") = next;
     }
     /// Create a new client.
     ///
@@ -279,9 +301,12 @@ impl OpenAlexClient {
         Self {
             client,
             base_url: base_url(),
-            api_key: api_key
-                .filter(|key| !key.trim().is_empty())
-                .map(|s| s.to_string()),
+            api_key: std::sync::Arc::new(std::sync::RwLock::new(
+                api_key
+                    .map(str::trim)
+                    .filter(|key| !key.is_empty())
+                    .map(str::to_owned),
+            )),
             last_request: Default::default(),
             quota: Default::default(),
         }
@@ -381,7 +406,7 @@ impl OpenAlexClient {
     /// Build a URL: `{base}{path}?key=value&…&api_key=…`.
     fn build_url(&self, path: &str, params: &[(&str, String)]) -> String {
         let mut all: Vec<(&str, String)> = params.to_vec();
-        if let Some(ref key) = self.api_key {
+        if let Some(ref key) = *self.api_key.read().expect("openalex api_key lock poisoned") {
             all.push(("api_key", key.clone()));
         }
         if all.is_empty() {

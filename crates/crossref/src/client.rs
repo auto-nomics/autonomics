@@ -2,7 +2,10 @@
 
 use reqwest::Client;
 use std::{
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex, RwLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -35,23 +38,48 @@ struct Pace {
 struct SharedPace {
     gate: tokio::sync::Mutex<Pace>,
     observations: Mutex<[Option<ObservedRateLimit>; 2]>,
+    polite: AtomicBool,
 }
 impl SharedPace {
+    fn default_intervals(polite: bool) -> [Duration; 2] {
+        if polite {
+            [Duration::from_millis(334), Duration::from_millis(100)]
+        } else {
+            [Duration::from_secs(1), Duration::from_millis(200)]
+        }
+    }
+
     fn new(polite: bool) -> Self {
         Self {
             gate: tokio::sync::Mutex::new(Pace {
                 last: [None, None],
-                intervals: if polite {
-                    [Duration::from_millis(334), Duration::from_millis(100)]
-                } else {
-                    [Duration::from_secs(1), Duration::from_millis(200)]
-                },
+                intervals: Self::default_intervals(polite),
                 cooldown: None,
                 blocked: false,
             }),
             observations: Mutex::new([None, None]),
+            polite: AtomicBool::new(polite),
         }
     }
+
+    fn set_polite(&self, polite: bool) {
+        self.polite.store(polite, Ordering::Relaxed);
+    }
+
+    fn effective_interval(&self, pace: &Pace, kind: usize) -> Duration {
+        let has_observed = self.observations.lock().unwrap()[kind].is_some();
+        if has_observed {
+            pace.intervals[kind]
+        } else {
+            Self::default_intervals(self.polite.load(Ordering::Relaxed))[kind]
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+struct CrossrefAuth {
+    mailto: Option<String>,
+    bearer_token: Option<String>,
 }
 
 // ===========================================================================
@@ -129,8 +157,14 @@ impl CrossrefClientBuilder {
         let ua = self.user_agent.unwrap_or_else(|| {
             "crossref-rs-sdk/0.1 (+https://github.com/wjixiang/autonomics)".to_string()
         });
-        let mailto = self.mailto.filter(|value| !value.trim().is_empty());
-        let bearer_token = self.bearer_token.filter(|value| !value.trim().is_empty());
+        let mailto = self
+            .mailto
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+        let bearer_token = self
+            .bearer_token
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
         let client = self.client.unwrap_or_else(|| {
             Client::builder()
                 .user_agent(ua)
@@ -141,8 +175,10 @@ impl CrossrefClientBuilder {
         CrossrefClient {
             client,
             pace: Arc::new(SharedPace::new(mailto.is_some())),
-            mailto,
-            bearer_token,
+            auth: Arc::new(RwLock::new(CrossrefAuth {
+                mailto,
+                bearer_token,
+            })),
             base_url: self.base_url,
         }
     }
@@ -196,16 +232,16 @@ impl CrossrefClientBuilder {
 #[derive(Clone)]
 pub struct CrossrefClient {
     client: Client,
-    mailto: Option<String>,
-    bearer_token: Option<String>,
+    auth: Arc<RwLock<CrossrefAuth>>,
     base_url: String,
     pace: Arc<SharedPace>,
 }
 impl std::fmt::Debug for CrossrefClient {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let auth = self.auth.read().expect("crossref auth lock poisoned");
         f.debug_struct("CrossrefClient")
-            .field("polite_contact_configured", &self.mailto.is_some())
-            .field("api_token_configured", &self.bearer_token.is_some())
+            .field("polite_contact_configured", &auth.mailto.is_some())
+            .field("api_token_configured", &auth.bearer_token.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -231,7 +267,28 @@ impl CrossrefClient {
     }
 
     pub fn has_api_token(&self) -> bool {
-        self.bearer_token.is_some()
+        self.auth
+            .read()
+            .expect("crossref auth lock poisoned")
+            .bearer_token
+            .is_some()
+    }
+
+    /// Update the Crossref polite-pool email and Plus API token live across
+    /// all clones of this client.
+    pub fn update_credentials(&self, mailto: Option<&str>, bearer_token: Option<&str>) {
+        let mailto = mailto
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned);
+        let bearer_token = bearer_token
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned);
+        self.pace.set_polite(mailto.is_some());
+        let mut auth = self.auth.write().expect("crossref auth lock poisoned");
+        auth.mailto = mailto;
+        auth.bearer_token = bearer_token;
     }
     pub fn observed_rate_limits(&self) -> Vec<ObservedRateLimit> {
         self.pace
@@ -268,7 +325,11 @@ impl CrossrefClient {
         path: &str,
         params: &[(&str, String)],
     ) -> Result<T> {
-        let url = build_url(&self.base_url, path, params, self.mailto.as_deref());
+        let (mailto, bearer_token) = {
+            let auth = self.auth.read().expect("crossref auth lock poisoned");
+            (auth.mailto.clone(), auth.bearer_token.clone())
+        };
+        let url = build_url(&self.base_url, path, params, mailto.as_deref());
         if url.len() > 8192 {
             return Err(CrossrefError::Param(
                 "Crossref request URL exceeds 8192 bytes; shorten the source query".into(),
@@ -284,8 +345,9 @@ impl CrossrefClient {
                 retry_after_seconds: Some(u64::MAX),
             });
         }
+        let interval = self.pace.effective_interval(&pace, kind);
         let wait_for_rate = pace.last[kind]
-            .map(|at| pace.intervals[kind].saturating_sub(at.elapsed()))
+            .map(|at| interval.saturating_sub(at.elapsed()))
             .unwrap_or_default();
         let wait_for_cooldown = pace
             .cooldown
@@ -295,7 +357,7 @@ impl CrossrefClient {
         pace.last[kind] = Some(Instant::now());
         let req = {
             let r = self.client.get(&url).timeout(Duration::from_secs(90));
-            if let Some(ref token) = self.bearer_token {
+            if let Some(ref token) = bearer_token {
                 r.header("Crossref-Plus-API-Token", format!("Bearer {token}"))
             } else {
                 r

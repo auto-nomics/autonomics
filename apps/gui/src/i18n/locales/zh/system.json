@@ -22,6 +22,7 @@
       "models": "模型",
       "agentRuntime": "Agent 运行时",
       "embedding": "语义嵌入",
+      "externalResources": "外部资源",
       "acpHarnesses": "ACP Harness",
       "acpMcp": "MCP 服务",
       "acpSkills": "Skills 技能",
@@ -238,6 +239,70 @@
     "groupCreated": "已创建策略组 {{name}}",
     "groupSaved": "已保存策略组 {{name}}",
     "groupDeleted": "已删除策略组 {{name}}",
-    "groupSelection": "策略组：{{name}}"
+    "groupSelection": "策略组：{{name}}",
+    "externalResources": {
+      "title": "外部资源",
+      "intro": "统一管理外部文献数据库、云端 PDF 提取与基因组数据源的 API 密钥和礼貌池信息。密钥加密持久化保存在 config.db 中，保存后立即生效无需重启守护进程；若设置了同名环境变量，环境变量仍具有更高优先级。",
+      "savedBadge": "已保存",
+      "envOverrideBadge": "环境变量覆盖：{{env}}",
+      "secretConfiguredPlaceholder": "已配置 — 输入新密钥以替换",
+      "secretEmptyPlaceholder": "输入 API 密钥或令牌",
+      "showSecret": "显示密钥",
+      "hideSecret": "隐藏密钥",
+      "clearField": "清除已保存的值",
+      "saved": "已保存 {{service}} 凭据并即时生效",
+      "savedWithEnvOverride": "已将 {{service}} 保存至 config.db，但当前被环境变量 {{vars}} 覆盖",
+      "cleared": "已清除 {{service}} · {{field}}",
+      "groups": {
+        "pubmed": {
+          "title": "PubMed (NCBI E-utilities)",
+          "description": "配置 NCBI API 密钥可将请求速率上限从 3 req/s 提升至 10 req/s，并向 NCBI 标识联系信息。"
+        },
+        "openalex": {
+          "title": "OpenAlex",
+          "description": "解锁更高的每日请求配额，并支持跨页深度游标检索。"
+        },
+        "crossref": {
+          "title": "Crossref",
+          "description": "填写联系邮箱可进入 Crossref 礼貌池，亦可选填 Crossref Plus 令牌。"
+        },
+        "semanticScholar": {
+          "title": "Semantic Scholar",
+          "description": "配置专属 API 密钥以获得更稳定的图谱检索与推荐接口速率。"
+        },
+        "mineru": {
+          "title": "MinerU",
+          "description": "本地 PDF 解析失败或遇到扫描版论文时自动回退使用的云端 PDF 转 Markdown 服务。"
+        },
+        "opengwas": {
+          "title": "OpenGWAS",
+          "description": "IEU OpenGWAS 工具所需的 Bearer JWT 令牌与可选本地元数据缓存目录。"
+        }
+      },
+      "fields": {
+        "pubmedApiKey": "NCBI API 密钥",
+        "pubmedApiKeyHint": "落盘加密存储。环境变量覆盖：{{env}}。",
+        "pubmedEmail": "联系邮箱",
+        "pubmedEmailHint": "随请求发送给 NCBI E-utilities 作为联系地址。环境变量覆盖：{{env}}。",
+        "pubmedTool": "工具标识名",
+        "pubmedToolHint": "发送给 NCBI 的无空格简短客户端名称。环境变量覆盖：{{env}}。",
+        "openalexApiKey": "OpenAlex API 密钥",
+        "openalexApiKeyHint": "落盘加密存储。环境变量覆盖：{{env}}。",
+        "crossrefMailto": "礼貌池联系邮箱",
+        "crossrefMailtoHint": "作为 mailto 参数附加到请求中以使用 Crossref 礼貌池。环境变量覆盖：{{env}}。",
+        "crossrefPlusToken": "Crossref Plus API 令牌",
+        "crossrefPlusTokenHint": "可选的 Crossref Plus Bearer 令牌，落盘加密存储。环境变量覆盖：{{env}}。",
+        "s2ApiKey": "Semantic Scholar API 密钥",
+        "s2ApiKeyHint": "通过 x-api-key 请求头发送，落盘加密存储。环境变量覆盖：{{env}}。",
+        "mineruApiKey": "MinerU API 密钥",
+        "mineruApiKeyHint": "落盘加密存储。环境变量覆盖：{{env}}。",
+        "mineruApiUrl": "MinerU API 地址",
+        "mineruApiUrlHint": "服务基础地址（默认 https://mineru.net）。环境变量覆盖：{{env}}。",
+        "opengwasToken": "OpenGWAS JWT 令牌",
+        "opengwasTokenHint": "通过 Authorization: Bearer 发送，落盘加密存储。环境变量覆盖：{{env}}。",
+        "opengwasCacheDir": "元数据缓存目录",
+        "opengwasCacheDirHint": "可选的 gwasinfo.sqlite 本地缓存目录。环境变量覆盖：{{env}}。"
+      }
+    }
   }
 }

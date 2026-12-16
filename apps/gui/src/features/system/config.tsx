@@ -6,6 +6,7 @@ import {
   ChevronDown,
   Cpu,
   Database,
+  KeyRound,
   Palette,
   RefreshCw,
   Server,
@@ -35,6 +36,7 @@ import { setLanguage } from "@/i18n";
 import { languages } from "@/i18n/languages";
 import { openPalette } from "@/app/workbench/command-registry";
 import { AcpHarnessesView, AcpMcpPanel, AcpSkillsPanel } from "@/features/acp";
+import { ExternalResourcesPanel } from "./external-resources-panel";
 import { GeminiOAuthPanel } from "./gemini-oauth-panel";
 import { GroupDraft, ModelGroupsEditor } from "./model-groups";
 import { selectedGroup } from "./selection";
@@ -55,6 +57,7 @@ type DisplaySettings = StateSnapshot["display_settings"];
 
 type SettingsTabId =
   | "general"
+  | "external-resources"
   | "appearance"
   | "models"
   | "agent"
@@ -66,6 +69,7 @@ type SettingsTabId =
 function normalizeSettingsTab(tab?: string): SettingsTabId {
   switch (tab) {
     case "general":
+    case "external-resources":
     case "appearance":
     case "models":
     case "agent":
@@ -74,6 +78,9 @@ function normalizeSettingsTab(tab?: string): SettingsTabId {
     case "acp-mcp":
     case "acp-skills":
       return tab;
+    case "external":
+    case "resources":
+      return "external-resources";
     case "mcp":
       return "acp-mcp";
     case "skills":
@@ -602,6 +609,66 @@ export function ConfigView({
         targetId: "embedding-enabled",
       },
       {
+        id: "external.pubmed",
+        tab: "external-resources",
+        tabLabel: t("config.tabs.externalResources"),
+        sectionLabel: t("config.externalResources.title"),
+        title: t("config.externalResources.groups.pubmed.title"),
+        description: t("config.externalResources.groups.pubmed.description"),
+        keywords: "pubmed ncbi eutils api key email tool literature 文献 密钥 外部资源",
+        targetId: "ext-pubmed",
+      },
+      {
+        id: "external.openalex",
+        tab: "external-resources",
+        tabLabel: t("config.tabs.externalResources"),
+        sectionLabel: t("config.externalResources.title"),
+        title: t("config.externalResources.groups.openalex.title"),
+        description: t("config.externalResources.groups.openalex.description"),
+        keywords: "openalex api key literature 文献 密钥 外部资源",
+        targetId: "ext-openalex",
+      },
+      {
+        id: "external.crossref",
+        tab: "external-resources",
+        tabLabel: t("config.tabs.externalResources"),
+        sectionLabel: t("config.externalResources.title"),
+        title: t("config.externalResources.groups.crossref.title"),
+        description: t("config.externalResources.groups.crossref.description"),
+        keywords: "crossref mailto plus token doi polite pool literature 文献 密钥 外部资源",
+        targetId: "ext-crossref",
+      },
+      {
+        id: "external.s2",
+        tab: "external-resources",
+        tabLabel: t("config.tabs.externalResources"),
+        sectionLabel: t("config.externalResources.title"),
+        title: t("config.externalResources.groups.semanticScholar.title"),
+        description: t("config.externalResources.groups.semanticScholar.description"),
+        keywords: "semantic scholar s2 api key citations literature 文献 密钥 外部资源",
+        targetId: "ext-semantic-scholar",
+      },
+      {
+        id: "external.mineru",
+        tab: "external-resources",
+        tabLabel: t("config.tabs.externalResources"),
+        sectionLabel: t("config.externalResources.title"),
+        title: t("config.externalResources.groups.mineru.title"),
+        description: t("config.externalResources.groups.mineru.description"),
+        keywords: "mineru pdf ocr extraction api key url 提取 密钥 外部资源",
+        targetId: "ext-mineru",
+      },
+      {
+        id: "external.opengwas",
+        tab: "external-resources",
+        tabLabel: t("config.tabs.externalResources"),
+        sectionLabel: t("config.externalResources.title"),
+        title: t("config.externalResources.groups.opengwas.title"),
+        description: t("config.externalResources.groups.opengwas.description"),
+        keywords: "opengwas gwas ieugwas jwt token cache genomics 密钥 外部资源",
+        targetId: "ext-opengwas",
+      },
+      {
         id: "acp.harnesses",
         tab: "acp",
         tabLabel: t("config.tabs.acpHarnesses"),
@@ -689,6 +756,15 @@ export function ConfigView({
             label: t("config.tabs.general"),
             icon: <SlidersHorizontal />,
             keywords: tabKeywords("general", "general language workspace reset reload 通用 语言 工作台"),
+          },
+          {
+            id: "external-resources",
+            label: t("config.tabs.externalResources"),
+            icon: <KeyRound />,
+            keywords: tabKeywords(
+              "external-resources",
+              "external resources pubmed ncbi eutils openalex crossref semantic scholar s2 mineru opengwas api key token 外部资源 文献 数据源 密钥",
+            ),
           },
           {
             id: "appearance",
@@ -910,6 +986,10 @@ export function ConfigView({
             </SettingsCard>
           </SettingsSection>
         </>
+      )}
+
+      {!loading && !error && !searching && activeTab === "external-resources" && (
+        <ExternalResourcesPanel highlightedId={highlightedId} />
       )}
 
       {!loading && !error && !searching && activeTab === "appearance" && (

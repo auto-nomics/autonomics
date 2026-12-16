@@ -36,6 +36,39 @@ fn base_url() -> String {
 // Client
 // ---------------------------------------------------------------------------
 
+const DEFAULT_TOOL: &str = "agentik";
+const DEFAULT_EMAIL: &str = "agentik@localhost";
+
+#[derive(Clone)]
+struct EutilsAuth {
+    tool: String,
+    email: String,
+    api_key: Option<String>,
+}
+
+impl EutilsAuth {
+    fn new(tool: &str, email: &str, api_key: Option<&str>) -> Self {
+        let tool = tool.trim();
+        let email = email.trim();
+        Self {
+            tool: if tool.is_empty() {
+                DEFAULT_TOOL.to_owned()
+            } else {
+                tool.to_owned()
+            },
+            email: if email.is_empty() {
+                DEFAULT_EMAIL.to_owned()
+            } else {
+                email.to_owned()
+            },
+            api_key: api_key
+                .map(str::trim)
+                .filter(|key| !key.is_empty())
+                .map(str::to_owned),
+        }
+    }
+}
+
 /// An async client for the [NCBI Entrez Programming Utilities (E-utilities)](
 /// https://www.ncbi.nlm.nih.gov/books/NBK25497/).
 ///
@@ -54,14 +87,24 @@ fn base_url() -> String {
 ///
 /// let client = EutilsClient::new("my-tool", "dev@example.com", None);
 /// ```
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct EutilsClient {
     client: Client,
-    tool: String,
-    email: String,
-    api_key: Option<String>,
+    auth: std::sync::Arc<std::sync::RwLock<EutilsAuth>>,
     last_request: std::sync::Arc<Mutex<Option<Instant>>>,
     base_url: Option<String>,
+}
+
+impl std::fmt::Debug for EutilsClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let auth = self.auth.read().expect("eutils auth lock poisoned");
+        f.debug_struct("EutilsClient")
+            .field("tool", &auth.tool)
+            .field("email", &auth.email)
+            .field("api_key_configured", &auth.api_key.is_some())
+            .field("base_url", &self.base_url)
+            .finish_non_exhaustive()
+    }
 }
 
 impl EutilsClient {
@@ -76,14 +119,7 @@ impl EutilsClient {
     /// * `email`  – a valid contact e-mail address.
     /// * `api_key` – optional NCBI API key for elevated rate limits.
     pub fn new(tool: &str, email: &str, api_key: Option<&str>) -> Self {
-        Self {
-            client: Client::new(),
-            tool: tool.to_owned(),
-            email: email.to_owned(),
-            api_key: api_key.map(str::to_owned),
-            last_request: std::sync::Arc::new(Mutex::new(None)),
-            base_url: None,
-        }
+        Self::with_client(Client::new(), tool, email, api_key)
     }
 
     /// Create a client over a caller-supplied `reqwest::Client`, so one
@@ -91,12 +127,27 @@ impl EutilsClient {
     pub fn with_client(client: Client, tool: &str, email: &str, api_key: Option<&str>) -> Self {
         Self {
             client,
-            tool: tool.to_owned(),
-            email: email.to_owned(),
-            api_key: api_key.map(str::to_owned),
+            auth: std::sync::Arc::new(std::sync::RwLock::new(EutilsAuth::new(
+                tool, email, api_key,
+            ))),
             last_request: std::sync::Arc::new(Mutex::new(None)),
             base_url: None,
         }
+    }
+
+    /// Update NCBI E-utilities credentials live across all clones of this client.
+    pub fn update_credentials(
+        &self,
+        tool: Option<&str>,
+        email: Option<&str>,
+        api_key: Option<&str>,
+    ) {
+        let mut auth = self.auth.write().expect("eutils auth lock poisoned");
+        *auth = EutilsAuth::new(
+            tool.unwrap_or(DEFAULT_TOOL),
+            email.unwrap_or(DEFAULT_EMAIL),
+            api_key,
+        );
     }
 
     /// `from_env` over a caller-supplied `reqwest::Client`.
@@ -120,9 +171,11 @@ impl EutilsClient {
     }
 
     pub fn has_api_key(&self) -> bool {
-        self.api_key
-            .as_ref()
-            .is_some_and(|key| !key.trim().is_empty())
+        self.auth
+            .read()
+            .expect("eutils auth lock poisoned")
+            .api_key
+            .is_some()
     }
 
     /// Create a client using default tool/email values read from environment
@@ -140,7 +193,7 @@ impl EutilsClient {
 
     /// Minimum interval between request starts for the configured API tier.
     fn request_interval(&self) -> Duration {
-        if self.api_key.is_some() {
+        if self.has_api_key() {
             Duration::from_millis(100)
         } else {
             Duration::from_millis(334)
@@ -175,9 +228,10 @@ impl EutilsClient {
 
     /// Inject the common `tool`, `email`, and optional `api_key` parameters.
     fn inject_common(&self, params: &mut Vec<(&str, String)>) {
-        params.push(("tool", self.tool.clone()));
-        params.push(("email", self.email.clone()));
-        if let Some(ref key) = self.api_key {
+        let auth = self.auth.read().expect("eutils auth lock poisoned");
+        params.push(("tool", auth.tool.clone()));
+        params.push(("email", auth.email.clone()));
+        if let Some(ref key) = auth.api_key {
             params.push(("api_key", key.clone()));
         }
     }
@@ -234,10 +288,13 @@ impl EutilsClient {
     async fn post_json(&self, endpoint: &str, params: HashMap<&str, String>) -> Result<Value> {
         self.enforce_rate_limit().await;
         let mut p = params;
-        p.insert("tool", self.tool.clone());
-        p.insert("email", self.email.clone());
-        if let Some(ref key) = self.api_key {
-            p.insert("api_key", key.clone());
+        {
+            let auth = self.auth.read().expect("eutils auth lock poisoned");
+            p.insert("tool", auth.tool.clone());
+            p.insert("email", auth.email.clone());
+            if let Some(ref key) = auth.api_key {
+                p.insert("api_key", key.clone());
+            }
         }
 
         let url = format!("{}/{endpoint}", self.endpoint());
@@ -262,10 +319,13 @@ impl EutilsClient {
     async fn post_text(&self, endpoint: &str, params: HashMap<&str, String>) -> Result<String> {
         self.enforce_rate_limit().await;
         let mut p = params;
-        p.insert("tool", self.tool.clone());
-        p.insert("email", self.email.clone());
-        if let Some(ref key) = self.api_key {
-            p.insert("api_key", key.clone());
+        {
+            let auth = self.auth.read().expect("eutils auth lock poisoned");
+            p.insert("tool", auth.tool.clone());
+            p.insert("email", auth.email.clone());
+            if let Some(ref key) = auth.api_key {
+                p.insert("api_key", key.clone());
+            }
         }
 
         let url = format!("{}/{endpoint}", self.endpoint());

@@ -838,6 +838,41 @@ mod tests {
         assert!(is_sealed(&stored_api_key(&owner, "openai")));
     }
 
+    #[test]
+    fn external_resource_keys_are_sealed_on_disk_and_opened_on_read() {
+        let store = store();
+        store
+            .set_field(
+                "external.resources",
+                "pubmed_api_key",
+                Value::String("ncbi-123".into()),
+            )
+            .unwrap();
+        store
+            .set_field(
+                "external.resources",
+                "pubmed_email",
+                Value::String("user@lab.edu".into()),
+            )
+            .unwrap();
+
+        let raw: String = store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT payload_json FROM config_sections WHERE namespace = 'external.resources'",
+                    [],
+                    |r| r.get(0),
+                )
+            })
+            .unwrap();
+        assert!(!raw.contains("ncbi-123"), "secret must be sealed: {raw}");
+        assert!(raw.contains("enc:v1:"), "expected sealed payload: {raw}");
+
+        let typed: crate::ExternalResourcesConfig = store.section_typed().unwrap();
+        assert_eq!(typed.pubmed_api_key.as_deref(), Some("ncbi-123"));
+        assert_eq!(typed.pubmed_email.as_deref(), Some("user@lab.edu"));
+    }
+
     fn stored_api_key(store: &ConfigStore, provider: &str) -> String {
         store
             .with_conn(|conn| {

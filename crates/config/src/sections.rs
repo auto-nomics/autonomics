@@ -431,7 +431,69 @@ impl Section for RuntimeOAuthConfig {
     };
 }
 
-/// Every section Phase 1 keeps in `config_sections`.
+/// `external.resources` — API keys and polite-pool credentials for external
+/// scientific databases and PDF extraction services. Secrets are sealed at
+/// rest and every field reloads live when saved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ExternalResourcesConfig {
+    pub pubmed_api_key: Option<String>,
+    pub pubmed_email: Option<String>,
+    pub pubmed_tool: Option<String>,
+    pub openalex_api_key: Option<String>,
+    pub crossref_mailto: Option<String>,
+    pub crossref_plus_api_token: Option<String>,
+    pub semantic_scholar_api_key: Option<String>,
+    pub mineru_api_key: Option<String>,
+    pub mineru_api_url: Option<String>,
+    pub opengwas_token: Option<String>,
+    pub opengwas_cache_dir: Option<String>,
+}
+
+impl Section for ExternalResourcesConfig {
+    const SPEC: SectionSpec = SectionSpec {
+        namespace: "external.resources",
+        restart_required: false,
+        fields: &[
+            secret("pubmed_api_key", Some("EUTILS_API_KEY")),
+            field("pubmed_email", Some("EUTILS_EMAIL"), Kind::Str),
+            field("pubmed_tool", Some("EUTILS_TOOL"), Kind::Str),
+            secret("openalex_api_key", Some("OPENALEX_API_KEY")),
+            field("crossref_mailto", Some("CROSSREF_MAILTO"), Kind::Str),
+            secret("crossref_plus_api_token", Some("CROSSREF_PLUS_API_TOKEN")),
+            secret("semantic_scholar_api_key", Some("S2_API_KEY")),
+            secret("mineru_api_key", Some("MINERU_API_KEY")),
+            field("mineru_api_url", Some("MINERU_API_URL"), Kind::Str),
+            secret("opengwas_token", Some("OPENGWAS_TOKEN")),
+            field("opengwas_cache_dir", Some("OPENGWAS_CACHE_DIR"), Kind::Path),
+        ],
+    };
+
+    fn validate(&self) -> Result<()> {
+        if let Some(tool) = self.pubmed_tool.as_deref()
+            && !tool.is_empty()
+            && tool.chars().any(char::is_whitespace)
+        {
+            return Err(ConfigError::Invalid(format!(
+                "pubmed_tool must not contain whitespace, found {tool:?}"
+            )));
+        }
+        if let Some(url) = self.mineru_api_url.as_deref() {
+            let trimmed = url.trim();
+            if !trimmed.is_empty()
+                && !trimmed.starts_with("http://")
+                && !trimmed.starts_with("https://")
+            {
+                return Err(ConfigError::Invalid(format!(
+                    "mineru_api_url must start with http:// or https://, found {url:?}"
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Every section kept in `config_sections`.
 pub const SECTIONS: &[SectionSpec] = &[
     <RuntimeHttpConfig as Section>::SPEC,
     <RuntimeMemoryConfig as Section>::SPEC,
@@ -440,6 +502,7 @@ pub const SECTIONS: &[SectionSpec] = &[
     <RuntimeGatewayConfig as Section>::SPEC,
     <RuntimeDisplayConfig as Section>::SPEC,
     <RuntimeOAuthConfig as Section>::SPEC,
+    <ExternalResourcesConfig as Section>::SPEC,
 ];
 
 /// The spec of the section named `namespace`.
@@ -615,6 +678,10 @@ macro_rules! per_section {
                 type $t = RuntimeOAuthConfig;
                 $body
             }
+            "external.resources" => {
+                type $t = ExternalResourcesConfig;
+                $body
+            }
             other => return Err(ConfigError::UnknownNamespace(other.to_string())),
         }
     };
@@ -764,5 +831,39 @@ mod tests {
         assert_eq!(Kind::Bool.parse("0").unwrap(), Value::Bool(false));
         assert!(Kind::Bool.parse("maybe").is_err());
         assert_eq!(Kind::U64.parse(" 12 ").unwrap(), 12);
+    }
+
+    #[test]
+    fn external_resources_validate_redact_and_honour_env_override() {
+        let _guard = env_lock();
+        let bad_tool = db(&[("pubmed_tool", Value::String("has space".into()))]);
+        assert!(validate::<ExternalResourcesConfig>(&bad_tool).is_err());
+        let bad_url = db(&[("mineru_api_url", Value::String("ftp://bad".into()))]);
+        assert!(validate::<ExternalResourcesConfig>(&bad_url).is_err());
+
+        let stored = db(&[
+            ("pubmed_api_key", Value::String("ncbi-secret".into())),
+            ("pubmed_email", Value::String("lab@example.org".into())),
+            ("mineru_api_url", Value::String("https://mineru.net".into())),
+        ]);
+        assert!(validate::<ExternalResourcesConfig>(&stored).is_ok());
+        let r = resolve::<ExternalResourcesConfig>(Some(&stored), None);
+        assert_eq!(r.values["pubmed_api_key"], "ncbi-secret");
+        let redacted = r.redacted();
+        assert_eq!(redacted["pubmed_api_key"], crate::REDACTED);
+        assert_eq!(redacted["pubmed_email"], "lab@example.org");
+        assert!(redacted["openalex_api_key"].is_null());
+
+        unsafe { std::env::set_var("EUTILS_API_KEY", "env-ncbi-key") };
+        let overridden = resolve::<ExternalResourcesConfig>(Some(&stored), None);
+        unsafe { std::env::remove_var("EUTILS_API_KEY") };
+        assert_eq!(overridden.values["pubmed_api_key"], "env-ncbi-key");
+        assert_eq!(
+            overridden.origins["pubmed_api_key"],
+            FieldOrigin {
+                source: ConfigSource::Env,
+                env: Some("EUTILS_API_KEY".into()),
+            }
+        );
     }
 }

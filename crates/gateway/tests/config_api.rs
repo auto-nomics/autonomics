@@ -145,6 +145,7 @@ async fn config_sections_report_sources_and_apply_what_can_be_applied() {
         "runtime.gateway",
         "runtime.display",
         "runtime.oauth",
+        "external.resources",
     ] {
         assert!(namespaces.contains(&wanted), "{wanted}: {namespaces:?}");
     }
@@ -283,6 +284,86 @@ async fn secrets_are_redacted_and_a_placeholder_keeps_the_stored_one() {
     )
     .await;
     assert_eq!(section["values"]["gemini_client_secret"], Value::Null);
+
+    daemon.stop().await;
+}
+
+#[tokio::test]
+async fn external_resources_reload_live_without_restart() {
+    let daemon = start_mock_gateway("unused").await;
+    let base = format!("http://{}", daemon.addr);
+    let http = reqwest::Client::new();
+
+    let (status, result) = call(
+        &http,
+        &base,
+        &daemon.token,
+        reqwest::Method::PUT,
+        "/config/external.resources",
+        Some(json!({
+            "pubmed_api_key": "ncbi-live-key",
+            "pubmed_email": "researcher@example.org",
+            "pubmed_tool": "autonomics-test",
+            "openalex_api_key": "oa-live-key",
+            "crossref_mailto": "polite@example.org",
+            "crossref_plus_api_token": "cr-plus-key",
+            "semantic_scholar_api_key": "s2-live-key",
+            "mineru_api_key": "mineru-live-key",
+            "mineru_api_url": "https://mineru.example.org",
+            "opengwas_token": "opengwas-live-jwt",
+        })),
+    )
+    .await;
+    assert_eq!(status, 200, "{result}");
+    assert_eq!(result["restart_required"], false);
+    assert_eq!(result["applied"]["pubmed_api_key"], "<redacted>");
+    assert_eq!(result["applied"]["openalex_api_key"], "<redacted>");
+    assert_eq!(result["applied"]["crossref_plus_api_token"], "<redacted>");
+    assert_eq!(result["applied"]["semantic_scholar_api_key"], "<redacted>");
+    assert_eq!(result["applied"]["mineru_api_key"], "<redacted>");
+    assert_eq!(result["applied"]["opengwas_token"], "<redacted>");
+    assert!(!result.to_string().contains("ncbi-live-key"));
+
+    assert!(daemon.infra.bib.eutils.has_api_key());
+    assert!(daemon.infra.bib.openalex.has_api_key());
+    assert!(daemon.infra.bib.crossref.has_api_token());
+    assert!(daemon.infra.bib.s2.has_api_key());
+    assert!(daemon.infra.bib.mineru.has_api_key());
+    assert!(daemon.infra.opengwas.has_token());
+
+    let (status, section) = call(
+        &http,
+        &base,
+        &daemon.token,
+        reqwest::Method::GET,
+        "/config/external.resources",
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(section["restart_required"], false);
+    assert_eq!(section["values"]["pubmed_api_key"], "<redacted>");
+    assert_eq!(section["values"]["pubmed_email"], "researcher@example.org");
+    assert_eq!(section["sources"]["pubmed_api_key"]["source"], "db");
+
+    // Clearing a secret updates both storage and the live client immediately.
+    let (status, _) = call(
+        &http,
+        &base,
+        &daemon.token,
+        reqwest::Method::PUT,
+        "/config/external.resources",
+        Some(json!({
+            "pubmed_api_key": null,
+            "opengwas_token": null,
+        })),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert!(!daemon.infra.bib.eutils.has_api_key());
+    assert!(!daemon.infra.opengwas.has_token());
+    // Untouched fields stay live.
+    assert!(daemon.infra.bib.openalex.has_api_key());
 
     daemon.stop().await;
 }

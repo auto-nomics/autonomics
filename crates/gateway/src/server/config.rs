@@ -147,6 +147,12 @@ fn apply_live(state: &GatewayState, namespace: &str) -> Result<(), autonomics_co
                 .config
                 .section_typed::<autonomics_config::RuntimeOAuthConfig>()?,
         ),
+        "external.resources" => {
+            let ext = state
+                .config
+                .section_typed::<autonomics_config::ExternalResourcesConfig>()?;
+            state.infra.apply_external_resources(&ext);
+        }
         _ => {}
     }
     Ok(())

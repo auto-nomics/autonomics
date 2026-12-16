@@ -4,7 +4,8 @@
 use std::path::PathBuf;
 
 use autonomics_config::{
-    RuntimeGatewayConfig, RuntimeHttpConfig, RuntimeOAuthConfig, RuntimeTectonicConfig,
+    ExternalResourcesConfig, RuntimeGatewayConfig, RuntimeHttpConfig, RuntimeOAuthConfig,
+    RuntimeTectonicConfig,
 };
 use bib_base::BibHttpOptions;
 
@@ -174,6 +175,11 @@ pub struct RuntimeConfig {
     /// opened; never log or serialize this field to an untrusted sink.
     #[serde(default)]
     pub oauth: RuntimeOAuthConfig,
+    /// External scientific database and PDF extraction credentials
+    /// (`external.resources`). Secrets are opened; never log or serialize
+    /// this field to an untrusted sink.
+    #[serde(default)]
+    pub external_resources: ExternalResourcesConfig,
     /// Central resource downloader policy, transport limits, and object-store
     /// profiles. Defaults to deny-all network sources.
     #[serde(default)]
@@ -289,6 +295,10 @@ impl RuntimeConfig {
         let tectonic = section("runtime.tectonic");
         let gateway = section("runtime.gateway");
         let oauth = section("runtime.oauth");
+        let external_resources: ExternalResourcesConfig = section("external.resources")
+            .unwrap_or_else(|| autonomics_config::resolve::<ExternalResourcesConfig>(None, None))
+            .typed()
+            .unwrap_or_default();
         let agent_field = |name: &str| agent.as_ref().and_then(|r| r.values.get(name).cloned());
 
         let agent_db = base
@@ -322,11 +332,16 @@ impl RuntimeConfig {
 
         let opengwas_token = base
             .and_then(|b| b.opengwas_token.clone())
-            .or_else(|| std::env::var(ENV_OPENGWAS_TOKEN).ok());
+            .or_else(|| external_resources.opengwas_token.clone());
 
-        let opengwas_cache_dir = base
-            .and_then(|b| b.opengwas_cache_dir.clone())
-            .or_else(|| env_path(ENV_OPENGWAS_CACHE_DIR));
+        let opengwas_cache_dir = base.and_then(|b| b.opengwas_cache_dir.clone()).or_else(|| {
+            external_resources
+                .opengwas_cache_dir
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+        });
 
         let agent_identity = base
             .and_then(|b| b.agent_identity.clone())
@@ -418,6 +433,7 @@ impl RuntimeConfig {
                 .as_ref()
                 .and_then(|r| r.typed().ok())
                 .unwrap_or_default(),
+            external_resources,
             downloader: base.and_then(|b| b.downloader.clone()).unwrap_or_default(),
         }
     }

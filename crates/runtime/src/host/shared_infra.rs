@@ -70,6 +70,9 @@ pub struct SharedInfra {
     pub storage: Arc<dyn AgentStorage>,
     /// Process-wide RCSB PDB HTTP client shared by every enabled agent.
     pub rcsb: Arc<RcsbClient>,
+    /// Process-wide OpenGWAS HTTP client shared by every enabled agent; its
+    /// Bearer token and cache directory reload live from `external.resources`.
+    pub opengwas: Arc<opengwas::OpengwasClient>,
     /// Central, policy-gated downloader shared by every enabled agent.
     pub resource_downloader: Arc<DownloadManager>,
     /// Bibliography storage + literature gateway, opened **once** per
@@ -132,8 +135,20 @@ impl SharedInfra {
         let turso_store = open_agent_storage(config).await?;
         let storage: Arc<dyn AgentStorage> = turso_store.clone();
         let rcsb = Arc::new(RcsbClient::new());
+        let opengwas = Arc::new(
+            opengwas::OpengwasClient::with_dynamic_auth(
+                config.opengwas_token.as_deref(),
+                config.opengwas_cache_dir.clone(),
+            )
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "invalid OpenGWAS token; starting without auth");
+                opengwas::OpengwasClient::with_dynamic_auth(None, config.opengwas_cache_dir.clone())
+                    .expect("default OpenGWAS client")
+            }),
+        );
         let memory = open_memory(config).await?;
         let bib = open_bibliography(config, &workspace, &literature_files).await?;
+        bib.apply_external_credentials(&bib_external_credentials(&config.external_resources));
         let wiki = open_wiki(config, storage.clone()).await?;
         spawn_wiki_agent_sync(&turso_store, &wiki);
 
@@ -158,6 +173,7 @@ impl SharedInfra {
             literature_files,
             storage,
             rcsb,
+            opengwas,
             resource_downloader,
             bib,
             memory,
@@ -170,6 +186,25 @@ impl SharedInfra {
             browser_options_template: browser_options,
             state_dir: config.state_dir.clone(),
         })
+    }
+
+    /// Apply updated `external.resources` credentials live across every shared
+    /// literature client, the MinerU PDF extractor, and the OpenGWAS client.
+    pub fn apply_external_resources(&self, ext: &autonomics_config::ExternalResourcesConfig) {
+        self.bib
+            .apply_external_credentials(&bib_external_credentials(ext));
+        let cache_dir = ext
+            .opengwas_cache_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(std::path::PathBuf::from);
+        if let Err(error) = self
+            .opengwas
+            .update_credentials(ext.opengwas_token.as_deref(), cache_dir)
+        {
+            tracing::warn!(%error, "failed to update OpenGWAS credentials");
+        }
     }
 
     /// Spawn a new agent from an [`AgentConfig`].
@@ -363,10 +398,10 @@ impl SharedInfra {
             Some(Arc::clone(&self.browser_downloads)),
         ));
 
-        match opengwas_tools_with_token(Arc::clone(&self.workspace), None) {
-            Ok(t) => tools.extend(t),
-            Err(e) => tracing::warn!(error = %e, "OpenGWAS tools disabled"),
-        }
+        tools.extend(opengwas::opengwas_registrations(
+            Arc::clone(&self.opengwas),
+            Arc::clone(&self.workspace),
+        ));
 
         tools.extend(opentargets_tools());
         tools.extend(gwascatalog_tools(Arc::clone(&self.workspace)));
@@ -596,6 +631,24 @@ impl bib_base::library_tools::CurrentPageSource for BrowserPageSource {
         Ok((url, title, html))
     }
 }
+/// Convert unified `external.resources` config to the bibliography client
+/// credential bundle.
+fn bib_external_credentials(
+    ext: &autonomics_config::ExternalResourcesConfig,
+) -> bib_base::ExternalResourceCredentials {
+    bib_base::ExternalResourceCredentials {
+        pubmed_api_key: ext.pubmed_api_key.clone(),
+        pubmed_email: ext.pubmed_email.clone(),
+        pubmed_tool: ext.pubmed_tool.clone(),
+        openalex_api_key: ext.openalex_api_key.clone(),
+        crossref_mailto: ext.crossref_mailto.clone(),
+        crossref_plus_api_token: ext.crossref_plus_api_token.clone(),
+        semantic_scholar_api_key: ext.semantic_scholar_api_key.clone(),
+        mineru_api_key: ext.mineru_api_key.clone(),
+        mineru_api_url: ext.mineru_api_url.clone(),
+    }
+}
+
 /// Open the bibliography store + literature gateway once; every agent
 /// that enables bibliography shares this handle and its connection pool.
 async fn open_bibliography(
