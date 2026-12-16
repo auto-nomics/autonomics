@@ -485,7 +485,7 @@ async fn registrations_cover_all_tools() {
     let read = wiki_read_registrations(handle.clone());
     let write = wiki_write_registrations(handle);
     assert_eq!(read.len(), 11);
-    assert_eq!(write.len(), 16);
+    assert_eq!(write.len(), 17);
     assert!(
         write
             .iter()

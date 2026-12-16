@@ -302,6 +302,7 @@ fn cell_preview(body: &CellBody) -> String {
             }
         }
         CellBody::Image(img) => format!("Image: {}", img.filename),
+        CellBody::Excalidraw(drawing) => format!("Drawing: {}", drawing.filename),
         CellBody::Demo(demo) => format!("Demo: {}", demo.filename),
         CellBody::Quiz(Some(q)) => {
             let text = match q {
