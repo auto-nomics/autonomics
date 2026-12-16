@@ -11,7 +11,7 @@
 
 import { useCallback, useEffect, useRef } from "react";
 import i18n from "@/i18n";
-import { ArrowLeft, ArrowRight, Bot, Compass, FileText, Library, ListChecks, Network, NotebookText, Rss, Settings, SlidersHorizontal, Terminal } from "lucide-react";
+import { ArrowLeft, ArrowRight, Bot, Compass, FileText, Library, Network, NotebookText, Rss, Settings, SlidersHorizontal, Terminal } from "lucide-react";
 import { AcpSessionView, registerAcpOpeners } from "@/features/acp";
 import type { BibliographyWorkspace } from "@/features/bibliography";
 import { BibliographyView } from "@/features/bibliography";
@@ -19,7 +19,7 @@ import { useBibliographySidebarSlot } from "@/features/bibliography/sidebar-slot
 import { registerBibRecordOpener } from "@/features/bibliography/bib-record-opener";
 import { openBibliographyRecordEditor } from "./static-commands";
 import { useMediaQuery } from "@/hooks/use-media-query";
-import { WikiEntrySurface, WikiTaskBoard } from "@/features/wiki";
+import { WikiEntrySurface } from "@/features/wiki";
 import { WikiLocalGraph } from "./wiki-local-graph";
 import {
   registerWikiOpener,
@@ -186,8 +186,6 @@ function stateOf(editor: EditorContext["editor"]): WikiEntryEditorState {
   };
 }
 
-function openTaskBoard() { openEditor({ kind: "wiki-task-board" }); }
-
 function WikiEntryEditorBody({ editor, tab }: EditorContext) {
   const entryId = String(editor.params.entryId ?? "");
   const focused = useActiveEditorContext().editor?.id === editor.id;
@@ -271,7 +269,6 @@ function WikiEntryEditorBody({ editor, tab }: EditorContext) {
           push(nextId, title);
         }}
         onDeleted={() => closeEditor(editor.id)}
-        onOpenTaskBoard={openTaskBoard}
       />
     </section>
   );
@@ -304,13 +301,6 @@ export function registerWorkbenchEditorKinds(): void {
     body: AgentEditorBody,
     mount: "keep-alive",
     hideMode: "visibility",
-  });
-  registerEditorKind({
-    kind: "wiki-task-board",
-    mount: "keep-alive",
-    title: () => "任务看板",
-    icon: () => ListChecks,
-    body: () => <WikiTaskBoard onOpenEntry={openWikiEntryEditor} />,
   });
   registerEditorKind({
     kind: "wiki-entry",

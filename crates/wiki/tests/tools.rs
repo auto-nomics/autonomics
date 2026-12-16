@@ -970,7 +970,7 @@ async fn attach_image_tool_roundtrip() {
 #[tokio::test]
 async fn cell_tools_preserve_structure_and_check_revisions_and_anchors() {
     let storage = Arc::new(TursoWikiStorage::open_in_memory().await.unwrap());
-    let board = storage.task_board().await.unwrap();
+    let store = storage.artifact_store().await.unwrap();
     let handle = Arc::new(start(storage));
     let read = wiki_read_registrations(handle.clone());
     let write = wiki_write_registrations(handle);
@@ -1017,12 +1017,11 @@ async fn cell_tools_preserve_structure_and_check_revisions_and_anchors() {
     assert_eq!(selected["cells"], json!([original["cells"][1]]));
     assert!(selected.get("content").is_none());
 
-    let task = serde_json::from_value(json!({
-        "entry_id": id, "entry_mtime": original["mtime"], "cell_id": plan, "step_id": "Review",
-        "quote": "Review", "instruction": "Check the note"
+    let artifact = serde_json::from_value(json!({
+        "entry_id": id, "cell_id": plan, "step_id": "Review", "kind": "note", "label": "Review note"
     }))
     .unwrap();
-    assert!(board.create(task).await.unwrap().is_some());
+    store.add_artifact("test-agent", artifact).await.unwrap();
 
     let missing_id = find("wiki_edit")
         .execute(json!({
@@ -1120,9 +1119,9 @@ async fn cell_tools_preserve_structure_and_check_revisions_and_anchors() {
 }
 
 #[tokio::test]
-async fn renaming_a_link_target_preserves_cell_ids_and_task_anchors() {
+async fn renaming_a_link_target_preserves_cell_ids_and_artifact_anchors() {
     let storage = Arc::new(TursoWikiStorage::open_in_memory().await.unwrap());
-    let board = storage.task_board().await.unwrap();
+    let store = storage.artifact_store().await.unwrap();
     let handle = Arc::new(start(storage));
     let create = WikiCreateTool {
         handle: handle.clone(),
@@ -1145,18 +1144,12 @@ async fn renaming_a_link_target_preserves_cell_ids_and_task_anchors() {
         ]
     })).await.unwrap());
     let entry = json_of(get.execute(json!({"id": source["id"]})).await.unwrap());
-    let task = serde_json::from_value(json!({
-        "entry_id": source["id"], "entry_mtime": entry["mtime"], "cell_id": source["cell_ids"][1],
-        "step_id": "Review [[Old target]]", "quote": "[[Old target]]", "instruction": "Check link"
-    }))
-    .unwrap();
-    assert!(board.create(task).await.unwrap().is_some());
     let artifact = serde_json::from_value(json!({
         "entry_id": source["id"], "cell_id": source["cell_ids"][1],
         "step_id": "Review [[Old target]]", "kind": "note", "label": "Existing result"
     }))
     .unwrap();
-    board.add_artifact("test-agent", artifact).await.unwrap();
+    store.add_artifact("test-agent", artifact).await.unwrap();
 
     update
         .execute(json!({"title": "Old target", "new_title": "New target"}))
@@ -1177,10 +1170,8 @@ async fn renaming_a_link_target_preserves_cell_ids_and_task_anchors() {
         "Review [[New target]]"
     );
     assert_eq!(current["cells"][2], entry["cells"][2]);
-    let (task, _) = board.claim("test-agent").await.unwrap().unwrap();
-    assert_eq!(task.step_id.as_deref(), Some("Review [[New target]]"));
     let cell_id = source["cell_ids"][1].as_str().unwrap().parse().unwrap();
-    let artifacts = board.list_artifacts(None, Some(cell_id)).await.unwrap();
+    let artifacts = store.list_artifacts(None, Some(cell_id)).await.unwrap();
     assert_eq!(
         artifacts[0].step_id.as_deref(),
         Some("Review [[New target]]")

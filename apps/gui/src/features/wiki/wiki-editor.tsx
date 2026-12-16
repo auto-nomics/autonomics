@@ -41,7 +41,6 @@ export function WikiEntrySurface({
   onNavigate,
   onSaved,
   onDeleted,
-  onOpenTaskBoard,
 }: {
   entryId: string;
   navigation?: ReactNode;
@@ -51,7 +50,6 @@ export function WikiEntrySurface({
   onNavigate: (entryId: string, title?: string, newTab?: boolean) => void;
   onSaved?: (entry: WikiEntry) => void;
   onDeleted?: () => void;
-  onOpenTaskBoard?: () => void;
 }) {
   // undefined = fetching; null = missing.
   const [entry, setEntry] = useState<WikiEntry | undefined | null>(undefined);
@@ -147,7 +145,6 @@ export function WikiEntrySurface({
           }
           onOpenEntry={(id, newTab) => onNavigate(id, undefined, newTab)}
           onMissingLink={setMissingLink}
-          onOpenTaskBoard={onOpenTaskBoard}
         />
       </div>
 

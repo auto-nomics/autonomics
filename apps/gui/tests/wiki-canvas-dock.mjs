@@ -118,7 +118,6 @@ try {
     if (path === `/wiki/entries/${entry.id}/mentions`) return route.fulfill({ json: { mentions: [] } });
     if (path === `/wiki/entries/${entry.id}/attachments`) return route.fulfill({ json: { attachments: [] } });
     if (path === `/wiki/entries/${entry.id}/versions`) return route.fulfill({ json: { versions: [] } });
-    if (path === '/wiki/tasks') return route.fulfill({ json: { tasks: [] } });
     if (path === '/wiki/artifacts') return route.fulfill({ json: { artifacts: [] } });
     if (path === '/wiki/recycle') return route.fulfill({ json: { items: [] } });
 

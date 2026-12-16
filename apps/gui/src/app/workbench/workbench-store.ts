@@ -61,8 +61,8 @@ function clampPercent(value: number, min: number, max: number, fallback: number)
   return Number.isFinite(value) && value >= min && value <= max ? value : fallback;
 }
 
-/** Editor kinds and sidebar containers removed with the analysis capability. */
-const RETIRED_KINDS = new Set(["canvas", "flow", "hpc-compute", "hpc-jobs", "plugin-projects", "plugin-manager", "plugin-dev", "projects", "canvases"]);
+/** Editor kinds and sidebar containers that were removed (the analysis capability, the retired Wiki task board). */
+const RETIRED_KINDS = new Set(["canvas", "flow", "hpc-compute", "hpc-jobs", "plugin-projects", "plugin-manager", "plugin-dev", "projects", "canvases", "wiki-task-board"]);
 
 function isContainerId(value: unknown): value is ContainerId {
   return typeof value === "string" && value.length > 0;

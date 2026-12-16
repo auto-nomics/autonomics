@@ -21,7 +21,6 @@ import {
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
-import { gatewayRequest } from "@/gateway";
 import { useContextBasket } from "@/features/context/context-basket";
 import { leafName } from "@/features/agent";
 import { extractWikiTargets, useWikiMarkdown } from "./markdown";
@@ -31,15 +30,7 @@ import { attachCitationHoverCards } from "./citation-hover-card";
 import { attachWikilinkHoverCards } from "./wikilink-hover-card";
 import { attachSelectionSend } from "./selection-send";
 import { openContentLink } from "./external-links";
-import {
-  ArtifactList,
-  TaskDialog,
-  TaskList,
-  usePolled,
-  useTasks,
-  type Artifact,
-  type Task,
-} from "./task-board";
+import { ArtifactList, useArtifacts } from "./artifacts";
 import {
   acpOf,
   agentOf,
@@ -134,14 +125,12 @@ export function MarkdownBlock({
   cacheKey,
   onOpenEntry,
   onMissingLink,
-  onTaskAnchor,
 }: {
   entry: WikiEntry;
   content: string;
   cacheKey: string;
   onOpenEntry: (id: string, newTab: boolean) => void;
   onMissingLink: (target: string) => void;
-  onTaskAnchor: (quote: string) => void;
 }) {
   const { t } = useTranslation("wiki");
   const containerRef = useRef<HTMLDivElement>(null);
@@ -250,8 +239,8 @@ export function MarkdownBlock({
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
-    return attachSelectionSend(container, entry, basket, onTaskAnchor);
-  }, [html, entry, basket, onTaskAnchor]);
+    return attachSelectionSend(container, entry, basket);
+  }, [html, entry, basket]);
 
   return (
     <>
@@ -276,13 +265,6 @@ function partsOf(step: PlanStep) {
   }
   if (cursor < step.title.length) parts.push({ text: step.title.slice(cursor), label: "" });
   return parts;
-}
-
-function stepStatus(step: PlanStep, tasks: Task[]) {
-  const own = tasks.filter((task) => task.step_id === step.title);
-  if (!own.length) return "未发起";
-  if (own.every((task) => task.status === "completed")) return "已完成";
-  return own.some((task) => task.status === "claimed") ? "进行中" : "待认领";
 }
 
 export function PlanCellEditor({
@@ -422,7 +404,6 @@ export function PlanCellEditor({
 }
 
 export function PlanCellContent({
-  entry,
   cell,
   editing,
   saving: docSaving,
@@ -431,7 +412,6 @@ export function PlanCellContent({
   onOpenEntry,
   onMissingLink,
 }: {
-  entry: WikiEntry;
   cell: WikiCell;
   editing: boolean;
   saving: boolean;
@@ -442,51 +422,13 @@ export function PlanCellContent({
 }) {
   const plan = planOf(cell);
   const steps = plan.steps;
-  const [filing, setFiling] = useState<PlanStep | null>(null);
-  const [instruction, setInstruction] = useState("");
-  const [submitError, setSubmitError] = useState("");
-  const [saving, setSaving] = useState(false);
   const persisted = cell.id !== "";
-  const { tasks, error: tasksError } = useTasks(persisted ? `?cell_id=${encodeURIComponent(cell.id)}` : "");
-  const completedKey = tasks.filter((task) => task.status === "completed").length;
-  const { items: artifacts } = usePolled<Artifact>(
-    persisted ? `/wiki/artifacts?cell_id=${encodeURIComponent(cell.id)}` : "/wiki/artifacts",
-    (response) => response.artifacts ?? [],
-    completedKey,
-  );
-  const own = (task: Task) => persisted && task.cell_id === cell.id;
-
-  async function submit() {
-    if (!filing) return;
-    setSaving(true);
-    setSubmitError("");
-    try {
-      const target = filing.targets[0] ? await findEntryByReference(filing.targets[0]) : undefined;
-      const taskEntry = target ?? entry;
-      await gatewayRequest("POST", "/wiki/tasks", {
-        entry_id: taskEntry.id,
-        entry_mtime: taskEntry.mtime,
-        quote: filing.title,
-        instruction,
-        step_id: filing.title,
-        cell_id: cell.id,
-      });
-      setFiling(null);
-      setInstruction("");
-    } catch (cause) {
-      setSubmitError(String(cause));
-    } finally {
-      setSaving(false);
-    }
-  }
-
+  const artifacts = useArtifacts(persisted ? cell.id : "");
   async function openTarget(title: string) {
     const target = await findEntryByReference(title);
     if (target) onOpenEntry(target.id, false);
     else onMissingLink(title);
   }
-
-  const filed = tasks.filter(own);
 
   if (editing) {
     return (
@@ -511,16 +453,11 @@ export function PlanCellContent({
       {steps.length > 0 && (
         <ul className="j-PlanSteps">
           {steps.map((step) => {
-            const ownTasks = tasks.filter(own);
-            const status = stepStatus(step, ownTasks);
-            const mark = status === "已完成" ? "☑" : status === "进行中" ? "◐" : "☐";
             const produced = persisted ? artifacts.filter((artifact) => artifact.step_id === step.title) : [];
             return (
               <li key={step.title} className="j-PlanStep text-sm">
                 <div className="flex items-center gap-2">
-                  <span className="j-PlanStep-mark" data-status={status} aria-hidden="true">
-                    {mark}
-                  </span>
+                  <span className="j-PlanStep-mark" aria-hidden="true">☐</span>
                   <span className="min-w-0 flex-1">
                     {partsOf(step).map((part, index) =>
                       part.target ? (
@@ -537,22 +474,6 @@ export function PlanCellContent({
                       ),
                     )}
                   </span>
-                  <span className="j-PlanStep-status shrink-0 text-xs text-muted-foreground" data-status={status}>
-                    {status}
-                  </span>
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    disabled={!persisted}
-                    title={!persisted ? "先保存词条" : undefined}
-                    onClick={() => {
-                      setFiling(step);
-                      setSubmitError("");
-                      setInstruction("");
-                    }}
-                  >
-                    发任务
-                  </Button>
                 </div>
                 {produced.length > 0 && (
                   <div className="ml-6">
@@ -565,31 +486,6 @@ export function PlanCellContent({
         </ul>
       )}
       {plan.notes.trim() && <p className="m-0 whitespace-pre-wrap text-sm text-muted-foreground">{plan.notes}</p>}
-      {persisted && (filed.length > 0 || tasksError) && (
-        <div className="j-OutputArea">
-          <details className="j-OutputDetails text-sm">
-            <summary className="cursor-pointer text-muted-foreground">本计划的任务（{filed.length}）</summary>
-            {tasksError && (
-              <p role="alert" className="text-sm text-destructive">
-                {tasksError}
-              </p>
-            )}
-            <TaskList tasks={filed} onNavigateEntry={onOpenEntry} onMissingLink={onMissingLink} />
-          </details>
-        </div>
-      )}
-      <TaskDialog
-        open={Boolean(filing)}
-        anchor={filing?.title ?? ""}
-        saving={saving}
-        submitError={submitError}
-        instruction={instruction}
-        onInstruction={setInstruction}
-        onAnchor={(value) => {
-          if (!value) setFiling(null);
-        }}
-        onSubmit={() => void submit()}
-      />
     </div>
   );
 }

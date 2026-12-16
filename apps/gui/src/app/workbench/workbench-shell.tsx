@@ -1,4 +1,3 @@
-import { useWikiTaskNotices } from "@/features/wiki";
 import { WorkbenchViewHosts } from "./view-host";
 import { isWorkbenchViewVisible, useViewLayout } from "./view-layout";
 /**
@@ -46,7 +45,6 @@ import {
   closeEditor,
   openAgentEditor,
   openEditor,
-  openWikiEntryEditor,
   setPanelHeight,
   setSidebarCollapsed,
   setSidebarWidth,
@@ -111,7 +109,6 @@ export function WorkbenchShell({ runtime }: { runtime: AgentRuntime }) {
   const isDesktop = useMediaQuery("(min-width: 768px)");
   const mobile = !isDesktop;
   useWorkbenchKeybindings();
-  useWikiTaskNotices(openWikiEntryEditor, () => openEditor({ kind: "wiki-task-board" }));
 
   const [spawnOpen, setSpawnOpen] = useState(false);
 

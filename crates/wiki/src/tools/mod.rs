@@ -8,6 +8,7 @@
 //! 引用解析:agent 以标题思考,所有按词条寻址的工具都收 `id` /
 //! `title` 二选一([`resolve_entry`]),标题精确匹配未删除词条。
 
+mod artifacts;
 mod attachments;
 mod canvas_layout;
 mod cell_write;
@@ -27,10 +28,8 @@ mod purge;
 mod restore;
 mod restore_version;
 mod search;
-mod tasks;
 mod update;
-pub use tasks::artifact_registration;
-pub use tasks::registrations as task_registrations;
+pub use artifacts::artifact_registration;
 mod versions;
 
 pub use attachments::{

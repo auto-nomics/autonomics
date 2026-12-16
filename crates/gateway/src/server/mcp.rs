@@ -66,8 +66,8 @@ impl McpServer {
         registrations.extend(wiki::tools::wiki_read_registrations(Arc::clone(
             &infra.wiki,
         )));
-        if let Some(board) = infra.wiki.task_board() {
-            registrations.push(wiki::tools::artifact_registration(board, MCP_AGENT_ID));
+        if let Some(store) = infra.wiki.artifact_store() {
+            registrations.push(wiki::tools::artifact_registration(store, MCP_AGENT_ID));
         }
         registrations.extend(bib_base::bib_read_registrations(Arc::clone(&infra.bib)));
 

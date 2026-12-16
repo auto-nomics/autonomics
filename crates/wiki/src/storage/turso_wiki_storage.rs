@@ -410,19 +410,15 @@ impl TursoWikiStorage {
 
     /// The connection, with the holder on record.
     #[track_caller]
-    fn locked(&self) -> impl std::future::Future<Output = Held<'_>> + '_ {
+    pub(crate) fn locked(&self) -> impl std::future::Future<Output = Held<'_>> + '_ {
         lock_tracked(&self.conn)
     }
 
-    pub async fn task_board(&self) -> Result<crate::task_board::TaskBoard> {
+    pub async fn artifact_store(&self) -> Result<crate::artifacts::ArtifactStore> {
         let conn = self.locked().await;
-        conn.execute_batch(crate::task_board::SCHEMA).await?;
-        for migration in crate::task_board::MIGRATIONS {
-            // Fails only when the column already exists.
-            let _ = conn.execute(migration, ()).await;
-        }
+        conn.execute_batch(crate::artifacts::SCHEMA).await?;
         drop(conn);
-        Ok(crate::task_board::TaskBoard(self.conn.clone()))
+        Ok(crate::artifacts::ArtifactStore(self.conn.clone()))
     }
 
     /// 配置附件 blob 后端(生产用 `vfs_blob::VfsBlobStore`,测试用
@@ -2289,9 +2285,9 @@ async fn rewrite_cell_links(
                 if before.title == after.title {
                     continue;
                 }
-                for table in anchor_tables(conn).await? {
+                if has_artifacts_table(conn).await? {
                     conn.execute(
-                        &format!("UPDATE {table} SET step_id = ?1 WHERE entry_id = ?2 AND cell_id = ?3 AND step_id = ?4"),
+                        "UPDATE wiki_artifacts SET step_id = ?1 WHERE entry_id = ?2 AND cell_id = ?3 AND step_id = ?4",
                         turso::params![after.title.as_str(), entry_id, cell.id.as_str(), before.title.as_str()],
                     ).await?;
                 }
@@ -2432,22 +2428,17 @@ fn agent_cell_matches(
     false
 }
 
-async fn anchor_tables(conn: &Connection) -> Result<Vec<&'static str>> {
-    let mut rows = conn.query(
-        "SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('wiki_tasks', 'wiki_artifacts')",
-        (),
-    ).await?;
-    let mut tables = Vec::new();
-    while let Some(row) = rows.next().await? {
-        tables.push(match text_col(&row, 0)?.as_str() {
-            "wiki_tasks" => "wiki_tasks",
-            _ => "wiki_artifacts",
-        });
-    }
-    Ok(tables)
+async fn has_artifacts_table(conn: &Connection) -> Result<bool> {
+    let mut rows = conn
+        .query(
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'wiki_artifacts'",
+            (),
+        )
+        .await?;
+    Ok(rows.next().await?.is_some())
 }
 
-/// Check task and artifact anchors in the same transaction as a revision-checked write.
+/// Check artifact anchors in the same transaction as a revision-checked write.
 async fn protect_cell_anchors(
     conn: &Connection,
     entry_id: &str,
@@ -2479,11 +2470,13 @@ async fn protect_cell_anchors(
     if removed.is_empty() {
         return Ok(());
     }
-    for table in anchor_tables(conn).await? {
-        let sql = format!(
-            "SELECT DISTINCT cell_id, step_id FROM {table} WHERE entry_id = ?1 AND cell_id IS NOT NULL"
-        );
-        let mut rows = conn.query(&sql, turso::params![entry_id]).await?;
+    if has_artifacts_table(conn).await? {
+        let mut rows = conn
+            .query(
+                "SELECT DISTINCT cell_id, step_id FROM wiki_artifacts WHERE entry_id = ?1 AND cell_id IS NOT NULL",
+                turso::params![entry_id],
+            )
+            .await?;
         while let Some(row) = rows.next().await? {
             let cell_id = text_col(&row, 0)?;
             let step: Option<String> = row.get(1)?;

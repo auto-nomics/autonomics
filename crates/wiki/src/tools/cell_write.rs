@@ -51,7 +51,7 @@ struct ConnectToAnchor {
 
 #[tool(
     name = "wiki_write_cell",
-    description = "Insert, replace, move, or delete a single Wiki canvas cell. Read wiki_get first and pass its revision. Supports md, note (annotation card), group ({label}), plan ({steps, notes}), image, demo, excalidraw ({entry_id, attachment_id, filename} drawing), quiz, agent, and acp cells. When inserting without explicit layout x/y, the server automatically places the cell without overlapping existing cells (optionally relative to near_cell_id). A cell or plan step linked to tasks or artifacts cannot be deleted or renamed."
+    description = "Insert, replace, move, or delete a single Wiki canvas cell. Read wiki_get first and pass its revision. Supports md, note (annotation card), group ({label}), plan ({steps, notes}), image, demo, excalidraw ({entry_id, attachment_id, filename} drawing), quiz, agent, and acp cells. When inserting without explicit layout x/y, the server automatically places the cell without overlapping existing cells (optionally relative to near_cell_id). A cell or plan step linked to artifacts cannot be deleted or renamed."
 )]
 pub struct WikiWriteCellInput {
     #[desc = "Entry UUID as a fallback when the title is not available"]

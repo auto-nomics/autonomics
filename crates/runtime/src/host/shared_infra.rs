@@ -427,13 +427,6 @@ impl SharedInfra {
         );
         tools.extend(wiki::tools::wiki_write_registrations(self.wiki.clone()));
 
-        if agent_path.parent().is_some_and(|parent| parent.is_root())
-            && wiki::task_board::WORKER_NAMES.contains(&agent_path.name())
-            && let Some(board) = self.wiki.task_board()
-        {
-            tools.extend(wiki::tools::task_registrations(board, agent_path.as_str()));
-        }
-
         // External ACP harness orchestration tools (acp_list_harnesses,
         // External ACP harness orchestration tools (acp_list_harnesses,
         // acp_list_sessions, acp_dispatch, acp_get_session, acp_control_session),
@@ -511,13 +504,13 @@ async fn open_wiki(
             .await
             .map_err(|error| Error::Other(format!("open wiki storage: {error}")))?
             .with_blob_store(blobs);
-    let board = storage
-        .task_board()
+    let artifacts = storage
+        .artifact_store()
         .await
-        .map_err(|error| Error::Other(format!("open Wiki task board: {error}")))?;
+        .map_err(|error| Error::Other(format!("open wiki artifact store: {error}")))?;
     Ok(Arc::new(
         wiki::service::start_with_agent_storage(Arc::new(storage), agent_storage)
-            .with_task_board(board),
+            .with_artifact_store(artifacts),
     ))
 }
 

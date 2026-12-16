@@ -1,3 +1,4 @@
+pub mod artifacts;
 pub mod attachments;
 pub mod cells;
 pub mod error;
@@ -8,5 +9,3 @@ pub mod service;
 pub mod storage;
 pub mod tools;
 pub mod types;
-
-pub mod task_board;
