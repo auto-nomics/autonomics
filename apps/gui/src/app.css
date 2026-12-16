@@ -250,7 +250,7 @@ body {
 :is(.md, .wiki-md-editor .cm-content) ul { list-style: disc; }
 :is(.md, .wiki-md-editor .cm-content) ol { list-style: decimal; }
 :is(.md, .wiki-md-editor .cm-content) li { margin: 0.2em 0; }
-:is(.md, .wiki-md-editor .cm-content) a {
+:is(.md, .wiki-md-editor .cm-content) a:not(.md-wikilink):not(.md-citation):not(.md-resourcelink) {
   color: var(--primary);
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -348,8 +348,9 @@ body {
   background: var(--accent);
 }
 
-/* ── wiki wikilinks (chips emitted by the wiki markdown pipeline) ── */
-.md-wikilink {
+/* ── wiki wikilinks (identical across reading view, hover preview, and live editor) ── */
+.md-wikilink,
+:is(.md, .wiki-md-editor .cm-content) .md-wikilink {
   color: var(--primary);
   cursor: pointer;
   text-decoration: none;
@@ -357,16 +358,99 @@ body {
   border-radius: 2px;
   padding: 0 0.08em;
 }
-.md-wikilink:hover {
+.md-wikilink:hover,
+:is(.md, .wiki-md-editor .cm-content) .md-wikilink:hover {
   background: var(--accent);
 }
-.md-wikilink--missing {
+.md-wikilink--missing,
+:is(.md, .wiki-md-editor .cm-content) .md-wikilink--missing {
   color: var(--muted-foreground);
   border-bottom-style: dotted;
   border-bottom-color: var(--border);
 }
-.md-wikilink--missing:hover {
+.md-wikilink--missing:hover,
+:is(.md, .wiki-md-editor .cm-content) .md-wikilink--missing:hover {
   color: var(--foreground);
+}
+/* Active wikilink source while caret is inside `[[...]]` in live editor */
+.wiki-md-editor .cm-md-wikilink-source {
+  color: var(--primary);
+  border-bottom: 1px dashed color-mix(in oklab, var(--primary) 45%, transparent);
+  border-radius: 2px;
+}
+
+/* ── wiki hover preview card typography ── */
+.wiki-hover-md {
+  font-size: 0.78rem;
+  line-height: 1.6;
+}
+.wiki-hover-md > :first-child { margin-top: 0; }
+.wiki-hover-md > :last-child { margin-bottom: 0; }
+.wiki-hover-md h1 { font-size: 0.96rem; margin: 0.65em 0 0.3em; }
+.wiki-hover-md h2 { font-size: 0.88rem; margin: 0.6em 0 0.25em; }
+.wiki-hover-md h3,
+.wiki-hover-md h4 { font-size: 0.82rem; margin: 0.55em 0 0.2em; }
+.wiki-hover-md p { margin: 0.4em 0; }
+.wiki-hover-md :is(ul, ol) { margin: 0.35em 0; padding-left: 1.25em; }
+.wiki-hover-md blockquote { margin: 0.45em 0; padding: 0.08em 0.75em; }
+.wiki-hover-md .md-code { margin: 0.45em 0; }
+.wiki-hover-md .md-code-head button { display: none; }
+.wiki-hover-md pre { padding: 0.5em 0.65em; font-size: 0.72rem; }
+.wiki-hover-md table { margin: 0.45em 0; font-size: 0.74rem; }
+.wiki-hover-md :is(th, td) { padding: 0.2em 0.45em; }
+.wiki-hover-md img {
+  max-height: 180px;
+  max-width: 100%;
+  width: auto;
+  object-fit: contain;
+  border-radius: 0.4em;
+}
+.wiki-hover-demo-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0.35em 0;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--muted);
+  font-size: 11px;
+}
+.wiki-hover-demo-badge span {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: color-mix(in oklab, var(--primary) 16%, transparent);
+  color: var(--primary);
+  font-family: ui-monospace, monospace;
+  font-size: 10px;
+  font-weight: 600;
+}
+.wiki-hover-demo-badge strong {
+  font-weight: 500;
+  color: var(--foreground);
+}
+.wiki-hover-mermaid {
+  display: flex;
+  justify-content: center;
+  margin: 0.45em 0;
+  padding: 0.5em;
+  border: 1px solid var(--border);
+  border-radius: 0.45em;
+  background: var(--code-block-bg);
+  overflow-x: auto;
+}
+.wiki-hover-mermaid svg {
+  max-width: 100%;
+  max-height: 180px;
+  height: auto;
+}
+.wiki-hover-fade {
+  position: sticky;
+  bottom: -10px;
+  height: 28px;
+  margin-top: -28px;
+  pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--popover));
 }
 /* ── wiki selection action ("发送到 Agent" under a selected passage) ── */
 .wiki-selection-send {
@@ -423,6 +507,7 @@ body {
   line-height: 0;
 }
 :is(.md, .wiki-md-editor .cm-content) a.md-citation {
+  color: var(--primary);
   cursor: pointer;
   text-decoration: none;
   font-weight: 600;
@@ -875,7 +960,7 @@ body {
   border-bottom: 1px solid color-mix(in oklab, var(--primary) 60%, transparent);
   border-radius: 2px;
   padding: 0 0.08em;
-  font-weight: 500;
+  margin: 0 -0.08em;
 }
 .wiki-md-editor .cm-md-link.md-resourcelink-source:hover {
   background: color-mix(in oklab, var(--primary) 12%, transparent);

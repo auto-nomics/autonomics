@@ -17,15 +17,24 @@ import type { WikiEntry } from "../wiki-types";
 // ── Shared caches for zero-flicker widget updates ─────────────────────
 
 const entryResolveCache = new Map<string, Promise<WikiEntry | null>>();
+const entryResolveSyncCache = new Map<string, WikiEntry | null>();
 
 function resolveWikiEntryCached(target: string): Promise<WikiEntry | null> {
   let pending = entryResolveCache.get(target);
   if (!pending) {
-    pending = findEntryByReference(target).catch(() => null);
+    pending = findEntryByReference(target)
+      .catch(() => null)
+      .then((entry) => {
+        entryResolveSyncCache.set(target, entry);
+        return entry;
+      });
     entryResolveCache.set(target, pending);
     // Refresh after a short TTL so newly created entries resolve cleanly.
     window.setTimeout(() => {
-      if (entryResolveCache.get(target) === pending) entryResolveCache.delete(target);
+      if (entryResolveCache.get(target) === pending) {
+        entryResolveCache.delete(target);
+        entryResolveSyncCache.delete(target);
+      }
     }, 30_000);
   }
   return pending;
@@ -422,18 +431,17 @@ export class WikiLinkWidget extends WidgetType {
     span.dataset.wikilink = this.target;
     span.dataset.wikiLinkSource = this.source;
     span.textContent = this.display;
-    span.title = i18n.t("wiki:vditor.wikilinkHint", { target: this.target });
+
+    if (entryResolveSyncCache.has(this.target)) {
+      const cached = entryResolveSyncCache.get(this.target);
+      span.classList.toggle("md-wikilink--missing", !cached);
+      span.classList.toggle("md-wikilink--resolved", !!cached);
+    }
 
     void resolveWikiEntryCached(this.target).then((entry) => {
       if (!span.isConnected) return;
       span.classList.toggle("md-wikilink--missing", !entry);
       span.classList.toggle("md-wikilink--resolved", !!entry);
-      span.title = entry
-        ? i18n.t("wiki:vditor.wikilinkPreview", {
-            title: entry.title,
-            excerpt: entry.content.slice(0, 200),
-          })
-        : i18n.t("wiki:vditor.wikilinkMissing", { target: this.target });
     });
 
     span.addEventListener("mousedown", (event) => {
@@ -535,7 +543,9 @@ export class LinkWidget extends WidgetType {
 
     if (resource !== null) {
       span.className = "cm-md-link md-resourcelink-source";
-      span.title = `${/^bib:/i.test(resource) ? "打开文献" : "打开词条"} · Ctrl/Cmd+点击打开`;
+      if (/^bib:/i.test(resource)) {
+        span.title = "打开文献 · Ctrl/Cmd+点击打开";
+      }
     } else {
       span.className = "cm-md-link";
       span.title = `${this.href} · Ctrl/Cmd+点击打开`;
@@ -710,6 +720,30 @@ export class TableWidget extends WidgetType {
       tbody.append(tr);
     });
     table.append(tbody);
+    // Hydrate wikilink chips inside rendered table cells identically to body wikilinks.
+    table.querySelectorAll<HTMLElement>("[data-wikilink]").forEach((chip) => {
+      const target = chip.dataset.wikilink;
+      if (!target) return;
+      if (entryResolveSyncCache.has(target)) {
+        const cached = entryResolveSyncCache.get(target);
+        chip.classList.toggle("md-wikilink--missing", !cached);
+        chip.classList.toggle("md-wikilink--resolved", !!cached);
+      }
+      void resolveWikiEntryCached(target).then((entry) => {
+        if (!chip.isConnected) return;
+        chip.classList.toggle("md-wikilink--missing", !entry);
+        chip.classList.toggle("md-wikilink--resolved", !!entry);
+      });
+      chip.addEventListener("mousedown", (event) => {
+        if (event.button !== 0 || (!event.ctrlKey && !event.metaKey)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        void resolveWikiEntryCached(target).then((entry) => {
+          if (entry) openWikiEntry(entry.id, { title: entry.title, forceNew: true });
+          else toast.info(i18n.t("wiki:vditor.wikilinkToast", { title: target }));
+        });
+      });
+    });
     wrap.append(table);
     return wrap;
   }

@@ -104,6 +104,30 @@ try {
   assert.equal(await draft(), initial, 'switching modes alone must not change the draft');
   await editor().locator('[data-wikilink="相关词条"]').filter({ hasText: '别名显示' }).waitFor();
   await editor().locator('[data-wikilink="未建立"].md-wikilink--missing').waitFor();
+  // Verify pixel-identical wikilink styles between editing mode (left pane) and preview mode (right pane)
+  const previewPane = page.locator('[data-wiki-pane="second"]');
+  await previewPane.locator('.wiki-md [data-wikilink="相关词条"].md-wikilink--resolved').first().waitFor();
+  await previewPane.locator('.wiki-md [data-wikilink="未建立"].md-wikilink--missing').first().waitFor();
+  const readLinkStyle = async (locator) => locator.evaluate(el => {
+    const cs = getComputedStyle(el);
+    return {
+      color: cs.color,
+      textDecorationLine: cs.textDecorationLine,
+      borderBottomStyle: cs.borderBottomStyle,
+      borderBottomColor: cs.borderBottomColor,
+      cursor: cs.cursor,
+    };
+  });
+  assert.deepEqual(
+    await readLinkStyle(editor().locator('[data-wikilink="相关词条"]').first()),
+    await readLinkStyle(previewPane.locator('.wiki-md [data-wikilink="相关词条"]').first()),
+    'resolved wikilink style in edit mode matches preview mode exactly',
+  );
+  assert.deepEqual(
+    await readLinkStyle(editor().locator('[data-wikilink="未建立"].md-wikilink--missing').first()),
+    await readLinkStyle(previewPane.locator('.wiki-md [data-wikilink="未建立"].md-wikilink--missing').first()),
+    'missing wikilink style in edit mode matches preview mode exactly',
+  );
   assert.equal(await editor().locator('[data-wikilink="代码字面量"], [data-wikilink="代码块字面量"]').count(), 0, 'code stays literal');
   await editor().locator('[data-wikilink="相关词条"]').first().click({ modifiers: ['Control'] });
   await page.waitForFunction(() => window.wikiNavigations.length === 1);

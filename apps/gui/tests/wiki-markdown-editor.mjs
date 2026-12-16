@@ -12,7 +12,33 @@ import { cellDraft, cellsRoute, openCellEditor, saveCell, switchMode } from './w
 
 const origin = 'http://127.0.0.1:1443';
 const owner = 'a2666ff7-a305-456e-8f4e-a7733b7bc2f0';
-const neighbor = { id: '3fbf46a8-6c4e-4847-8889-a1921686f902', title: '邻居词条', content: '# 邻居词条\n\n正文。', alias: [], tags: [], ctime: 1, mtime: 1 };
+const previewImgId = 'b2666ff7-a305-456e-8f4e-a7733b7bc2f0';
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNQaHjwHwAExAKAc00zmAAAAABJRU5ErkJggg==', 'base64');
+const neighbor = {
+  id: '3fbf46a8-6c4e-4847-8889-a1921686f902',
+  title: '邻居词条',
+  content: [
+    '# 邻居词条',
+    '',
+    '这是 **富文本** 预览正文，含公式 $E=mc^2$。',
+    '',
+    '```mermaid',
+    'graph LR',
+    '  X-->Y',
+    '```',
+    '',
+    '```wiki-demo',
+    `wiki-demo://${owner}/d2666ff7-a305-456e-8f4e-a7733b7bc2f0`,
+    'title 预览交互演示',
+    '```',
+    '',
+    `![示例图](wiki-attach://${owner}/${previewImgId})`,
+  ].join('\n'),
+  alias: ['Neighbor'],
+  tags: ['核心概念', '预览'],
+  ctime: 1760000000,
+  mtime: 1760000100,
+};
 
 const RECORDS = {
   'smith2024a-k3x9': { citekey: 'smith2024a-k3x9', title: 'Smith 2024', authors: [{ fore_name: 'Jane Q', last_name: 'Smith' }], identifiers: [{ kind: 'doi', value: '10.1000/smith' }] },
@@ -29,6 +55,8 @@ const initial = [
   '结论见 [@smith2024a-k3x9]，复核 [@smith2024a-k3x9; @jones2021.ab]，综述 [@alpha2020; @beta2021; @gamma2022; @smith2024a-k3x9]。行内 `[@inline]` 不是引用。',
   '',
   '证据见 [Smith 2024](bib://art-smith2024a-k3x9)、[邻居](wiki://%E9%82%BB%E5%B1%85%E8%AF%8D%E6%9D%A1) 和外链 [DOI](https://doi.org/10.1000/smith)，代码 `[x](bib://inline)` 保持原样。',
+  '',
+  '双链预览：[[邻居词条]] 与 [[未创建词条]]。',
   '',
   '## 任务与列表',
   '',
@@ -76,10 +104,15 @@ try {
   await page.route('**/api/v1/wiki/**', async route => {
     const url = new URL(route.request().url());
     const path = url.pathname;
+    if (path.endsWith('/raw')) return route.fulfill({ contentType: 'image/png', body: png });
     if (await cellsRoute(entry, route)) return;
     if (path.endsWith(owner)) return route.fulfill({ json: entry });
     if (path.endsWith(neighbor.id)) return route.fulfill({ json: neighbor });
-    if (path.endsWith('/entries')) return route.fulfill({ json: { entries: [neighbor] } });
+    if (path.endsWith('/entries')) {
+      const titleParam = url.searchParams.get('title');
+      if (titleParam === '未创建词条') return route.fulfill({ json: { entries: [] } });
+      return route.fulfill({ json: { entries: [neighbor] } });
+    }
     return route.fulfill({ json: { entries: [neighbor], attachments: [], in_links: [], out_links: [], unlinked_mentions: [], versions: [] } });
   });
 
@@ -139,6 +172,43 @@ try {
   await links.first().locator('.cm-md-link-text').click({ modifiers: ['Control'] });
   await page.waitForFunction(() => window.openedBibRecords.length === 2);
   assert.equal(await page.evaluate(() => window.openedBibRecords[1].articleId), 'art-smith2024a-k3x9');
+
+  // 2.5. Rich Wikilink hover preview card in editor (existing + missing + wiki:// link)
+  const wikiLinkChip = editor().locator('[data-wikilink="邻居词条"]').first();
+  await wikiLinkChip.waitFor();
+  await wikiLinkChip.hover();
+  const previewCard = page.getByRole('dialog', { name: '词条预览 邻居词条' });
+  await previewCard.waitFor();
+  // Deduplicates leading H1 matching entry title
+  assert.equal(await previewCard.locator('.wiki-hover-md h1').count(), 0, 'duplicate leading H1 is stripped in hover preview');
+  // Shows tags, alias, bold text, KaTeX math, Mermaid SVG, wiki-demo badge, and hydrated image
+  await previewCard.getByText('核心概念', { exact: true }).waitFor();
+  await previewCard.getByText(/别名：Neighbor/).waitFor();
+  await previewCard.locator('.wiki-hover-md strong', { hasText: '富文本' }).waitFor();
+  await previewCard.locator('.wiki-hover-md .md-math math').waitFor();
+  await previewCard.locator('.wiki-hover-md .wiki-hover-mermaid svg').waitFor();
+  await previewCard.locator('.wiki-hover-md .wiki-hover-demo-badge', { hasText: '预览交互演示' }).waitFor();
+  await page.waitForFunction(() => {
+    const img = document.querySelector('[aria-label="词条预览 邻居词条"] .wiki-hover-md img');
+    return Boolean(img && img.naturalWidth > 0);
+  });
+  await page.screenshot({ path: '/tmp/wiki-hover-preview.png' });
+  // Clicking the wikilink immediately dismisses hover preview and expands source for editing
+  await wikiLinkChip.click();
+  await previewCard.waitFor({ state: 'hidden' });
+  await editor().press('Control+End');
+  // Missing wikilink shows empty-state card with create button
+  await editor().locator('[data-wikilink="未创建词条"]').first().hover();
+  const missingCard = page.getByRole('dialog', { name: '词条预览 未创建词条' });
+  await missingCard.getByText('该词条尚未创建。').waitFor();
+  await missingCard.getByRole('button', { name: '创建词条' }).waitFor();
+  await page.mouse.move(0, 0);
+  await missingCard.waitFor({ state: 'hidden' });
+  // Hovering a `[邻居](wiki://...)` link also triggers rich preview
+  await editor().locator('[data-link-href^="wiki://"]').first().hover();
+  await previewCard.waitFor();
+  await page.mouse.move(0, 0);
+  await previewCard.waitFor({ state: 'hidden' });
 
   // 3. Interactive task checkboxes toggle Markdown source directly
   const firstCheckbox = editor().locator('input.cm-md-checkbox').first();
