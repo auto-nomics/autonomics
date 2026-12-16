@@ -244,6 +244,11 @@ pub struct OpenAlexClient {
 }
 
 impl OpenAlexClient {
+    /// The HTTP client this source sends requests with.
+    pub fn http_client(&self) -> &Client {
+        &self.client
+    }
+
     /// Last observed server budget, never an inferred remaining balance.
     pub fn quota(&self) -> Option<bib_types::discovery::SourceQuota> {
         self.quota
@@ -266,15 +271,7 @@ impl OpenAlexClient {
             .user_agent("openalex-rs-sdk/0.1 (+https://openalex.org)")
             .build()
             .expect("reqwest client builder");
-        Self {
-            client,
-            base_url: base_url(),
-            api_key: api_key
-                .filter(|key| !key.trim().is_empty())
-                .map(|s| s.to_string()),
-            last_request: Default::default(),
-            quota: Default::default(),
-        }
+        Self::with_client(client, api_key)
     }
 
     /// Provide a custom `reqwest::Client` (e.g. for timeouts, proxy).

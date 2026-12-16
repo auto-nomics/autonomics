@@ -6,7 +6,7 @@
 //! companion user messages placed right after the tool result — the one place
 //! every wire protocol accepts images.
 
-use std::sync::OnceLock;
+use std::sync::RwLock;
 
 use agentik_sdk::types::messages::{ContentBlock, ImageSource, Message};
 use agentik_sdk::types::tools::{
@@ -44,17 +44,37 @@ fn parse_tool_images_mode(raw: &str) -> ToolImagesMode {
     }
 }
 
+/// The tool-image mode set by the host through
+/// [`set_tool_images_policy`], ahead of the `AGENTIK_TOOL_IMAGES`
+/// environment variable.
+static POLICY: RwLock<Option<ToolImagesMode>> = RwLock::new(None);
+
+/// Set how tool-returned images are delivered, ahead of the
+/// `AGENTIK_TOOL_IMAGES` environment variable. A value the host resolved
+/// from its configuration (`AGENTIK_TOOL_IMAGES` over the stored setting,
+/// here) goes through here; an unrecognised value means `auto`.
+pub fn set_tool_images_policy(mode: &str) {
+    *POLICY.write().unwrap_or_else(|e| e.into_inner()) = Some(parse_tool_images_mode(mode));
+}
+
 /// Whether tool-returned images should be delivered to the model.
 ///
-/// Controlled by `AGENTIK_TOOL_IMAGES` (`auto` | `always` | `never`,
-/// default `auto`): in `auto` mode images are attached only when the
-/// active model reports `vision_ability`, so text-only models never
-/// receive image blocks they would reject.
+/// The mode is the one the host injected with [`set_tool_images_policy`];
+/// without one, `AGENTIK_TOOL_IMAGES` (`auto` | `always` | `never`,
+/// default `auto`) is read each time so a host that sets no policy keeps
+/// following its environment. In `auto` mode images are attached only
+/// when the active model reports `vision_ability`, so text-only models
+/// never receive image blocks they would reject.
 fn tool_images_enabled(vision: bool) -> bool {
-    static MODE: OnceLock<ToolImagesMode> = OnceLock::new();
-    let mode = *MODE.get_or_init(|| {
-        parse_tool_images_mode(&std::env::var("AGENTIK_TOOL_IMAGES").unwrap_or_default())
-    });
+    let mode = POLICY
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .or_else(|| {
+            std::env::var("AGENTIK_TOOL_IMAGES")
+                .ok()
+                .map(|raw| parse_tool_images_mode(&raw))
+        })
+        .unwrap_or(ToolImagesMode::Auto);
     match mode {
         ToolImagesMode::Always => true,
         ToolImagesMode::Never => false,
@@ -423,11 +443,15 @@ mod tests {
         })
     }
 
+    /// Serialises the tests that depend on the process-wide image mode.
+    static MODE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     async fn run_workflow_with_model(vision: bool) -> Vec<Vec<Message>> {
-        // The mode is cached in a process-wide OnceLock; an ambient
-        // override would make the assertions below meaningless.
-        if std::env::var_os("AGENTIK_TOOL_IMAGES").is_some() {
-            panic!("unset AGENTIK_TOOL_IMAGES before running this test");
+        let _guard = MODE_LOCK.lock().await;
+        // An ambient or injected override would make the assertions
+        // below meaningless.
+        if std::env::var_os("AGENTIK_TOOL_IMAGES").is_some() || POLICY.read().unwrap().is_some() {
+            panic!("unset AGENTIK_TOOL_IMAGES and the injected policy before running this test");
         }
 
         let captured: Arc<std::sync::Mutex<Vec<Vec<Message>>>> =
@@ -517,5 +541,20 @@ mod tests {
             }),
             "flattened tool-result text must still be delivered"
         );
+    }
+
+    #[tokio::test]
+    async fn an_injected_policy_decides_ahead_of_the_environment() {
+        let _guard = MODE_LOCK.lock().await;
+        assert!(!tool_images_enabled(false));
+        set_tool_images_policy("always");
+        assert!(tool_images_enabled(false));
+        set_tool_images_policy("never");
+        assert!(!tool_images_enabled(true));
+        // An unrecognised value falls back to `auto`.
+        set_tool_images_policy("whenever");
+        assert!(!tool_images_enabled(false));
+        POLICY.write().unwrap().take();
+        assert!(!tool_images_enabled(false));
     }
 }

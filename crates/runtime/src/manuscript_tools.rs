@@ -9,6 +9,21 @@ use bib_base::BibBase;
 use manuscript_core::ManuscriptStore;
 use std::sync::Arc;
 
+/// Inject the resolved `runtime.tectonic` section as the configuration of
+/// every later manuscript compile in this process (agent tool and HTTP
+/// API alike).
+pub fn install_engine_config(config: &crate::config::RuntimeConfig) {
+    set_engine_config(&config.tectonic);
+}
+
+/// Re-inject the compiler configuration from a `runtime.tectonic` section
+/// (after the section was edited while the daemon runs).
+pub fn set_engine_config(tectonic: &autonomics_config::RuntimeTectonicConfig) {
+    manuscript_engine::EngineConfig::set_config(manuscript_engine::EngineConfig::from_config(
+        tectonic,
+    ));
+}
+
 /// `bib` supplies the bibliography: cited library keys are turned into BibTeX
 /// entries when a project is compiled.
 pub fn registrations(
@@ -294,7 +309,7 @@ impl ToolFunction for Compile {
         }
         let notes = manuscript_core::CompileSnapshot::bibliography_diagnostics(&citations);
         let revisions = snapshot.source_revisions;
-        let compiled = manuscript_engine::EngineConfig::from_env()
+        let compiled = manuscript_engine::EngineConfig::effective()
             .compile(snapshot.files, &snapshot.main_file)
             .await;
         let (success, pdf, synctex, log, diagnostics) = match compiled {

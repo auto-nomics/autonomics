@@ -431,16 +431,14 @@ export function ReadingView({
               </Button>
             )}
             <Button
-              size="sm"
+              size="icon-sm"
               variant={rightDrawer === "info" ? "secondary" : "ghost"}
-              className="h-7 gap-1 px-2 text-xs"
               aria-expanded={rightDrawer === "info"}
               aria-label={t("reading.infoDrawerTitle")}
               title={t("reading.infoDrawerTitle")}
               onClick={() => setRightDrawer((cur) => (cur === "info" ? "none" : "info"))}
             >
               <PanelRight className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">{t("reading.infoDrawerButton")}</span>
             </Button>
             <Button
               size="icon-sm"
@@ -471,13 +469,21 @@ export function ReadingView({
 
         {rightDrawer !== "none" && (
           <aside className="flex w-80 shrink-0 flex-col border-l bg-background shadow-lg">
-            <div className="flex items-center justify-between border-b px-3 py-2 text-xs font-semibold">
-              <span>
-                {rightDrawer === "stored"
-                  ? t("reading.storedDrawerTitle", { count: storedCount })
-                  : t("reading.infoDrawerTitle")}
-              </span>
+            {rightDrawer === "stored" ? (
+              <div className="flex items-center justify-between border-b px-3 py-2 text-xs font-semibold">
+                <span>{t("reading.storedDrawerTitle", { count: storedCount })}</span>
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  onClick={() => setRightDrawer("none")}
+                  aria-label={t("reading.closeDrawer")}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            ) : (
               <Button
+                className="absolute top-1.5 right-1.5 z-10"
                 size="icon-xs"
                 variant="ghost"
                 onClick={() => setRightDrawer("none")}
@@ -485,7 +491,7 @@ export function ReadingView({
               >
                 <X className="h-3.5 w-3.5" />
               </Button>
-            </div>
+            )}
             <div className="min-h-0 flex-1 overflow-y-auto p-3">
               {rightDrawer === "stored" ? (
                 storedCount === 0 ? (

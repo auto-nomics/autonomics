@@ -6,10 +6,6 @@ use clap::Parser;
 
 use crate::cli::{Cli, Command};
 
-fn parse(args: &[&str]) -> Result<Cli, clap::Error> {
-    Cli::try_parse_from(std::iter::once("autonomics").chain(args.iter().copied()))
-}
-
 #[test]
 fn bare_invocation_has_no_command() {
     let cli = parse(&[]).unwrap();
@@ -22,7 +18,14 @@ fn tui_parses_its_flags() {
         panic!("tui subcommand");
     };
     assert!(args.nocapture);
-    assert!(args.config.is_none());
+    assert!(
+        !parse(&["tui", "--config", "x.toml"]).is_ok(),
+        "there is no TUI configuration file; see `autonomics config`"
+    );
+}
+
+fn parse(argv: &[&str]) -> Result<Cli, clap::Error> {
+    Cli::try_parse_from(std::iter::once("autonomics").chain(argv.iter().copied()))
 }
 
 #[test]

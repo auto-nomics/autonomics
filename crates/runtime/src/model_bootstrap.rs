@@ -24,8 +24,6 @@
 //! uncontended and the sync-inside-async work is bounded to small
 //! point queries.
 
-use std::sync::Mutex;
-
 use agentik_sdk::model::{Model, ModelInfo, ProviderConfig, ProviderType};
 use async_trait::async_trait;
 use rusqlite::Connection;
@@ -1047,6 +1045,8 @@ pub fn save_group(conn: &mut Connection, group: &GroupRow) -> Result<(), ModelSt
 pub enum ModelStorageError {
     #[error("database error: {0}")]
     Db(#[from] rusqlite::Error),
+    #[error("configuration store: {0}")]
+    Config(#[from] autonomics_config::ConfigError),
     #[error("{0}")]
     Message(String),
 }
@@ -1091,11 +1091,19 @@ pub trait ModelStorage: Send + Sync {
     async fn delete_group(&self, id: &str) -> StorageResult<bool>;
 }
 
-/// The default [`ModelStorage`]: a local SQLite file (rusqlite), opened
-/// with foreign keys on and the schema ensured. The daemon must hold the
-/// instance lock before opening it.
+/// The default [`ModelStorage`]: the unified configuration database
+/// (`config.db`) through [`autonomics_config::ConfigStore`], with foreign
+/// keys on and the schema ensured. Opening it also seals every provider
+/// `api_key` that an older version left as plaintext. The daemon must
+/// hold the instance lock before opening it.
+#[derive(Debug)]
 pub struct SqliteModelStorage {
-    conn: Mutex<Connection>,
+    store: autonomics_config::ConfigStore,
+}
+
+/// The sealing scope of a provider row's `api_key`.
+fn key_scope(provider: &str) -> String {
+    autonomics_config::scope("providers", provider, "api_key")
 }
 
 impl SqliteModelStorage {
@@ -1105,24 +1113,32 @@ impl SqliteModelStorage {
                 ModelStorageError::Message(format!("create {}: {e}", parent.display()))
             })?;
         }
-        let conn = Connection::open(path)?;
-        conn.pragma_update(None, "foreign_keys", "ON")?;
-        ensure_app_schema(&conn)?;
-        Ok(Self {
-            conn: Mutex::new(conn),
-        })
+        let store = autonomics_config::ConfigStore::open(path)?;
+        store.with_conn(ensure_app_schema)?;
+        store.migrate_plaintext_provider_keys()?;
+        Ok(Self { store })
+    }
+
+    /// The underlying configuration store.
+    pub fn config_store(&self) -> &autonomics_config::ConfigStore {
+        &self.store
     }
 
     fn with_conn<T>(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> StorageResult<T> {
-        let conn = self.conn.lock().expect("model store mutex poisoned");
-        f(&conn).map_err(ModelStorageError::Db)
+        Ok(self.store.with_conn(f)?)
     }
 }
 
 #[async_trait]
 impl ModelStorage for SqliteModelStorage {
     async fn providers(&self) -> StorageResult<Vec<ProviderRow>> {
-        self.with_conn(ProviderRow::all)
+        self.store.with_conn_res(|conn| {
+            let mut rows = ProviderRow::all(conn)?;
+            for row in &mut rows {
+                row.api_key = self.store.reveal(&key_scope(&row.name), &row.api_key)?;
+            }
+            Ok(rows)
+        })
     }
 
     async fn models(&self) -> StorageResult<Vec<ModelRow>> {
@@ -1138,7 +1154,16 @@ impl ModelStorage for SqliteModelStorage {
     }
 
     async fn provider_auth(&self, name: &str) -> StorageResult<Option<ProviderAuth>> {
-        self.with_conn(|conn| Ok(provider_auth(conn, name)))
+        self.store.with_conn_res(|conn| {
+            Ok(match provider_auth(conn, name) {
+                Some(auth) => Some(ProviderAuth {
+                    provider_type: auth.provider_type,
+                    base_url: auth.base_url,
+                    api_key: self.store.reveal(&key_scope(name), &auth.api_key)?,
+                }),
+                None => None,
+            })
+        })
     }
 
     async fn active_model_spec(&self) -> StorageResult<Option<String>> {
@@ -1150,18 +1175,20 @@ impl ModelStorage for SqliteModelStorage {
     }
 
     async fn save_provider(&self, params: &SaveProviderParams) -> StorageResult<()> {
-        let conn = self.conn.lock().expect("model store mutex poisoned");
-        save_provider(&conn, params)
+        // The credential is sealed before it touches the database; the
+        // auth-method decision is made on the plaintext.
+        let mut sealed = params.clone();
+        sealed.api_key = self.store.seal(&key_scope(&params.name), &params.api_key);
+        self.store
+            .with_conn_res(|conn| save_provider(conn, &sealed))
     }
 
     async fn save_model(&self, params: &SaveModelParams) -> StorageResult<()> {
-        let conn = self.conn.lock().expect("model store mutex poisoned");
-        save_model(&conn, params)
+        self.store.with_conn_res(|conn| save_model(conn, params))
     }
 
     async fn delete_model(&self, params: &DeleteModelParams) -> StorageResult<()> {
-        let conn = self.conn.lock().expect("model store mutex poisoned");
-        delete_model(&conn, params)
+        self.store.with_conn_res(|conn| delete_model(conn, params))
     }
 
     async fn replace_provider_models(
@@ -1169,31 +1196,60 @@ impl ModelStorage for SqliteModelStorage {
         provider_name: &str,
         models: &[ModelInfo],
     ) -> StorageResult<usize> {
-        let mut conn = self.conn.lock().expect("model store mutex poisoned");
-        replace_provider_models(&mut conn, provider_name, models).map_err(ModelStorageError::Db)
+        self.store.with_conn_mut_res(|conn| {
+            replace_provider_models(conn, provider_name, models).map_err(ModelStorageError::Db)
+        })
     }
 
     async fn chatgpt_blob_json(&self) -> StorageResult<Option<String>> {
-        self.with_conn(|conn| Ok(chatgpt_blob_json(conn, OPENAI_PROVIDER_ROW)))
+        self.open_blob(OPENAI_PROVIDER_ROW, chatgpt_blob_json).await
     }
 
     async fn save_chatgpt_blob_json(&self, blob_json: &str) -> StorageResult<()> {
-        self.with_conn(|conn| save_chatgpt_blob_json(conn, blob_json))
+        self.seal_blob(OPENAI_PROVIDER_ROW, blob_json, |conn, sealed| {
+            save_chatgpt_blob_json(conn, sealed)
+        })
     }
 
     async fn gemini_blob_json(&self) -> StorageResult<Option<String>> {
-        self.with_conn(|conn| Ok(gemini_blob_json(conn, GEMINI_PROVIDER_ROW)))
+        // The token-blob shape is checked on the opened value, never on
+        // the ciphertext stored in its place.
+        let opened = self
+            .open_blob(GEMINI_PROVIDER_ROW, chatgpt_blob_json)
+            .await?;
+        Ok(opened.filter(|raw| agentik_sdk::provider::gemini::oauth::looks_like_token_blob(raw)))
     }
 
     async fn save_gemini_blob_json(&self, blob_json: &str, base_url: &str) -> StorageResult<()> {
-        self.with_conn(|conn| save_gemini_blob_json(conn, blob_json, base_url))
+        self.seal_blob(GEMINI_PROVIDER_ROW, blob_json, |conn, sealed| {
+            save_gemini_blob_json(conn, sealed, base_url)
+        })
     }
 
     async fn get_setting(&self, key: &str) -> StorageResult<Option<String>> {
+        // Display settings live in the `runtime.display` section.
+        if autonomics_config::DISPLAY_KEYS.contains(&key) {
+            let shown = self
+                .store
+                .resolve("runtime.display", None)?
+                .values
+                .get(key)
+                .and_then(|value| value.as_bool())
+                .unwrap_or(false);
+            return Ok(Some(if shown { "1" } else { "0" }.to_string()));
+        }
         self.with_conn(|conn| Ok(get_setting(conn, key)))
     }
 
     async fn put_setting(&self, key: &str, value: &str) -> StorageResult<()> {
+        if autonomics_config::DISPLAY_KEYS.contains(&key) {
+            self.store.set_field(
+                "runtime.display",
+                key,
+                serde_json::Value::Bool(value == "1"),
+            )?;
+            return Ok(());
+        }
         self.with_conn(|conn| put_setting(conn, key, value))
     }
 
@@ -1202,15 +1258,45 @@ impl ModelStorage for SqliteModelStorage {
     }
 
     async fn save_group(&self, group: &GroupRow) -> StorageResult<()> {
-        let mut conn = self.conn.lock().expect("model store mutex poisoned");
-        save_group(&mut conn, group)
+        self.store.with_conn_mut_res(|conn| save_group(conn, group))
     }
 
     async fn delete_group(&self, id: &str) -> StorageResult<bool> {
-        let conn = self.conn.lock().expect("model store mutex poisoned");
-        conn.execute("DELETE FROM model_groups WHERE id = ?1", [id])
-            .map(|removed| removed > 0)
-            .map_err(ModelStorageError::Db)
+        self.with_conn(|conn| Ok(conn.execute("DELETE FROM model_groups WHERE id = ?1", [id])? > 0))
+    }
+}
+
+impl SqliteModelStorage {
+    /// Open the sealed credential blob of the provider row `provider`.
+    async fn open_blob(
+        &self,
+        provider: &'static str,
+        read: fn(&Connection, &str) -> Option<String>,
+    ) -> StorageResult<Option<String>> {
+        Self::open_blob_sync(&self.store, provider, read)
+    }
+
+    fn open_blob_sync(
+        store: &autonomics_config::ConfigStore,
+        provider: &'static str,
+        read: fn(&Connection, &str) -> Option<String>,
+    ) -> StorageResult<Option<String>> {
+        store.with_conn_res(|conn| match read(conn, provider) {
+            Some(stored) => Ok(Some(store.reveal(&key_scope(provider), &stored)?)),
+            None => Ok(None),
+        })
+    }
+
+    /// Seal `blob` for the provider row `provider`, then persist it with `write`.
+    fn seal_blob(
+        &self,
+        provider: &'static str,
+        blob: &str,
+        write: impl FnOnce(&Connection, &str) -> rusqlite::Result<()>,
+    ) -> StorageResult<()> {
+        let sealed = self.store.seal(&key_scope(provider), blob);
+        self.store
+            .with_conn_res(|conn| write(conn, &sealed).map_err(ModelStorageError::Db))
     }
 }
 
@@ -2161,6 +2247,202 @@ mod tests {
                 .replace_provider_models("ghost", &[agentik_sdk::model::ModelInfo::default()])
                 .await
                 .is_err()
+        );
+    }
+
+    /// The `api_key` as it sits on disk.
+    fn stored_api_key(storage: &SqliteModelStorage, provider: &str) -> String {
+        storage
+            .config_store()
+            .with_conn(|conn| {
+                Ok(conn.query_row(
+                    "SELECT api_key FROM providers WHERE name = ?1",
+                    [provider],
+                    |row| row.get(0),
+                )?)
+            })
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn provider_credentials_are_sealed_on_disk_and_opened_on_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.db");
+        let storage = SqliteModelStorage::open(&path).unwrap();
+        storage
+            .save_provider(&SaveProviderParams {
+                name: "Custom".into(),
+                provider_type: "Custom".into(),
+                base_url: "http://localhost:9".into(),
+                api_key: "test-key".into(),
+            })
+            .await
+            .unwrap();
+        storage
+            .save_chatgpt_blob_json("{\"access_token\":\"chatgpt-secret\"}")
+            .await
+            .unwrap();
+        storage
+            .save_gemini_blob_json("gemini-plain-blob", "")
+            .await
+            .unwrap();
+
+        for (provider, secret) in [
+            ("Custom", "test-key"),
+            (OPENAI_PROVIDER_ROW, "chatgpt-secret"),
+            (GEMINI_PROVIDER_ROW, "gemini-plain-blob"),
+        ] {
+            let on_disk = stored_api_key(&storage, provider);
+            assert!(on_disk.starts_with("enc:v1:"), "{provider}: {on_disk}");
+            assert!(!on_disk.contains(secret), "{provider}: {on_disk}");
+        }
+
+        assert_eq!(
+            storage
+                .provider_auth("Custom")
+                .await
+                .unwrap()
+                .unwrap()
+                .api_key,
+            "test-key"
+        );
+        assert_eq!(
+            storage.chatgpt_blob_json().await.unwrap().unwrap(),
+            "{\"access_token\":\"chatgpt-secret\"}"
+        );
+        let rows = storage.providers().await.unwrap();
+        assert_eq!(
+            rows.iter().find(|r| r.name == "Custom").unwrap().api_key,
+            "test-key"
+        );
+
+        // A new process opens the same sealed rows with the same key file.
+        let reopened = SqliteModelStorage::open(&path).unwrap();
+        assert_eq!(
+            reopened
+                .provider_auth("Custom")
+                .await
+                .unwrap()
+                .unwrap()
+                .api_key,
+            "test-key"
+        );
+        assert_eq!(
+            reopened.chatgpt_blob_json().await.unwrap().unwrap(),
+            "{\"access_token\":\"chatgpt-secret\"}"
+        );
+    }
+
+    #[tokio::test]
+    async fn opening_an_older_database_seals_its_plaintext_credentials() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.db");
+        {
+            // What an older version leaves behind: plaintext credentials.
+            let conn = Connection::open(&path).unwrap();
+            ensure_app_schema(&conn).unwrap();
+            conn.execute(
+                "INSERT INTO providers (name, provider_type, base_url, api_key, auth_method)
+                 VALUES ('openai', 'openai', 'u', 'sk-legacy', 'chatgpt')",
+                (),
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO providers (name, provider_type, base_url, api_key, auth_method)
+                 VALUES ('ollama', 'ollama', 'u', '', 'none')",
+                (),
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('chat_only', '1')",
+                (),
+            )
+            .unwrap();
+        }
+        assert!(!dir.path().join("config.key").exists());
+
+        let storage = SqliteModelStorage::open(&path).unwrap();
+        assert!(dir.path().join("config.key").exists());
+        assert!(stored_api_key(&storage, "openai").starts_with("enc:v1:"));
+        assert_eq!(stored_api_key(&storage, "ollama"), "");
+        assert_eq!(
+            storage
+                .provider_auth("openai")
+                .await
+                .unwrap()
+                .unwrap()
+                .api_key,
+            "sk-legacy"
+        );
+        // Opening it again neither double-seals nor loses the credential.
+        let again = SqliteModelStorage::open(&path).unwrap();
+        assert_eq!(
+            again
+                .provider_auth("openai")
+                .await
+                .unwrap()
+                .unwrap()
+                .api_key,
+            "sk-legacy"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_sealed_database_without_its_key_does_not_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.db");
+        SqliteModelStorage::open(&path)
+            .unwrap()
+            .save_provider(&SaveProviderParams {
+                name: "Custom".into(),
+                provider_type: "Custom".into(),
+                base_url: "http://localhost:9".into(),
+                api_key: "secret".into(),
+            })
+            .await
+            .unwrap();
+        std::fs::remove_file(dir.path().join("config.key")).unwrap();
+        let error = SqliteModelStorage::open(&path).unwrap_err();
+        assert!(matches!(error, ModelStorageError::Config(_)), "{error}");
+        assert!(!dir.path().join("config.key").exists());
+    }
+
+    #[tokio::test]
+    async fn display_settings_live_in_the_runtime_display_section() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = SqliteModelStorage::open(&dir.path().join("app.db")).unwrap();
+        for key in autonomics_config::DISPLAY_KEYS {
+            assert_eq!(
+                storage.get_setting(key).await.unwrap().as_deref(),
+                Some("0")
+            );
+        }
+        storage.put_setting("chat_only", "1").await.unwrap();
+        storage.put_setting("collapse_thinking", "0").await.unwrap();
+        assert_eq!(
+            storage.get_setting("chat_only").await.unwrap().as_deref(),
+            Some("1")
+        );
+        assert_eq!(
+            storage
+                .get_setting("collapse_thinking")
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("0")
+        );
+        let display = storage.config_store().section("runtime.display").unwrap();
+        assert_eq!(display["chat_only"], true);
+        assert_eq!(display["collapse_thinking"], false);
+        // The legacy `settings` row is left alone, and other keys still use it.
+        storage.put_setting("active_model", "x:y").await.unwrap();
+        assert_eq!(
+            storage
+                .get_setting("active_model")
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("x:y")
         );
     }
 }

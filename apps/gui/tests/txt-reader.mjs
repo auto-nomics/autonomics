@@ -18,7 +18,7 @@ const fixture = [
 ].join('\n');
 
 const origin = 'http://127.0.0.1:1422';
-const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1422', '--strictPort'], { stdio: ['ignore', 'pipe', 'pipe'] });
+const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1422', '--strictPort', '--bypass-lock'], { stdio: ['ignore', 'pipe', 'pipe'] });
 let output = '';
 server.stdout.on('data', chunk => { output += chunk; });
 server.stderr.on('data', chunk => { output += chunk; });
@@ -139,31 +139,35 @@ try {
   await page.locator('.reader-annotation-list-item').first().evaluate(button => button.click());
   await page.waitForFunction(() => document.querySelector('.reader-annotation-editor textarea'));
 
-  // Workbench hosting moves the live sidebar out of the document region.
+  // Hosted reader switches between push (>= 768px) and drawer (< 768px) based on its own container width.
   await page.evaluate(async () => {
     window.reader.close();
     const host = document.createElement('div');
+    host.id = 'txt-hosted-container';
     host.style.cssText = 'position:relative;width:900px;height:800px';
-    const sidebarHost = document.createElement('div');
-    sidebarHost.className = 'reader-workbench-sidebar';
-    sidebarHost.style.cssText = 'width:280px;height:800px';
-    document.body.style.display = 'flex';
-    document.body.append(sidebarHost, host);
-    window.sidebarReveals = 0;
+    document.body.append(host);
     const { openTxtReader } = await import('/src/features/reader/txt-reader.ts');
-    window.reader = await openTxtReader({ articleId: 'txt-fixture', title: 'Hosted TXT', host, sidebarHost,
-      onRevealSidebar: () => { window.sidebarReveals++; } });
+    window.reader = await openTxtReader({ articleId: 'txt-fixture', title: 'Hosted TXT', host });
   });
-  assert.equal(await page.locator('.zotero-pdf-reader .reader-sidebar-shell').count(), 0);
-  const sidebar = page.locator('.reader-workbench-sidebar');
+  const sidebar = page.locator('.zotero-pdf-reader .reader-sidebar-shell');
+  assert.equal(await page.locator('.zotero-pdf-reader').getAttribute('data-sidebar-mode'), 'push');
   await sidebar.locator('.reader-rail-button[data-pane=search]').click();
   await sidebar.locator('.reader-search-input').fill('lactate');
   await sidebar.locator('.reader-search-input').press('Enter');
   await sidebar.locator('[data-output=search-results] button').first().waitFor();
-  assert.ok(await page.evaluate(() => window.sidebarReveals > 0));
   assert.equal(await page.locator('.reader-status').isVisible(), false);
+  await page.evaluate(() => window.reader.toggleSidebar());
+  assert.ok(await page.locator('.zotero-pdf-reader').evaluate(el => el.classList.contains('sidebar-closed')));
+  await page.evaluate(() => window.reader.toggleSidebar());
+  assert.ok(await page.locator('.zotero-pdf-reader').evaluate(el => !el.classList.contains('sidebar-closed')));
+  // Narrowing the reader container (< 768px) switches to drawer mode and auto-collapses.
+  await page.evaluate(() => { document.getElementById('txt-hosted-container').style.width = '520px'; });
+  await page.waitForFunction(() => document.querySelector('.zotero-pdf-reader')?.getAttribute('data-sidebar-mode') === 'drawer');
+  assert.ok(await page.locator('.zotero-pdf-reader').evaluate(el => el.classList.contains('sidebar-closed')));
+  await page.evaluate(() => window.reader.toggleSidebar());
+  assert.ok(await page.locator('.zotero-pdf-reader').evaluate(el => !el.classList.contains('sidebar-closed')));
   await page.evaluate(() => window.reader.close());
-  assert.equal(await sidebar.locator('.reader-sidebar-shell').count(), 0);
+  assert.equal(await sidebar.count(), 0);
 
   assert.deepEqual(errors, []);
   await page.close();

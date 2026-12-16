@@ -224,3 +224,43 @@ async fn different_http_options_yield_different_clients() {
     // Different client instances.
     assert!(!Arc::ptr_eq(&a.http, &b.http));
 }
+
+/// Every literature source shares the one client built from
+/// `BibHttpOptions`, so a proxy or user agent set there reaches PubMed,
+/// arXiv, Europe PMC, OpenAlex, Crossref and Semantic Scholar alike —
+/// not only the sources that used the bare client.
+#[tokio::test]
+async fn every_source_client_is_built_from_the_shared_http_options() {
+    let shared = BibShared::open_in_memory_with(BibHttpOptions {
+        proxy_url: Some("socks5h://127.0.0.1:1080".into()),
+        ..BibHttpOptions::default()
+    })
+    .await
+    .unwrap();
+    let configured = BibHttpOptions {
+        proxy_url: Some("socks5h://127.0.0.1:1080".into()),
+        ..BibHttpOptions::default()
+    }
+    .build_client();
+    // `reqwest::Proxy` is opaque, so compare through the debug rendering of
+    // the configured client against each source's own client.
+    let want = format!("{configured:?}");
+    for (name, got) in [
+        ("eutils", format!("{:?}", shared.eutils.http_client())),
+        ("arxiv", format!("{:?}", shared.arxiv.http_client())),
+        (
+            "europe_pmc",
+            format!("{:?}", shared.europe_pmc.http_client()),
+        ),
+        ("openalex", format!("{:?}", shared.openalex.http_client())),
+        ("crossref", format!("{:?}", shared.crossref.http_client())),
+        ("s2", format!("{:?}", shared.s2.http_client())),
+    ] {
+        assert!(got.contains("1080"), "{name} ignored the proxy: {got}");
+        assert!(
+            got.contains("autonomics-bib-base"),
+            "{name} user agent: {got}"
+        );
+    }
+    assert!(want.contains("1080"));
+}

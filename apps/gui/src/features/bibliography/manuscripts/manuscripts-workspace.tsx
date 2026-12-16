@@ -1,4 +1,3 @@
-import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -14,6 +13,7 @@ import {
   History,
   ListTree,
   Loader2,
+  PanelLeft,
   Play,
   Plus,
   Save,
@@ -22,7 +22,9 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { useTabSidebarToggle } from "@/app/workbench/editor-tab-api";
 import { Button } from "@/components/ui/button";
+import { ContainerSidebarLayout } from "@/components/ui/container-sidebar";
 import { Input } from "@/components/ui/input";
 import {
   gatewayRequest,
@@ -51,7 +53,6 @@ import {
   type GitCommitDetail,
 } from "./types";
 import "./manuscripts.css";
-import { publishManuscriptLog, openManuscriptLog } from "./manuscript-log";
 type Build = {
   main_file: string;
   id: string;
@@ -71,7 +72,7 @@ type Build = {
   synctex_base64?: string | null;
   pdf_base64?: string | null;
 };
-type Panel = "history" | "library" | null;
+type Panel = "history" | "library" | "log" | null;
 const fromBase64 = (text: string | null | undefined) =>
   text ? Uint8Array.from(atob(text), (character) => character.charCodeAt(0)) : null;
 const LIVE_KEY = "manuscripts.livePreview";
@@ -80,15 +81,12 @@ const message = (error: unknown) =>
 export function ManuscriptsWorkspace({
   active = true,
   initialArticleIds = [],
-  sidebarSlot, externalSidebar = false, onOpenSidebar,
 }: {
   active?: boolean;
   initialArticleIds?: string[];
-  sidebarSlot?: HTMLElement | null;
-  externalSidebar?: boolean;
-  onOpenSidebar?: () => void;
 }) {
   const { t } = useTranslation("bibliography");
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [projects, setProjects] = useState<Project[]>([]),
     [detail, setDetail] = useState<Detail | null>(null),
     [path, setPath] = useState(""),
@@ -118,13 +116,7 @@ export function ManuscriptsWorkspace({
     [live, setLive] = useState(() => localStorage.getItem(LIVE_KEY) !== "0"),
     [liveState, setLiveState] = useState<LiveState>("idle");
   const liveRun = useRef({ timer: 0, key: "", inFlight: false, queued: false });
-  useEffect(() => {
-    if (!active || !detail) return;
-    return publishManuscriptLog({ build, title: detail.project.title, navigate: (file, line) => {
-      if (file) setPath(file);
-      if (line) setNavigation({ line, id: Date.now() });
-    } });
-  }, [active, detail?.project.id, detail?.project.title, build]);
+  useTabSidebarToggle(() => setSidebarOpen((open) => !open), active && Boolean(detail));
   const [recoveryKey, setRecoveryKey] = useState("");
   const [recoveryError, setRecoveryError] = useState("");
   const [recovered, setRecovered] = useState(false);
@@ -296,7 +288,6 @@ export function ManuscriptsWorkspace({
     };
   }, [panel, query]);
   const open = async (project: Project) => {
-    if (externalSidebar) onOpenSidebar?.();
     const next: Detail = await gatewayRequest("GET", projectPath(project.id));
     let restored: Record<string, Draft> = {};
     let key = "";
@@ -423,7 +414,7 @@ export function ManuscriptsWorkspace({
       if (result.status === "succeeded") {
         const pdf = await fetchManuscriptArtifact(id, result.id, "pdf");
         setPreview({ pdf, synctex: fromBase64(result.synctex_base64) });
-      } else openManuscriptLog();
+      } else setPanel("log");
     });
   // Live preview: compile the unsaved text once typing pauses. Drafts are not
   // stored, so a preview never replaces the project's own build; a draft that
@@ -680,375 +671,211 @@ export function ManuscriptsWorkspace({
           </Button>
         </div>
       )}
+      <ContainerSidebarLayout
+        open={sidebarOpen}
+        onOpenChange={setSidebarOpen}
+        sidebarLabel={t("manuscripts.workspace.files.heading")}
+        storageKey="autonomics.manuscripts.sidebar.width"
+        defaultWidth={220}
+        drawerBreakpoint={900}
+        sidebar={
+          <div className="manuscript-files">
+            <div className="manuscript-pane-heading">
+              <span>{t("manuscripts.workspace.files.heading")}</span>
+              <div className="manuscript-inline">
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={t("manuscripts.workspace.files.uploadAria")}
+                  title={t("manuscripts.workspace.files.uploadTitle")}
+                  disabled={!!busy}
+                  onClick={() => uploadInput.current?.click()}
+                >
+                  <Upload />
+                </Button>
+                <input
+                  hidden
+                  ref={uploadInput}
+                  type="file"
+                  accept="image/png,image/jpeg,application/pdf"
+                  onChange={(event) => {
+                    const upload = event.target.files?.[0];
+                    event.target.value = "";
+                    if (!upload) return;
+                    void run(t("manuscripts.workspace.busy.uploadingAsset"), async () => {
+                      if (upload.size > 16 * 1024 * 1024)
+                        throw new Error(t("manuscripts.workspace.files.assetTooLarge"));
+                      const bytes = new Uint8Array(await upload.arrayBuffer());
+                      let binary = "";
+                      for (let offset = 0; offset < bytes.length; offset += 8192)
+                        binary += String.fromCharCode(
+                          ...bytes.subarray(offset, offset + 8192),
+                        );
+                      const assetPath = `figures/${upload.name}`;
+                      const existing = detail.assets?.find(
+                        (asset) => asset.path === assetPath,
+                      );
+                      if (existing)
+                        throw new Error(t("manuscripts.workspace.files.assetExists"));
+                      await gatewayRequest(
+                        "PUT",
+                        `${projectPath(detail.project.id)}/assets`,
+                        {
+                          path: assetPath,
+                          data_base64: btoa(binary),
+                          expected_revision: 0,
+                        },
+                      );
+                      await refresh(detail.project.id);
+                    });
+                  }}
+                />
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={t("manuscripts.workspace.files.newFileAria")}
+                  title={t("manuscripts.workspace.files.newFileTitle")}
+                  onClick={() => setShowNewFile(!showNewFile)}
+                >
+                  <FilePlus2 />
+                </Button>
+              </div>
+            </div>
+            {showNewFile && (
+              <form
+                className="manuscript-new-file"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (newFile.trim())
+                    void run(t("manuscripts.workspace.busy.creatingFile"), async () => {
+                      const created: SourceFile = await gatewayRequest(
+                        "PUT",
+                        `${projectPath(detail.project.id)}/files`,
+                        {
+                          path: newFile.trim(),
+                          content: "",
+                          expected_revision: 0,
+                        },
+                      );
+                      setDetail((current) =>
+                        current
+                          ? { ...current, files: [...current.files, created] }
+                          : current,
+                      );
+                      setPath(created.path);
+                      setNewFile("");
+                      setShowNewFile(false);
+                    });
+                }}
+              >
+                <Input
+                  aria-label={t("manuscripts.workspace.files.newFileAria")}
+                  value={newFile}
+                  onChange={(event) => setNewFile(event.target.value)}
+                  placeholder="sections/methods.tex"
+                />
+                <Button type="submit" size="xs" disabled={!!busy}>
+                  {t("manuscripts.workspace.files.createButton")}
+                </Button>
+              </form>
+            )}
+            <nav aria-label={t("manuscripts.workspace.files.filesNavAria")}>
+              {detail.files.map((source) => (
+                <button
+                  key={source.path}
+                  className={path === source.path ? "is-selected" : ""}
+                  onClick={() => {
+                    setPath(source.path);
+                  }}
+                >
+                  <FileText size={14} />
+                  <span>{source.path}</span>
+                  {dirtyPath(source.path) && (
+                    <span className="manuscript-dirty-mark">●</span>
+                  )}
+                </button>
+              ))}
+            </nav>
+            {detail.assets?.map((asset) => (
+              <div className="manuscript-asset" key={asset.path}>
+                <button
+                  title={t("manuscripts.workspace.files.insertAssetTitle")}
+                  onClick={() =>
+                    setInsertion({
+                      text: `\\includegraphics{${asset.path}}`,
+                      id: Date.now(),
+                    })
+                  }
+                >
+                  <Image size={14} />
+                  <span>{asset.path}</span>
+                </button>
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label={t("manuscripts.workspace.files.deleteAssetAria", { path: asset.path })}
+                  disabled={!!busy}
+                  onClick={() =>
+                    void run(t("manuscripts.workspace.busy.deletingAsset"), async () => {
+                      await gatewayRequest(
+                        "DELETE",
+                        `${projectPath(detail.project.id)}/assets`,
+                        { path: asset.path, expected_revision: asset.revision },
+                      );
+                      await refresh(detail.project.id);
+                    })
+                  }
+                >
+                  <Trash2 />
+                </Button>
+              </div>
+            ))}
+            <div className="manuscript-outline">
+              <div className="manuscript-pane-heading">
+                <span>
+                  <ListTree size={14} />
+                  {t("manuscripts.workspace.files.outline")}
+                </span>
+              </div>
+              {outline.length ? (
+                outline.map((item, index) => (
+                  <button
+                    key={index}
+                    style={{ paddingLeft: 14 + item.depth * 12 }}
+                    onClick={() =>
+                      setNavigation({ line: item.line, id: Date.now() })
+                    }
+                  >
+                    {item.title}
+                  </button>
+                ))
+              ) : (
+                <p>{t("manuscripts.workspace.files.outlineEmpty")}</p>
+              )}
+            </div>
+            <button
+              className="manuscript-library-button"
+              onClick={() => toggle("library")}
+            >
+              <BookOpen size={15} />
+              {t("manuscripts.workspace.files.libraryButton")}<span>{detail.cited_count ?? 0}</span>
+            </button>
+          </div>
+        }
+      >
       <div className="manuscript-main">
-        {(!externalSidebar || sidebarSlot) && (externalSidebar ? createPortal(
-          <aside className="manuscript-files">
-          <div className="manuscript-pane-heading">
-            <span>{t("manuscripts.workspace.files.heading")}</span>
-            <div className="manuscript-inline">
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label={t("manuscripts.workspace.files.uploadAria")}
-                title={t("manuscripts.workspace.files.uploadTitle")}
-                disabled={!!busy}
-                onClick={() => uploadInput.current?.click()}
-              >
-                <Upload />
-              </Button>
-              <input
-                hidden
-                ref={uploadInput}
-                type="file"
-                accept="image/png,image/jpeg,application/pdf"
-                onChange={(event) => {
-                  const upload = event.target.files?.[0];
-                  event.target.value = "";
-                  if (!upload) return;
-                  void run(t("manuscripts.workspace.busy.uploadingAsset"), async () => {
-                    if (upload.size > 16 * 1024 * 1024)
-                      throw new Error(t("manuscripts.workspace.files.assetTooLarge"));
-                    const bytes = new Uint8Array(await upload.arrayBuffer());
-                    let binary = "";
-                    for (let offset = 0; offset < bytes.length; offset += 8192)
-                      binary += String.fromCharCode(
-                        ...bytes.subarray(offset, offset + 8192),
-                      );
-                    const assetPath = `figures/${upload.name}`;
-                    const existing = detail.assets?.find(
-                      (asset) => asset.path === assetPath,
-                    );
-                    if (existing)
-                      throw new Error(t("manuscripts.workspace.files.assetExists"));
-                    await gatewayRequest(
-                      "PUT",
-                      `${projectPath(detail.project.id)}/assets`,
-                      {
-                        path: assetPath,
-                        data_base64: btoa(binary),
-                        expected_revision: 0,
-                      },
-                    );
-                    await refresh(detail.project.id);
-                  });
-                }}
-              />
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label={t("manuscripts.workspace.files.newFileAria")}
-                title={t("manuscripts.workspace.files.newFileTitle")}
-                onClick={() => setShowNewFile(!showNewFile)}
-              >
-                <FilePlus2 />
-              </Button>
-            </div>
-          </div>
-          {showNewFile && (
-            <form
-              className="manuscript-new-file"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (newFile.trim())
-                  void run(t("manuscripts.workspace.busy.creatingFile"), async () => {
-                    const created: SourceFile = await gatewayRequest(
-                      "PUT",
-                      `${projectPath(detail.project.id)}/files`,
-                      {
-                        path: newFile.trim(),
-                        content: "",
-                        expected_revision: 0,
-                      },
-                    );
-                    setDetail((current) =>
-                      current
-                        ? { ...current, files: [...current.files, created] }
-                        : current,
-                    );
-                    setPath(created.path);
-                    setNewFile("");
-                    setShowNewFile(false);
-                  });
-              }}
-            >
-              <Input
-                aria-label={t("manuscripts.workspace.files.newFileAria")}
-                value={newFile}
-                onChange={(event) => setNewFile(event.target.value)}
-                placeholder="sections/methods.tex"
-              />
-              <Button type="submit" size="xs" disabled={!!busy}>
-                {t("manuscripts.workspace.files.createButton")}
-              </Button>
-            </form>
-          )}
-          <nav aria-label={t("manuscripts.workspace.files.filesNavAria")}>
-            {detail.files.map((source) => (
-              <button
-                key={source.path}
-                className={path === source.path ? "is-selected" : ""}
-                onClick={() => {
-                  setPath(source.path);
-                }}
-              >
-                <FileText size={14} />
-                <span>{source.path}</span>
-                {dirtyPath(source.path) && (
-                  <span className="manuscript-dirty-mark">●</span>
-                )}
-              </button>
-            ))}
-          </nav>
-          {detail.assets?.map((asset) => (
-            <div className="manuscript-asset" key={asset.path}>
-              <button
-                title={t("manuscripts.workspace.files.insertAssetTitle")}
-                onClick={() =>
-                  setInsertion({
-                    text: `\\includegraphics{${asset.path}}`,
-                    id: Date.now(),
-                  })
-                }
-              >
-                <Image size={14} />
-                <span>{asset.path}</span>
-              </button>
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label={t("manuscripts.workspace.files.deleteAssetAria", { path: asset.path })}
-                disabled={!!busy}
-                onClick={() =>
-                  void run(t("manuscripts.workspace.busy.deletingAsset"), async () => {
-                    await gatewayRequest(
-                      "DELETE",
-                      `${projectPath(detail.project.id)}/assets`,
-                      { path: asset.path, expected_revision: asset.revision },
-                    );
-                    await refresh(detail.project.id);
-                  })
-                }
-              >
-                <Trash2 />
-              </Button>
-            </div>
-          ))}
-          <div className="manuscript-outline">
-            <div className="manuscript-pane-heading">
-              <span>
-                <ListTree size={14} />
-                {t("manuscripts.workspace.files.outline")}
-              </span>
-            </div>
-            {outline.length ? (
-              outline.map((item, index) => (
-                <button
-                  key={index}
-                  style={{ paddingLeft: 14 + item.depth * 12 }}
-                  onClick={() =>
-                    setNavigation({ line: item.line, id: Date.now() })
-                  }
-                >
-                  {item.title}
-                </button>
-              ))
-            ) : (
-              <p>{t("manuscripts.workspace.files.outlineEmpty")}</p>
-            )}
-          </div>
-          <button
-            className="manuscript-library-button"
-            onClick={() => toggle("library")}
-          >
-            <BookOpen size={15} />
-            {t("manuscripts.workspace.files.libraryButton")}<span>{detail.cited_count ?? 0}</span>
-          </button>
-        </aside>, sidebarSlot!
-        ) : <aside className="manuscript-files">
-          <div className="manuscript-pane-heading">
-            <span>{t("manuscripts.workspace.files.heading")}</span>
-            <div className="manuscript-inline">
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label={t("manuscripts.workspace.files.uploadAria")}
-                title={t("manuscripts.workspace.files.uploadTitle")}
-                disabled={!!busy}
-                onClick={() => uploadInput.current?.click()}
-              >
-                <Upload />
-              </Button>
-              <input
-                hidden
-                ref={uploadInput}
-                type="file"
-                accept="image/png,image/jpeg,application/pdf"
-                onChange={(event) => {
-                  const upload = event.target.files?.[0];
-                  event.target.value = "";
-                  if (!upload) return;
-                  void run(t("manuscripts.workspace.busy.uploadingAsset"), async () => {
-                    if (upload.size > 16 * 1024 * 1024)
-                      throw new Error(t("manuscripts.workspace.files.assetTooLarge"));
-                    const bytes = new Uint8Array(await upload.arrayBuffer());
-                    let binary = "";
-                    for (let offset = 0; offset < bytes.length; offset += 8192)
-                      binary += String.fromCharCode(
-                        ...bytes.subarray(offset, offset + 8192),
-                      );
-                    const assetPath = `figures/${upload.name}`;
-                    const existing = detail.assets?.find(
-                      (asset) => asset.path === assetPath,
-                    );
-                    if (existing)
-                      throw new Error(t("manuscripts.workspace.files.assetExists"));
-                    await gatewayRequest(
-                      "PUT",
-                      `${projectPath(detail.project.id)}/assets`,
-                      {
-                        path: assetPath,
-                        data_base64: btoa(binary),
-                        expected_revision: 0,
-                      },
-                    );
-                    await refresh(detail.project.id);
-                  });
-                }}
-              />
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label={t("manuscripts.workspace.files.newFileAria")}
-                title={t("manuscripts.workspace.files.newFileTitle")}
-                onClick={() => setShowNewFile(!showNewFile)}
-              >
-                <FilePlus2 />
-              </Button>
-            </div>
-          </div>
-          {showNewFile && (
-            <form
-              className="manuscript-new-file"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (newFile.trim())
-                  void run(t("manuscripts.workspace.busy.creatingFile"), async () => {
-                    const created: SourceFile = await gatewayRequest(
-                      "PUT",
-                      `${projectPath(detail.project.id)}/files`,
-                      {
-                        path: newFile.trim(),
-                        content: "",
-                        expected_revision: 0,
-                      },
-                    );
-                    setDetail((current) =>
-                      current
-                        ? { ...current, files: [...current.files, created] }
-                        : current,
-                    );
-                    setPath(created.path);
-                    setNewFile("");
-                    setShowNewFile(false);
-                  });
-              }}
-            >
-              <Input
-                aria-label={t("manuscripts.workspace.files.newFileAria")}
-                value={newFile}
-                onChange={(event) => setNewFile(event.target.value)}
-                placeholder="sections/methods.tex"
-              />
-              <Button type="submit" size="xs" disabled={!!busy}>
-                {t("manuscripts.workspace.files.createButton")}
-              </Button>
-            </form>
-          )}
-          <nav aria-label={t("manuscripts.workspace.files.filesNavAria")}>
-            {detail.files.map((source) => (
-              <button
-                key={source.path}
-                className={path === source.path ? "is-selected" : ""}
-                onClick={() => {
-                  setPath(source.path);
-                }}
-              >
-                <FileText size={14} />
-                <span>{source.path}</span>
-                {dirtyPath(source.path) && (
-                  <span className="manuscript-dirty-mark">●</span>
-                )}
-              </button>
-            ))}
-          </nav>
-          {detail.assets?.map((asset) => (
-            <div className="manuscript-asset" key={asset.path}>
-              <button
-                title={t("manuscripts.workspace.files.insertAssetTitle")}
-                onClick={() =>
-                  setInsertion({
-                    text: `\\includegraphics{${asset.path}}`,
-                    id: Date.now(),
-                  })
-                }
-              >
-                <Image size={14} />
-                <span>{asset.path}</span>
-              </button>
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label={t("manuscripts.workspace.files.deleteAssetAria", { path: asset.path })}
-                disabled={!!busy}
-                onClick={() =>
-                  void run(t("manuscripts.workspace.busy.deletingAsset"), async () => {
-                    await gatewayRequest(
-                      "DELETE",
-                      `${projectPath(detail.project.id)}/assets`,
-                      { path: asset.path, expected_revision: asset.revision },
-                    );
-                    await refresh(detail.project.id);
-                  })
-                }
-              >
-                <Trash2 />
-              </Button>
-            </div>
-          ))}
-          <div className="manuscript-outline">
-            <div className="manuscript-pane-heading">
-              <span>
-                <ListTree size={14} />
-                {t("manuscripts.workspace.files.outline")}
-              </span>
-            </div>
-            {outline.length ? (
-              outline.map((item, index) => (
-                <button
-                  key={index}
-                  style={{ paddingLeft: 14 + item.depth * 12 }}
-                  onClick={() =>
-                    setNavigation({ line: item.line, id: Date.now() })
-                  }
-                >
-                  {item.title}
-                </button>
-              ))
-            ) : (
-              <p>{t("manuscripts.workspace.files.outlineEmpty")}</p>
-            )}
-          </div>
-          <button
-            className="manuscript-library-button"
-            onClick={() => toggle("library")}
-          >
-            <BookOpen size={15} />
-            {t("manuscripts.workspace.files.libraryButton")}<span>{detail.cited_count ?? 0}</span>
-          </button>
-        </aside>)}
         <section className="manuscript-source">
           <div className="manuscript-pane-heading">
             <div className="manuscript-inline min-w-0">
+        <Button
+          variant={sidebarOpen ? "secondary" : "ghost"}
+          size="icon-sm"
+          aria-label={t("manuscripts.workspace.files.heading")}
+          aria-pressed={sidebarOpen}
+          onClick={() => setSidebarOpen((open) => !open)}
+        >
+          <PanelLeft />
+        </Button>
         <Button
           variant="ghost"
           size="icon-sm"
@@ -1123,7 +950,7 @@ export function ManuscriptsWorkspace({
           >
             <History /> {t("manuscripts.workspace.editorPane.historyItem")}
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={openManuscriptLog}><FileText /> {t("manuscripts.workspace.editorPane.logItem")}</DropdownMenuItem>
+          <DropdownMenuItem onClick={() => toggle("log")}><FileText /> {t("manuscripts.workspace.editorPane.logItem")}</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
             </div>
@@ -1172,6 +999,7 @@ export function ManuscriptsWorkspace({
                   {
                     history: t("manuscripts.workspace.panels.history"),
                     library: t("manuscripts.workspace.panels.library"),
+                    log: t("manuscripts.log.title"),
                   }[panel]
                 }
               </span>
@@ -1376,10 +1204,39 @@ export function ManuscriptsWorkspace({
                 </>
               )}
 
+              {panel === "log" && (
+                <>
+                  {!build ? (
+                    <p className="manuscript-muted">{t("manuscripts.log.noBuild")}</p>
+                  ) : (
+                    <>
+                      <p className="manuscript-panel-intro">
+                        {detail.project.title} · {t("manuscripts.log.buildLabel", { id: build.id })} · {build.status}
+                      </p>
+                      {build.diagnostics?.map((diagnostic, index) => (
+                        <button
+                          className="manuscript-diagnostic"
+                          key={index}
+                          onClick={() => {
+                            if (diagnostic.file) setPath(diagnostic.file);
+                            if (diagnostic.line) setNavigation({ line: diagnostic.line, id: Date.now() });
+                          }}
+                        >
+                          <strong>{diagnostic.severity}</strong> {diagnostic.message}
+                          {diagnostic.file && <small>{diagnostic.file}:{diagnostic.line}</small>}
+                        </button>
+                      ))}
+                      <pre className="manuscript-log">{build.log || t("manuscripts.log.noOutput")}</pre>
+                    </>
+                  )}
+                </>
+              )}
+
             </div>
           </aside>
         )}
       </div>
+      </ContainerSidebarLayout>
     </div>
   );
 }

@@ -194,3 +194,60 @@ cli.serve.startupOutputCut:
 cli.serve.stopped:
   en: "gateway stopped"
   zh: "gateway 已停止"
+cli.config.notAKey:
+  en: "`%{key}` is not a `<namespace>.<field>` key (for example `runtime.http.proxy_url`)"
+  zh: "`%{key}` 不是 `<namespace>.<field>` 形式的键(例如 `runtime.http.proxy_url`)"
+cli.config.unknownNamespace:
+  en: "unknown configuration namespace `%{namespace}`; known: %{known}"
+  zh: "未知的配置命名空间 `%{namespace}`;可用:%{known}"
+cli.config.noSetting:
+  en: "`%{namespace}` has no setting `%{field}`; it has: %{known}"
+  zh: "`%{namespace}` 没有设置项 `%{field}`;可用:%{known}"
+cli.config.stored:
+  en: "stored %{key} = %{value}"
+  zh: "已存储 %{key} = %{value}"
+cli.config.shadowed:
+  en: "stored %{key}, but the environment variable %{var} is set and still overrides it; unset %{var} to use the stored value"
+  zh: "已存储 %{key},但环境变量 %{var} 已设置并仍然覆盖它;取消设置 %{var} 后才会使用存储值"
+cli.config.restart:
+  en: "# restart the daemon to apply: `autonomics serve restart`"
+  zh: "# 重启 daemon 后生效:`autonomics serve restart`"
+cli.config.forgot:
+  en: "forgot %{key}"
+  zh: "已清除 %{key}"
+cli.config.notStored:
+  en: "%{key} was not stored"
+  zh: "%{key} 之前并未存储"
+cli.config.source:
+  en: "# source: %{source}"
+  zh: "# 来源:%{source}"
+cli.config.secretHint:
+  en: "# a secret: true means one is configured; its value is not printed"
+  zh: "# 敏感项:true 表示已配置;不会打印其值"
+cli.config.wrote:
+  en: "wrote %{path}"
+  zh: "已写入 %{path}"
+cli.config.secretsWarning:
+  en: "# the export holds secrets in plaintext; keep it private"
+  zh: "# 导出内容含明文密钥;请妥善保管"
+cli.config.imported:
+  en: "imported %{sections} section(s), %{providers} provider(s); kept %{kept} stored secret(s) that the file redacted"
+  zh: "已导入 %{sections} 个配置段、%{providers} 个 provider;保留了 %{kept} 个被文件脱敏的已存储密钥"
+cli.config.bothModes:
+  en: "`--replace` and `--merge` cannot be used together"
+  zh: "`--replace` 和 `--merge` 不能同时使用"
+cli.config.unknownFileFormat:
+  en: "cannot tell the format of %{path}; pass --format toml or --format json"
+  zh: "无法判断 %{path} 的格式;请传入 --format toml 或 --format json"
+cli.config.fromEnv:
+  en: "environment variable %{var}"
+  zh: "环境变量 %{var}"
+cli.config.fromDb:
+  en: "the configuration database"
+  zh: "配置数据库"
+cli.config.fromDefault:
+  en: "the built-in default"
+  zh: "内置默认值"
+cli.config.fromCli:
+  en: "an explicit parameter"
+  zh: "显式参数"

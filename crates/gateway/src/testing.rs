@@ -326,6 +326,9 @@ async fn start_model_gateway(
         infra: host.infra(),
         acp: acp_manager.clone(),
         models,
+        config: Arc::new(
+            autonomics_config::ConfigStore::open(&config.app_db_path).expect("open config store"),
+        ),
         model_slot,
         addr: addr_slot.clone(),
         started: std::time::Instant::now(),

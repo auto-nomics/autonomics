@@ -126,7 +126,7 @@ export function CollectionTree({ collections, selected, total, onSelect, onActio
     if (articleId && parentId) try { await action({ method: "POST", path: `/bib/collections/${encodeURIComponent(parentId)}/articles`, body: { article_id: articleId } }); } catch { /* error is visible */ }
   }
   return <>
-    <div className="flex items-center gap-1 px-2 py-1">
+    <div className="flex h-9 shrink-0 items-center gap-1 border-b px-3">
       <div className="relative min-w-0 flex-1">
         <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
         <Input
@@ -155,6 +155,7 @@ export function CollectionTree({ collections, selected, total, onSelect, onActio
       </div>
       <Button size="icon-xs" variant="ghost" aria-label={t("collectionTree.newCollection")} onClick={() => open("create", null)}><Plus /></Button>
     </div>
+    <div className="p-1.5">
     <button type="button" className={cn("flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs", !selected && "bg-accent")} onClick={() => onSelect(null)} onDragOver={e => e.preventDefault()} onDrop={e => void drop(e, null)}><Library className="size-4" />{t("collectionTree.allArticles")}<span className="ml-auto">{total}</span></button>
     <button type="button" className={cn("flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs", selected === "@unfiled" && "bg-accent")} onClick={() => onSelect("@unfiled")}><Inbox className="size-4" />{t("collectionTree.unfiled")}</button>
     <div ref={tree} role="tree" aria-label={t("collectionTree.treeAria")} className="py-1">
@@ -196,6 +197,7 @@ export function CollectionTree({ collections, selected, total, onSelect, onActio
       </ContextMenu>)}
       {visibility && !pool.length && <p className="px-2 py-1 text-xs text-muted-foreground">{t("collectionTree.noMatching")}</p>}
     </div>
+      </div>
 
     <ConfirmDialog open={emptyTrashOpen} onOpenChange={(open) => { if (!busy) setEmptyTrashOpen(open); }}>
       <DialogContent role="alertdialog" showCloseButton={false}>

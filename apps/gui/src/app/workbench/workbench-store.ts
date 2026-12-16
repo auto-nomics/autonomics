@@ -1,21 +1,18 @@
 /**
- * Workbench layout store: sidebar containers, editor groups/tabs, the
- * bottom panel. Agent chat and wiki entries live in the editor area like
- * every other kind — there is no separate auxiliary hosting anymore.
+ * Workbench layout store: editor groups/tabs and the bottom panel. Every
+ * workspace (agent chat, wiki, bibliography, VFS, ACP, config) is an editor
+ * tab and independently manages its own sidebar on demand.
  *
  * Module-level external store in the theme.ts pattern: plain state, a
  * listener set, a referentially-stable snapshot consumed through
  * `useSyncExternalStore`. Layout persists to a single localStorage key
- * (`autonomics.workbench.v2`); the sidebar collapsed flag keeps its
- * pre-workbench key because the mobile drawer still reads it directly.
+ * (`autonomics.workbench.v2`).
  */
 
 import { useSyncExternalStore } from "react";
 import { editorKind } from "./editor-registry";
-import { revealWorkbenchView } from "./view-layout";
 import { layoutGroups, removeLayoutGroup, resizeLayout, splitLayout, validLayout, type DropDirection, type EditorLayout } from "./editor-layout";
 
-export type ContainerId = string;
 export type GroupId = string;
 export type EditorId = string;
 export type PanelTab = "events" | "notices";
@@ -35,8 +32,6 @@ export type EditorGroup = { editors: EditorRef[]; activeId: EditorId | null };
 export type WorkbenchState = {
   /** Bumped on every mutation so the snapshot identity always changes. */
   revision: number;
-  sidebar: { collapsed: boolean; container: ContainerId | null; width: number };
-  containerViews: Record<ContainerId, string>;
   panel: { visible: boolean; heightPercent: number; tab: PanelTab; unreadNotices: number };
   groups: { active: GroupId; main: EditorGroup; secondary: EditorGroup | null; extra: Record<GroupId, EditorGroup> };
   editorLayout: EditorLayout;
@@ -49,8 +44,6 @@ export type WorkbenchState = {
 };
 
 const STORAGE_KEY = "autonomics.workbench.v2";
-/** Pre-workbench key, still owned by this store (mobile drawer reads it). */
-export const SIDEBAR_COLLAPSED_KEY = "autonomics.workbench.sidebar.collapsed";
 
 /** Pre-M2 wiki tab persistence; migrated into editor tabs, then removed. */
 const WIKI_TABS_KEY = "wiki.tabs.v1";
@@ -61,12 +54,8 @@ function clampPercent(value: number, min: number, max: number, fallback: number)
   return Number.isFinite(value) && value >= min && value <= max ? value : fallback;
 }
 
-/** Editor kinds and sidebar containers removed with the analysis capability. */
+/** Editor kinds removed with the analysis capability. */
 const RETIRED_KINDS = new Set(["canvas", "flow", "hpc-compute", "hpc-jobs", "plugin-projects", "plugin-manager", "plugin-dev", "projects", "canvases"]);
-
-function isContainerId(value: unknown): value is ContainerId {
-  return typeof value === "string" && value.length > 0;
-}
 
 /** A wiki editor's per-instance state (history stack + cursor + mode). */
 export type WikiEntryEditorState = {
@@ -93,8 +82,6 @@ export function editorKey(params: Record<string, unknown>): string {
 function defaultState(): WorkbenchState {
   return {
     revision: 0,
-    sidebar: { collapsed: readLegacySidebarCollapsed(), container: "bibliography", width: 220 },
-    containerViews: { bibliography: "library", wiki: "browse", agents: "list", vfs: "tree" },
     panel: { visible: false, heightPercent: PANEL_HEIGHT_DEFAULT, tab: "events", unreadNotices: 0 },
     groups: { active: "main", main: { editors: [], activeId: null }, secondary: null, extra: {} },
     editorLayout: { group: "main" },
@@ -102,16 +89,6 @@ function defaultState(): WorkbenchState {
     lastContextEditorId: null,
     splitRatio: 50,
   };
-}
-
-function readLegacySidebarCollapsed(): boolean {
-  try {
-    if (localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "true") return true;
-    // Mobile has no persistent rail; it starts with the drawer closed.
-    return window.innerWidth < 768;
-  } catch {
-    return false;
-  }
 }
 
 /** Migrates the pre-M2 wiki tab strip into editor tabs. Runs whenever the
@@ -184,17 +161,12 @@ function reviveState(raw: unknown): WorkbenchState | null {
   const source = raw as Partial<WorkbenchState> & { version?: number };
   if (source.version !== 2) return null;
   const base = defaultState();
+  const tab: PanelTab = source.panel?.tab === "notices" ? "notices" : "events";
   const state: WorkbenchState = {
     ...base,
-    sidebar: {
-      collapsed: base.sidebar.collapsed,
-      width: clampPercent(source.sidebar?.width ?? NaN, 160, 600, 220),
-      container: isContainerId(source.sidebar?.container) ? source.sidebar.container : base.sidebar.container,
-    },
-    containerViews: { ...base.containerViews, ...(source.containerViews ?? {}) },
     panel: {
-      ...base.panel,
-      ...(source.panel ?? {}),
+      visible: Boolean(source.panel?.visible),
+      tab,
       heightPercent: clampPercent(source.panel?.heightPercent ?? NaN, 15, 70, PANEL_HEIGHT_DEFAULT),
       unreadNotices: 0,
     },
@@ -209,16 +181,14 @@ function reviveState(raw: unknown): WorkbenchState | null {
     lastContextEditorId: typeof source.lastContextEditorId === "string" ? source.lastContextEditorId : null,
     splitRatio: clampPercent(source.splitRatio ?? NaN, 25, 75, 50),
   };
-  // Editors of retired kinds (analysis) and their sidebar containers may
-  // still be present in a saved layout; drop them instead of rendering
-  // tab bodies that no longer exist.
+  // Editors of retired kinds (analysis) may still be present in a saved
+  // layout; drop them instead of rendering tab bodies that no longer exist.
   for (const [groupId, group] of allGroups(state.groups)) {
     const editors = group.editors.filter(editor => !RETIRED_KINDS.has(editor.kind));
     if (editors.length === group.editors.length) continue;
     const activeId = editors.some(editor => editor.id === group.activeId) ? group.activeId : editors[0]?.id ?? null;
     state.groups = putGroup(state.groups, groupId, { editors, activeId });
   }
-  if (RETIRED_KINDS.has(state.sidebar.container ?? "")) state.sidebar = { ...state.sidebar, container: base.sidebar.container };
   const ids = new Set(allGroups(state.groups).map(([id]) => id));
   state.editorLayout = validLayout(source.editorLayout, ids) ? source.editorLayout : [...ids].slice(1).reduce<EditorLayout>((layout, id) => ({ axis: "horizontal", ratio: state.splitRatio, first: layout, second: { group: id } }), { group: "main" });
   if (!getGroup(state.groups, state.groups.active)) state.groups.active = "main";
@@ -242,7 +212,6 @@ function loadState(): WorkbenchState {
   if (wiki) {
     state = {
       ...state,
-      containerViews: { ...state.containerViews, wiki: wiki.browseActive ? "browse" : state.containerViews.wiki },
       groups: {
         ...state.groups,
         main: {
@@ -263,8 +232,6 @@ function persist() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
       version: 2,
-      sidebar: { container: state.sidebar.container, width: state.sidebar.width },
-      containerViews: state.containerViews,
       panel: {
         visible: state.panel.visible,
         heightPercent: state.panel.heightPercent,
@@ -527,35 +494,6 @@ export function setEditorLayoutRatio(path: string, ratio: number): void {
 export function setEditorSplitRatio(percentMain: number): void { setEditorLayoutRatio("", percentMain); }
 
 // ---------------------------------------------------------------------------
-// Sidebar / containers
-// ---------------------------------------------------------------------------
-
-export function setContainer(container: ContainerId): void {
-  if (state.sidebar.container === container) return;
-  commit({ ...state, sidebar: { ...state.sidebar, container }, containerViews: state.containerViews });
-}
-
-export function setContainerView(container: ContainerId, view: string): void {
-  if (state.containerViews[container] === view) return;
-  commit({ ...state, containerViews: { ...state.containerViews, [container]: view } });
-}
-
-export function setSidebarWidth(width: number): void {
-  const next = Math.round(Math.max(160, Math.min(600, width)));
-  if (!Number.isFinite(next) || state.sidebar.width === next) return;
-  commit({ ...state, sidebar: { ...state.sidebar, width: next } });
-}
-
-export function setSidebarCollapsed(collapsed: boolean): void {
-  if (state.sidebar.collapsed === collapsed) return;
-  commit({ ...state, sidebar: { ...state.sidebar, collapsed } });
-}
-
-export function toggleSidebar(): void {
-  setSidebarCollapsed(!state.sidebar.collapsed);
-}
-
-// ---------------------------------------------------------------------------
 // Bottom panel
 // ---------------------------------------------------------------------------
 
@@ -569,8 +507,7 @@ export function togglePanel(): void {
 }
 
 export function setPanelTab(tab: PanelTab): void {
-  revealWorkbenchView(tab);
-  commit({ ...state, panel: { ...state.panel, tab } });
+  commit({ ...state, panel: { ...state.panel, tab, visible: true } });
 }
 
 export function setPanelHeight(percent: number): void {

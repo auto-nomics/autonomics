@@ -60,10 +60,19 @@ fn env_token() -> Option<String> {
         .filter(|value| !value.trim().is_empty())
 }
 
+/// Where the daemon listens and can be reached: `AUTONOMICS_HTTP_API_ADDR`,
+/// else the address stored in the configuration database, else the default.
+/// This is the same resolution the daemon binds with.
 fn env_addr() -> String {
-    std::env::var("AUTONOMICS_HTTP_API_ADDR")
+    if let Some(addr) = std::env::var("AUTONOMICS_HTTP_API_ADDR")
         .ok()
         .filter(|value| !value.trim().is_empty())
+    {
+        return addr;
+    }
+    autonomics_config::gateway_bind_addr()
+        .ok()
+        .filter(|addr| !addr.trim().is_empty())
         .unwrap_or_else(|| DEFAULT_ADDR.to_string())
 }
 

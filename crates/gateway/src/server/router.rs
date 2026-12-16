@@ -12,7 +12,7 @@ use super::auth::{self, AuthContext, bearer_or_session};
 use super::docs::ApiDoc;
 use super::state::GatewayState;
 use super::{
-    acp, agents, context, events, gui, hydration, lifecycle, mcp, mcp_relay, model_config,
+    acp, agents, config, context, events, gui, hydration, lifecycle, mcp, mcp_relay, model_config,
     settings, storage, vfs,
 };
 
@@ -118,6 +118,12 @@ pub fn api_router(state: GatewayState) -> Router {
         .route(
             "/settings",
             get(settings::get_settings).put(settings::put_setting),
+        )
+        // ── unified configuration ──
+        .route("/config", get(config::get_config))
+        .route(
+            "/config/{namespace}",
+            get(config::get_config_section).put(config::put_config_section),
         )
         // ── VFS browser ──
         // The group carries a raised body limit: uploads stream through

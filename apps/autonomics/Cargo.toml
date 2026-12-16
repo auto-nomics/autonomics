@@ -22,6 +22,7 @@ agentik-core = { path = "../../crates/agentik-core" }
 agentik-types = { path = "../../crates/agentik-types" }
 tokio-util = { version = "0.7", features = ["rt"] }
 headless = { path = "../../crates/headless" }
+autonomics-config = { path = "../../crates/config" }
 bib-base = { path = "../../crates/bib-base" }
 vfs = { path = "../../crates/vfs" }
 chrono = { workspace = true }
@@ -34,6 +35,9 @@ tokio = { workspace = true, features = ["signal", "time", "rt", "rt-multi-thread
 serde.workspace = true
 serde_json.workspace = true
 clap = { version = "4.6.1", features = ["derive"] }
+
+[dev-dependencies]
+tempfile = "3"
 
 [lints]
 workspace = true

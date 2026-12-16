@@ -359,7 +359,9 @@ pub fn bind_callback_server() -> Result<(tiny_http::Server, u16), String> {
     for port in [CALLBACK_PORT, CALLBACK_PORT_FALLBACK] {
         if let Ok(server) = tiny_http::Server::http(format!(
             "{}:{port}",
-            std::env::var(CALLBACK_ADDR).unwrap_or("0.0.0.0".to_string())
+            // The stored `runtime.oauth.openai_callback_addr` (injected by the
+            // host) or `OPENAI_CALLBACK_ADDR`; loopback unless told otherwise.
+            crate::oauth_settings::var(CALLBACK_ADDR).unwrap_or_else(|| "127.0.0.1".to_string())
         )) {
             return Ok((server, port));
         }

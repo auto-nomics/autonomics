@@ -25,6 +25,9 @@ pub struct GatewayState {
     /// Handle to the model actor (owns the app DB, the default model
     /// slot, and the ChatGPT OAuth flows).
     pub models: ModelHandle,
+    /// The unified configuration database (`config.db`): the typed
+    /// `runtime.*` sections behind `/api/v1/config`.
+    pub config: Arc<autonomics_config::ConfigStore>,
     /// The daemon-wide default model slot, shared with every agent
     /// spawned without a model-specific override.
     pub model_slot: Arc<ArcSwapOption<agentik_sdk::model::Model>>,

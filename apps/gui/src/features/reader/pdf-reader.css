@@ -541,41 +541,46 @@
   }
 }
 
-/* Mobile: the sidebar becomes an overlay drawer; desktop keeps the tiled
-   side-by-side layout. The shell leaves the grid flow so opening it never
-   relayouts the rendered pages. */
+/* Narrow container (< 768px): the sidebar becomes an overlay drawer so split
+   panes and mobile viewports keep full document width without relayouting. */
+.zotero-pdf-reader[data-sidebar-mode="drawer"],
+.zotero-pdf-reader[data-sidebar-mode="drawer"].sidebar-closed {
+  --reader-sidebar-width: min(320px, 86%);
+  grid-template-columns: minmax(0, 1fr);
+}
+.zotero-pdf-reader[data-sidebar-mode="drawer"] .reader-backdrop {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  background: var(--scrim);
+}
+.zotero-pdf-reader[data-sidebar-mode="drawer"].sidebar-closed .reader-backdrop {
+  display: none;
+}
+.zotero-pdf-reader[data-sidebar-mode="drawer"] .reader-sidebar-shell {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 5;
+  width: calc(var(--reader-sidebar-width) + var(--reader-resizer-width));
+  max-width: 88%;
+  box-shadow: 10px 0 28px rgba(0, 0, 0, .42);
+  transition: transform .2s ease;
+}
+.zotero-pdf-reader[data-sidebar-mode="drawer"].sidebar-closed .reader-sidebar-shell {
+  grid-template-columns:
+    minmax(0, 1fr)
+    0;
+  transform: translateX(-105%);
+}
+.zotero-pdf-reader[data-sidebar-mode="drawer"] .reader-sidebar-resizer {
+  display: none;
+}
+
+/* Mobile viewport chrome adaptations. */
 @media (max-width: 768px) {
-  .zotero-pdf-reader,
-  .zotero-pdf-reader.sidebar-closed {
-    --reader-sidebar-width: min(320px, 86vw);
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .reader-backdrop {
-    display: block;
-    position: absolute;
-    inset: 0;
-    z-index: 4;
-    background: var(--scrim);
-  }
-  .zotero-pdf-reader.sidebar-closed .reader-backdrop { display: none; }
-  .reader-sidebar-shell {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    z-index: 5;
-    width: calc(var(--reader-sidebar-width) + var(--reader-resizer-width));
-    max-width: 88%;
-    box-shadow: 10px 0 28px rgba(0, 0, 0, .42);
-    transition: transform .2s ease;
-  }
-  .zotero-pdf-reader.sidebar-closed .reader-sidebar-shell {
-    grid-template-columns:
-      minmax(0, 1fr)
-      0;
-    transform: translateX(-105%);
-  }
-  .reader-sidebar-resizer { display: none; }
   .reader-pages { padding: 12px; }
 
   /* Immersive reading: chrome hides until a single tap on the content brings
@@ -1049,33 +1054,6 @@
 @media (prefers-reduced-motion: reduce) {
   .reader-toolbar { transition: none; }
 }
-
-/* The workbench owns sidebar placement and sizing for hosted readers. */
-.zotero-pdf-reader[data-external-sidebar] {
-  grid-template-columns: minmax(0, 1fr);
-}
-.zotero-pdf-reader[data-external-sidebar] .reader-backdrop { display: none; }
-.reader-workbench-sidebar {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-}
-.reader-workbench-sidebar .reader-sidebar-shell {
-  position: static;
-  inset: auto;
-  width: auto;
-  max-width: none;
-  flex: 1;
-  grid-template-columns: minmax(0, 1fr);
-  transform: none;
-  box-shadow: none;
-}
-.reader-workbench-sidebar .reader-sidebar { border-right: 0; }
-.reader-workbench-sidebar .reader-sidebar-resizer,
-.reader-workbench-sidebar [data-action="close-sidebar"] { display: none; }
 
 /* Status is retained for reader updates without reserving a bottom row. */
 .reader-status { display: none; }

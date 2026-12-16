@@ -44,6 +44,8 @@ pub enum DaemonError {
     HostOpen(#[from] runtime::Error),
     #[error("model store error: {0}")]
     ModelStore(#[from] ModelStorageError),
+    #[error("configuration store: {0}")]
+    Config(#[from] autonomics_config::ConfigError),
     #[error("failed to bind HTTP server on {addr}: {source}")]
     Bind {
         addr: String,
@@ -71,10 +73,9 @@ pub struct DaemonOptions {
 /// Resolve the bind address and token policy from the environment
 /// (shared by the daemon and the manager so they always agree).
 pub fn env_addr() -> String {
-    std::env::var("AUTONOMICS_HTTP_API_ADDR")
-        .ok()
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or_else(|| api_server::server::DEFAULT_HTTP_API_ADDR.to_owned())
+    // `AUTONOMICS_HTTP_API_ADDR`, else the stored `runtime.gateway.bind_addr`,
+    // else the default — the same resolution the daemon binds with.
+    RuntimeConfig::default().gateway.bind_addr
 }
 
 pub fn env_token() -> Option<String> {
@@ -121,6 +122,10 @@ pub async fn run_daemon(
     // The worker lives in the runtime crate; this is only the wiring:
     // storage in, model events bridged onto the hub.
     let models_storage = Arc::new(SqliteModelStorage::open(&config.app_db_path)?);
+    // Every manuscript compile (API and agent tool alike) uses the
+    // resolved `runtime.tectonic` section from here on.
+    runtime::manuscript_tools::install_engine_config(&config);
+    runtime::config::install_oauth_settings(&config.oauth);
     if let Ok(Some(json)) = models_storage
         .get_setting(runtime::model_actor::EMBEDDING_CONFIG_KEY)
         .await
@@ -204,6 +209,7 @@ pub async fn run_daemon(
         infra: host.infra(),
         acp: acp_manager.clone(),
         models: models.clone(),
+        config: Arc::new(autonomics_config::ConfigStore::open(&config.app_db_path)?),
         model_slot: model_slot.clone(),
         addr: addr_slot.clone(),
         started: std::time::Instant::now(),

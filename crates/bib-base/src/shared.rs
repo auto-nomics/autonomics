@@ -35,22 +35,23 @@ fn http_client_from(opts: crate::BibHttpOptions) -> Arc<reqwest::Client> {
     Arc::new(opts.build_client())
 }
 
-/// Build an [`openalex::OpenAlexClient`] from the `OPENALEX_API_KEY`
-/// environment variable (optional; absent ⇒ free/anonymous tier).
-fn openalex_client_from_env() -> Arc<openalex::OpenAlexClient> {
+/// Build an [`openalex::OpenAlexClient`] over the shared HTTP client from
+/// the `OPENALEX_API_KEY` environment variable (optional; absent ⇒
+/// free/anonymous tier).
+fn openalex_client_from_env(http: reqwest::Client) -> Arc<openalex::OpenAlexClient> {
     let key = std::env::var("OPENALEX_API_KEY")
         .ok()
         .filter(|s| !s.trim().is_empty());
-    Arc::new(openalex::OpenAlexClient::new(key.as_deref()))
+    Arc::new(openalex::OpenAlexClient::with_client(http, key.as_deref()))
 }
 
-/// Build a [`crossref::CrossrefClient`] with optional `CROSSREF_MAILTO`
-/// and `CROSSREF_PLUS_API_TOKEN` configuration.
-fn crossref_client_from_env() -> Arc<crossref::CrossrefClient> {
+/// Build a [`crossref::CrossrefClient`] over the shared HTTP client with
+/// optional `CROSSREF_MAILTO` and `CROSSREF_PLUS_API_TOKEN` configuration.
+fn crossref_client_from_env(http: reqwest::Client) -> Arc<crossref::CrossrefClient> {
     let mailto = std::env::var("CROSSREF_MAILTO")
         .ok()
         .filter(|s| !s.trim().is_empty());
-    let builder = crossref::CrossrefClient::builder();
+    let builder = crossref::CrossrefClient::builder().reqwest_client(http);
     let builder = match mailto {
         Some(email) => builder.mailto(email),
         None => builder,
@@ -65,13 +66,14 @@ fn crossref_client_from_env() -> Arc<crossref::CrossrefClient> {
     Arc::new(builder.build())
 }
 
-/// Build a [`semantic_scholar::S2Client`] from the `S2_API_KEY`
-/// environment variable (optional; absent ⇒ lower rate limit).
-fn s2_client_from_env() -> Arc<semantic_scholar::S2Client> {
+/// Build a [`semantic_scholar::S2Client`] over the shared HTTP client from
+/// the `S2_API_KEY` environment variable (optional; absent ⇒ lower rate
+/// limit).
+fn s2_client_from_env(http: reqwest::Client) -> Arc<semantic_scholar::S2Client> {
     let key = std::env::var("S2_API_KEY")
         .ok()
         .filter(|s| !s.trim().is_empty());
-    let client = semantic_scholar::S2Client::new();
+    let client = semantic_scholar::S2Client::with_client(http);
     let client = match key {
         Some(k) => client.with_api_key(k),
         None => client,
@@ -204,13 +206,20 @@ impl BibShared {
         let rss = crate::rss::RssStore::open(path.as_ref().to_string_lossy().as_ref())
             .await
             .map_err(|error| crate::Error::Unknown(error.to_string()))?;
-        let eutils = Arc::new(eutils::EutilsClient::from_env());
-        let arxiv = Arc::new(arxiv::ArxivClient::new());
         let http = http_client_from(http_opts);
-        let europe_pmc = Arc::new(europepmc::EuropePmcClient::new());
-        let openalex = openalex_client_from_env();
-        let crossref = crossref_client_from_env();
-        let s2 = s2_client_from_env();
+        // One configured client (user agent, timeouts, proxy, TLS) for
+        // every source: without this the proxy and timeouts reached only
+        // the sources that happened to use the bare client.
+        let eutils = Arc::new(eutils::EutilsClient::from_env_with_client(
+            http.as_ref().clone(),
+        ));
+        let arxiv = Arc::new(arxiv::ArxivClient::with_client(http.as_ref().clone()));
+        let europe_pmc = Arc::new(europepmc::EuropePmcClient::with_client(
+            http.as_ref().clone(),
+        ));
+        let openalex = openalex_client_from_env(http.as_ref().clone());
+        let crossref = crossref_client_from_env(http.as_ref().clone());
+        let s2 = s2_client_from_env(http.as_ref().clone());
         // `mut` is only consumed when the pubmed_local mirror prepends itself.
         #[cfg_attr(not(feature = "pubmed_local"), allow(unused_mut))]
         let mut gateway = LiteratureGateway::with_all_shared_clients(
@@ -271,13 +280,20 @@ impl BibShared {
         let rss = crate::rss::RssStore::open(":memory:")
             .await
             .map_err(|error| crate::Error::Unknown(error.to_string()))?;
-        let eutils = Arc::new(eutils::EutilsClient::from_env());
-        let arxiv = Arc::new(arxiv::ArxivClient::new());
         let http = http_client_from(http_opts);
-        let europe_pmc = Arc::new(europepmc::EuropePmcClient::new());
-        let openalex = openalex_client_from_env();
-        let crossref = crossref_client_from_env();
-        let s2 = s2_client_from_env();
+        // One configured client (user agent, timeouts, proxy, TLS) for
+        // every source: without this the proxy and timeouts reached only
+        // the sources that happened to use the bare client.
+        let eutils = Arc::new(eutils::EutilsClient::from_env_with_client(
+            http.as_ref().clone(),
+        ));
+        let arxiv = Arc::new(arxiv::ArxivClient::with_client(http.as_ref().clone()));
+        let europe_pmc = Arc::new(europepmc::EuropePmcClient::with_client(
+            http.as_ref().clone(),
+        ));
+        let openalex = openalex_client_from_env(http.as_ref().clone());
+        let crossref = crossref_client_from_env(http.as_ref().clone());
+        let s2 = s2_client_from_env(http.as_ref().clone());
         let gateway = Arc::new(LiteratureGateway::with_all_shared_clients(
             eutils.clone(),
             arxiv.clone(),

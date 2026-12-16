@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 
 const origin = 'http://127.0.0.1:1443';
-const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1443', '--strictPort'], { stdio: ['ignore', 'pipe', 'pipe'] });
+const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1443', '--strictPort', '--bypass-lock'], { stdio: ['ignore', 'pipe', 'pipe'] });
 let output = '', browser;
 server.stdout.on('data', chunk => output += chunk); server.stderr.on('data', chunk => output += chunk);
 try {
@@ -120,7 +120,7 @@ try {
   // The read-only mount covers /data and its descendants.
   assert.equal(await dataRow.getAttribute('aria-label'), '/data');
 
-  // ── Text file opens an editor tab ─────────────────────────────────
+  // ── Text file opens an editor tab with its own toggleable VFS sidebar ──
   await page.locator('[data-vfs-path="/notes.md"]').click();
   const tab = page.locator('[data-editor-group] [role="tab"]', { hasText: 'notes.md' });
   await tab.waitFor();
@@ -128,6 +128,12 @@ try {
   await viewer.waitFor();
   assert.match(await viewer.inputValue(), /hello vfs/);
   await page.locator('[data-vfs-file-path="/notes.md"]').waitFor();
+
+  // Open the file tab's own VFS sidebar via Ctrl+B (or its toggle button).
+  await page.keyboard.press('Control+b');
+  const fileSidebar = page.locator('[data-vfs-sidebar]:visible').first();
+  await fileSidebar.waitFor();
+  await fileSidebar.locator('[data-vfs-path="/data"]').click();
 
   // ── File management: new folder via prompt ─────────────────────────
   const dialogs = [];
@@ -137,8 +143,9 @@ try {
       void dialog.accept(dialog.message().includes('重命名') ? 'renamed-draft' : 'scratch');
     } else void dialog.accept();
   });
-  await page.waitForFunction(() => document.querySelector('[data-vfs-active-dir]').dataset.vfsActiveDir === '/data');
-  await sidebar.getByRole('button', { name: '新建文件夹' }).click();
+  await fileSidebar.locator('[data-vfs-path="/data"]').waitFor();
+  assert.equal(await fileSidebar.getAttribute('data-vfs-active-dir'), '/data');
+  await fileSidebar.getByRole('button', { name: '新建文件夹' }).click();
   assert.deepEqual(writes.mkdirs, ['/data/scratch'], `mkdir payload: ${JSON.stringify(writes.mkdirs)}`);
 
   // ── Editor save + conflict ─────────────────────────────────────────
@@ -157,20 +164,20 @@ try {
   await page.getByText('文件在服务器上已变更').waitFor();
 
   // ── Row actions: rename and delete ─────────────────────────────────
-  await page.locator('[data-vfs-path="/notes.md"]').hover();
-  await page.locator('[data-vfs-actions="/notes.md"]').getByRole('button', { name: '重命名 notes.md' }).click();
+  await fileSidebar.locator('[data-vfs-path="/notes.md"]').hover();
+  await fileSidebar.locator('[data-vfs-actions="/notes.md"]').getByRole('button', { name: '重命名 notes.md' }).click();
   for (let i = 0; i < 100 && writes.moves.length === 0; i++) await new Promise(r => setTimeout(r, 50));
   assert.equal(writes.moves.at(-1)?.src, '/notes.md', `rename move: ${JSON.stringify(writes.moves)}`);
   assert.equal(writes.moves.at(-1)?.dst, '/renamed-draft');
 
   // ── Read-only mount file shows the badge ──────────────────────────
-  await page.locator('[data-vfs-path="/data/ldsc"]').click();
-  await page.locator('[data-vfs-path="/data/ldsc/readme.txt"]').click();
+  await fileSidebar.locator('[data-vfs-path="/data/ldsc"]').click();
+  await fileSidebar.locator('[data-vfs-path="/data/ldsc/readme.txt"]').click();
   await page.locator('[data-vfs-file-path="ht://readme.txt"]').waitFor();
   await page.locator('header', { has: page.locator('[data-vfs-file-path="ht://readme.txt"]') })
     .getByText('只读挂载', { exact: true }).waitFor();
 
-  assert.equal(await sidebar.getAttribute('data-vfs-active-dir'), '/data/ldsc');
+  assert.equal(await fileSidebar.getAttribute('data-vfs-active-dir'), '/data/ldsc');
 
   assert.equal(errors.length, 0, `page errors: ${errors.join('; ')}`);
   console.log('vfs-browser: all assertions passed');

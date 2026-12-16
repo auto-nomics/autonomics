@@ -74,7 +74,11 @@ pub const ENV_KNOWLEDGE_DB: &str = "AUTONOMICS_KNOWLEDGE_DB";
 
 /// Env var overriding the writing-system DB path.
 
-/// Env var overriding the TUI application DB path.
+/// Env var naming the unified configuration database (Bootstrap layer).
+/// `AUTONOMICS_APP_DB` is kept as a compatible alias.
+pub const ENV_CONFIG_DB: &str = "AUTONOMICS_CONFIG_DB";
+
+/// Alias of [`ENV_CONFIG_DB`] kept for compatibility.
 pub const ENV_APP_DB: &str = "AUTONOMICS_APP_DB";
 
 /// Env var supplying the OpenGWAS API token.

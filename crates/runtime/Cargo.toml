@@ -7,6 +7,7 @@ license.workspace = true
 description = "Sync-to-async bridge for running an agentik agent from a sync context"
 [dependencies]
 acp = { path = "../acp" }
+autonomics-config = { path = "../config" }
 chrono = { version = "0.4", features = ["serde"] }
 manuscript-engine = { path = "../manuscript-engine" }
 agentik-core = { path = "../agentik-core" }

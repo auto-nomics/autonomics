@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 const origin = 'http://127.0.0.1:1433';
-const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1433', '--strictPort'], { stdio: ['ignore', 'pipe', 'pipe'] });
+const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1433', '--strictPort', '--bypass-lock'], { stdio: ['ignore', 'pipe', 'pipe'] });
 let output = '', browser;
 server.stdout.on('data', chunk => output += chunk); server.stderr.on('data', chunk => output += chunk);
 try {
@@ -174,17 +174,10 @@ try {
   assert.ok(sends.at(-1).text.includes('followed document selection'), 'follow mode retains the document when chat gains focus');
   await page.locator('[data-agent-workspace="/root/alpha"]').getByRole('button', { name: '解除文档绑定' }).click();
   await page.setViewportSize({ width: 390, height: 844 }); await composer.waitFor();
-  // Wait for the media-query render before dispatching the edge gesture.
-  await page.locator('[data-slot="workbench-sidebar"] > [data-tauri-drag-region]').waitFor({ state: 'attached' });
-  // Mobile keeps the nav drawer closed (invisible, outside the a11y tree);
-  // its edge-swipe opens on TouchEvents, so drive the gesture synthetically.
-  await page.evaluate(() => {
-    const touch = (x, y) => new Touch({ identifier: 1, target: document.body, clientX: x, clientY: y });
-    const fire = (type, x, y) => document.dispatchEvent(new TouchEvent(type, { touches: [touch(x, y)], bubbles: true, cancelable: true }));
-    fire('touchstart', 10, 420); fire('touchmove', 180, 420);
-  });
-  await page.getByRole('button', { name: 'Bibliography library' }).waitFor(); await composer.waitFor(); assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
-  await page.waitForTimeout(250); // settle the workspace entrance animation
+  // Mobile renders the ActivityBar as a compact horizontal bar with zero horizontal overflow.
+  await page.getByRole('navigation', { name: '工作台活动栏' }).getByRole('button', { name: '文献库' }).waitFor();
+  await composer.waitFor();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
   await page.screenshot({ path: '/tmp/autonomics-workbench-mobile.png' }); assert.deepEqual(errors, []);
 
   // A new agent has no context ID yet. Bind a real file with unsaved

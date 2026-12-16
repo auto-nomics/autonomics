@@ -47,7 +47,7 @@ mod core;
 mod messages;
 mod provider;
 mod state;
-mod tool_images;
+pub mod tool_images;
 mod turn;
 mod workflow;
 

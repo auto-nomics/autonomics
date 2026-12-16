@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import {
   CircleDashed,
+  PanelLeft,
   Plus,
   Search,
 } from "lucide-react";
@@ -54,6 +55,8 @@ export type AgentWorkspaceProps = {
   /** The active agent editor tab's slot DOM node; null while no agent tab
    *  is active (the detached fallback keeps the subtree mounted). */
   dockedSlot: HTMLDivElement | null;
+  sidebarOpen?: boolean;
+  onToggleSidebar?: () => void;
   contextControl?: ReactNode;
   contextAttachments?: ReactNode;
   agents: AgentInfo[];
@@ -381,6 +384,18 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
   const content = (
     <div className="flex min-h-0 flex-1 flex-col" data-agent-workspace={activeAgent}>
       <div className="flex h-8 shrink-0 items-center gap-2 border-b px-1.5 text-xs text-muted-foreground">
+        {props.onToggleSidebar && (
+          <Button
+            size="icon-sm"
+            variant={props.sidebarOpen ? "secondary" : "ghost"}
+            aria-label={i18next.t("workbench:commands.toggleSidebar")}
+            aria-pressed={props.sidebarOpen}
+            title={i18next.t("workbench:commands.toggleSidebar")}
+            onClick={props.onToggleSidebar}
+          >
+            <PanelLeft />
+          </Button>
+        )}
         {searchToggle}
         <span className="truncate">{activeAgent || t("header.noAgentOpen")}</span>
         {activeAgent && (

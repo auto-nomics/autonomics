@@ -1,5 +1,8 @@
 export { WikiSidebarView } from "./wiki-sidebar-view";
 export { WikiEntrySurface } from "./wiki-editor";
+export { HomeView, PAGE_SIZE } from "./home-view";
+export { listEntries } from "./wiki-api";
+export type { EntrySummary } from "./wiki-types";
 export {
   openWikiEntry,
   openWikiSearch,

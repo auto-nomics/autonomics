@@ -1,32 +1,47 @@
 /**
- * Activity bar: the 44px icon rail. Top = sidebar containers (literature,
- * knowledge base, agent overview); bottom = panel toggle and settings.
- * Clicking the active container icon hides the side bar (VSCode
- * behavior); clicking it again reveals it.
+ * Activity bar: application launcher rail (vertical on desktop, compact
+ * horizontal bar on mobile). Each workspace icon opens or focuses its
+ * corresponding editor container, which independently owns its own sidebar.
  */
 
 import { useTranslation } from "react-i18next";
-import { BookOpen, FileText, Bot, Compass, FolderTree, Library, LogOut, Monitor, Moon, PanelBottom, PanelLeft, Rss, Search, Settings, Sun } from "lucide-react";
+import {
+  BookOpen,
+  Bot,
+  Compass,
+  FileText,
+  FolderTree,
+  Library,
+  LogOut,
+  Monitor,
+  Moon,
+  PanelBottom,
+  Rss,
+  Search,
+  Settings,
+  Sun,
+  Terminal,
+} from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { setContainer, setSidebarCollapsed, openEditor, useWorkbenchState, type ContainerId } from "../workbench-store";
-import { useActiveEditorContext } from "../active-editor-context";
-import { openBibliographyEditor } from "../static-commands";
-import { openPalette } from "../command-registry";
 import { useTheme } from "@/hooks/use-theme";
 import { cycleThemeMode } from "@/lib/theme";
 import { isTauri } from "@/lib/is-tauri";
-import { WindowControls } from "./window-controls";
-import { useWorkbenchViews } from "../view-registry";
-import { moveWorkbenchView, useViewLayout, workbenchViewLocation } from "../view-layout";
-import { setPanelVisible } from "../workbench-store";
 import { useAcpPendingPermissionCount } from "@/features/acp";
+import { openPalette } from "../command-registry";
+import { useActiveEditorContext } from "../active-editor-context";
+import { useWorkbenchRuntime } from "../runtime-context";
+import { toggleEditorSidebar } from "../sidebar-toggle-registry";
+import { openBibliographyEditor } from "../static-commands";
+import { openAgentEditor, openEditor, useWorkbenchState } from "../workbench-store";
+import { WindowControls } from "./window-controls";
 
 function RailButton(props: {
   label: string;
   title: string;
   icon: LucideIcon;
+  mobile?: boolean;
   active?: boolean;
   pressed?: boolean;
   badge?: boolean;
@@ -38,8 +53,10 @@ function RailButton(props: {
       variant="ghost"
       className={cn(
         "relative size-10 shrink-0 rounded-none text-muted-foreground",
-        // VSCode-style active marker: a 2px accent bar on the left edge.
-        props.active && "text-foreground shadow-[inset_2px_0_0_0] shadow-primary",
+        props.active &&
+          (props.mobile
+            ? "text-foreground shadow-[inset_0_-2px_0_0] shadow-primary"
+            : "text-foreground shadow-[inset_2px_0_0_0] shadow-primary"),
       )}
       aria-label={props.label}
       aria-current={props.active ? "page" : undefined}
@@ -48,96 +65,153 @@ function RailButton(props: {
       onClick={props.onClick}
     >
       <props.icon className="size-5" />
-      {props.badge && <span aria-hidden className="absolute right-1.5 top-1.5 size-2 rounded-full bg-primary" />}
+      {props.badge && (
+        <span aria-hidden className="absolute right-1.5 top-1.5 size-2 rounded-full bg-primary" />
+      )}
     </Button>
   );
 }
 
 export function ActivityBar(props: {
   mobile: boolean;
-  onToggleSidebar: () => void;
   onTogglePanel: () => void;
   onLogout: () => void;
 }) {
   const { t } = useTranslation("workbench");
   const state = useWorkbenchState();
-  const views = useWorkbenchViews();
-  const viewLayout = useViewLayout();
+  const runtime = useWorkbenchRuntime();
   const { mode } = useTheme();
-  const theme = mode === "light" ? { icon: Sun, label: t("theme.light") } : mode === "dark" ? { icon: Moon, label: t("theme.dark") } : { icon: Monitor, label: t("theme.system") };
-  const collapsed = state.sidebar.collapsed;
-
-  const containerClick = (container: ContainerId) => {
-    // Rail container clicks ALWAYS reveal the side bar with that
-    // container — collapsing is the title-bar button / Ctrl+B's job. This
-    // keeps repeated clicks idempotent (browse lists stay reachable).
-    setContainer(container);
-    setSidebarCollapsed(false);
-    if (container === "bibliography") openBibliographyEditor();
-  };
+  const theme =
+    mode === "light"
+      ? { icon: Sun, label: t("theme.light") }
+      : mode === "dark"
+        ? { icon: Moon, label: t("theme.dark") }
+        : { icon: Monitor, label: t("theme.system") };
 
   const { editor: activeEditor } = useActiveEditorContext();
-  const activeWorkspace = activeEditor?.kind === "bibliography" ? (activeEditor.params.workspace ?? "library") : null;
-  const bibActive = !collapsed && state.sidebar.container === "bibliography" && (activeWorkspace === "library" || activeWorkspace === null);
-  const wikiActive = !collapsed && state.sidebar.container === "wiki";
-  const agentsActive = !collapsed && state.sidebar.container === "agents";
-  const vfsActive = !collapsed && state.sidebar.container === "vfs";
-  const pendingNotices = state.panel.unreadNotices > 0 && (!state.panel.visible || state.panel.tab !== "notices");
+  const activeWorkspace =
+    activeEditor?.kind === "bibliography" ? (activeEditor.params.workspace ?? "library") : null;
+  const bibActive = activeWorkspace === "library" || activeEditor?.kind === "reader";
+  const wikiActive =
+    activeEditor?.kind === "wiki" ||
+    activeEditor?.kind === "wiki-entry" ||
+    activeEditor?.kind === "wiki-task-board" ||
+    activeEditor?.kind === "wiki-graph";
+  const vfsActive = activeEditor?.kind === "vfs" || activeEditor?.kind === "vfs-file";
+  const agentsActive = activeEditor?.kind === "agent" || activeEditor?.kind === "agents";
+  const acpActive =
+    activeEditor?.kind === "acp" ||
+    activeEditor?.kind === "acp-session" ||
+    activeEditor?.kind === "acp-harnesses";
+  const pendingNotices =
+    state.panel.unreadNotices > 0 && (!state.panel.visible || state.panel.tab !== "notices");
   const pendingAcpApprovals = useAcpPendingPermissionCount();
+
+  const openAgents = () => {
+    if (activeEditor?.kind === "agent") {
+      toggleEditorSidebar(activeEditor.id);
+      return;
+    }
+    const target = runtime.activeAgent || runtime.openTabs[0] || runtime.agents[0]?.path;
+    if (target) {
+      runtime.selectAgent(target);
+      openAgentEditor(target);
+    } else {
+      openEditor({ kind: "agents" });
+    }
+  };
 
   return (
     <nav
       aria-label={t("activityBar.navAria")}
-      className={cn("flex w-11 min-h-0 shrink-0 flex-col items-center overflow-y-auto border-r bg-sidebar py-1 text-sidebar-foreground", props.mobile && "hidden")}
+      className={cn(
+        "flex shrink-0 items-center bg-sidebar text-sidebar-foreground",
+        props.mobile
+          ? "h-11 w-full overflow-x-auto border-b px-1"
+          : "w-11 min-h-0 flex-col overflow-y-auto border-r py-1",
+      )}
     >
-      <div className="flex flex-col items-center gap-0.5">
+      <div className={cn("flex items-center gap-0.5", !props.mobile && "flex-col")}>
         <RailButton
+          mobile={props.mobile}
           label={t("views.bibliography")}
           title={t("views.bibliography")}
           icon={Library}
           active={bibActive}
-          onClick={() => containerClick("bibliography")}
+          onClick={() => openBibliographyEditor("library")}
         />
-        <RailButton label={t("bibViews.manuscripts")} title={t("bibViews.manuscripts")} icon={FileText} active={activeWorkspace === "manuscripts"} onClick={() => openBibliographyEditor("manuscripts")} />
-        <RailButton label={t("bibViews.discover")} title={t("bibViews.discover")} icon={Compass} active={activeWorkspace === "discover"} onClick={() => openBibliographyEditor("discover")} />
-        <RailButton label={t("bibViews.subscriptions")} title={t("bibViews.subscriptions")} icon={Rss} active={activeWorkspace === "subscriptions"} onClick={() => openBibliographyEditor("subscriptions")} />
         <RailButton
+          mobile={props.mobile}
+          label={t("bibViews.manuscripts")}
+          title={t("bibViews.manuscripts")}
+          icon={FileText}
+          active={activeWorkspace === "manuscripts"}
+          onClick={() => openBibliographyEditor("manuscripts")}
+        />
+        <RailButton
+          mobile={props.mobile}
+          label={t("bibViews.discover")}
+          title={t("bibViews.discover")}
+          icon={Compass}
+          active={activeWorkspace === "discover"}
+          onClick={() => openBibliographyEditor("discover")}
+        />
+        <RailButton
+          mobile={props.mobile}
+          label={t("bibViews.subscriptions")}
+          title={t("bibViews.subscriptions")}
+          icon={Rss}
+          active={activeWorkspace === "subscriptions"}
+          onClick={() => openBibliographyEditor("subscriptions")}
+        />
+        <RailButton
+          mobile={props.mobile}
           label={t("views.wiki")}
           title={t("activityBar.wikiTitle")}
           icon={BookOpen}
           active={wikiActive}
-          onClick={() => containerClick("wiki")}
+          onClick={() => openEditor({ kind: "wiki" })}
         />
         <RailButton
+          mobile={props.mobile}
           label={t("activityBar.vfsLabel")}
           title={t("activityBar.vfsTitle")}
           icon={FolderTree}
           active={vfsActive}
-          onClick={() => containerClick("vfs")}
+          onClick={() => openEditor({ kind: "vfs" })}
         />
         <RailButton
+          mobile={props.mobile}
           label={t("views.agents")}
           title={t("activityBar.agentsTitle")}
           icon={Bot}
           active={agentsActive}
-          onClick={() => containerClick("agents")}
+          onClick={openAgents}
         />
-        {views.filter(view => !["bibliography", "wiki", "vfs", "agents"].includes(view.id)).map(view => <RailButton key={view.id} label={view.title} title={view.title} icon={view.icon ?? Library} active={!collapsed && state.sidebar.container === view.id} badge={view.id === "acp" && pendingAcpApprovals > 0} onClick={() => {
-          const location = workbenchViewLocation(view.id, viewLayout);
-          moveWorkbenchView(view.id, location);
-          if (location === "primarySidebar") {
-            setContainer(view.id);
-            setSidebarCollapsed(false);
-          } else if (location === "panel") {
-            setPanelVisible(true);
-          }
-        }} />)}
-      </div>
-      <div data-tauri-drag-region="" className="min-h-2 w-full flex-1" />
-      <div className="flex shrink-0 flex-col items-center gap-0.5">
-        <RailButton label={t("activityBar.search")} title={t("activityBar.searchTitle")} icon={Search} onClick={() => openPalette("all")} />
-        <RailButton label={collapsed ? t("activityBar.expandSidebar") : t("activityBar.collapseSidebar")} title={collapsed ? t("activityBar.expandSidebarTitle") : t("activityBar.collapseSidebarTitle")} icon={PanelLeft} onClick={props.onToggleSidebar} />
         <RailButton
+          mobile={props.mobile}
+          label={t("views.acp")}
+          title={t("views.acp")}
+          icon={Terminal}
+          active={acpActive}
+          badge={pendingAcpApprovals > 0}
+          onClick={() => openEditor({ kind: "acp" })}
+        />
+      </div>
+      <div
+        data-tauri-drag-region=""
+        className={props.mobile ? "min-w-2 flex-1" : "min-h-2 w-full flex-1"}
+      />
+      <div className={cn("flex shrink-0 items-center gap-0.5", !props.mobile && "flex-col")}>
+        <RailButton
+          mobile={props.mobile}
+          label={t("activityBar.search")}
+          title={t("activityBar.searchTitle")}
+          icon={Search}
+          onClick={() => openPalette("all")}
+        />
+        <RailButton
+          mobile={props.mobile}
           label={t("activityBar.togglePanel")}
           title={t("activityBar.panelTitle")}
           icon={PanelBottom}
@@ -146,10 +220,29 @@ export function ActivityBar(props: {
           badge={pendingNotices}
           onClick={props.onTogglePanel}
         />
-        <RailButton label={t("activityBar.configTitle")} title={t("activityBar.configTitle")} icon={Settings} onClick={() => openEditor({ kind: "config" })} />
-        <RailButton label={t("activityBar.themeLabel", { mode: theme.label })} title={t("activityBar.themeTitle", { mode: theme.label })} icon={theme.icon} onClick={cycleThemeMode} />
-        <RailButton label={t("activityBar.logout")} title={t("activityBar.logout")} icon={LogOut} onClick={props.onLogout} />
-        {isTauri && <WindowControls vertical />}
+        <RailButton
+          mobile={props.mobile}
+          label={t("activityBar.configTitle")}
+          title={t("activityBar.configTitle")}
+          icon={Settings}
+          active={activeEditor?.kind === "config"}
+          onClick={() => openEditor({ kind: "config" })}
+        />
+        <RailButton
+          mobile={props.mobile}
+          label={t("activityBar.themeLabel", { mode: theme.label })}
+          title={t("activityBar.themeTitle", { mode: theme.label })}
+          icon={theme.icon}
+          onClick={cycleThemeMode}
+        />
+        <RailButton
+          mobile={props.mobile}
+          label={t("activityBar.logout")}
+          title={t("activityBar.logout")}
+          icon={LogOut}
+          onClick={props.onLogout}
+        />
+        {isTauri && <WindowControls vertical={!props.mobile} />}
       </div>
     </nav>
   );

@@ -1,49 +1,71 @@
 /**
- * Editor kinds. Bibliography/config are adapted feature views; the
- * agent and wiki-entry kinds are native workbench editors:
- *
- * - `agent:{path}` — the shell portals that agent's workspace into its
- *   registered slot, allowing multiple editor groups to show conversations.
- * - `wiki-entry:{entryId}` — a real keep-alive editor per entry with a
- *   per-tab history stack in `editor.state`; registers the wiki opener
- *   bridge so wiki UI can open tabs without importing the workbench.
+ * Editor kinds. Every feature container (bibliography, manuscripts,
+ * subscriptions, reader, wiki, VFS, agent chat, ACP, config) lives in the
+ * editor area and independently manages its own collapsible sidebar on demand.
  */
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import i18n from "@/i18n";
-import { ArrowLeft, ArrowRight, Bot, Compass, FileText, Library, ListChecks, Network, NotebookText, Rss, Settings, SlidersHorizontal, Terminal } from "lucide-react";
-import { AcpSessionView, registerAcpOpeners } from "@/features/acp";
+import { toast } from "sonner";
+import {
+  ArrowLeft,
+  ArrowRight,
+  BookOpen,
+  Bot,
+  Compass,
+  FilePlus2,
+  FileText,
+  FolderTree,
+  Library,
+  ListChecks,
+  Network,
+  NotebookText,
+  PanelLeft,
+  Plus,
+  Rss,
+  Settings,
+  SlidersHorizontal,
+  Terminal,
+} from "lucide-react";
+import { AcpSessionView, AcpSidebar, openAcpHarnessesTab, registerAcpOpeners } from "@/features/acp";
 import type { BibliographyWorkspace } from "@/features/bibliography";
 import { BibliographyView } from "@/features/bibliography";
-import { useBibliographySidebarSlot } from "@/features/bibliography/sidebar-slot";
 import { registerBibRecordOpener } from "@/features/bibliography/bib-record-opener";
-import { openBibliographyRecordEditor } from "./static-commands";
-import { useMediaQuery } from "@/hooks/use-media-query";
-import { WikiEntrySurface, WikiTaskBoard } from "@/features/wiki";
-import { WikiLocalGraph } from "./wiki-local-graph";
 import {
-  registerWikiOpener,
-  resolveTitleCached,
-} from "@/features/wiki/wiki-state";
+  HomeView,
+  PAGE_SIZE,
+  WikiEntrySurface,
+  WikiSidebarView,
+  WikiTaskBoard,
+  createWikiEntry,
+  listEntries,
+  useWikiRevision,
+  type EntrySummary,
+} from "@/features/wiki";
+import { registerWikiOpener, resolveTitleCached } from "@/features/wiki/wiki-state";
 import { findWikiDocument } from "@/features/wiki/wiki-document";
 import { getEntryDemoDiagnostics } from "@/features/wiki/demo-diagnostics";
-import { boundedContextText, editorContextSnapshot } from "./editor-context-snapshots";
-import { VfsFileEditorBody } from "@/features/vfs";
+import { VfsFileEditorBody, VfsSidebar } from "@/features/vfs";
 import { leafName } from "@/features/agent";
 import { ConfigView } from "@/features/system";
-import { registerEditorKind, editorKind, type EditorContext } from "./editor-registry";
-import { registerReaderEditorKind } from "./editors/reader-editor";
-import { registerAttachmentViewerEditorKind } from "./editors/attachment-viewer-editor";
+import { Button } from "@/components/ui/button";
+import { ContainerSidebarLayout } from "@/components/ui/container-sidebar";
 import { setAgentSlot } from "./agent-slot-registry";
+import { boundedContextText, editorContextSnapshot } from "./editor-context-snapshots";
+import { registerEditorKind, editorKind, type EditorContext } from "./editor-registry";
+import { registerAttachmentViewerEditorKind } from "./editors/attachment-viewer-editor";
+import { registerReaderEditorKind } from "./editors/reader-editor";
+import { AgentSidebar } from "./parts/agent-sidebar";
+import { useOpenSpawnAgentDialog, useWorkbenchRuntime } from "./runtime-context";
+import { useEditorSidebarToggle } from "./sidebar-toggle-registry";
+import { openBibliographyRecordEditor } from "./static-commands";
+import { WikiLocalGraph } from "./wiki-local-graph";
 import {
-  getWorkbenchState,
-  activateEditorById,
-  setContainer,
-  setContainerView,
-  setSidebarCollapsed,
+  allGroups,
   closeEditor,
   editorKey,
-  allGroups,
+  getWorkbenchState,
   openConfigEditor,
   openEditor,
   openWikiEntryEditor,
@@ -51,64 +73,32 @@ import {
   useWorkbenchState,
   type WikiEntryEditorState,
 } from "./workbench-store";
-import { useActiveEditorContext } from "./active-editor-context";
-import { useWorkbenchRuntime } from "./runtime-context";
 
 // ---------------------------------------------------------------------------
 // Bibliography / config (adapted feature views)
 // ---------------------------------------------------------------------------
 
 function BibliographyEditorBody({ editor }: EditorContext) {
-  const workspace: BibliographyWorkspace = ["library", "discover", "subscriptions", "manuscripts"].includes(String(editor.params.workspace))
-    ? editor.params.workspace as BibliographyWorkspace
+  const workspace: BibliographyWorkspace = ["library", "discover", "subscriptions", "manuscripts"].includes(
+    String(editor.params.workspace),
+  )
+    ? (editor.params.workspace as BibliographyWorkspace)
     : "library";
   const focusArticleId = workspace === "library" ? String(editor.params.articleId ?? "") || null : null;
   const focusNonce = workspace === "library" ? Number(editor.params.focusNonce ?? 0) || null : null;
   const groups = useWorkbenchState().groups;
-  const sidebarSlot = useBibliographySidebarSlot();
-  const desktop = useMediaQuery("(min-width: 768px)");
   const active = allGroups(groups).some(([, group]) => group.activeId === editor.id);
-  const focused = useActiveEditorContext().editor?.id === editor.id;
-  const externalSidebar = desktop || workspace === "subscriptions";
-  // Whether the user opened this manuscript's sidebar panel. It survives focus
-  // changes, so coming back to the tab does not fold the panel away.
-  const panelOpened = useRef(false);
-  const showsOwnPanel = () => {
-    const current = getWorkbenchState();
-    return current.sidebar.container === "bibliography" && !current.sidebar.collapsed;
-  };
-  const openOwnPanel = () => {
-    setContainer("bibliography");
-    setSidebarCollapsed(false);
-  };
-  useEffect(() => {
-    if (!focused || workspace !== "manuscripts") return;
-    if (panelOpened.current) {
-      openOwnPanel();
-      return;
-    }
-    // No panel in use: give the manuscript the full width while it is focused.
-    const previous = getWorkbenchState().sidebar.collapsed;
-    setSidebarCollapsed(true);
-    return () => {
-      if (getWorkbenchState().sidebar.collapsed) setSidebarCollapsed(previous);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focused, workspace]);
-  useEffect(() => {
-    // Follow what the user does while focused: folding the sidebar or switching
-    // it to another container closes the panel; opening it again reopens it.
-    if (!focused || workspace !== "manuscripts") return;
-    panelOpened.current = showsOwnPanel();
-  });
-  useEffect(() => {
-    if (!focused || (workspace !== "library" && workspace !== "subscriptions")) return;
-    setContainer("bibliography");
-    setContainerView("bibliography", workspace);
-  }, [focused, workspace]);
   return (
-    <section aria-label={i18n.t("workbench:bibViews.workspaceAria")} className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <BibliographyView workspace={workspace} active={active} focusArticleId={focusArticleId} focusNonce={focusNonce} sidebarSlot={focused && externalSidebar ? sidebarSlot : null} externalSidebar={externalSidebar} onOpenSidebar={() => { panelOpened.current = true; openOwnPanel(); activateEditorById(editor.id); }} />
+    <section
+      aria-label={i18n.t("workbench:bibViews.workspaceAria")}
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
+    >
+      <BibliographyView
+        workspace={workspace}
+        active={active}
+        focusArticleId={focusArticleId}
+        focusNonce={focusNonce}
+      />
     </section>
   );
 }
@@ -128,12 +118,56 @@ function ConfigEditorBody({ editor, initialTab }: { editor?: EditorContext["edit
   );
 }
 
+// ---------------------------------------------------------------------------
+// ACP workspace & session tabs
+// ---------------------------------------------------------------------------
+
+function AcpWorkspaceBody({ editor }: EditorContext) {
+  const { t } = useTranslation(["workbench", "acp"]);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  useEditorSidebarToggle(editor.id, () => setSidebarOpen((open) => !open));
+  return (
+    <ContainerSidebarLayout
+      open={sidebarOpen}
+      onOpenChange={setSidebarOpen}
+      sidebarLabel={t("workbench:views.acp")}
+      storageKey="autonomics.acp.sidebar.width"
+      defaultWidth={260}
+      sidebar={<AcpSidebar />}
+    >
+      <div className="flex h-9 shrink-0 items-center gap-2 border-b px-2">
+        <Button
+          size="icon-sm"
+          variant={sidebarOpen ? "secondary" : "ghost"}
+          aria-label={t("workbench:commands.toggleSidebar")}
+          aria-pressed={sidebarOpen}
+          onClick={() => setSidebarOpen((open) => !open)}
+        >
+          <PanelLeft />
+        </Button>
+        <Terminal className="size-4 text-muted-foreground" />
+        <span className="text-xs font-medium">{t("workbench:views.acp")}</span>
+        <span className="flex-1" />
+        <Button size="sm" variant="outline" onClick={openAcpHarnessesTab}>
+          <SlidersHorizontal className="size-3.5" />
+          {t("acp:sidebar.manageHarnesses")}
+        </Button>
+      </div>
+      <div className="grid min-h-0 flex-1 place-items-center p-8 text-center">
+        <div className="max-w-sm space-y-2">
+          <p className="text-sm font-medium">{t("acp:sidebar.title")}</p>
+          <p className="text-xs text-muted-foreground">{t("acp:sidebar.noSessionsDesc")}</p>
+        </div>
+      </div>
+    </ContainerSidebarLayout>
+  );
+}
+
 function AcpSessionEditorBody({ editor, tab }: EditorContext) {
+  const { t } = useTranslation("workbench");
   const sessionId = String(editor.params.sessionId ?? "");
-  const focused = useActiveEditorContext().editor?.id === editor.id;
-  useEffect(() => {
-    if (focused) setContainer("acp");
-  }, [focused]);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  useEditorSidebarToggle(editor.id, () => setSidebarOpen((open) => !open));
   const onTitleChange = useCallback(
     (title: string) => {
       tab?.setTitle(title);
@@ -143,57 +177,213 @@ function AcpSessionEditorBody({ editor, tab }: EditorContext) {
     [editor.id, editor.state, tab],
   );
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <AcpSessionView sessionId={sessionId} onTitleChange={onTitleChange} />
-    </div>
+    <ContainerSidebarLayout
+      open={sidebarOpen}
+      onOpenChange={setSidebarOpen}
+      sidebarLabel={t("views.acp")}
+      storageKey="autonomics.acp.sidebar.width"
+      defaultWidth={260}
+      sidebar={<AcpSidebar sessionId={sessionId} />}
+    >
+      <AcpSessionView
+        sessionId={sessionId}
+        onTitleChange={onTitleChange}
+        headerStart={
+          <Button
+            size="icon-xs"
+            variant={sidebarOpen ? "secondary" : "ghost"}
+            aria-label={t("commands.toggleSidebar")}
+            aria-pressed={sidebarOpen}
+            title={t("commands.toggleSidebar")}
+            onClick={() => setSidebarOpen((open) => !open)}
+          >
+            <PanelLeft />
+          </Button>
+        }
+      />
+    </ContainerSidebarLayout>
   );
 }
 
 // ---------------------------------------------------------------------------
- // Agent editor: the slot div hosting the portaled workspace
+// Agent workspace & chat tabs
 // ---------------------------------------------------------------------------
 
+function AgentsWorkspaceBody({ editor }: EditorContext) {
+  const { t } = useTranslation(["workbench", "agent"]);
+  const openSpawn = useOpenSpawnAgentDialog();
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  useEditorSidebarToggle(editor.id, () => setSidebarOpen((open) => !open));
+  return (
+    <ContainerSidebarLayout
+      open={sidebarOpen}
+      onOpenChange={setSidebarOpen}
+      sidebarLabel={t("workbench:views.agents")}
+      storageKey="autonomics.agents.sidebar.width"
+      defaultWidth={260}
+      sidebar={<AgentSidebar onSpawn={openSpawn} />}
+    >
+      <div className="flex h-9 shrink-0 items-center gap-2 border-b px-2">
+        <Button
+          size="icon-sm"
+          variant={sidebarOpen ? "secondary" : "ghost"}
+          aria-label={t("workbench:commands.toggleSidebar")}
+          aria-pressed={sidebarOpen}
+          onClick={() => setSidebarOpen((open) => !open)}
+        >
+          <PanelLeft />
+        </Button>
+        <Bot className="size-4 text-muted-foreground" />
+        <span className="text-xs font-medium">{t("workbench:views.agents")}</span>
+        <span className="flex-1" />
+        <Button size="sm" variant="outline" onClick={openSpawn}>
+          <Plus className="size-3.5" />
+          {t("workbench:commands.newAgent")}
+        </Button>
+      </div>
+      <div className="grid min-h-0 flex-1 place-items-center p-8 text-center">
+        <div className="max-w-sm space-y-3">
+          <p className="text-sm text-muted-foreground">{t("agent:workspace.selectAgent")}</p>
+          <Button size="sm" onClick={openSpawn}>
+            <Plus className="size-3.5" />
+            {t("workbench:commands.newAgent")}
+          </Button>
+        </div>
+      </div>
+    </ContainerSidebarLayout>
+  );
+}
+
 function AgentEditorBody({ editor }: EditorContext) {
+  const { t } = useTranslation("workbench");
   const path = String(editor.params.path ?? "");
-  const focused = useActiveEditorContext().editor?.id === editor.id;
-  useEffect(() => {
-    if (focused) setContainer("agents");
-  }, [focused]);
+  const openSpawn = useOpenSpawnAgentDialog();
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  useEditorSidebarToggle(editor.id, () => setSidebarOpen((open) => !open));
   // Stable ref callback: an inline closure would detach/attach on every
   // render and emit through the registry — force-re-rendering the whole
   // shell — forever.
   const setSlot = useCallback((node: HTMLDivElement | null) => setAgentSlot(path, node), [path]);
-  // Each visible agent group receives its own portaled workspace.
+  // Each visible agent group receives its own portaled workspace alongside
+  // its own independent collapsible sidebar.
   return (
-    <div
-      ref={setSlot}
-      className="flex min-h-0 min-w-0 flex-1 flex-col"
-      data-agent-slot={path}
-    />
+    <ContainerSidebarLayout
+      open={sidebarOpen}
+      onOpenChange={setSidebarOpen}
+      sidebarLabel={t("views.agents")}
+      storageKey="autonomics.agents.sidebar.width"
+      defaultWidth={260}
+      sidebar={<AgentSidebar agentPath={path} onSpawn={openSpawn} />}
+    >
+      <div
+        ref={setSlot}
+        className="flex min-h-0 min-w-0 flex-1 flex-col"
+        data-agent-slot={path}
+      />
+    </ContainerSidebarLayout>
   );
 }
 
 // ---------------------------------------------------------------------------
-// Wiki entry editor: per-tab history stack in editor.state
+// Wiki workspace & entry editor tabs
 // ---------------------------------------------------------------------------
 
 function stateOf(editor: EditorContext["editor"]): WikiEntryEditorState {
-  return (editor.state as WikiEntryEditorState | null) ?? {
-    stack: [{ kind: "entry", entryId: String(editor.params.entryId ?? ""), title: "" }],
-    cursor: 0,
-    mode: "read",
-    title: "",
-  };
+  return (
+    (editor.state as WikiEntryEditorState | null) ?? {
+      stack: [{ kind: "entry", entryId: String(editor.params.entryId ?? ""), title: "" }],
+      cursor: 0,
+      mode: "read",
+      title: "",
+    }
+  );
 }
 
-function openTaskBoard() { openEditor({ kind: "wiki-task-board" }); }
+function openTaskBoard() {
+  openEditor({ kind: "wiki-task-board" });
+}
+
+function WikiWorkspaceBody({ editor }: EditorContext) {
+  const { t } = useTranslation(["workbench", "wiki"]);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [entries, setEntries] = useState<EntrySummary[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const revision = useWikiRevision();
+
+  useEditorSidebarToggle(editor.id, () => setSidebarOpen((open) => !open));
+
+  const loadPage = useCallback(async (offset = 0) => {
+    if (offset === 0) setLoading(true);
+    else setLoadingMore(true);
+    try {
+      const page = await listEntries({ limit: PAGE_SIZE, offset });
+      setEntries((prev) => (offset > 0 ? [...prev, ...page] : page));
+      setHasMore(page.length === PAGE_SIZE);
+    } catch (error) {
+      toast.error((error as Error).message);
+    } finally {
+      setLoading(false);
+      setLoadingMore(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadPage(0);
+  }, [loadPage, revision]);
+
+  return (
+    <ContainerSidebarLayout
+      open={sidebarOpen}
+      onOpenChange={setSidebarOpen}
+      sidebarLabel={t("workbench:views.wiki")}
+      storageKey="autonomics.wiki.sidebar.width"
+      defaultWidth={240}
+      sidebar={<WikiSidebarView graph={<WikiLocalGraph />} />}
+    >
+      <div className="flex h-9 shrink-0 items-center gap-2 border-b px-2">
+        <Button
+          size="icon-sm"
+          variant={sidebarOpen ? "secondary" : "ghost"}
+          aria-label={t("workbench:commands.toggleSidebar")}
+          aria-pressed={sidebarOpen}
+          onClick={() => setSidebarOpen((open) => !open)}
+        >
+          <PanelLeft />
+        </Button>
+        <BookOpen className="size-4 text-muted-foreground" />
+        <span className="text-xs font-medium">{t("workbench:views.wiki")}</span>
+        <span className="flex-1" />
+        <Button size="sm" variant="ghost" onClick={openTaskBoard}>
+          <ListChecks className="size-3.5" />
+          任务看板
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => openEditor({ kind: "wiki-graph" })}>
+          <Network className="size-3.5" />
+          {t("workbench:views.wikiGraph")}
+        </Button>
+        <Button size="sm" variant="outline" onClick={() => void createWikiEntry()}>
+          <FilePlus2 className="size-3.5" />
+          {t("wiki:sidebar.newEntry")}
+        </Button>
+      </div>
+      <HomeView
+        entries={entries}
+        loading={loading}
+        hasMore={hasMore}
+        loadingMore={loadingMore}
+        onLoadMore={() => void loadPage(entries.length)}
+        onOpen={(id, title) => openWikiEntryEditor(id, { title })}
+      />
+    </ContainerSidebarLayout>
+  );
+}
 
 function WikiEntryEditorBody({ editor, tab }: EditorContext) {
   const entryId = String(editor.params.entryId ?? "");
-  const focused = useActiveEditorContext().editor?.id === editor.id;
-  useEffect(() => {
-    if (focused) setContainer("wiki");
-  }, [focused]);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  useEditorSidebarToggle(editor.id, () => setSidebarOpen((open) => !open));
   const state = stateOf(editor);
   const current = state.stack[state.cursor] ?? { kind: "entry" as const, entryId, title: state.title };
 
@@ -214,66 +404,170 @@ function WikiEntryEditorBody({ editor, tab }: EditorContext) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [current.entryId, current.title, tab]);
 
-  const push = useCallback((nextId: string, title?: string) => {
-    if (nextId === current.entryId) return;
-    if (editorKind(editor.kind)?.confirmLeave?.(editor)) return;
-    const snapshot = stateOf(editor);
-    const stack = [...snapshot.stack.slice(0, snapshot.cursor + 1), { kind: "entry" as const, entryId: nextId, title: title ?? "" }];
-    patchEditorState(editor.id, { ...snapshot, stack, cursor: stack.length - 1, mode: "read" });
-  }, [current.entryId, editor]);
+  const push = useCallback(
+    (nextId: string, title?: string) => {
+      if (nextId === current.entryId) return;
+      if (editorKind(editor.kind)?.confirmLeave?.(editor)) return;
+      const snapshot = stateOf(editor);
+      const stack = [
+        ...snapshot.stack.slice(0, snapshot.cursor + 1),
+        { kind: "entry" as const, entryId: nextId, title: title ?? "" },
+      ];
+      patchEditorState(editor.id, { ...snapshot, stack, cursor: stack.length - 1, mode: "read" });
+    },
+    [current.entryId, editor],
+  );
 
-  const step = useCallback((delta: -1 | 1) => {
-    const snapshot = stateOf(editor);
-    const next = snapshot.cursor + delta;
-    if (next < 0 || next >= snapshot.stack.length) return;
-    if (editorKind(editor.kind)?.confirmLeave?.(editor)) return;
-    patchEditorState(editor.id, { ...snapshot, cursor: next, mode: "read" });
-  }, [editor]);
+  const step = useCallback(
+    (delta: -1 | 1) => {
+      const snapshot = stateOf(editor);
+      const next = snapshot.cursor + delta;
+      if (next < 0 || next >= snapshot.stack.length) return;
+      if (editorKind(editor.kind)?.confirmLeave?.(editor)) return;
+      patchEditorState(editor.id, { ...snapshot, cursor: next, mode: "read" });
+    },
+    [editor],
+  );
 
   const canBack = state.cursor > 0;
   const canForward = state.cursor < state.stack.length - 1;
 
   return (
-    <section aria-label={i18n.t("workbench:views.wiki")} className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <WikiEntrySurface
-        navigation={<span className="flex shrink-0 items-center gap-0.5">
-        <button
-          type="button"
-          aria-label={i18n.t("workbench:navigation.back")}
-          title={i18n.t("workbench:navigation.back")}
-          disabled={!canBack}
-          onClick={() => step(-1)}
-          className="grid size-6 place-items-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
-        >
-          <ArrowLeft className="size-3.5" />
-        </button>
-        <button
-          type="button"
-          aria-label={i18n.t("workbench:navigation.forward")}
-          title={i18n.t("workbench:navigation.forward")}
-          disabled={!canForward}
-          onClick={() => step(1)}
-          className="grid size-6 place-items-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
-        >
-          <ArrowRight className="size-3.5" />
-        </button>
-        </span>}
-        key={current.entryId}
-        entryId={current.entryId}
-        onNavigate={(nextId, title, newTab) => {
-          // Plain clicks push the current tab's history; ctrl/middle clicks
-          // and dock rows with explicit new-tab open a separate editor.
-          if (newTab) {
-            openWikiEntryEditor(nextId, { title });
-            return;
+    <ContainerSidebarLayout
+      open={sidebarOpen}
+      onOpenChange={setSidebarOpen}
+      sidebarLabel={i18n.t("workbench:views.wiki")}
+      storageKey="autonomics.wiki.sidebar.width"
+      defaultWidth={240}
+      sidebar={<WikiSidebarView graph={<WikiLocalGraph />} />}
+    >
+      <section aria-label={i18n.t("workbench:views.wiki")} className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <WikiEntrySurface
+          navigation={
+            <span className="flex shrink-0 items-center gap-0.5">
+              <button
+                type="button"
+                aria-label={i18n.t("workbench:commands.toggleSidebar")}
+                aria-pressed={sidebarOpen}
+                title={i18n.t("workbench:commands.toggleSidebar")}
+                onClick={() => setSidebarOpen((open) => !open)}
+                className="grid size-6 place-items-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <PanelLeft className="size-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label={i18n.t("workbench:navigation.back")}
+                title={i18n.t("workbench:navigation.back")}
+                disabled={!canBack}
+                onClick={() => step(-1)}
+                className="grid size-6 place-items-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
+              >
+                <ArrowLeft className="size-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label={i18n.t("workbench:navigation.forward")}
+                title={i18n.t("workbench:navigation.forward")}
+                disabled={!canForward}
+                onClick={() => step(1)}
+                className="grid size-6 place-items-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
+              >
+                <ArrowRight className="size-3.5" />
+              </button>
+            </span>
           }
-          if (nextId === current.entryId) return; // self-link
-          push(nextId, title);
-        }}
-        onDeleted={() => closeEditor(editor.id)}
-        onOpenTaskBoard={openTaskBoard}
+          key={current.entryId}
+          entryId={current.entryId}
+          onNavigate={(nextId, title, newTab) => {
+            // Plain clicks push the current tab's history; ctrl/middle clicks
+            // and dock rows with explicit new-tab open a separate editor.
+            if (newTab) {
+              openWikiEntryEditor(nextId, { title });
+              return;
+            }
+            if (nextId === current.entryId) return; // self-link
+            push(nextId, title);
+          }}
+          onDeleted={() => closeEditor(editor.id)}
+          onOpenTaskBoard={openTaskBoard}
+        />
+      </section>
+    </ContainerSidebarLayout>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// VFS workspace & file editor tabs
+// ---------------------------------------------------------------------------
+
+function VfsWorkspaceBody({ editor }: EditorContext) {
+  const { t } = useTranslation(["workbench", "vfs"]);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [activeDir, setActiveDir] = useState("/");
+  useEditorSidebarToggle(editor.id, () => setSidebarOpen((open) => !open));
+  return (
+    <ContainerSidebarLayout
+      open={sidebarOpen}
+      onOpenChange={setSidebarOpen}
+      sidebarLabel={t("workbench:views.vfs")}
+      storageKey="autonomics.vfs.sidebar.width"
+      defaultWidth={260}
+      sidebar={<VfsSidebar onActiveDirChange={setActiveDir} />}
+    >
+      <div className="flex h-9 shrink-0 items-center gap-2 border-b px-2">
+        <Button
+          size="icon-sm"
+          variant={sidebarOpen ? "secondary" : "ghost"}
+          aria-label={t("workbench:commands.toggleSidebar")}
+          aria-pressed={sidebarOpen}
+          onClick={() => setSidebarOpen((open) => !open)}
+        >
+          <PanelLeft />
+        </Button>
+        <FolderTree className="size-4 text-muted-foreground" />
+        <span className="text-xs font-medium">{t("workbench:views.vfs")}</span>
+        <span className="truncate font-mono text-xs text-muted-foreground">{activeDir}</span>
+      </div>
+      <div className="grid min-h-0 flex-1 place-items-center p-8 text-center">
+        <div className="max-w-sm space-y-2">
+          <p className="text-sm font-medium">{t("vfs:sidebar.browserLabel")}</p>
+          <p className="font-mono text-xs text-muted-foreground">{activeDir}</p>
+        </div>
+      </div>
+    </ContainerSidebarLayout>
+  );
+}
+
+function VfsFileEditorTabBody({ editor }: EditorContext) {
+  const { t } = useTranslation("workbench");
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  useEditorSidebarToggle(editor.id, () => setSidebarOpen((open) => !open));
+  return (
+    <ContainerSidebarLayout
+      open={sidebarOpen}
+      onOpenChange={setSidebarOpen}
+      sidebarLabel={t("views.vfs")}
+      storageKey="autonomics.vfs.sidebar.width"
+      defaultWidth={260}
+      sidebar={<VfsSidebar />}
+    >
+      <VfsFileEditorBody
+        editor={editor}
+        headerStart={
+          <Button
+            size="icon-xs"
+            variant={sidebarOpen ? "secondary" : "ghost"}
+            aria-label={t("commands.toggleSidebar")}
+            aria-pressed={sidebarOpen}
+            title={t("commands.toggleSidebar")}
+            onClick={() => setSidebarOpen((open) => !open)}
+          >
+            <PanelLeft />
+          </Button>
+        }
       />
-    </section>
+    </ContainerSidebarLayout>
   );
 }
 
@@ -284,7 +578,6 @@ function WikiEntryEditorBody({ editor, tab }: EditorContext) {
 let registered = false;
 
 /** Idempotent registration; imported by the shell for side effects. */
-
 export function registerWorkbenchEditorKinds(): void {
   if (registered) return;
   registered = true;
@@ -294,6 +587,14 @@ export function registerWorkbenchEditorKinds(): void {
     openWikiEntryEditor(entryId, { title: options.title, mode: options.mode, forceNew: options.forceNew });
   });
 
+  registerEditorKind({
+    kind: "agents",
+    title: () => i18n.t("workbench:views.agents"),
+    name: () => "Agents",
+    icon: () => Bot,
+    body: AgentsWorkspaceBody,
+    mount: "keep-alive",
+  });
   registerEditorKind({
     kind: "agent",
     title: (editor) => leafName(String(editor.params.path ?? "")),
@@ -306,6 +607,14 @@ export function registerWorkbenchEditorKinds(): void {
     hideMode: "visibility",
   });
   registerEditorKind({
+    kind: "wiki",
+    title: () => i18n.t("workbench:views.wiki"),
+    name: () => "Wiki",
+    icon: () => BookOpen,
+    body: WikiWorkspaceBody,
+    mount: "keep-alive",
+  });
+  registerEditorKind({
     kind: "wiki-task-board",
     mount: "keep-alive",
     title: () => "任务看板",
@@ -314,7 +623,10 @@ export function registerWorkbenchEditorKinds(): void {
   });
   registerEditorKind({
     kind: "wiki-entry",
-    resource: editor => { const state = stateOf(editor); return `wiki:${state.stack[state.cursor]?.entryId ?? editor.params.entryId}`; },
+    resource: (editor) => {
+      const state = stateOf(editor);
+      return `wiki:${state.stack[state.cursor]?.entryId ?? editor.params.entryId}`;
+    },
     supportsMultipleViews: true,
     agentContext: (editor) => {
       const state = stateOf(editor);
@@ -323,7 +635,10 @@ export function registerWorkbenchEditorKinds(): void {
       const document = findWikiDocument(entryId);
       const title = document?.state.entry.title || current?.title || state.title;
       const demoDiagnostics = getEntryDemoDiagnostics(entryId);
-      return { title, entryId, mode: state.mode,
+      return {
+        title,
+        entryId,
+        mode: state.mode,
         ...(document ? boundedContextText(document.state.content) : {}),
         ...(demoDiagnostics.length ? { demoDiagnostics: JSON.stringify(demoDiagnostics) } : {}),
         scope: document ? "知识词条当前内容，包含未保存的修改（最多 24000 字符）" : "知识词条标识与阅读状态",
@@ -346,17 +661,27 @@ export function registerWorkbenchEditorKinds(): void {
       const id = state.stack[state.cursor]?.entryId ?? String(editor.params.entryId ?? "");
       const model = findWikiDocument(id);
       if (!model) return false;
-      const otherViews = allGroups(getWorkbenchState().groups).flatMap(([, group]) => group.editors).some(item => {
-        if (item.id === editor.id || item.kind !== "wiki-entry") return false;
-        const other = item.state as WikiEntryEditorState | null;
-        return (other?.stack[other.cursor]?.entryId ?? String(item.params.entryId ?? "")) === id && other?.mode === "edit";
-      });
+      const otherViews = allGroups(getWorkbenchState().groups)
+        .flatMap(([, group]) => group.editors)
+        .some((item) => {
+          if (item.id === editor.id || item.kind !== "wiki-entry") return false;
+          const other = item.state as WikiEntryEditorState | null;
+          return (
+            (other?.stack[other.cursor]?.entryId ?? String(item.params.entryId ?? "")) === id &&
+            other?.mode === "edit"
+          );
+        });
       if (otherViews) return false;
       if (model.state.saving) return true;
       if (!model.dirty) return false;
       if (!window.confirm(i18n.t("workbench:editorKinds.entryEditing"))) return true;
       const entry = model.state.entry;
-      model.update({ title: entry.title, alias: entry.alias.join(", "), tags: entry.tags.join(", "), content: entry.content });
+      model.update({
+        title: entry.title,
+        alias: entry.alias.join(", "),
+        tags: entry.tags.join(", "),
+        content: entry.content,
+      });
       return false;
     },
     commands: (editor) => [
@@ -373,9 +698,24 @@ export function registerWorkbenchEditorKinds(): void {
   });
   registerEditorKind({
     kind: "bibliography",
-    title: (editor) => ({ manuscripts: i18n.t("workbench:bibViews.manuscripts"), discover: i18n.t("workbench:bibViews.discover"), subscriptions: i18n.t("workbench:bibViews.subscriptions") }[String(editor.params.workspace)] ?? i18n.t("workbench:views.bibliography")),
-    name: (editor) => ({ manuscripts: "Manuscripts", discover: "Discover", subscriptions: "Subscriptions" }[String(editor.params.workspace)] ?? "Bibliography"),
-    icon: (editor) => ({ manuscripts: FileText, discover: Compass, subscriptions: Rss }[String(editor.params.workspace)] ?? Library),
+    title: (editor) =>
+      ({
+        manuscripts: i18n.t("workbench:bibViews.manuscripts"),
+        discover: i18n.t("workbench:bibViews.discover"),
+        subscriptions: i18n.t("workbench:bibViews.subscriptions"),
+      })[String(editor.params.workspace)] ?? i18n.t("workbench:views.bibliography"),
+    name: (editor) =>
+      ({
+        manuscripts: "Manuscripts",
+        discover: "Discover",
+        subscriptions: "Subscriptions",
+      })[String(editor.params.workspace)] ?? "Bibliography",
+    icon: (editor) =>
+      ({
+        manuscripts: FileText,
+        discover: Compass,
+        subscriptions: Rss,
+      })[String(editor.params.workspace)] ?? Library,
     body: BibliographyEditorBody,
     mount: "keep-alive",
   });
@@ -385,19 +725,33 @@ export function registerWorkbenchEditorKinds(): void {
     openBibliographyRecordEditor(spec.articleId);
   });
   registerEditorKind({
+    kind: "vfs",
+    title: () => i18n.t("workbench:views.vfs"),
+    name: () => "VFS",
+    icon: () => FolderTree,
+    body: VfsWorkspaceBody,
+    mount: "keep-alive",
+  });
+  registerEditorKind({
     kind: "vfs-file",
-    agentContext: (editor) => editorContextSnapshot(editor.id) ?? { path: String(editor.params.path ?? ""), scope: "文件标识（内容尚未加载）" },
+    agentContext: (editor) =>
+      editorContextSnapshot(editor.id) ?? {
+        path: String(editor.params.path ?? ""),
+        scope: "文件标识（内容尚未加载）",
+      },
     title: (editor) => {
       const path = String(editor.params.path ?? "");
       return path.split("/").filter(Boolean).pop() || path || i18n.t("workbench:editorKinds.file");
     },
     name: (editor) => String(editor.params.path ?? ""),
     icon: () => FileText,
-    body: VfsFileEditorBody,
+    body: VfsFileEditorTabBody,
     // keep-alive: loaded contents and unsaved drafts survive tab
     // switches; the dirty veto guards closing with unsaved edits.
     mount: "keep-alive",
-    confirmLeave: (editor) => Boolean((editor.state as { dirty?: boolean } | null)?.dirty) && !window.confirm(i18n.t("workbench:editorKinds.vfsDirty")),
+    confirmLeave: (editor) =>
+      Boolean((editor.state as { dirty?: boolean } | null)?.dirty) &&
+      !window.confirm(i18n.t("workbench:editorKinds.vfsDirty")),
   });
   registerEditorKind({
     kind: "config",
@@ -432,6 +786,15 @@ export function registerWorkbenchEditorKinds(): void {
   });
 
   registerEditorKind({
+    kind: "acp",
+    title: () => i18n.t("workbench:views.acp"),
+    name: () => "ACP",
+    icon: () => Terminal,
+    body: AcpWorkspaceBody,
+    mount: "keep-alive",
+  });
+
+  registerEditorKind({
     kind: "acp-harnesses",
     title: () => i18n.t("workbench:editorKinds.acpHarnesses"),
     name: () => "ACP Harnesses",
@@ -453,4 +816,3 @@ export function registerWorkbenchEditorKinds(): void {
     mount: "keep-alive",
   });
 }
-

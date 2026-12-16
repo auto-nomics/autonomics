@@ -10,6 +10,7 @@ description = "Autonomics desktop GUI"
 tauri-build = { version = "2.8.0", features = [] }
 
 [dependencies]
+autonomics-config = { path = "../../../crates/config" }
 manuscript-engine = { path = "../../../crates/manuscript-engine" }
 tauri = { version = "2.13.0", features = [] }
 tauri-plugin-dialog = "2.9.0"

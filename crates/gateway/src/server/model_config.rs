@@ -36,7 +36,10 @@ pub(crate) async fn put_provider(
     state.models.save_provider(&params).await.map_err(|error| {
         let status = match error {
             runtime::model_bootstrap::ModelStorageError::Message(_) => StatusCode::BAD_REQUEST,
-            runtime::model_bootstrap::ModelStorageError::Db(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            runtime::model_bootstrap::ModelStorageError::Db(_)
+            | runtime::model_bootstrap::ModelStorageError::Config(_) => {
+                StatusCode::INTERNAL_SERVER_ERROR
+            }
         };
         GatewayError::Status(status, error.to_string())
     })?;

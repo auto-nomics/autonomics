@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 
 const origin = 'http://127.0.0.1:1427';
-const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1427', '--strictPort'], { stdio: ['ignore', 'pipe', 'pipe'] });
+const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1427', '--strictPort', '--bypass-lock'], { stdio: ['ignore', 'pipe', 'pipe'] });
 let output = '';
 server.stdout.on('data', chunk => { output += chunk; });
 server.stderr.on('data', chunk => { output += chunk; });
@@ -109,14 +109,12 @@ try {
     await page.getByTitle('/root/beta').click();
     await assert.doesNotReject(() => page.getByText('beta prompt').waitFor({ state: 'visible' }));
 
-    // The sidebar drawer opens via edge swipe; drawer footer carries theme/logout.
-    await page.evaluate(() => {
-      const touch = (x, y) => new Touch({ identifier: 1, target: document.body, clientX: x, clientY: y });
-      const fire = (type, x, y) => document.dispatchEvent(new TouchEvent(type, { touches: [touch(x, y)], bubbles: true, cancelable: true }));
-      fire('touchstart', 10, 420); fire('touchmove', 180, 420);
-    });
+    // Mobile keeps the ActivityBar accessible at the top (including logout) and per-agent sidebar toggleable.
     await page.getByRole('button', { name: '退出登录' }).waitFor({ state: 'visible' });
-    await page.getByRole('button', { name: '收起侧栏' }).click();
+    await page.locator('[data-agent-workspace="/root/beta"]').getByRole('button', { name: '切换侧边栏' }).click();
+    await page.locator('aside[data-container-sidebar]').waitFor({ state: 'visible' });
+    await page.getByRole('button', { name: '收起侧栏' }).click({ position: { x: 340, y: 200 } });
+    await page.locator('aside[data-container-sidebar]').waitFor({ state: 'detached' });
 
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert.ok(overflow <= 0, `page must not scroll horizontally, overflow ${overflow}px`);

@@ -65,6 +65,11 @@ pub struct EutilsClient {
 }
 
 impl EutilsClient {
+    /// The HTTP client this source sends requests with.
+    pub fn http_client(&self) -> &Client {
+        &self.client
+    }
+
     /// Create a new client.
     ///
     /// * `tool`   – a short identifier for your software (no spaces).
@@ -79,6 +84,29 @@ impl EutilsClient {
             last_request: std::sync::Arc::new(Mutex::new(None)),
             base_url: None,
         }
+    }
+
+    /// Create a client over a caller-supplied `reqwest::Client`, so one
+    /// configured client (proxy, timeouts, user agent) is shared process-wide.
+    pub fn with_client(client: Client, tool: &str, email: &str, api_key: Option<&str>) -> Self {
+        Self {
+            client,
+            tool: tool.to_owned(),
+            email: email.to_owned(),
+            api_key: api_key.map(str::to_owned),
+            last_request: std::sync::Arc::new(Mutex::new(None)),
+            base_url: None,
+        }
+    }
+
+    /// `from_env` over a caller-supplied `reqwest::Client`.
+    pub fn from_env_with_client(client: Client) -> Self {
+        Self::with_client(
+            client,
+            &std::env::var("EUTILS_TOOL").unwrap_or_else(|_| "agentik".into()),
+            &std::env::var("EUTILS_EMAIL").unwrap_or_else(|_| "agentik@localhost".into()),
+            std::env::var("EUTILS_API_KEY").ok().as_deref(),
+        )
     }
 
     /// Override the endpoint on this client without changing process globals.

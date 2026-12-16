@@ -162,6 +162,7 @@ export function AcpSessionBody({
   contentClassName,
   composerClassName,
   emptyMessage,
+  headerStart = null,
   headerActions = null,
 }: {
   detail: SessionDetail;
@@ -173,6 +174,8 @@ export function AcpSessionBody({
   contentClassName?: string;
   composerClassName?: string;
   emptyMessage?: string;
+  /** Extra controls at the leading end of the status row. */
+  headerStart?: ReactNode;
   /** Extra controls at the trailing end of the status row. */
   headerActions?: ReactNode;
 }) {
@@ -290,6 +293,7 @@ export function AcpSessionBody({
     >
       {/* Same thin status row as `AgentWorkspace`. */}
       <div className="flex h-8 shrink-0 items-center gap-2 border-b px-1.5 text-xs text-muted-foreground">
+        {headerStart}
         {detail.live && (
           <Button
             size="icon-xs"
@@ -354,6 +358,7 @@ export function AcpSessionBody({
 
 export function AcpSessionView(props: {
   sessionId: string;
+  headerStart?: ReactNode;
   onTitleChange?: (title: string) => void;
 }) {
   const { t } = useTranslation("acp");
@@ -371,11 +376,18 @@ export function AcpSessionView(props: {
 
   if (!detail) {
     return (
-      <div className="grid min-h-0 flex-1 place-items-center px-6 text-sm text-muted-foreground">
-        {loading ? t("session.loading") : t("session.notFound")}
+      <div className="flex min-h-0 flex-1 flex-col">
+        {props.headerStart && (
+          <div className="flex h-8 shrink-0 items-center gap-2 border-b px-1.5 text-xs text-muted-foreground">
+            {props.headerStart}
+          </div>
+        )}
+        <div className="grid min-h-0 flex-1 place-items-center px-6 text-sm text-muted-foreground">
+          {loading ? t("session.loading") : t("session.notFound")}
+        </div>
       </div>
     );
   }
 
-  return <AcpSessionBody detail={detail} />;
+  return <AcpSessionBody detail={detail} headerStart={props.headerStart} />;
 }

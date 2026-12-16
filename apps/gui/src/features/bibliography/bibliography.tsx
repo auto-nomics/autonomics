@@ -2,7 +2,6 @@ import { ManuscriptsWorkspace } from "./manuscripts";
 import { AddToContext, useContextBasket } from "@/features/context/context-basket";
 import { articleContext } from "@/features/context/context-model";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -75,6 +74,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
+import { useTabSidebarToggle } from "@/app/workbench/editor-tab-api";
 import { SearchAssist, ColumnsPicker, readResultColumns, useQueryHistory } from "./search-assist";
 import { readSearchLocation, writeSearchLocation } from "./search-location";
 import { VirtualArticleList } from "./virtual-article-list";
@@ -484,24 +484,23 @@ function AttachmentTypeIcons({ summary }: { summary: AttachmentSummary }) {
 
 export type BibliographyWorkspace = "library" | "discover" | "subscriptions" | "manuscripts";
 
-// The workspace tabs live in the app sidebar; this component is controlled by
-// the selected workspace and only keeps the lazy-mount bookkeeping: a panel
-// is created on first visit, then stays mounted (hidden) so its state
-// survives navigation.
-export function BibliographyView({ workspace = "library", active = true, focusArticleId, focusNonce, sidebarSlot, externalSidebar = false, onOpenSidebar }: { workspace?: BibliographyWorkspace; active?: boolean; focusArticleId?: string | null; focusNonce?: number | null; sidebarSlot?: HTMLElement | null; externalSidebar?: boolean; onOpenSidebar?: () => void } = {}) {
+// Each bibliography workspace renders inside its own editor tab and
+// independently manages its own sidebar on demand. Lazy-mount bookkeeping
+// keeps visited workspaces alive if switched in standalone mounts.
+export function BibliographyView({ workspace = "library", active = true, focusArticleId, focusNonce }: { workspace?: BibliographyWorkspace; active?: boolean; focusArticleId?: string | null; focusNonce?: number | null } = {}) {
   const [mounted, setMounted] = useState<Set<BibliographyWorkspace>>(() => new Set([workspace]));
   useEffect(() => {
     setMounted(current => (current.has(workspace) ? current : new Set([...current, workspace])));
   }, [workspace]);
   return <div className="flex min-h-0 flex-1 flex-col">
-    {mounted.has("manuscripts") && <div hidden={workspace !== "manuscripts"} className={workspace === "manuscripts" ? "flex min-h-0 flex-1 flex-col" : "hidden"}><ManuscriptsWorkspace active={active && workspace === "manuscripts"} sidebarSlot={workspace === "manuscripts" && active ? sidebarSlot : null} externalSidebar={externalSidebar} onOpenSidebar={onOpenSidebar} /></div>}
-    {mounted.has("library") && <div hidden={workspace !== "library"} className={workspace === "library" ? "flex min-h-0 flex-1 flex-col" : "hidden"}><LibraryView focusArticleId={workspace === "library" ? focusArticleId ?? null : null} focusNonce={focusNonce} sidebarSlot={workspace === "library" ? sidebarSlot : null} externalSidebar={externalSidebar} onOpenSidebar={onOpenSidebar} /></div>}
+    {mounted.has("manuscripts") && <div hidden={workspace !== "manuscripts"} className={workspace === "manuscripts" ? "flex min-h-0 flex-1 flex-col" : "hidden"}><ManuscriptsWorkspace active={active && workspace === "manuscripts"} /></div>}
+    {mounted.has("library") && <div hidden={workspace !== "library"} className={workspace === "library" ? "flex min-h-0 flex-1 flex-col" : "hidden"}><LibraryView focusArticleId={workspace === "library" ? focusArticleId ?? null : null} focusNonce={focusNonce} active={active && workspace === "library"} /></div>}
     {mounted.has("discover") && <div hidden={workspace !== "discover"} className={workspace === "discover" ? "flex min-h-0 flex-1 flex-col" : "hidden"}><DiscoveryView /></div>}
-    {mounted.has("subscriptions") && <div hidden={workspace !== "subscriptions"} className={workspace === "subscriptions" ? "flex min-h-0 flex-1 flex-col" : "hidden"}><RssSubscriptions active={active && workspace === "subscriptions"} sidebarSlot={workspace === "subscriptions" ? sidebarSlot : null} externalSidebar={externalSidebar} onOpenSidebar={onOpenSidebar} /></div>}
+    {mounted.has("subscriptions") && <div hidden={workspace !== "subscriptions"} className={workspace === "subscriptions" ? "flex min-h-0 flex-1 flex-col" : "hidden"}><RssSubscriptions active={active && workspace === "subscriptions"} /></div>}
   </div>;
 }
 
-function LibraryView({ focusArticleId, focusNonce, sidebarSlot, externalSidebar, onOpenSidebar }: { focusArticleId?: string | null; focusNonce?: number | null; sidebarSlot?: HTMLElement | null; externalSidebar: boolean; onOpenSidebar?: () => void }) {
+function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArticleId?: string | null; focusNonce?: number | null; active?: boolean }) {
   const { t } = useTranslation("bibliography");
   const contextBasket = useContextBasket();
   const contextBasketRef = useRef(contextBasket);
@@ -613,6 +612,12 @@ function LibraryView({ focusArticleId, focusNonce, sidebarSlot, externalSidebar,
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const toggleLibrarySidebar = () => {
+    if (roomy) setSidebarOpen(open => !open);
+    else setLibraryOpen(open => !open);
+  };
+  useTabSidebarToggle(toggleLibrarySidebar, active);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [articleOffset, setArticleOffset] = useState(0);
   const [hasMoreArticles, setHasMoreArticles] = useState(false);
@@ -873,7 +878,6 @@ function LibraryView({ focusArticleId, focusNonce, sidebarSlot, externalSidebar,
   }, [focusArticleId, focusNonce]);
 
   const selectCollection = (collectionId: string | null) => {
-    if (externalSidebar) onOpenSidebar?.();
     if (collectionId === selectedCollection) return;
     requestSequence.current++;
     detailSequence.current++;
@@ -1211,8 +1215,20 @@ function LibraryView({ focusArticleId, focusNonce, sidebarSlot, externalSidebar,
     }
   };
 
+  useEffect(() => {
+    if (roomy || (!libraryOpen && !detailsOpen)) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (document.activeElement?.closest('[role="dialog"]')) return;
+      setLibraryOpen(false);
+      setDetailsOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [roomy, libraryOpen, detailsOpen]);
+
   return (
-    <div ref={libraryContainer} className={cn("relative isolate grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] overflow-hidden", roomy && (externalSidebar ? "grid-cols-[minmax(0,1fr)_336px] grid-rows-1" : "grid-cols-[216px_minmax(0,1fr)_336px] grid-rows-1"))}>
+    <div ref={libraryContainer} className={cn("relative isolate grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] overflow-hidden", roomy && (sidebarOpen ? "grid-cols-[216px_minmax(0,1fr)_336px] grid-rows-1" : "grid-cols-[minmax(0,1fr)_336px] grid-rows-1"))}>
       {transferMode && <LibraryTransferDialog mode={transferMode} articleIds={exportIds} collectionId={selectedCollection === "@unfiled" ? null : selectedCollection} onClose={() => setTransferMode(null)} onImported={() => { invalidateMetadata(); void loadLibrary(query); }} />}
       {duplicatesOpen && <DuplicateReview onClose={() => setDuplicatesOpen(false)} onMerged={() => { selectArticle(null); setCheckedIds([]); invalidateMetadata(); void loadLibrary(query); }} />}
       {organizingIds && <BatchOrganize ids={organizingIds} collections={collections} onClose={() => setOrganizingIds(null)} onChanged={() => { if (selectionRef.current && organizingIds.includes(selectionRef.current)) selectArticle(selectionRef.current); invalidateMetadata(); void loadLibrary(query); }} />}
@@ -1235,7 +1251,7 @@ function LibraryView({ focusArticleId, focusNonce, sidebarSlot, externalSidebar,
         if (membershipFailure) setError(membershipFailure);
       }} />}
       {advancedOpen && <AdvancedSearchBuilder query={queryDraft} expression={queryDraft === query ? expression : null} onClose={() => setAdvancedOpen(false)} onApply={(expr,text) => {setExpression(expr);setQuery(text);setQueryDraft(text);setAdvancedOpen(false);}} />}
-      {((!externalSidebar && libraryOpen) || detailsOpen) && (
+      {(libraryOpen || detailsOpen) && (
         <button
           type="button"
           aria-label={t("main.closePanel")}
@@ -1246,22 +1262,18 @@ function LibraryView({ focusArticleId, focusNonce, sidebarSlot, externalSidebar,
           className={cn("absolute inset-0 z-30 bg-[var(--scrim)] outline-none", roomy && "hidden")}
         />
       )}
-      {externalSidebar && sidebarSlot && createPortal(
-        <ScrollArea className="min-h-0 flex-1" contentClassName="p-1.5">
-          <CollectionTree collections={collections} selected={selectedCollection} total={libraryTotal} onSelect={selectCollection} onAction={collectionAction} />
-          <SavedSearches request={draftRequest} scopeLabel={scopeLabel} activeId={activeSavedId} disabled={indexEngine === "legacy" || (mode === "hybrid" && !topicDraft.trim())} onSelect={(search) => { onOpenSidebar?.(); applySavedSearch(search); }} onSaved={applySavedSearch} onDeleted={id => {if (id === activeSavedId) setActiveSavedId(null);}} />
-          <SearchIndexStatus onEngine={setIndexEngine} onSourceChange={() => {if (!loading && articleOffset <= 50) latestReload.current();else setUpdatesPending(true);}} />
-          <label className="mt-3 flex items-start gap-2 border-t px-2 py-3 text-xs text-muted-foreground"><input type="checkbox" checked={includeDescendants} onChange={e => setIncludeDescendants(e.target.checked)} />{t("main.showSubcollections")}</label>
-        </ScrollArea>, sidebarSlot,
-      )}
-      {!externalSidebar && <aside
+      {(!roomy || sidebarOpen) && <aside
+        data-container-sidebar=""
+        data-sidebar-mode={roomy ? "push" : "drawer"}
+        aria-hidden={!roomy && !libraryOpen ? true : undefined}
+        inert={!roomy && !libraryOpen ? true : undefined}
         className={cn(
           "relative flex min-h-0 flex-col overflow-hidden border-r bg-card",
           !roomy && "absolute top-0 bottom-0 left-0 z-[35] w-[min(88%,300px)] shadow-2xl transition-transform",
-          !roomy && !libraryOpen && "-translate-x-full",
+          !roomy && !libraryOpen && "-translate-x-full pointer-events-none",
         )}
       >
-        <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b px-3">
+        <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b px-3">
           <span className="text-xs font-semibold tracking-wide uppercase">{t("main.library")}</span>
           <div className="flex shrink-0 items-center gap-1">
             <Badge variant="secondary" aria-label={t("main.articlesInLibraryAria")} title={t("main.articlesInLibraryTitle")}>{libraryTotal.toLocaleString()}</Badge>
@@ -1276,7 +1288,7 @@ function LibraryView({ focusArticleId, focusNonce, sidebarSlot, externalSidebar,
             </Button>
           </div>
         </div>
-        <ScrollArea className="min-h-0 flex-1" contentClassName="p-1.5">
+        <ScrollArea className="min-h-0 flex-1">
           <CollectionTree collections={collections} selected={selectedCollection} total={libraryTotal} onSelect={selectCollection} onAction={collectionAction} />
           <SavedSearches request={draftRequest} scopeLabel={scopeLabel} activeId={activeSavedId} disabled={indexEngine === "legacy" || (mode === "hybrid" && !topicDraft.trim())} onSelect={applySavedSearch} onSaved={applySavedSearch} onDeleted={id => {if (id === activeSavedId) setActiveSavedId(null);}} />
           <SearchIndexStatus onEngine={setIndexEngine} onSourceChange={() => {if (!loading && articleOffset <= 50) latestReload.current();else setUpdatesPending(true);}} />
@@ -1288,10 +1300,10 @@ function LibraryView({ focusArticleId, focusNonce, sidebarSlot, externalSidebar,
         <div className="flex h-10 shrink-0 items-center gap-2 border-b px-2">
           <Button
             size="icon-sm"
-            variant="ghost"
+            variant={(roomy ? sidebarOpen : libraryOpen) ? "secondary" : "ghost"}
             aria-label={t("main.openLibrary")}
-            className={cn(!externalSidebar && roomy && "hidden")}
-            onClick={() => externalSidebar ? onOpenSidebar?.() : setLibraryOpen(true)}
+            aria-pressed={roomy ? sidebarOpen : libraryOpen}
+            onClick={toggleLibrarySidebar}
           >
             <PanelLeft />
           </Button>
@@ -1664,7 +1676,7 @@ function LibraryView({ focusArticleId, focusNonce, sidebarSlot, externalSidebar,
           void uploadFilesToArticle(selected, Array.from(event.dataTransfer.files));
         }}
       >
-        <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b px-3">
+        <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b px-3">
           <span className="min-w-0 truncate text-[13px] font-medium">
             {selected ? t("main.entryDetails") : t("main.bibliography")}
           </span>

@@ -135,6 +135,9 @@ pub struct RuntimeHost {
 impl RuntimeHost {
     /// Open shared infrastructure and create an empty agent network.
     pub async fn open(config: &RuntimeConfig) -> Result<Self> {
+        // The resolved `runtime.agent.tool_images` setting decides ahead
+        // of the ambient environment for every agent this host runs.
+        agentik_core::context::tool_images::set_tool_images_policy(&config.tool_images);
         tracing::info!("RuntimeHost::open: delegating to SharedInfra::open");
         // Single-writer guard before any database is opened. A second
         // process holding the same state dir fails fast here instead of

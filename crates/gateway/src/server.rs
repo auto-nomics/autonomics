@@ -5,6 +5,7 @@ mod acp;
 mod acp_mcp_skills;
 mod agents;
 mod auth;
+mod config;
 mod context;
 mod docs;
 mod error;

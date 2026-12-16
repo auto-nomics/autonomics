@@ -2,7 +2,7 @@ import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 const origin = 'http://127.0.0.1:1438';
-const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1438', '--strictPort']);
+const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1438', '--strictPort', '--bypass-lock']);
 let output = '', browser;
 server.stdout.on('data', v => output += v); server.stderr.on('data', v => output += v);
 const feed = { id: 'nature', version: 1, spec: { name: 'Nature Research', url: 'https://example.org/feed', enabled: true, interval_seconds: 3600, max_items_per_feed: 500 }, unread_count: 1, item_count: 1, last_success_ms: Date.now(), next_due_ms: Date.now() + 3600000 };
@@ -30,13 +30,15 @@ try {
   });
   await page.goto(origin, { waitUntil: "domcontentloaded", timeout: 60000 });
   await page.locator('main[data-workbench]').waitFor();
-  const open = async workspace => page.evaluate(async workspace => { const s = await import('/src/app/workbench/workbench-store.ts'); const id = s.openEditor({ kind: 'bibliography', params: { workspace } }); s.setSidebarCollapsed(false); return id; }, workspace);
+  assert.equal(await page.locator('[data-slot="workbench-sidebar"]').count(), 0, 'no unified workbench sidebar');
+  const open = async workspace => page.evaluate(async workspace => { const s = await import('/src/app/workbench/workbench-store.ts'); return s.openEditor({ kind: 'bibliography', params: { workspace } }); }, workspace);
   const rssId = await open('subscriptions');
-  const sidebar = page.locator('[data-slot="workbench-sidebar"]');
-  await sidebar.getByLabel('Feed list', { exact: true }).waitFor();
   const editor = page.getByRole('region', { name: 'RSS subscriptions', exact: true });
-  assert.equal(await editor.getByLabel('Feed list', { exact: true }).count(), 0);
-  for (const name of ['Refresh', 'Check all', 'Add feed']) { assert.equal(await sidebar.getByRole('button', { name, exact: true }).count(), 1); assert.equal(await editor.getByRole('button', { name, exact: true }).count(), 0); }
+  const sidebar = editor.locator('aside[data-container-sidebar][aria-label="Feed list"]');
+  await sidebar.waitFor();
+  for (const name of ['Refresh', 'Check all', 'Add feed']) {
+    assert.equal(await sidebar.getByRole('button', { name, exact: true }).count(), 1);
+  }
   await sidebar.locator('.rss-feed-select').filter({ hasText: 'Nature Research' }).click();
   await editor.getByRole('heading', { name: 'Nature Research', exact: true }).waitFor();
   await editor.getByLabel('Search loaded articles').fill('atlas');
@@ -45,32 +47,33 @@ try {
   await page.locator('[data-sonner-toast]').filter({ hasText: 'Imported “A new atlas' }).waitFor();
   assert.equal(await editor.locator('.rss-message').count(), 0);
   await sidebar.getByRole('button', { name: 'Check all', exact: true }).click();
+  // Ctrl+B toggles the focused RSS container's own sidebar independently.
+  await page.keyboard.press('Control+b');
+  await sidebar.waitFor({ state: 'detached' });
+  await page.keyboard.press('Control+b');
+  await sidebar.waitFor({ state: 'visible' });
+
   const libraryId = await open('library');
-  await sidebar.getByText('Research collection', { exact: true }).waitFor();
-  assert.equal(await sidebar.getByLabel('Feed list', { exact: true }).count(), 0);
+  await page.locator('aside[data-container-sidebar]:visible').getByText('Research collection', { exact: true }).waitFor();
   await page.evaluate(async id => (await import('/src/app/workbench/workbench-store.ts')).activateEditorById(id), rssId);
-  await sidebar.getByLabel('Feed list', { exact: true }).waitFor();
+  await sidebar.waitFor();
   assert.equal(await editor.getByLabel('Search loaded articles').inputValue(), 'atlas');
   await page.evaluate(async () => (await import("/src/lib/theme.ts")).setThemeMode("light"));
   await page.screenshot({ path: '/tmp/rss-workbench-light.png' });
   await page.evaluate(async () => (await import('/src/lib/theme.ts')).setThemeMode('dark'));
   await page.screenshot({ path: '/tmp/rss-workbench-dark.png' });
-  // Separate visible editor groups must not contribute duplicate sidebar trees.
+  // Split view lets Library and RSS each maintain their own independent sidebar;
+  // when RSS shrinks below its breakpoint it automatically switches to drawer mode.
   await page.evaluate(async id => { const s = await import('/src/app/workbench/workbench-store.ts'); s.activateEditorById(id); s.splitEditor(); }, libraryId);
-  await sidebar.getByText('Research collection', { exact: true }).waitFor();
-  assert.equal(await sidebar.getByLabel('Feed list', { exact: true }).count(), 0);
   await page.evaluate(async id => (await import('/src/app/workbench/workbench-store.ts')).activateEditorById(id), rssId);
-  await sidebar.getByLabel('Feed list', { exact: true }).waitFor();
-  assert.equal(await sidebar.getByText('Research collection', { exact: true }).count(), 0);
-  for (const width of [800, 390]) {
-    await page.setViewportSize({ width, height: 850 });
-    await editor.getByRole('button', { name: 'Show subscriptions sidebar' }).click();
-    await sidebar.getByRole('button', { name: 'Add feed', exact: true }).click();
-    await page.getByRole('dialog', { name: 'Add feed', exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-    await page.screenshot({ path: `/tmp/rss-workbench-${width}.png` });
-    assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
-  }
+  await page.setViewportSize({ width: 390, height: 850 });
+  await editor.getByRole('button', { name: 'Show subscriptions sidebar' }).click();
+  await sidebar.waitFor({ state: 'visible' });
+  assert.equal(await sidebar.getAttribute('data-sidebar-mode'), 'drawer');
+  await sidebar.getByRole('button', { name: 'Add feed', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Add feed', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
   assert.deepEqual(errors, []);
-  console.log('RSS workbench: sidebar ownership, actions, filter binding, toast, tab state, split focus, themes and mobile drawer passed');
+  console.log('RSS workbench: independent per-container push/drawer sidebar, Ctrl+B, actions, filter binding, toast, tab state, split view, themes and mobile passed');
 } finally { await browser?.close(); server.kill('SIGTERM'); }

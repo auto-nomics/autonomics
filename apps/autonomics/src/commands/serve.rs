@@ -388,8 +388,8 @@ async fn run_daemon_child(config: gateway::RuntimeConfig) -> color_eyre::Result<
     let shutdown = CancellationToken::new();
 
     let opts = DaemonOptions {
+        addr: config.gateway.bind_addr.clone(),
         config,
-        addr: gateway::daemon::env_addr(),
         env_token: gateway::daemon::env_token(),
         detach_stdio_on_ready: true,
     };
@@ -443,6 +443,13 @@ fn stabilize_daemon_cwd(config: &mut gateway::RuntimeConfig) -> color_eyre::Resu
     config.bib_db_path = absolute(&config.bib_db_path);
     config.app_db_path = absolute(&config.app_db_path);
     config.agent_db = absolute(&config.agent_db);
+    config.knowledge_db_path = absolute(&config.knowledge_db_path);
+    config.wiki_db_path = absolute(&config.wiki_db_path);
+    config.acp_db_path = absolute(&config.acp_db_path);
+    config.browser_download_dir = config
+        .browser_download_dir
+        .as_ref()
+        .map(|path| absolute(path));
     config.opengwas_cache_dir = config
         .opengwas_cache_dir
         .as_ref()

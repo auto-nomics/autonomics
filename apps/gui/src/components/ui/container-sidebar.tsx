@@ -1,0 +1,209 @@
+/**
+ * Per-container responsive collapsible sidebar layout.
+ *
+ * Adapts to its own container's width via ResizeObserver (not just viewport
+ * width), so split panes switch independently:
+ * - Wide container (>= drawerBreakpoint): push/docked mode beside content,
+ *   with a draggable width resizer.
+ * - Narrow container (< drawerBreakpoint): overlay drawer mode over content
+ *   with a dismissible scrim and Escape-to-close, so narrow panes are never
+ *   crushed by a docked sidebar.
+ */
+
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+import { cn } from "@/lib/utils";
+
+function readStoredWidth(
+  key: string | undefined,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  if (!key) return fallback;
+  try {
+    const parsed = Number(localStorage.getItem(key));
+    if (Number.isFinite(parsed)) {
+      return Math.round(Math.max(min, Math.min(max, parsed)));
+    }
+  } catch {
+    /* ignore storage errors */
+  }
+  return fallback;
+}
+
+export function ContainerSidebarLayout({
+  open,
+  onOpenChange,
+  sidebar,
+  sidebarLabel,
+  storageKey,
+  defaultWidth = 240,
+  minWidth = 180,
+  maxWidth = 480,
+  drawerBreakpoint = 720,
+  className,
+  children,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  sidebar: ReactNode;
+  sidebarLabel: string;
+  storageKey?: string;
+  defaultWidth?: number;
+  minWidth?: number;
+  maxWidth?: number;
+  /** Container width threshold (px) below which the sidebar switches from push to overlay drawer. */
+  drawerBreakpoint?: number;
+  className?: string;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation("workbench");
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [containerWidth, setContainerWidth] = useState<number>(() =>
+    typeof window !== "undefined" ? window.innerWidth : drawerBreakpoint,
+  );
+  const [width, setWidth] = useState(() =>
+    readStoredWidth(storageKey, defaultWidth, minWidth, maxWidth),
+  );
+
+  // Measure the container itself; ignore 0-width ticks from display:none
+  // keep-alive tabs so hidden tabs never falsely switch modes.
+  useLayoutEffect(() => {
+    const element = containerRef.current;
+    if (!element) return;
+    const initial = element.getBoundingClientRect().width;
+    if (initial > 0) setContainerWidth(initial);
+    const observer = new ResizeObserver(([entry]) => {
+      const next = entry?.contentRect.width ?? 0;
+      if (next > 0) setContainerWidth(next);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  const isDrawer = containerWidth < drawerBreakpoint;
+
+  // Auto-collapse when crossing from wide (push) into narrow (drawer) so
+  // splitting a pane or shrinking the window does not suddenly obscure the
+  // content with an overlay scrim. Manual opens while already narrow stay open.
+  const prevDrawerRef = useRef(isDrawer);
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
+  const openRef = useRef(open);
+  openRef.current = open;
+  useEffect(() => {
+    const wasDrawer = prevDrawerRef.current;
+    prevDrawerRef.current = isDrawer;
+    if (!wasDrawer && isDrawer && openRef.current) {
+      onOpenChangeRef.current(false);
+    }
+  }, [isDrawer]);
+
+  // Escape closes an open overlay drawer.
+  useEffect(() => {
+    if (!isDrawer || !open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (document.activeElement?.closest('[role="dialog"]')) return;
+      event.preventDefault();
+      onOpenChangeRef.current(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isDrawer, open]);
+
+  useEffect(() => {
+    if (!storageKey) return;
+    try {
+      localStorage.setItem(storageKey, String(width));
+    } catch {
+      /* ignore storage errors */
+    }
+  }, [storageKey, width]);
+
+  const clampWidth = (next: number) => {
+    const currentWidth = containerRef.current?.getBoundingClientRect().width ?? containerWidth;
+    const dynamicMax =
+      currentWidth && currentWidth > minWidth + 200
+        ? Math.min(maxWidth, currentWidth - 200)
+        : maxWidth;
+    return Math.round(Math.max(minWidth, Math.min(dynamicMax, next)));
+  };
+
+  const drawerWidth = Math.max(240, Math.min(320, width));
+
+  return (
+    <div
+      ref={containerRef}
+      data-sidebar-mode={isDrawer ? "drawer" : "push"}
+      className={cn("relative flex min-h-0 min-w-0 flex-1 overflow-hidden", className)}
+    >
+      {isDrawer && open && (
+        <button
+          type="button"
+          aria-label={t("sidebar.collapseAria")}
+          onClick={() => onOpenChange(false)}
+          className="absolute inset-0 z-30 bg-[var(--scrim)] outline-none"
+        />
+      )}
+
+      {open && (
+        <aside
+          aria-label={sidebarLabel}
+          data-container-sidebar=""
+          data-sidebar-mode={isDrawer ? "drawer" : "push"}
+          style={
+            isDrawer
+              ? { width: `min(82%, ${drawerWidth}px)` }
+              : { width, maxWidth: "calc(100% - 200px)" }
+          }
+          className={cn(
+            "flex min-h-0 flex-col border-r bg-sidebar text-sidebar-foreground",
+            isDrawer
+              ? "absolute inset-y-0 left-0 z-40 shadow-2xl"
+              : "relative shrink-0",
+          )}
+        >
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            {sidebar}
+          </div>
+          {!isDrawer && (
+            <div
+              role="separator"
+              aria-label={t("shell.resizeSidebar")}
+              aria-orientation="vertical"
+              aria-valuemin={minWidth}
+              aria-valuemax={maxWidth}
+              aria-valuenow={width}
+              tabIndex={0}
+              className="absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize touch-none focus-visible:outline-none after:absolute after:inset-y-0 after:left-1/2 after:w-px after:bg-transparent hover:after:bg-primary focus-visible:after:bg-primary"
+              onPointerDown={(event) => {
+                if (event.button !== 0) return;
+                event.preventDefault();
+                event.currentTarget.setPointerCapture(event.pointerId);
+              }}
+              onPointerMove={(event) => {
+                if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+                const aside = event.currentTarget.parentElement;
+                if (!aside) return;
+                setWidth(clampWidth(event.clientX - aside.getBoundingClientRect().left));
+              }}
+              onKeyDown={(event) => {
+                if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                event.preventDefault();
+                setWidth((current) =>
+                  clampWidth(current + (event.key === "ArrowRight" ? 12 : -12)),
+                );
+              }}
+            />
+          )}
+        </aside>
+      )}
+
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        {children}
+      </div>
+    </div>
+  );
+}

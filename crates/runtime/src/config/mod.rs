@@ -34,10 +34,15 @@
 //! For every field the resolution order is:
 //! 1. Explicitly set on the builder (`Builder::build()` copies it verbatim).
 //! 2. Environment variable named on the field's doc comment.
-//! 3. Hard-coded default.
+//! 3. The value stored in the unified configuration database
+//!    (`<state_dir>/config.db`, sections `runtime.*`).
+//! 4. Hard-coded default.
 //!
-//! `RuntimeConfig::resolve()` performs step 2→3; the builder performs
+//! `RuntimeConfig::resolve()` performs steps 2→4; the builder performs
 //! step 1 by letting the caller override the *entire* resolved config.
+//! Paths that locate the database itself (`state_dir`, `app_db_path`)
+//! are resolved from the builder and the environment only — the database
+//! cannot say where it is.
 
 mod builder;
 mod defaults;
@@ -46,13 +51,15 @@ mod runtime;
 
 pub use builder::RuntimeConfigBuilder;
 pub use defaults::{
-    ENV_ACP_DB, ENV_APP_DB, ENV_BIB_DB, ENV_BROWSER_DOWNLOAD_DIR, ENV_DATA_DIR,
+    ENV_ACP_DB, ENV_APP_DB, ENV_BIB_DB, ENV_BROWSER_DOWNLOAD_DIR, ENV_CONFIG_DB, ENV_DATA_DIR,
     ENV_GENERATE_MEMORY, ENV_HTTP_CONNECT_TIMEOUT_SECS, ENV_HTTP_PROXY,
     ENV_HTTP_REQUEST_TIMEOUT_SECS, ENV_HTTP_USER_AGENT, ENV_KNOWLEDGE_DB, ENV_OPENGWAS_CACHE_DIR,
     ENV_OPENGWAS_TOKEN, ENV_STATE_DIR, ENV_USE_MEMORY, ENV_WIKI_DB,
 };
-pub use prompt::{build_system_prompt, default_system_prompt, system_prompt, system_prompt_with_acp};
-pub use runtime::RuntimeConfig;
+pub use prompt::{
+    build_system_prompt, default_system_prompt, system_prompt, system_prompt_with_acp,
+};
+pub use runtime::{RuntimeConfig, install_oauth_settings};
 
 #[cfg(test)]
 mod tests;

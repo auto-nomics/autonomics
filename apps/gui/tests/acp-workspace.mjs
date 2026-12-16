@@ -453,9 +453,11 @@ try {
   await sessionView.locator('[data-slot="work-trigger"]').first().click();
   await sessionView.getByText('alpha <- 0.01').waitFor();
 
-  // Sidebar Session settings tab mounts AcpInspector with the shared AgentPlan and view toggles.
-  await page.getByRole('tab', { name: 'Session settings' }).click();
-  const inspector = page.locator('#acp-sidebar-overview');
+  // Open the session's own collapsible sidebar, then switch to Session settings to mount AcpInspector.
+  await sessionView.getByRole('button', { name: 'Toggle side bar' }).click();
+  const visibleSidebar = page.locator('aside[data-container-sidebar]:visible').first();
+  await visibleSidebar.getByRole('tab', { name: 'Session settings' }).click();
+  const inspector = visibleSidebar.locator('#acp-sidebar-overview');
   await inspector.getByText('0 / 1 completed').waitFor();
   await inspector.getByText('Run differential expression script').waitFor();
   await inspector.getByText('Collapse thinking').waitFor();

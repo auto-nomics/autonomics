@@ -7,7 +7,7 @@
  * tab-close veto can guard unsaved edits.
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { boundedContextText, useEditorContextSnapshot } from "@/app/workbench/editor-context-snapshots";
 import { FileText, Lock, RotateCw, Save } from "lucide-react";
@@ -23,7 +23,7 @@ type Load =
   | { state: "image" }
   | { state: "binary" };
 
-export function VfsFileEditorBody({ editor }: { editor: EditorRef }) {
+export function VfsFileEditorBody({ editor, headerStart }: { editor: EditorRef; headerStart?: ReactNode }) {
   const { t } = useTranslation("vfs");
   const path = String(editor.params.path ?? "");
   const readOnly = Boolean(editor.params.readOnly);
@@ -130,6 +130,7 @@ export function VfsFileEditorBody({ editor }: { editor: EditorRef }) {
       }}
     >
       <header className="flex items-center gap-2 border-b px-4 py-2 text-sm">
+        {headerStart}
         <FileText className="size-4 shrink-0 text-primary" />
         <span className="min-w-0 flex-1 truncate font-mono text-xs" title={path} data-vfs-file-path={path}>{path}{dirty ? " •" : ""}</span>
         {readOnly && (

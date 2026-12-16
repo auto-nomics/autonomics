@@ -229,15 +229,15 @@ impl GeminiOAuthClientConfig {
     #[must_use]
     pub fn from_env() -> Self {
         Self {
-            client_id: std::env::var(ENV_CUSTOM_CLIENT_ID)
+            client_id: crate::oauth_settings::var(ENV_CUSTOM_CLIENT_ID)
                 .unwrap_or_default()
                 .trim()
                 .to_string(),
-            client_secret: std::env::var(ENV_CUSTOM_CLIENT_SECRET)
+            client_secret: crate::oauth_settings::var(ENV_CUSTOM_CLIENT_SECRET)
                 .unwrap_or_default()
                 .trim()
                 .to_string(),
-            scopes: std::env::var(ENV_CUSTOM_SCOPES)
+            scopes: crate::oauth_settings::var(ENV_CUSTOM_SCOPES)
                 .unwrap_or_default()
                 .trim()
                 .to_string(),
@@ -278,7 +278,7 @@ pub fn capabilities_from_env() -> GeminiOAuthCapabilities {
 }
 
 fn builtin_client_secret() -> String {
-    if let Ok(v) = std::env::var(ENV_CLI_CLIENT_SECRET) {
+    if let Some(v) = crate::oauth_settings::var(ENV_CLI_CLIENT_SECRET) {
         let trimmed = v.trim();
         if !trimmed.is_empty() {
             return trimmed.to_string();
@@ -289,7 +289,7 @@ fn builtin_client_secret() -> String {
 
 /// 内置 Antigravity OAuth client_secret（可用 `ANTIGRAVITY_OAUTH_CLIENT_SECRET` 覆盖）。
 fn builtin_antigravity_client_secret() -> String {
-    if let Ok(v) = std::env::var(ENV_ANTIGRAVITY_CLIENT_SECRET) {
+    if let Some(v) = crate::oauth_settings::var(ENV_ANTIGRAVITY_CLIENT_SECRET) {
         let trimmed = v.trim();
         if !trimmed.is_empty() {
             return trimmed.to_string();
@@ -315,8 +315,7 @@ pub fn resolve_effective_oauth(
     let mut effective = match oauth_type {
         // Antigravity 登录类型：固定使用内置 Antigravity OAuth 客户端与其官方回调页。
         GeminiOAuthType::Antigravity => GeminiOAuthClientConfig {
-            client_id: std::env::var(ENV_ANTIGRAVITY_CLIENT_ID)
-                .ok()
+            client_id: crate::oauth_settings::var(ENV_ANTIGRAVITY_CLIENT_ID)
                 .map(|v| v.trim().to_string())
                 .filter(|v| !v.is_empty())
                 .unwrap_or_else(|| antigravity_client_id().to_string()),

@@ -3,6 +3,9 @@
 
 use std::path::PathBuf;
 
+use autonomics_config::{
+    RuntimeGatewayConfig, RuntimeHttpConfig, RuntimeOAuthConfig, RuntimeTectonicConfig,
+};
 use bib_base::BibHttpOptions;
 
 use super::builder::RuntimeConfigBuilder;
@@ -148,6 +151,11 @@ pub struct RuntimeConfig {
     #[serde(default = "default_agent_idle_ttl")]
     pub agent_idle_ttl: Option<std::time::Duration>,
 
+    /// Whether tool-returned images are re-attached for the model:
+    /// `auto` (only for vision models), `always` or `never`.
+    #[serde(default = "default_tool_images")]
+    pub tool_images: String,
+
     // ── HTTP client (shared via `BibShared`) ─────────────────────────
     /// Configuration for the process-wide `reqwest::Client` used by
     /// every literature source (PubMed / arXiv / bioRxiv) and by the
@@ -156,6 +164,16 @@ pub struct RuntimeConfig {
     /// [`ENV_HTTP_REQUEST_TIMEOUT_SECS`], and [`ENV_HTTP_PROXY`].
     #[serde(default)]
     pub bib_http: BibHttpOptions,
+    /// Embedded manuscript compiler settings (`runtime.tectonic`).
+    #[serde(default)]
+    pub tectonic: RuntimeTectonicConfig,
+    /// Daemon listen address (`runtime.gateway`).
+    #[serde(default)]
+    pub gateway: RuntimeGatewayConfig,
+    /// Provider sign-in client settings (`runtime.oauth`). Secrets are
+    /// opened; never log or serialize this field to an untrusted sink.
+    #[serde(default)]
+    pub oauth: RuntimeOAuthConfig,
     /// Central resource downloader policy, transport limits, and object-store
     /// profiles. Defaults to deny-all network sources.
     #[serde(default)]
@@ -170,6 +188,10 @@ impl Default for RuntimeConfig {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_tool_images() -> String {
+    "auto".to_string()
 }
 
 /// Serde default for [`RuntimeConfig::agent_idle_ttl`]: 15 minutes.
@@ -245,8 +267,29 @@ impl RuntimeConfig {
 
         let app_db_path = base
             .and_then(|b| b.app_db_path.clone())
+            .or_else(|| env_path(ENV_CONFIG_DB))
             .or_else(|| env_path(ENV_APP_DB))
             .unwrap_or_else(|| state_dir.join(DEFAULT_APP_DB));
+
+        // The unified configuration database, when it exists. It is opened
+        // read-mostly here (opening it also completes any pending
+        // migration); a database that cannot be opened is reported and
+        // skipped so a broken one degrades to env + defaults for the
+        // non-secret settings rather than blocking every front-end.
+        // The daemon and the model store still fail hard on it.
+        let config_db = open_config_db(&app_db_path);
+        let section = |namespace: &str| -> Option<autonomics_config::Resolved> {
+            config_db
+                .as_ref()
+                .and_then(|store| store.resolve(namespace, None).ok())
+        };
+        let http = section("runtime.http");
+        let memory = section("runtime.memory");
+        let agent = section("runtime.agent");
+        let tectonic = section("runtime.tectonic");
+        let gateway = section("runtime.gateway");
+        let oauth = section("runtime.oauth");
+        let agent_field = |name: &str| agent.as_ref().and_then(|r| r.values.get(name).cloned());
 
         let agent_db = base
             .and_then(|b| b.agent_db.clone())
@@ -269,7 +312,10 @@ impl RuntimeConfig {
 
         let browser_download_dir = base
             .and_then(|b| b.browser_download_dir.clone())
-            .or_else(|| env_path(ENV_BROWSER_DOWNLOAD_DIR));
+            .or_else(|| env_path(ENV_BROWSER_DOWNLOAD_DIR))
+            .or_else(|| {
+                agent_field("browser_download_dir").and_then(|v| v.as_str().map(PathBuf::from))
+            });
         let name = base
             .and_then(|b| b.name.clone())
             .unwrap_or_else(|| "default".to_string());
@@ -327,21 +373,51 @@ impl RuntimeConfig {
             enable_rcsb: resolve_flag(base, |b| b.enable_rcsb, true),
             enable_string: resolve_flag(base, |b| b.enable_string, true),
             enable_kegg: resolve_flag(base, |b| b.enable_kegg, true),
-            browser_no_sandbox: resolve_flag(base, |b| b.browser_no_sandbox, false),
-            browser_headless: resolve_flag(base, |b| b.browser_headless, true),
+            browser_no_sandbox: resolve_flag(
+                base,
+                |b| b.browser_no_sandbox,
+                agent_bool(&agent_field, "browser_no_sandbox").unwrap_or(false),
+            ),
+            browser_headless: resolve_flag(
+                base,
+                |b| b.browser_headless,
+                agent_bool(&agent_field, "browser_headless").unwrap_or(true),
+            ),
             browser_download_dir,
             use_memory: resolve_env_flag(base.and_then(|b| b.use_memory), ENV_USE_MEMORY)
+                .or(section_bool(&memory, "use_memory"))
                 .unwrap_or(true),
             generate_memory: resolve_env_flag(
                 base.and_then(|b| b.generate_memory),
                 ENV_GENERATE_MEMORY,
             )
+            .or(section_bool(&memory, "generate_memory"))
             .unwrap_or(true),
             embedding: base.and_then(|b| b.embedding.clone()).unwrap_or_default(),
-            agent_idle_ttl: base
-                .and_then(|b| b.agent_idle_ttl)
-                .or_else(default_agent_idle_ttl),
-            bib_http: resolve_bib_http(base),
+            agent_idle_ttl: base.and_then(|b| b.agent_idle_ttl).or_else(|| {
+                match agent_field("idle_ttl_secs").and_then(|v| v.as_u64()) {
+                    // `0` stored means "never passivate".
+                    Some(0) => None,
+                    Some(secs) => Some(std::time::Duration::from_secs(secs)),
+                    None => default_agent_idle_ttl(),
+                }
+            }),
+            tool_images: agent_field("tool_images")
+                .and_then(|v| v.as_str().map(str::to_string))
+                .unwrap_or_else(default_tool_images),
+            bib_http: resolve_bib_http(base, http.as_ref()),
+            tectonic: tectonic
+                .as_ref()
+                .and_then(|r| r.typed().ok())
+                .unwrap_or_default(),
+            gateway: gateway
+                .as_ref()
+                .and_then(|r| r.typed().ok())
+                .unwrap_or_default(),
+            oauth: oauth
+                .as_ref()
+                .and_then(|r| r.typed().ok())
+                .unwrap_or_default(),
             downloader: base.and_then(|b| b.downloader.clone()).unwrap_or_default(),
         }
     }
@@ -360,7 +436,7 @@ impl RuntimeConfig {
              bib: {}, opengwas: {}, \
              opentargets: {}, gwascatalog: {}, chembl: {}, rcsb: {}, string: {}, kegg: {}, \
              browser_headless: {}, browser_no_sandbox: {}, \
-             browser_download_dir: {} }}",
+             browser_download_dir: {}, tool_images: {} }}",
             self.name,
             self.data_dir.display(),
             self.state_dir.display(),
@@ -381,43 +457,121 @@ impl RuntimeConfig {
                 .as_ref()
                 .map(|path| path.display().to_string())
                 .unwrap_or_else(|| "<state_dir>/browser-downloads".to_string()),
+            self.tool_images,
         )
     }
 }
-/// Resolve [`BibHttpOptions`] from the builder overlay + environment
-/// variables. Builder-explicit fields win; otherwise env vars fill in;
-/// otherwise everything stays `None` (i.e. the default applied by
-/// [`BibHttpOptions::apply_to`]).
-fn resolve_bib_http(base: Option<&RuntimeConfigBuilder>) -> BibHttpOptions {
-    let overlay = base.and_then(|b| b.bib_http.clone());
-    let env_user_agent = std::env::var(ENV_HTTP_USER_AGENT).ok();
-    let env_connect = std::env::var(ENV_HTTP_CONNECT_TIMEOUT_SECS)
-        .ok()
-        .and_then(|s| s.parse::<u64>().ok())
-        .map(std::time::Duration::from_secs);
-    let env_request = std::env::var(ENV_HTTP_REQUEST_TIMEOUT_SECS)
-        .ok()
-        .and_then(|s| s.parse::<u64>().ok())
-        .map(std::time::Duration::from_secs);
-    let env_proxy = std::env::var(ENV_HTTP_PROXY).ok();
+fn section_bool(section: &Option<autonomics_config::Resolved>, field: &str) -> Option<bool> {
+    section
+        .as_ref()
+        .and_then(|r| r.values.get(field))
+        .and_then(serde_json::Value::as_bool)
+}
 
+fn agent_bool(field: &dyn Fn(&str) -> Option<serde_json::Value>, name: &str) -> Option<bool> {
+    field(name).as_ref().and_then(serde_json::Value::as_bool)
+}
+
+/// Open the configuration database if it exists. A database holding sealed
+/// secrets without its key is reported and treated as absent here; the
+/// model store refuses it outright when the daemon starts.
+fn open_config_db(app_db_path: &std::path::Path) -> Option<autonomics_config::ConfigStore> {
+    if !app_db_path.exists() {
+        return None;
+    }
+    match autonomics_config::ConfigStore::open(app_db_path) {
+        Ok(store) => Some(store),
+        Err(error) => {
+            tracing::warn!(
+                db = %app_db_path.display(),
+                %error,
+                "configuration database unavailable; using environment variables and defaults"
+            );
+            None
+        }
+    }
+}
+
+/// Resolve [`BibHttpOptions`] from the builder overlay and the
+/// `runtime.http` section (environment variable over the stored value).
+/// Builder-explicit fields win; a field the builder leaves unset takes the
+/// section's value when the environment or the database sets one, and
+/// stays `None` otherwise (i.e. the default applied by
+/// [`BibHttpOptions::apply_to`]).
+fn resolve_bib_http(
+    base: Option<&RuntimeConfigBuilder>,
+    http: Option<&autonomics_config::Resolved>,
+) -> BibHttpOptions {
+    let overlay = base.and_then(|b| b.bib_http.clone());
+    // Only a field the environment or the database actually sets is
+    // carried over, so the client builder keeps applying its own defaults.
+    let set = |name: &str| -> Option<serde_json::Value> {
+        http.filter(|r| {
+            r.origins
+                .get(name)
+                .is_some_and(|o| o.source != autonomics_config::ConfigSource::Default)
+        })
+        .and_then(|r| r.values.get(name).cloned())
+    };
+    let text = |name: &str| set(name).and_then(|v| v.as_str().map(str::to_string));
+    let secs = |name: &str| {
+        set(name)
+            .and_then(|v| v.as_u64())
+            .map(std::time::Duration::from_secs)
+    };
     BibHttpOptions {
         user_agent: overlay
             .as_ref()
             .and_then(|o| o.user_agent.clone())
-            .or(env_user_agent),
+            .or_else(|| text("user_agent")),
         connect_timeout: overlay
             .as_ref()
             .and_then(|o| o.connect_timeout)
-            .or(env_connect),
+            .or_else(|| secs("connect_timeout_secs")),
         request_timeout: overlay
             .as_ref()
             .and_then(|o| o.request_timeout)
-            .or(env_request),
+            .or_else(|| secs("request_timeout_secs")),
         proxy_url: overlay
             .as_ref()
             .and_then(|o| o.proxy_url.clone())
-            .or(env_proxy),
-        accept_invalid_certs: overlay.as_ref().and_then(|o| o.accept_invalid_certs),
+            .or_else(|| text("proxy_url")),
+        accept_invalid_certs: overlay
+            .as_ref()
+            .and_then(|o| o.accept_invalid_certs)
+            .or_else(|| set("accept_invalid_certs").and_then(|v| v.as_bool())),
     }
+}
+
+/// Hand the resolved provider sign-in settings to the agent SDK, ahead of
+/// the environment variables they were read from. Called once by the host
+/// that owns the configuration.
+pub fn install_oauth_settings(oauth: &RuntimeOAuthConfig) {
+    let settings = [
+        (
+            "OPENAI_CALLBACK_ADDR",
+            Some(oauth.openai_callback_addr.clone()),
+        ),
+        ("GEMINI_OAUTH_CLIENT_ID", oauth.gemini_client_id.clone()),
+        (
+            "GEMINI_OAUTH_CLIENT_SECRET",
+            oauth.gemini_client_secret.clone(),
+        ),
+        ("GEMINI_OAUTH_SCOPES", oauth.gemini_scopes.clone()),
+        (
+            "GEMINI_CLI_OAUTH_CLIENT_SECRET",
+            oauth.gemini_cli_client_secret.clone(),
+        ),
+        (
+            "ANTIGRAVITY_OAUTH_CLIENT_ID",
+            oauth.antigravity_client_id.clone(),
+        ),
+        (
+            "ANTIGRAVITY_OAUTH_CLIENT_SECRET",
+            oauth.antigravity_client_secret.clone(),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(var, value)| value.map(|value| (var.to_string(), value)));
+    agentik_sdk::oauth_settings::set(settings.collect());
 }

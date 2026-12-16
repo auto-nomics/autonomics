@@ -235,3 +235,128 @@ fn bib_http_env_user_agent_override() {
         std::env::remove_var(ENV_HTTP_USER_AGENT);
     }
 }
+
+/// `config.db` sits between the environment and the built-in defaults.
+#[test]
+fn stored_sections_apply_when_nothing_overrides_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("config.db");
+    autonomics_config::ConfigStore::open(&db)
+        .unwrap()
+        .set_field(
+            "runtime.http",
+            "proxy_url",
+            serde_json::json!("http://stored:1"),
+        )
+        .unwrap();
+    autonomics_config::ConfigStore::open(&db)
+        .unwrap()
+        .set_field("runtime.agent", "tool_images", serde_json::json!("never"))
+        .unwrap();
+    autonomics_config::ConfigStore::open(&db)
+        .unwrap()
+        .set_field(
+            "runtime.gateway",
+            "bind_addr",
+            serde_json::json!("127.0.0.1:9999"),
+        )
+        .unwrap();
+    let cfg = RuntimeConfig::builder().app_db_path(db).build();
+    assert_eq!(cfg.bib_http.proxy_url.as_deref(), Some("http://stored:1"));
+    assert_eq!(cfg.tool_images, "never");
+    assert_eq!(cfg.gateway.bind_addr, "127.0.0.1:9999");
+    // A field neither the environment nor the database sets stays unset,
+    // so the client builder's own default still applies.
+    assert!(cfg.bib_http.user_agent.is_none());
+    assert!(cfg.bib_http.connect_timeout.is_none());
+    assert_eq!(
+        cfg.agent_idle_ttl,
+        Some(std::time::Duration::from_secs(900))
+    );
+}
+
+#[test]
+fn environment_and_builder_win_over_the_stored_value() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("config.db");
+    let store = autonomics_config::ConfigStore::open(&db).unwrap();
+    store
+        .set_field(
+            "runtime.http",
+            "proxy_url",
+            serde_json::json!("http://stored:1"),
+        )
+        .unwrap();
+    let _guard = BIB_HTTP_ENV_LOCK.lock().unwrap();
+    unsafe {
+        std::env::set_var(ENV_HTTP_PROXY, "http://env:2");
+    }
+    let cfg = RuntimeConfig::builder().app_db_path(db.clone()).build();
+    assert_eq!(cfg.bib_http.proxy_url.as_deref(), Some("http://env:2"));
+    unsafe {
+        std::env::remove_var(ENV_HTTP_PROXY);
+    }
+    let explicit = RuntimeConfig::builder()
+        .app_db_path(db)
+        .bib_http(BibHttpOptions {
+            proxy_url: Some("http://builder:3".into()),
+            ..BibHttpOptions::default()
+        })
+        .build();
+    assert_eq!(
+        explicit.bib_http.proxy_url.as_deref(),
+        Some("http://builder:3")
+    );
+}
+
+#[test]
+fn a_stored_idle_ttl_of_zero_disables_passivation() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("config.db");
+    autonomics_config::ConfigStore::open(&db)
+        .unwrap()
+        .set_field("runtime.agent", "idle_ttl_secs", serde_json::json!(0))
+        .unwrap();
+    assert_eq!(
+        RuntimeConfig::builder()
+            .app_db_path(db)
+            .build()
+            .agent_idle_ttl,
+        None
+    );
+}
+
+#[test]
+fn a_missing_database_leaves_everything_at_env_and_defaults() {
+    let cfg = RuntimeConfig::builder()
+        .app_db_path(
+            tempfile::tempdir()
+                .unwrap()
+                .path()
+                .join("not-created-yet.db"),
+        )
+        .build();
+    assert_eq!(cfg.tool_images, "auto");
+    assert_eq!(cfg.gateway.bind_addr, "127.0.0.1:8765");
+    assert!(cfg.bib_http.proxy_url.is_none());
+}
+
+#[test]
+fn a_database_without_its_key_is_reported_and_skipped() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("config.db");
+    autonomics_config::ConfigStore::open(&db)
+        .unwrap()
+        .set_field(
+            "runtime.oauth",
+            "gemini_client_secret",
+            serde_json::json!("s"),
+        )
+        .unwrap();
+    std::fs::remove_file(dir.path().join("config.key")).unwrap();
+    // The setting layer degrades to defaults; the model store is what
+    // refuses such a database outright.
+    let cfg = RuntimeConfig::builder().app_db_path(db.clone()).build();
+    assert!(cfg.oauth.gemini_client_secret.is_none());
+    assert!(crate::model_bootstrap::SqliteModelStorage::open(&db).is_err());
+}

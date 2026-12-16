@@ -85,6 +85,11 @@ impl Default for S2Client {
 }
 
 impl S2Client {
+    /// The HTTP client this source sends requests with.
+    pub fn http_client(&self) -> &Client {
+        &self.client
+    }
+
     /// Create a new client with default settings (no API key).
     pub fn new() -> Self {
         Self::with_client(

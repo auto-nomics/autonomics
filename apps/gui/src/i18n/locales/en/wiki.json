@@ -63,7 +63,6 @@
     "editMetaDescription": "The title, aliases and tags belong to the entry; its body is edited in the cells.",
     "properties": "Properties",
     "toggleProperties": "Toggle entry properties",
-    "infoDrawerButton": "Properties & links",
     "infoDrawerTitle": "Properties, links & history",
     "storedDrawerButton": "Stored ({{count}})",
     "storedDrawerTitle": "Stored cards ({{count}})",

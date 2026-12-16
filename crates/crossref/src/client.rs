@@ -225,6 +225,11 @@ impl Default for CrossrefClient {
 }
 
 impl CrossrefClient {
+    /// The HTTP client this source sends requests with.
+    pub fn http_client(&self) -> &Client {
+        &self.client
+    }
+
     pub fn has_api_token(&self) -> bool {
         self.bearer_token.is_some()
     }

@@ -79,7 +79,9 @@ export function useAcpState(): AcpStoreState {
 
 export function useAcpPendingPermissionCount(): number {
   const snap = useAcpState();
-  return snap.sessions.reduce((sum, s) => sum + (s.pending_permissions_count || 0), 0);
+  return Array.isArray(snap.sessions)
+    ? snap.sessions.reduce((sum, s) => sum + (s.pending_permissions_count || 0), 0)
+    : 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -130,9 +132,9 @@ export async function refreshAcpOverview(options: { silent?: boolean } = {}): Pr
         loaded: true,
         loading: false,
         error: null,
-        presets,
-        harnesses,
-        sessions,
+        presets: Array.isArray(presets) ? presets : [],
+        harnesses: Array.isArray(harnesses) ? harnesses : [],
+        sessions: Array.isArray(sessions) ? sessions : [],
       });
     } catch (cause) {
       if (options.silent) return;

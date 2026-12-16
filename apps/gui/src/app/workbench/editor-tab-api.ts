@@ -1,6 +1,7 @@
-import { createContext, useContext, useSyncExternalStore } from "react";
+import { createContext, useContext, useEffect, useRef, useSyncExternalStore } from "react";
 import { editorKind } from "./editor-registry";
 import { clearEditorSelection } from "./editor-selection";
+import { registerEditorSidebarToggle } from "./sidebar-toggle-registry";
 import {
   allGroups,
   closeEditor,
@@ -107,4 +108,17 @@ export function useEditorTab(): EditorTabApi {
   const api = useContext(EditorTabContext);
   if (!api) throw new Error("useEditorTab must be used inside an EditorTabProvider");
   return api;
+}
+
+/** Register this container's sidebar toggle for the active workbench tab (Ctrl+B).
+ *  Safe no-op when rendered outside a workbench tab (e.g. standalone test mounts). */
+export function useTabSidebarToggle(toggle: () => void, enabled = true): void {
+  const tab = useOptionalEditorTab();
+  const toggleRef = useRef(toggle);
+  toggleRef.current = toggle;
+
+  useEffect(() => {
+    if (!enabled || !tab?.id) return;
+    return registerEditorSidebarToggle(tab.id, () => toggleRef.current());
+  }, [tab?.id, enabled]);
 }

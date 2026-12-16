@@ -136,6 +136,7 @@ fn main() -> color_eyre::Result<()> {
             runtime.block_on(commands::bib::run_bib(bib))
         }
         Some(Command::Run(args)) => commands::run::run_headless(args),
+        Some(Command::Config(args)) => commands::config::run_config(args),
         // Serve and Mcp were taken above before init_frontend_logging.
         Some(Command::Serve(_)) | Some(Command::Mcp(_)) => {
             unreachable!("dispatched before init_frontend_logging")

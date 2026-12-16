@@ -14,6 +14,7 @@ const server = spawn(
     "--port",
     "1444",
     "--strictPort",
+    "--bypass-lock",
   ],
   { stdio: ["ignore", "pipe", "pipe"] },
 );
@@ -160,7 +161,7 @@ try {
   const rail = page.getByRole("navigation", { name: "工作台活动栏" });
   await rail.getByRole("button", { name: "Bibliography", exact: true }).click();
   await page
-    .locator("aside[data-slot=workbench-sidebar]")
+    .locator("aside[data-container-sidebar]:visible")
     .getByRole("tree", { name: "Collections" })
     .waitFor();
   await rail.getByRole("button", { name: "Manuscripts", exact: true }).click();
@@ -172,16 +173,25 @@ try {
       .getAttribute("aria-current"),
     "page",
   );
-  await page
-    .locator("aside[data-slot=workbench-sidebar]")
-    .waitFor({ state: "hidden" });
   await page.getByRole("button", { name: /A research manuscript/ }).click();
   await page.getByRole("textbox", { name: "LaTeX source main.tex" }).waitFor();
+  // Manuscript container owns its own collapsible files sidebar.
+  await page
+    .locator(".manuscript-workspace aside[data-container-sidebar]")
+    .waitFor({ state: "visible" });
+  await page.keyboard.press("Control+b");
+  await page
+    .locator(".manuscript-workspace aside[data-container-sidebar]")
+    .waitFor({ state: "detached" });
+  await page.keyboard.press("Control+b");
+  await page
+    .locator(".manuscript-workspace aside[data-container-sidebar]")
+    .waitFor({ state: "visible" });
   mkdirSync("test-results", { recursive: true });
   await page.screenshot({ path: "test-results/manuscripts-shell.png" });
   await rail.getByRole("button", { name: "Bibliography", exact: true }).click();
   await page
-    .locator("aside[data-slot=workbench-sidebar]")
+    .locator("aside[data-container-sidebar]:visible")
     .getByRole("tree", { name: "Collections" })
     .waitFor();
   assert.equal(
@@ -192,9 +202,6 @@ try {
   );
   await rail.getByRole("button", { name: "Manuscripts", exact: true }).click();
   await page.getByRole("textbox", { name: "LaTeX source main.tex" }).waitFor();
-  await page
-    .locator("aside[data-slot=workbench-sidebar]")
-    .waitFor({ state: "hidden" });
   await page.getByRole("textbox", { name: "LaTeX source main.tex" }).focus();
   await page.keyboard.press("Control+End");
   await page.keyboard.type("\n% Recover me after close");
@@ -209,7 +216,10 @@ try {
     .getByRole("tab", { name: "LaTeX 手稿", exact: true })
     .getByRole("button", { name: "关闭 LaTeX 手稿" })
     .click();
-  await page.locator("aside[data-slot=workbench-sidebar]").waitFor();
+  await page
+    .locator("aside[data-container-sidebar]:visible")
+    .getByRole("tree", { name: "Collections" })
+    .waitFor();
   remoteRevision = 2;
   await rail.getByRole("button", { name: "Manuscripts", exact: true }).click();
   await page.getByRole("button", { name: /A research manuscript/ }).click();

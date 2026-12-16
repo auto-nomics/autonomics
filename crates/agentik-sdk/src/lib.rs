@@ -4,6 +4,7 @@ pub mod files;
 pub mod http;
 pub mod message_ext;
 pub mod model;
+pub mod oauth_settings;
 pub mod provider;
 pub mod resources;
 pub mod streaming;

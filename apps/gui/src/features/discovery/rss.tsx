@@ -15,9 +15,10 @@ import "./rss.css";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { createPortal } from "react-dom";
+import { useTabSidebarToggle } from "@/app/workbench/editor-tab-api";
 import { gatewayRequest } from "@/gateway";
 import { Button } from "@/components/ui/button";
+import { ContainerSidebarLayout } from "@/components/ui/container-sidebar";
 import { Input } from "@/components/ui/input";
 import type { BibCollection } from "@/types";
 import { SearchDialog } from "@/features/bibliography";
@@ -210,15 +211,9 @@ function FeedEditor({
 
 export function RssSubscriptions({
   active = true,
-  sidebarSlot,
-  externalSidebar = false,
-  onOpenSidebar,
 }: {
   active?: boolean;
-  sidebarSlot?: HTMLElement | null;
-  externalSidebar?: boolean;
-  onOpenSidebar?: () => void;
-}) {
+} = {}) {
   const { t } = useTranslation("discovery");
   const date = (ms: number | null) =>
     ms === null ? t("rss.never") : new Date(ms).toLocaleString();
@@ -238,7 +233,8 @@ export function RssSubscriptions({
   const [busy, setBusy] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const loadedPages = useRef(1);
-  const [showFeeds, setShowFeeds] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  useTabSidebarToggle(() => setSidebarOpen((open) => !open), active);
   const [query, setQuery] = useState("");
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -359,7 +355,6 @@ export function RssSubscriptions({
   const selected = visibleItems.find((item) => item.id === selectedId);
   const unreadCount = feeds.reduce((sum, feed) => sum + feed.unread_count, 0);
   const selectFeed = (id: string) => {
-    setShowFeeds(false);
     if (id === filterRef.current) return;
     loadedPages.current = 1;
     loadSeq.current++;
@@ -392,10 +387,7 @@ export function RssSubscriptions({
       );
     });
   const sidebar = (
-    <aside
-      aria-label={t("rss.sidebarAria")}
-      className={`rss-sidebar ${externalSidebar ? "rss-workbench-sidebar" : ""}`}
-    >
+    <div className="rss-sidebar">
       <div className="rss-sidebar-actions">
         <Button
           size="sm"
@@ -615,44 +607,29 @@ export function RssSubscriptions({
           {t("rss.backgroundServiceError", { error: scheduler.last_error })}
         </p>
       )}
-    </aside>
+    </div>
   );
   return (
     <section
       aria-label={t("rss.sectionAria")}
-      className={`rss-workspace ${externalSidebar ? "rss-external-sidebar" : ""} ${showFeeds ? "rss-show-feeds" : ""}`}
+      className="rss-workspace"
     >
-      {externalSidebar &&
-        active &&
-        sidebarSlot &&
-        createPortal(sidebar, sidebarSlot)}
       <header className="rss-header">
         <div className="rss-brand">
+          <Button
+            size="icon-sm"
+            variant={sidebarOpen ? "secondary" : "ghost"}
+            aria-label={t("rss.showSidebarAria")}
+            aria-pressed={sidebarOpen}
+            className="rss-sidebar-toggle"
+            onClick={() => setSidebarOpen((old) => !old)}
+          >
+            <PanelLeft />
+          </Button>
           <Rss className="size-4 text-muted-foreground" />
           <div>
             <h2>{t("rss.subscriptions")}</h2>
           </div>
-        </div>
-        <div className="rss-header-actions">
-          {externalSidebar ? (
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label={t("rss.showSidebarAria")}
-              onClick={onOpenSidebar}
-            >
-              <PanelLeft />
-            </Button>
-          ) : (
-            <Button
-              className="rss-manage-toggle"
-              size="sm"
-              variant="outline"
-              onClick={() => setShowFeeds((old) => !old)}
-            >
-              {t("rss.manageFeeds")}
-            </Button>
-          )}
         </div>
       </header>
       {editor && (
@@ -745,8 +722,16 @@ export function RssSubscriptions({
         </SearchDialog>
       )}
 
+      <ContainerSidebarLayout
+        open={sidebarOpen}
+        onOpenChange={setSidebarOpen}
+        sidebarLabel={t("rss.sidebarAria")}
+        storageKey="autonomics.rss.sidebar.width"
+        defaultWidth={220}
+        drawerBreakpoint={840}
+        sidebar={sidebar}
+      >
       <div className={`rss-columns ${selected ? "rss-has-selection" : ""}`}>
-        {!externalSidebar && sidebar}
 
         <section aria-label={t("rss.inboxAria")} className="rss-timeline">
           <div className="rss-timeline-header">
@@ -1058,6 +1043,7 @@ export function RssSubscriptions({
           )}
         </section>
       </div>
+      </ContainerSidebarLayout>
     </section>
   );
 }

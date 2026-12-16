@@ -6,10 +6,9 @@
  *   grouped setting cards with two-column rows (label + description on the
  *   left, interactive control on the right).
  */
-import { useCallback, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowRight, Search, X } from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { useMediaQuery } from "@/hooks/use-media-query";
 import { cn } from "@/lib/utils";
 
 export type SettingsNavItem = {
@@ -68,7 +67,23 @@ export function SettingsShell({
   headerSlot?: ReactNode;
   children: ReactNode;
 }) {
-  const desktop = useMediaQuery("(min-width: 768px)");
+  const [containerWidth, setContainerWidth] = useState<number>(() =>
+    typeof window !== "undefined" ? window.innerWidth : 1024,
+  );
+  const shellRef = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    const element = shellRef.current;
+    if (!element) return;
+    const initial = element.getBoundingClientRect().width;
+    if (initial > 0) setContainerWidth(initial);
+    const observer = new ResizeObserver(([entry]) => {
+      const next = entry?.contentRect.width ?? 0;
+      if (next > 0) setContainerWidth(next);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const desktop = containerWidth >= 768;
   const tabRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
 
   const needle = query.trim().toLowerCase();
@@ -156,8 +171,12 @@ export function SettingsShell({
 
   return (
     <div
+      ref={shellRef}
       data-settings-shell=""
-      className="flex min-h-0 flex-1 flex-col overflow-hidden bg-muted/30 dark:bg-background md:flex-row"
+      className={cn(
+        "flex min-h-0 flex-1 overflow-hidden bg-muted/30 dark:bg-background",
+        desktop ? "flex-row" : "flex-col",
+      )}
     >
       {desktop ? (
         <aside className="flex w-60 shrink-0 flex-col border-r border-border/70 bg-sidebar/55 dark:bg-background">

@@ -135,6 +135,7 @@ function mobileActionButton(action: string, label: string, icon: string) {
 
 export type PdfReaderHandle = {
   close: () => void;
+  toggleSidebar: () => void;
 };
 
 export async function openPdfReader(options: {
@@ -149,8 +150,6 @@ export async function openPdfReader(options: {
    *  (mount harnesses). Workbench tabs omit this — readers coexist. */
   supersede?: boolean;
   host?: HTMLElement;
-  sidebarHost?: HTMLElement;
-  onRevealSidebar?: () => void;
   onReference?: ReaderWorkspaceOptions["onReference"];
   onClosed?: () => void;
 }): Promise<PdfReaderHandle> {
@@ -171,6 +170,7 @@ export async function openPdfReader(options: {
   );
   const handle: PdfReaderHandle = {
     close: () => reader.destroy(),
+    toggleSidebar: () => reader.toggleSidebar(),
   };
   return handle;
 }
@@ -189,6 +189,7 @@ class ZoteroStylePdfReader {
   private destroyed = false;
   private pageObserver: IntersectionObserver | null = null;
   private resizeObserver: ResizeObserver | null = null;
+  private rootResizeObserver: ResizeObserver | null = null;
   private relayoutTimer: number | null = null;
   private layoutGeneration = 0;
   private wheelZoomFactor = 1;
@@ -228,7 +229,6 @@ class ZoteroStylePdfReader {
   private searchResults: Array<{ page: number; count: number }> = [];
   private activePane: ReaderPane = "thumbnails";
   private sidebarOpen = true;
-  private externalSidebar: HTMLElement | null = null;
   private chromeVisible = false;
   private chromePointers = new Set<number>();
   private chromeTapStart: { x: number; y: number; time: number } | null = null;
@@ -442,13 +442,25 @@ class ZoteroStylePdfReader {
     }
 
     this.bindEvents();
-    if (this.workspace.sidebarHost) {
-      this.root.dataset.externalSidebar = "true";
-      this.root.classList.remove("sidebar-closed");
-      this.sidebarOpen = true;
-      this.externalSidebar = this.select<HTMLElement>(".reader-sidebar-shell");
-      this.workspace.sidebarHost.append(this.externalSidebar);
-    }
+    this.setupResponsiveSidebarMode();
+  }
+
+  private setupResponsiveSidebarMode() {
+    const syncMode = (width: number, initial: boolean) => {
+      if (width <= 0) return;
+      const isDrawer = width < 768;
+      const wasDrawer = this.root.dataset.sidebarMode === "drawer";
+      this.root.dataset.sidebarMode = isDrawer ? "drawer" : "push";
+      if ((initial || !wasDrawer) && isDrawer && this.sidebarOpen) {
+        this.setSidebarOpen(false, false);
+      }
+    };
+    syncMode(this.root.getBoundingClientRect().width || window.innerWidth, true);
+    this.rootResizeObserver = new ResizeObserver(([entry]) => {
+      if (this.destroyed) return;
+      syncMode(entry?.contentRect.width ?? 0, false);
+    });
+    this.rootResizeObserver.observe(this.root);
   }
 
   static async open(
@@ -474,7 +486,7 @@ class ZoteroStylePdfReader {
   }
 
   private select<T extends Element = HTMLElement>(selector: string): T {
-    const element = this.root.querySelector<T>(selector) ?? this.workspace.sidebarHost?.querySelector<T>(selector);
+    const element = this.root.querySelector<T>(selector);
     if (!element) throw new Error(`PDF reader element missing: ${selector}`);
     return element;
   }
@@ -875,7 +887,7 @@ class ZoteroStylePdfReader {
       .forEach((button) => {
         button.addEventListener("click", () => {
           const pane = (button.dataset.pane ?? "thumbnails") as ReaderPane;
-          if (!this.workspace.sidebarHost && this.activePane === pane && this.sidebarOpen) {
+          if (this.activePane === pane && this.sidebarOpen) {
             this.setSidebarOpen(false);
             return;
           }
@@ -1813,7 +1825,7 @@ class ZoteroStylePdfReader {
   private selectPane(name: string) {
     const pane = name as ReaderPane;
     this.activePane = pane;
-    (this.workspace.sidebarHost ?? this.root).querySelectorAll<HTMLButtonElement>(".reader-rail-button").forEach((button) => {
+    this.root.querySelectorAll<HTMLButtonElement>(".reader-rail-button").forEach((button) => {
       button.classList.toggle("active", button.dataset.pane === name);
     });
     this.outlinePane.hidden = name !== "outline";
@@ -1824,14 +1836,16 @@ class ZoteroStylePdfReader {
     this.searchPane.hidden = name !== "search";
   }
 
-  private setSidebarOpen(open: boolean) {
-    if (this.workspace.sidebarHost) {
-      this.workspace.onRevealSidebar?.();
-      return;
-    }
+  toggleSidebar() {
+    this.setSidebarOpen(!this.sidebarOpen);
+  }
+
+  private setSidebarOpen(open: boolean, persist = true) {
     this.sidebarOpen = open;
     this.root.classList.toggle("sidebar-closed", !open);
-    window.localStorage.setItem(READER_SIDEBAR_OPEN_KEY, open ? "1" : "0");
+    if (persist) {
+      window.localStorage.setItem(READER_SIDEBAR_OPEN_KEY, open ? "1" : "0");
+    }
     window.setTimeout(() => void this.refit(), 170);
   }
 
@@ -2115,13 +2129,13 @@ class ZoteroStylePdfReader {
     if (this.selectionChangeTimer !== null) window.clearTimeout(this.selectionChangeTimer);
     this.textSelection.destroy();
     this.resizeObserver?.disconnect();
+    this.rootResizeObserver?.disconnect();
     this.pageObserver?.disconnect();
     for (const view of this.pageViews.values()) {
       this.cancelRender(view);
       view.text.replaceChildren();
     }
     void this.documentTask?.destroy().catch(() => undefined);
-    this.externalSidebar?.remove();
     this.root.remove();
   }
 }

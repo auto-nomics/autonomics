@@ -282,7 +282,7 @@ async fn compile(
     }
     let notes = CompileSnapshot::bibliography_diagnostics(&citations);
     let revisions = snapshot.source_revisions;
-    let result = manuscript_engine::EngineConfig::from_env()
+    let result = manuscript_engine::EngineConfig::effective()
         .compile(snapshot.files, &snapshot.main_file)
         .await;
     let (success, pdf, synctex, log, diagnostics) = match result {

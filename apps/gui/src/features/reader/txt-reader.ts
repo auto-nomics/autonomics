@@ -103,6 +103,7 @@ function toolbarButton(action: string, label: string, icon: string, text = "", e
 
 export type TxtReaderHandle = {
   close: () => void;
+  toggleSidebar: () => void;
 };
 
 export async function openTxtReader(options: {
@@ -117,8 +118,6 @@ export async function openTxtReader(options: {
   /** Legacy single-window mode: close every live reader before opening. */
   supersede?: boolean;
   host?: HTMLElement;
-  sidebarHost?: HTMLElement;
-  onRevealSidebar?: () => void;
   onReference?: ReaderWorkspaceOptions["onReference"];
   onClosed?: () => void;
 }): Promise<TxtReaderHandle> {
@@ -133,6 +132,7 @@ export async function openTxtReader(options: {
   );
   const handle: TxtReaderHandle = {
     close: () => reader.destroy(),
+    toggleSidebar: () => reader.toggleSidebar(),
   };
   return handle;
 }
@@ -154,6 +154,7 @@ class ZoteroStyleTxtReader {
   private saveTimer: number | null = null;
   private readonly events = new AbortController();
   private resizeObserver: ResizeObserver | null = null;
+  private rootResizeObserver: ResizeObserver | null = null;
   private returnFocus: Element | null = null;
 
   private root: HTMLDivElement;
@@ -181,7 +182,6 @@ class ZoteroStyleTxtReader {
   private fontSizeElement: HTMLSpanElement;
   private activePane: ReaderPane = "outline";
   private sidebarOpen = true;
-  private externalSidebar: HTMLElement | null = null;
 
   private constructor(
     private readonly articleId: string,
@@ -345,13 +345,25 @@ class ZoteroStyleTxtReader {
     }
 
     this.bindEvents();
-    if (this.workspace.sidebarHost) {
-      this.root.dataset.externalSidebar = "true";
-      this.root.classList.remove("sidebar-closed");
-      this.sidebarOpen = true;
-      this.externalSidebar = this.select<HTMLElement>(".reader-sidebar-shell");
-      this.workspace.sidebarHost.append(this.externalSidebar);
-    }
+    this.setupResponsiveSidebarMode();
+  }
+
+  private setupResponsiveSidebarMode() {
+    const syncMode = (width: number, initial: boolean) => {
+      if (width <= 0) return;
+      const isDrawer = width < 768;
+      const wasDrawer = this.root.dataset.sidebarMode === "drawer";
+      this.root.dataset.sidebarMode = isDrawer ? "drawer" : "push";
+      if ((initial || !wasDrawer) && isDrawer && this.sidebarOpen) {
+        this.setSidebarOpen(false, false);
+      }
+    };
+    syncMode(this.root.getBoundingClientRect().width || window.innerWidth, true);
+    this.rootResizeObserver = new ResizeObserver(([entry]) => {
+      if (this.destroyed) return;
+      syncMode(entry?.contentRect.width ?? 0, false);
+    });
+    this.rootResizeObserver.observe(this.root);
   }
 
   static async open(
@@ -378,7 +390,7 @@ class ZoteroStyleTxtReader {
   }
 
   private select<T extends Element = HTMLElement>(selector: string): T {
-    const element = this.root.querySelector<T>(selector) ?? this.workspace.sidebarHost?.querySelector<T>(selector);
+    const element = this.root.querySelector<T>(selector);
     if (!element) throw new Error(`Text reader element missing: ${selector}`);
     return element;
   }
@@ -590,7 +602,7 @@ class ZoteroStyleTxtReader {
       .forEach((button) => {
         button.addEventListener("click", () => {
           const pane = (button.dataset.pane ?? "outline") as ReaderPane;
-          if (!this.workspace.sidebarHost && this.activePane === pane && this.sidebarOpen) {
+          if (this.activePane === pane && this.sidebarOpen) {
             this.setSidebarOpen(false);
             return;
           }
@@ -673,7 +685,7 @@ class ZoteroStyleTxtReader {
   private selectPane(name: string) {
     const pane = name as ReaderPane;
     this.activePane = pane;
-    (this.workspace.sidebarHost ?? this.root).querySelectorAll<HTMLButtonElement>(".reader-rail-button").forEach((button) => {
+    this.root.querySelectorAll<HTMLButtonElement>(".reader-rail-button").forEach((button) => {
       button.classList.toggle("active", button.dataset.pane === name);
     });
     this.outlinePane.hidden = name !== "outline";
@@ -683,14 +695,16 @@ class ZoteroStyleTxtReader {
     this.searchPane.hidden = name !== "search";
   }
 
-  private setSidebarOpen(open: boolean) {
-    if (this.workspace.sidebarHost) {
-      this.workspace.onRevealSidebar?.();
-      return;
-    }
+  toggleSidebar() {
+    this.setSidebarOpen(!this.sidebarOpen);
+  }
+
+  private setSidebarOpen(open: boolean, persist = true) {
     this.sidebarOpen = open;
     this.root.classList.toggle("sidebar-closed", !open);
-    window.localStorage.setItem(READER_SIDEBAR_OPEN_KEY, open ? "1" : "0");
+    if (persist) {
+      window.localStorage.setItem(READER_SIDEBAR_OPEN_KEY, open ? "1" : "0");
+    }
   }
 
   // -- Document offsets ---------------------------------------------------
@@ -1212,8 +1226,8 @@ class ZoteroStyleTxtReader {
     if (this.frame) cancelAnimationFrame(this.frame);
     this.annotationInspector.destroy();
     this.resizeObserver?.disconnect();
+    this.rootResizeObserver?.disconnect();
     restoreReaderFocus(this.returnFocus);
-    this.externalSidebar?.remove();
     this.root.remove();
   }
 }

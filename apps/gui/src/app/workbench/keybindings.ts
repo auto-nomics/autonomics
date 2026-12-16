@@ -6,20 +6,34 @@
 
 import { useEffect } from "react";
 import { openPalette, togglePalette } from "./command-registry";
-import { togglePanel, toggleSidebar } from "./workbench-store";
-import { toggleSecondarySidebar } from "./view-layout";
+import { toggleActiveEditorSidebar } from "./sidebar-toggle-registry";
+import { togglePanel } from "./workbench-store";
 
 /** Cycle workbench regions independently of each region's internal Tab order. */
 function cycleWorkbenchFocus(backward: boolean) {
-  const regions = Array.from(document.querySelectorAll<HTMLElement>('aside[data-slot="workbench-sidebar"], [data-editor-group], section[data-bottom-panel], aside[data-secondary-sidebar]'))
-    .filter(element => element.getClientRects().length > 0 && element.getBoundingClientRect().width > 0 && element.getBoundingClientRect().height > 0);
+  const regions = Array.from(
+    document.querySelectorAll<HTMLElement>(
+      '[data-container-sidebar], [data-editor-group], section[data-bottom-panel]',
+    ),
+  ).filter(
+    (element) =>
+      element.getClientRects().length > 0 &&
+      element.getBoundingClientRect().width > 0 &&
+      element.getBoundingClientRect().height > 0,
+  );
   if (!regions.length) return;
-  const current = regions.findIndex(region => region.contains(document.activeElement));
+  const current = regions.findIndex((region) => region.contains(document.activeElement));
   const next = regions[(current + (backward ? -1 : 1) + regions.length) % regions.length];
-  const focusable = Array.from(next.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex="0"]'))
-    .find(element => element.getClientRects().length > 0 && !element.closest('[inert]'));
+  const focusable = Array.from(
+    next.querySelectorAll<HTMLElement>(
+      'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex="0"]',
+    ),
+  ).find((element) => element.getClientRects().length > 0 && !element.closest("[inert]"));
   if (focusable) focusable.focus();
-  else { next.tabIndex = -1; next.focus(); }
+  else {
+    next.tabIndex = -1;
+    next.focus();
+  }
 }
 
 export function useWorkbenchKeybindings(): void {
@@ -42,12 +56,10 @@ export function useWorkbenchKeybindings(): void {
         // Power-user shortcut directly scoped to commands.
         event.preventDefault();
         openPalette("commands");
-      } else if (key === "b" && !event.shiftKey && event.altKey) {
-        event.preventDefault();
-        toggleSecondarySidebar();
       } else if (key === "b" && !event.shiftKey && !event.altKey) {
+        // Forward Ctrl+B to whichever container/editor tab is currently focused.
         event.preventDefault();
-        toggleSidebar();
+        toggleActiveEditorSidebar();
       } else if (key === "j" && !event.shiftKey && !event.altKey) {
         event.preventDefault();
         togglePanel();

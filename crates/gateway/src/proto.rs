@@ -805,6 +805,52 @@ pub struct SettingsMap {
     pub settings: HashMap<String, String>,
 }
 
+// ── unified configuration (/api/v1/config) ───────────────────────────────
+
+/// Every configuration section with its effective values.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ConfigOverview {
+    pub sections: Vec<ConfigSection>,
+}
+
+/// One `runtime.*` section: effective values (secrets redacted) and the
+/// source of each.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ConfigSection {
+    pub namespace: String,
+    /// Whether a change needs a daemon restart to take effect.
+    pub restart_required: bool,
+    /// Field name → effective value. A configured secret is `<redacted>`;
+    /// an unset one is `null`.
+    #[schema(schema_with = opaque_object)]
+    pub values: HashMap<String, serde_json::Value>,
+    /// Field name → where its effective value came from.
+    pub sources: HashMap<String, ConfigFieldOrigin>,
+}
+
+/// Where an effective value came from.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ConfigFieldOrigin {
+    /// `default` | `db` | `env` | `cli`
+    pub source: autonomics_config::ConfigSource,
+    /// The environment variable that supplied the value, when it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<String>,
+}
+
+/// The outcome of replacing part of a section.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ConfigUpdateResult {
+    pub namespace: String,
+    pub restart_required: bool,
+    /// Field name → the value now in effect for it.
+    #[schema(schema_with = opaque_object)]
+    pub applied: HashMap<String, serde_json::Value>,
+    /// Field name → the environment variable that hides the stored value.
+    #[schema(schema_with = opaque_object)]
+    pub overridden: HashMap<String, String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct PutSettingRequest {
     pub key: String,

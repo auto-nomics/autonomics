@@ -63,7 +63,6 @@
     "editMetaDescription": "标题、别名和标签属于词条本身；正文在各 cell 里编辑。",
     "properties": "属性",
     "toggleProperties": "展开或折叠词条属性",
-    "infoDrawerButton": "属性 / 关联",
     "infoDrawerTitle": "属性、关联与历史",
     "storedDrawerButton": "收纳 ({{count}})",
     "storedDrawerTitle": "收纳的卡片 ({{count}})",

@@ -32,7 +32,6 @@ import { setThemeMode, type ThemeMode } from "@/lib/theme";
 import { setLanguage } from "@/i18n";
 import { languages } from "@/i18n/languages";
 import { openPalette } from "@/app/workbench/command-registry";
-import { resetWorkbenchViewLocations } from "@/app/workbench/view-layout";
 import { AcpHarnessesView } from "@/features/acp";
 import { GeminiOAuthPanel } from "./gemini-oauth-panel";
 import { GroupDraft, ModelGroupsEditor } from "./model-groups";
@@ -474,16 +473,6 @@ export function ConfigView({
         targetId: "reload-config",
       },
       {
-        id: "general.resetLayout",
-        tab: "general",
-        tabLabel: t("config.tabs.general"),
-        sectionLabel: t("config.workspaceSection"),
-        title: t("config.resetLayout"),
-        description: t("config.resetLayoutHint"),
-        keywords: "workspace layout sidebar panel reset view 工作台 布局 重置 侧边栏",
-        targetId: "reset-layout",
-      },
-      {
         id: "general.commandPalette",
         tab: "general",
         tabLabel: t("config.tabs.general"),
@@ -887,24 +876,6 @@ export function ConfigView({
 
           <SettingsSection heading={t("config.workspaceSection")}>
             <SettingsCard>
-              <SettingsRow
-                id="reset-layout"
-                highlighted={highlightedId === "reset-layout"}
-                title={t("config.resetLayout")}
-                description={t("config.resetLayoutHint")}
-              >
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  className="border border-border/60"
-                  onClick={() => {
-                    resetWorkbenchViewLocations();
-                    setStatus({ kind: "ok", text: t("config.layoutReset") });
-                  }}
-                >
-                  {t("config.resetButton")}
-                </Button>
-              </SettingsRow>
               <SettingsRow
                 id="command-palette"
                 highlighted={highlightedId === "command-palette"}

@@ -1,4 +1,3 @@
-import { ViewLocationMenu } from "@/app/workbench/view-location-menu";
 /**
  * VFS browser sidebar: a lazy directory tree over the whole virtual
  * namespace plus file management (new folder / new file / upload /
@@ -196,12 +195,17 @@ function Branch({
   );
 }
 
-export function VfsSidebar() {
+export function VfsSidebar({ onActiveDirChange }: { onActiveDirChange?: (dir: string) => void } = {}) {
   const { t } = useTranslation("vfs");
   useSyncExternalStore(subscribeVfsTree, getVfsTreeState);
   const [activeDir, setActiveDir] = useState("/");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
+  const selectDir = (dir: string) => {
+    setActiveDir(dir);
+    onActiveDirChange?.(dir);
+  };
 
   const refreshTree = useCallback(async () => {
     await bootstrapTree();
@@ -289,7 +293,6 @@ export function VfsSidebar() {
         >
           <RefreshCw className="size-3.5" />
         </Button>
-        <ViewLocationMenu id="vfs" primaryOnly />
       </div>
       {!writable && (
         <p className="border-b bg-muted/40 px-2 py-1 text-[10px] text-muted-foreground">
@@ -298,7 +301,7 @@ export function VfsSidebar() {
       )}
       {error && <div role="alert" className="border-b border-destructive/30 bg-destructive/10 px-2 py-1 text-[11px] text-destructive">{error}</div>}
       <div role="tree" aria-label={t("sidebar.treeLabel")} className="min-h-0 flex-1 overflow-y-auto p-1">
-        <Branch path="/" depth={0} activeDir={activeDir} onSelect={(node) => setActiveDir(node.path)} onMutated={reload} />
+        <Branch path="/" depth={0} activeDir={activeDir} onSelect={(node) => selectDir(node.path)} onMutated={reload} />
       </div>
     </div>
   );

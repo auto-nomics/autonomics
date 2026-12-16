@@ -1112,6 +1112,7 @@ dependencies = [
  "acp",
  "agentik-core",
  "agentik-types",
+ "autonomics-config",
  "autonomics-tui",
  "bib-base",
  "chrono",
@@ -1126,6 +1127,7 @@ dependencies = [
  "reqwest 0.13.5",
  "serde",
  "serde_json",
+ "tempfile",
  "time",
  "tokio",
  "tokio-util",
@@ -1137,12 +1139,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "autonomics-config"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "base64 0.22.1",
+ "getrandom 0.3.4",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml 1.2.3+spec-1.1.0",
+ "tracing",
+ "utoipa",
+ "zeroize",
+]
+
+[[package]]
 name = "autonomics-gui"
 version = "0.1.0"
 dependencies = [
  "api-server",
  "arxiv",
  "async-trait",
+ "autonomics-config",
  "base64 0.22.1",
  "bib-base",
  "bib-types",
@@ -4419,6 +4440,7 @@ dependencies = [
  "api-server",
  "arc-swap",
  "async-trait",
+ "autonomics-config",
  "axum",
  "base64 0.22.1",
  "bib-base",
@@ -6740,6 +6762,7 @@ dependencies = [
 name = "manuscript-engine"
 version = "0.1.0"
 dependencies = [
+ "autonomics-config",
  "landlock",
  "libc",
  "serde",
@@ -9317,6 +9340,7 @@ dependencies = [
  "apply-patch",
  "arc-swap",
  "async-trait",
+ "autonomics-config",
  "base64 0.22.1",
  "bib-base",
  "browser-use",

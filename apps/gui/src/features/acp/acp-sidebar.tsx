@@ -16,7 +16,6 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useActiveEditorContext } from "@/app/workbench/active-editor-context";
-import { setContainerView, useWorkbenchState } from "@/app/workbench/workbench-store";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -63,6 +62,8 @@ export function NewAcpSessionDialog(props: {
   initialHarnessId?: string;
   /** When supplied, receives the newly created session instead of opening a workbench tab. */
   onCreated?: (detail: SessionDetail) => void;
+  /** Mirrors the in-flight create so the triggering harness row can show it. */
+  onCreatingChange?: (harnessId: string | null) => void;
 }) {
   const { t } = useTranslation("acp");
   const acp = useAcpState();
@@ -122,6 +123,7 @@ export function NewAcpSessionDialog(props: {
   const handleCreate = async () => {
     if (!harnessId || creating) return;
     setCreating(true);
+    props.onCreatingChange?.(harnessId);
     try {
       const additional_dirs = additionalDirsText
         .split(/\r?\n/)
@@ -144,6 +146,7 @@ export function NewAcpSessionDialog(props: {
       }
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : String(cause));
+      props.onCreatingChange?.(null);
     } finally {
       setCreating(false);
     }
@@ -296,14 +299,22 @@ export function NewAcpSessionDialog(props: {
   );
 }
 
-export function AcpSidebar(props: { headerEnd?: ReactNode }) {
+export function AcpSidebar(props: { headerEnd?: ReactNode; sessionId?: string | null }) {
   const { t } = useTranslation("acp");
   const acp = useAcpState();
-  const state = useWorkbenchState();
   const { editor } = useActiveEditorContext();
-  const view = state.containerViews.acp === "overview" ? "overview" : "list";
+  const [view, setView] = useState<"list" | "overview">("list");
   const [newOpen, setNewOpen] = useState(false);
+  // Harness preselected for the next new-session dialog; cleared for the generic "+" flow.
+  const [newHarnessId, setNewHarnessId] = useState<string | undefined>(undefined);
+  const [creatingHarnessId, setCreatingHarnessId] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
+  const inspectedSessionId =
+    props.sessionId !== undefined
+      ? props.sessionId
+      : editor?.kind === "acp-session"
+        ? String(editor.params.sessionId ?? "") || null
+        : null;
 
   useEffect(() => {
     ensureAcpLoaded();
@@ -361,12 +372,12 @@ export function AcpSidebar(props: { headerEnd?: ReactNode }) {
               aria-label={tab.label}
               title={tab.label}
               className={cn("grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground", view === tab.id && "bg-secondary text-secondary-foreground")}
-              onClick={() => setContainerView("acp", tab.id)}
+              onClick={() => setView(tab.id)}
               onKeyDown={(event) => {
                 if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
                 event.preventDefault();
                 const next = tab.id === "list" ? "overview" : "list";
-                setContainerView("acp", next);
+                setView(next);
                 event.currentTarget.parentElement
                   ?.querySelector<HTMLButtonElement>(`[aria-controls="acp-sidebar-${next}"]`)
                   ?.focus();
@@ -391,7 +402,7 @@ export function AcpSidebar(props: { headerEnd?: ReactNode }) {
           variant="ghost"
           aria-label={t("sidebar.newSession")}
           title={t("sidebar.newSession")}
-          onClick={() => setNewOpen(true)}
+          onClick={() => { setNewHarnessId(undefined); setNewOpen(true); }}
         >
           <Plus className="size-4" />
         </Button>
@@ -508,28 +519,64 @@ export function AcpSidebar(props: { headerEnd?: ReactNode }) {
                 </div>
               ) : (
                 <div role="list" aria-label={t("sidebar.harnessesSection")}>
-                  {acp.harnesses.map(harness => (
-                    <button
-                      key={harness.id}
-                      type="button"
-                      role="listitem"
-                      onClick={openAcpHarnessesTab}
-                      className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
-                    >
-                      <AcpAgentIcon
-                        preset={harness.preset}
-                        name={harness.name}
-                        variant="inline"
-                        size={14}
-                        dimmed={!harness.enabled}
-                        custom={!harness.preset}
-                      />
-                      <span className="min-w-0 flex-1 truncate">{harness.name}</span>
-                      {!harness.enabled && (
-                        <Badge variant="outline" className="text-[10px]">{t("sidebar.disabled")}</Badge>
-                      )}
-                    </button>
-                  ))}
+                  {acp.harnesses.map(harness => {
+                    // Enabled harness: primary click starts a session with its defaults.
+                    // Disabled harness: it cannot start one, so the click goes to its config.
+                    const label = harness.enabled
+                      ? t("sidebar.newSessionWith", { name: harness.name })
+                      : t("sidebar.configureHarness");
+                    const item = (
+                      <button
+                        key={harness.id}
+                        type="button"
+                        role="listitem"
+                        aria-label={label}
+                        title={label}
+                        disabled={creatingHarnessId === harness.id}
+                        onClick={() => {
+                          if (!harness.enabled) {
+                            openAcpHarnessesTab();
+                            return;
+                          }
+                          setNewHarnessId(harness.id);
+                          setNewOpen(true);
+                        }}
+                        className={cn(
+                          "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground",
+                          !harness.enabled && "opacity-60",
+                          creatingHarnessId === harness.id && "pointer-events-none opacity-60",
+                        )}
+                      >
+                        <AcpAgentIcon
+                          preset={harness.preset}
+                          name={harness.name}
+                          variant="inline"
+                          size={14}
+                          dimmed={!harness.enabled}
+                          custom={!harness.preset}
+                        />
+                        <span className="min-w-0 flex-1 truncate">{harness.name}</span>
+                        {!harness.enabled && (
+                          <Badge variant="outline" className="text-[10px]">{t("sidebar.disabled")}</Badge>
+                        )}
+                      </button>
+                    );
+                    // Config stays reachable from the row's context menu.
+                    return (
+                      <ContextMenu key={harness.id}>
+                        <ContextMenuTrigger render={item} />
+                        <ContextMenuContent>
+                          {harness.enabled && (
+                            <ContextMenuItem onClick={() => { setNewHarnessId(harness.id); setNewOpen(true); }}>
+                              {t("sidebar.newSession")}
+                            </ContextMenuItem>
+                          )}
+                          {harness.enabled && <ContextMenuSeparator />}
+                          <ContextMenuItem onClick={openAcpHarnessesTab}>{t("sidebar.configureHarness")}</ContextMenuItem>
+                        </ContextMenuContent>
+                      </ContextMenu>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -544,12 +591,18 @@ export function AcpSidebar(props: { headerEnd?: ReactNode }) {
         hidden={view !== "overview"}
         className={cn("min-h-0 flex-1 flex-col overflow-hidden", view === "overview" ? "flex" : "hidden")}
       >
-        <AcpInspector
-          sessionId={editor?.kind === "acp-session" ? String(editor.params.sessionId ?? "") || null : null}
-        />
+        <AcpInspector sessionId={inspectedSessionId} />
       </div>
 
-      <NewAcpSessionDialog open={newOpen} onOpenChange={setNewOpen} />
+      <NewAcpSessionDialog
+        open={newOpen}
+        onOpenChange={(open) => {
+          setNewOpen(open);
+          if (!open) setCreatingHarnessId(null);
+        }}
+        initialHarnessId={newHarnessId}
+        onCreatingChange={setCreatingHarnessId}
+      />
     </div>
   );
 }

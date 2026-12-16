@@ -58,6 +58,11 @@ impl Default for ArxivClient {
 }
 
 impl ArxivClient {
+    /// The HTTP client this source sends requests with.
+    pub fn http_client(&self) -> &Client {
+        &self.client
+    }
+
     /// Create a new client with default settings.
     pub fn new() -> Self {
         Self {
@@ -67,6 +72,16 @@ impl ArxivClient {
                 .timeout(Duration::from_secs(90))
                 .build()
                 .expect("build arXiv HTTP client"),
+            last_request: Mutex::new(None),
+            base_url: env_endpoint("ENDPOINT_ARXIV_URL", BASE_URL),
+        }
+    }
+
+    /// Create a client over a caller-supplied `reqwest::Client`, so one
+    /// configured client (proxy, timeouts, user agent) is shared process-wide.
+    pub fn with_client(client: Client) -> Self {
+        Self {
+            client,
             last_request: Mutex::new(None),
             base_url: env_endpoint("ENDPOINT_ARXIV_URL", BASE_URL),
         }

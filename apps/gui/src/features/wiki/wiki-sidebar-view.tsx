@@ -1,9 +1,7 @@
-import { ViewLocationMenu } from "@/app/workbench/view-location-menu";
 /**
- * Wiki sidebar: the browse view (formerly the "home" tab) plus the global
- * actions that used to live in the panel's tab row — new entry, search
- * (Ctrl+K) and the recycle bin. Entries open as workbench editor tabs via
- * the wiki opener bridge.
+ * Wiki sidebar: the browse view plus global wiki actions — new entry,
+ * search (Ctrl+K), local graph and the recycle bin. Entries open as
+ * workbench editor tabs via the wiki opener bridge.
  */
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
@@ -34,7 +32,27 @@ import {
   useWikiRevision,
 } from "./wiki-state";
 
-export function WikiSidebarView({ onOpenGraph, onCloseGraph, graphActive, graph }: { onOpenGraph: () => void; onCloseGraph: () => void; graphActive: boolean; graph: ReactNode }) {
+export function WikiSidebarView({
+  onOpenGraph,
+  onCloseGraph,
+  graphActive: controlledGraphActive,
+  graph,
+}: {
+  onOpenGraph?: () => void;
+  onCloseGraph?: () => void;
+  graphActive?: boolean;
+  graph: ReactNode;
+}) {
+  const [localGraphActive, setLocalGraphActive] = useState(false);
+  const graphActive = controlledGraphActive ?? localGraphActive;
+  const openGraph = () => {
+    setLocalGraphActive(true);
+    onOpenGraph?.();
+  };
+  const closeGraph = () => {
+    setLocalGraphActive(false);
+    onCloseGraph?.();
+  };
   const [entries, setEntries] = useState<EntrySummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [hasMore, setHasMore] = useState(false);
@@ -121,14 +139,13 @@ export function WikiSidebarView({ onOpenGraph, onCloseGraph, graphActive, graph 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex h-9 shrink-0 items-center gap-0.5 border-b px-2">
-        <Button size="icon-xs" variant={!graphActive && mode === "browse" ? "secondary" : "ghost"} aria-label={t("sidebar.browse")} title={t("sidebar.browse")} onClick={() => { onCloseGraph(); setMode("browse"); }}><Folder /></Button>
-        <Button size="icon-xs" variant={!graphActive && mode === "search" ? "secondary" : "ghost"} aria-label={t("sidebar.searchEntries")} title={t("sidebar.searchEntries")} onClick={() => { onCloseGraph(); setMode("search"); requestAnimationFrame(() => inputRef.current?.focus()); }}><Search /></Button>
-        <Button size="icon-xs" variant={graphActive ? "secondary" : "ghost"} aria-label={t("sidebar.graph")} title={t("sidebar.graph")} onClick={onOpenGraph}><Network /></Button>
+        <Button size="icon-xs" variant={!graphActive && mode === "browse" ? "secondary" : "ghost"} aria-label={t("sidebar.browse")} title={t("sidebar.browse")} onClick={() => { closeGraph(); setMode("browse"); }}><Folder /></Button>
+        <Button size="icon-xs" variant={!graphActive && mode === "search" ? "secondary" : "ghost"} aria-label={t("sidebar.searchEntries")} title={t("sidebar.searchEntries")} onClick={() => { closeGraph(); setMode("search"); requestAnimationFrame(() => inputRef.current?.focus()); }}><Search /></Button>
+        <Button size="icon-xs" variant={graphActive ? "secondary" : "ghost"} aria-label={t("sidebar.graph")} title={t("sidebar.graph")} onClick={openGraph}><Network /></Button>
         <span className="flex-1" />
         <Button size="icon-xs" variant="ghost" aria-label={t("sidebar.searchShortcut")} title={t("sidebar.searchShortcut")} onClick={openWikiSearch}><Search /></Button>
         <Button size="icon-xs" variant="ghost" aria-label={t("sidebar.newEntry")} title={t("sidebar.newEntry")} disabled={creating} onClick={() => void createNew()}>{creating ? <Loader2 className="animate-spin" /> : <FilePlus2 />}</Button>
         <Button size="icon-xs" variant="ghost" aria-label={t("sidebar.recycleBin")} title={t("sidebar.recycleBin")} onClick={() => void (async () => { setRecycleOpen(true); setRecycle(await listRecycle().catch(() => [])); })()}><Trash2 /></Button>
-        <ViewLocationMenu id="wiki" primaryOnly />
       </div>
       {graphActive ? graph : <>
       {mode === "search" && <div className="shrink-0 px-3 pt-3">

@@ -7,6 +7,7 @@
       "overview": "Session settings"
     },
     "openSession": "Open session {{title}} ({{status}})",
+    "newSessionWith": "Start a {{name}} session",
     "newSession": "New ACP session",
     "manageHarnesses": "Manage harnesses",
     "refresh": "Refresh",

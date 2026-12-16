@@ -4,8 +4,8 @@ use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityRequirement
 use utoipa::{Modify, OpenApi};
 
 use super::{
-    acp as acp_routes, agents, context, events, hydration, lifecycle, model_config, settings,
-    storage, vfs,
+    acp as acp_routes, agents, config, context, events, hydration, lifecycle, model_config,
+    settings, storage, vfs,
 };
 use crate::proto::*;
 
@@ -56,6 +56,9 @@ use crate::proto::*;
         model_config::fetch_catalog,
         settings::get_settings,
         settings::put_setting,
+        config::get_config,
+        config::get_config_section,
+        config::put_config_section,
         vfs::list,
         vfs::stat,
         vfs::mounts,

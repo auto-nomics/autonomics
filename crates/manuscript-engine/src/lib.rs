@@ -58,31 +58,56 @@ pub struct EngineConfig {
     pub only_cached: bool,
     pub timeout: Duration,
 }
+/// The compiler configuration a host injected with [`set_config`].
+static CONFIG: std::sync::RwLock<Option<EngineConfig>> = std::sync::RwLock::new(None);
+
 impl EngineConfig {
+    /// The configuration a host injected, else one resolved from the
+    /// environment. Hosts that resolve the `runtime.tectonic` section
+    /// inject it once at startup; `AUTONOMICS_TECTONIC_*` and
+    /// `AUTONOMICS_MANUSCRIPT_WORKER` still apply where nothing was
+    /// injected.
+    pub fn effective() -> Self {
+        CONFIG
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .unwrap_or_else(Self::from_env)
+    }
+
+    /// Inject the configuration every later [`EngineConfig::effective`]
+    /// returns, replacing an earlier injection. A compile that has already
+    /// started keeps the configuration it began with.
+    pub fn set_config(config: EngineConfig) {
+        *CONFIG.write().unwrap_or_else(|e| e.into_inner()) = Some(config);
+    }
+
     pub fn from_env() -> Self {
-        let worker = std::env::var_os("AUTONOMICS_MANUSCRIPT_WORKER")
+        Self::from_config(
+            &autonomics_config::resolve::<autonomics_config::RuntimeTectonicConfig>(None, None)
+                .typed()
+                .unwrap_or_default(),
+        )
+    }
+    /// Build from a resolved `runtime.tectonic` section.
+    pub fn from_config(config: &autonomics_config::RuntimeTectonicConfig) -> Self {
+        let home = std::env::var_os("HOME")
             .map(PathBuf::from)
-            .unwrap_or_else(|| std::env::current_exe().unwrap_or_default());
-        let cache_dir = std::env::var_os("AUTONOMICS_TECTONIC_CACHE")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                std::env::var_os("HOME")
-                    .map(PathBuf::from)
-                    .unwrap_or_else(std::env::temp_dir)
-                    .join(".cache/autonomics/tectonic")
-            });
+            .unwrap_or_else(std::env::temp_dir);
         Self {
-            worker,
-            cache_dir,
-            bundle: std::env::var("AUTONOMICS_TECTONIC_BUNDLE").ok(),
-            only_cached: std::env::var("AUTONOMICS_TECTONIC_OFFLINE").is_ok_and(|v| v == "1"),
-            timeout: Duration::from_secs(
-                std::env::var("AUTONOMICS_TECTONIC_TIMEOUT_SECS")
-                    .ok()
-                    .and_then(|s| s.parse::<u64>().ok())
-                    .unwrap_or(300)
-                    .clamp(5, 600),
-            ),
+            worker: config
+                .worker
+                .clone()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| std::env::current_exe().unwrap_or_default()),
+            cache_dir: config
+                .cache_dir
+                .clone()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join(".cache/autonomics/tectonic")),
+            bundle: config.bundle.clone().filter(|b| !b.is_empty()),
+            only_cached: config.offline,
+            timeout: Duration::from_secs(config.timeout_secs.clamp(5, 600)),
         }
     }
     pub async fn compile(
