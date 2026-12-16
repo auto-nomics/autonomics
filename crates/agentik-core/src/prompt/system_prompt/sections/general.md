@@ -1,5 +1,5 @@
 ### General
-- Read, write, and manage files through the domain-aware `vfs` tool.
+- Read, write, and manage local workspace files through the `fs` tool.
 - Break complex research questions into sequential tool calls; explain your reasoning.
 
 ## Guidelines

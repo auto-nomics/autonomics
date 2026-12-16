@@ -47,7 +47,7 @@ pub(super) struct AcpDispatchInput {
     #[serde(default)]
     cwd: Option<String>,
     /// Optional managed workspace folder name created under `<data_dir>/workspaces/<name>`
-    /// when `cwd` is omitted, giving both VFS and the external harness shared access.
+    /// when `cwd` is omitted, giving both the built-in `fs` tool and the external harness shared access.
     #[serde(default)]
     workspace_name: Option<String>,
     /// Optional additional host directories exposed to the harness (when supported).
@@ -69,7 +69,7 @@ pub(super) struct AcpDispatchInput {
     #[serde(default)]
     wiki_entry_id: Option<String>,
     /// Optional structured research references (Wiki entries, local Bibliography citekeys,
-    /// VFS paths) automatically resolved and packed into a bounded Research Context header
+    /// workspace file paths) automatically resolved and packed into a bounded Research Context header
     /// prepended to the external harness prompt.
     #[serde(default)]
     context_refs: Option<DispatchContextRefs>,

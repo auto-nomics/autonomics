@@ -105,12 +105,13 @@ pub fn default_system_prompt() -> String {
 #[cfg(test)]
 mod filesystem_prompt_tests {
     #[test]
-    fn unified_prompt_includes_canonical_filesystem_guidance() {
+    fn unified_prompt_includes_local_workspace_filesystem_guidance() {
         let prompt = super::system_prompt();
-        assert!(prompt.contains("### Filesystem domains"));
-        assert!(prompt.contains("local://work/input.tsv"));
-        assert!(prompt.contains("not a hostname"));
-        assert!(prompt.to_ascii_lowercase().contains("permission submounts"));
+        assert!(prompt.contains("### Workspace Filesystem"));
+        assert!(prompt.contains("work/input.tsv"));
+        assert!(prompt.contains("browser-downloads/<filename>"));
+        assert!(!prompt.contains("mount_list"));
+        assert!(!prompt.contains("ht://"));
         assert!(!prompt.contains("over `vfs://` paths"));
         assert!(!prompt.contains("`/browser-downloads"));
         assert!(!prompt.contains("Collaboration Boundary"));
@@ -187,7 +188,9 @@ mod wiki_entry_content_tests {
 
         let with_acp = super::system_prompt_with_acp();
         assert_eq!(
-            with_acp.matches("### External Execution Harnesses (ACP Orchestration)").count(),
+            with_acp
+                .matches("### External Execution Harnesses (ACP Orchestration)")
+                .count(),
             1
         );
         // The ACP section sits before the general guidelines, like every other

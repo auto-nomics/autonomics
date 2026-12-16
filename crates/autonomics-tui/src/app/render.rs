@@ -402,13 +402,6 @@ impl App {
                     frame.set_cursor_position(ratatui::layout::Position { x, y });
                 }
             }
-            Overlay::VfsBrowser => {
-                crate::widgets::vfs_browser::render_vfs_browser(
-                    frame.area(),
-                    frame.buffer_mut(),
-                    &mut self.state.vfs_browser,
-                );
-            }
             Overlay::AcpPanel => {
                 use ratatui::widgets::StatefulWidget as _;
                 let area = frame.area();

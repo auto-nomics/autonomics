@@ -107,7 +107,6 @@
     "openAcp": "Open external ACP sidebar",
     "openAcpHarnesses": "Configure external ACP harnesses",
     "openConfig": "Open settings",
-    "openVfs": "Open VFS browser",
     "cycleTheme": "Cycle color theme",
     "newAgent": "New agent",
     "cancelAgent": "Cancel agent",
@@ -126,7 +125,6 @@
   "views": {
     "bibliography": "Bibliography",
     "wiki": "Knowledge base",
-    "vfs": "Files",
     "agents": "Agent",
     "acp": "External ACP",
     "events": "Events",
@@ -146,7 +144,6 @@
     "wikiGraphName": "Knowledge graph",
     "file": "File",
     "entryEditing": "This tab is being edited; closing will discard unsaved changes. Continue?",
-    "vfsDirty": "This file has unsaved changes; closing will discard them. Continue?",
     "acpHarnesses": "ACP Harnesses",
     "acpSession": "ACP Session"
   },
@@ -157,8 +154,6 @@
   "activityBar": {
     "navAria": "Workbench activity bar",
     "wikiTitle": "Knowledge base (entries open as editor tabs, Ctrl+K to search)",
-    "vfsLabel": "VFS files",
-    "vfsTitle": "VFS file browser (mounts / container outputs / data)",
     "agentsTitle": "Agent overview (chats open as editor tabs)",
     "search": "Search or run a command",
     "searchTitle": "Search & command palette (Ctrl+K)",

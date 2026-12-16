@@ -48,8 +48,6 @@ pub(super) enum Overlay {
     Bibliography,
     /// Wiki knowledge-base browser.
     WikiBrowser,
-    /// VFS browser (files, mounts, container outputs).
-    VfsBrowser,
     // ── Pickers and popups ──
     /// "Copy message" picker.
     MessagePicker,
@@ -90,7 +88,6 @@ impl AppState {
             (EmbeddingConfig, self.embedding_config_visible),
             (Bibliography, self.bibliography_visible),
             (WikiBrowser, self.wiki_browser.visible),
-            (VfsBrowser, self.vfs_browser.visible),
             (MessagePicker, self.message_picker.is_visible()),
             (TasksPopup, self.tasks_popup.visible),
             (PlanPopup, self.plan_popup.visible),
@@ -123,7 +120,6 @@ mod tests {
         state.embedding_config_visible = true;
         state.bibliography_visible = true;
         state.wiki_browser.visible = true;
-        state.vfs_browser.visible = true;
         state.message_picker.picker.visible = true;
         state.agent_effort_picker.visible = true;
         state.agent_model_picker.picker.visible = true;
@@ -154,7 +150,7 @@ mod tests {
         let mut state = AppState::default();
         all_visible(&mut state);
         let stack = state.overlay_stack();
-        assert_eq!(stack.len(), 17, "every overlay variant must be listed");
+        assert_eq!(stack.len(), 16, "every overlay variant must be listed");
         let unique: std::collections::HashSet<_> = stack.iter().collect();
         assert_eq!(unique.len(), stack.len(), "no duplicates in the stack");
     }
@@ -184,12 +180,12 @@ mod tests {
         // must render on top of them (it used to paint beneath and
         // invisibly swallow every key).
         let mut state = AppState::default();
-        state.vfs_browser.visible = true;
+        state.wiki_browser.visible = true;
         state.bibliography_visible = true;
         state.command_palette.open();
         let stack = state.overlay_stack();
         let pos = |o| stack.iter().position(|&x| x == o).unwrap();
-        assert!(pos(Overlay::CommandPalette) > pos(Overlay::VfsBrowser));
+        assert!(pos(Overlay::CommandPalette) > pos(Overlay::WikiBrowser));
         assert!(pos(Overlay::CommandPalette) > pos(Overlay::Bibliography));
     }
 

@@ -30,8 +30,6 @@ fn main() {
             gateway::upload_bib_fulltext,
             gateway::upload_wiki_image,
             gateway::wiki_image_raw,
-            gateway::vfs_download_raw,
-            gateway::vfs_upload,
             gateway::bib_fulltext_raw,
             gateway::bib_attachment_preview_read,
             gateway::manuscript_artifact_raw,

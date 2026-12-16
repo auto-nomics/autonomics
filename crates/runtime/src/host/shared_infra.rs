@@ -17,15 +17,14 @@ use arc_swap::{ArcSwap, ArcSwapOption};
 use browser_use::{BrowserOptions, BrowserSession};
 use rcsb::RcsbClient;
 use resource_downloader::DownloadManager;
-use vfs::OpendalFileStorage;
 use wiki::service::WikiHandle;
 
 use crate::config::RuntimeConfig;
 use crate::error::{Error, Result};
 
-use super::vfs_setup::{
-    BROWSER_DOWNLOAD_VFS_PATH, browser_download_root, build_vfs, wiki_attachments_root,
-    workspace_root,
+use super::storage_dirs::{
+    BROWSER_DOWNLOAD_WORKSPACE_PATH, browser_download_root, ensure_runtime_dirs, literature_root,
+    wiki_attachments_root, workspace_root,
 };
 /// Cache of per-agent [`BrowserSession`]s.
 ///
@@ -62,14 +61,10 @@ impl BrowserPool {
 /// Cloning is cheap — every field is `Arc`-backed.
 #[derive(Clone)]
 pub struct SharedInfra {
-    /// Agent-facing mounted filesystem (`vfs` tool group and ACP context
-    /// packs). Bibliography files do not go through it; see
-    /// [`Self::literature_files`].
-    pub file_storage: Arc<OpendalFileStorage>,
-    /// Unix-style virtual filesystem mounted under `vfs://`.
-    pub vfs: Arc<vfs::MountedObjectStore>,
-    /// The agent workspace as a plain directory: downloads and manuscripts.
+    /// The agent workspace as a plain directory: downloads, manuscripts, and ACP workspaces.
     pub workspace: Arc<LocalStore>,
+    /// Files downloaded by browser agents (`state_dir/browser-downloads`).
+    pub browser_downloads: Arc<LocalStore>,
     /// The bibliography's stored original files and their derived files.
     pub literature_files: Arc<bib_base::LiteratureFiles>,
     pub storage: Arc<dyn AgentStorage>,
@@ -125,35 +120,12 @@ impl SharedInfra {
     pub async fn open(config: &RuntimeConfig) -> Result<Self> {
         tracing::info!("SharedInfra::open: starting");
 
-        let state_dir = &config.state_dir;
-        if !state_dir.join("vfs.toml").exists() {
-            std::fs::create_dir_all(state_dir).map_err(|error| Error::Other(error.to_string()))?;
-            std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(state_dir.join("storage-layout-v1"))
-                .map_err(|error| Error::Other(error.to_string()))?;
-        }
-        if state_dir.join("storage-layout-v1").is_file() {
-            std::fs::create_dir_all(state_dir.join("data"))
-                .map_err(|error| Error::Other(error.to_string()))?;
-        }
-        let vfs = Arc::new(build_vfs(config)?);
-        tracing::info!(
-            mounts = ?vfs.mount_paths(),
-            "SharedInfra::open: VFS mounted"
-        );
-        // Attach the mount table to the agent-facing `OpendalFileStorage` so
-        // the `vfs` tools see mounted paths rather than only the bare
-        // `data_dir` local FS.
-        let file_storage = Arc::new(OpendalFileStorage::with_mounts(
-            &config.data_dir,
-            vfs.clone(),
-        ));
+        ensure_runtime_dirs(config)?;
 
         let workspace = Arc::new(LocalStore::new(workspace_root(config)));
+        let browser_downloads = Arc::new(LocalStore::new(browser_download_root(config)));
         let literature_files = Arc::new(
-            bib_base::LiteratureFiles::new(config.state_dir.join("literature"))
+            bib_base::LiteratureFiles::new(literature_root(config))
                 .with_workspace(workspace_root(config)),
         );
 
@@ -171,7 +143,7 @@ impl SharedInfra {
         browser_options.headless = config.browser_headless;
         browser_options.no_sandbox = config.browser_no_sandbox;
         browser_options.download_dir = Some(browser_download_root(config));
-        browser_options.download_vfs_path = Some(BROWSER_DOWNLOAD_VFS_PATH.to_string());
+        browser_options.download_vfs_path = Some(BROWSER_DOWNLOAD_WORKSPACE_PATH.to_string());
         let downloader_config = resource_downloader::runtime::load(&config.state_dir)
             .map_err(|error| Error::Other(format!("load resource downloader config: {error}")))?
             .unwrap_or_else(|| config.downloader.clone());
@@ -181,9 +153,8 @@ impl SharedInfra {
         );
 
         Ok(Self {
-            file_storage,
-            vfs,
             workspace,
+            browser_downloads,
             literature_files,
             storage,
             rcsb,
@@ -366,8 +337,6 @@ impl SharedInfra {
         use crate::tools::*;
         use agentik_core::tools::ToolRegistration;
 
-        let file_storage = Arc::clone(&self.file_storage);
-
         let mut tools = vec![agentik_shell::tools::registration()];
         tools.extend(resource_downloader::tools::registrations(Arc::clone(
             &self.resource_downloader,
@@ -389,7 +358,10 @@ impl SharedInfra {
             },
         ));
 
-        tools.extend(vfs::vbash_registrations(file_storage.clone()));
+        tools.extend(crate::fs_tools::fs_registrations(
+            Arc::clone(&self.workspace),
+            Some(Arc::clone(&self.browser_downloads)),
+        ));
 
         match opengwas_tools_with_token(Arc::clone(&self.workspace), None) {
             Ok(t) => tools.extend(t),
@@ -459,7 +431,8 @@ impl SharedInfra {
             crate::acp_tools::AcpContextSources {
                 wiki: Some(self.wiki.clone()),
                 bib: Some(self.bib.clone()),
-                file_storage: Some(file_storage.clone()),
+                workspace: Some(self.workspace.clone()),
+                browser_downloads: Some(self.browser_downloads.clone()),
             },
         ));
 

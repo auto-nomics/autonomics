@@ -31,11 +31,13 @@ resource-downloader = { path = "../resource-downloader" }
 anyhow = "1"
 libc = "0.2"
 local-fs = { path = "../local-fs" }
-vfs = { path = "../vfs" }
 text-embedding = { path = "../text-embedding" }
 bib-base = { path = "../bib-base" }
 manuscript-core = { path = "../manuscript-core" }
 apply-patch = { path = "../apply-patch" }
+globset = "0.4"
+regex = "1"
+sha2.workspace = true
 tokio = { workspace = true }
 tokio-util = "0.7"
 thiserror = { workspace = true }

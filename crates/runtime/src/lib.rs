@@ -9,6 +9,7 @@ pub mod acp_tools;
 pub mod config;
 pub mod control;
 pub mod error;
+pub mod fs_tools;
 pub mod host;
 pub mod host_tools;
 pub mod instance_lock;

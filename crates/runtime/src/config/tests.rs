@@ -142,14 +142,14 @@ fn unified_system_prompt_advertises_all_tool_groups() {
         "wiki_attach_demo",
         "wiki_patch_demo",
         "wiki_restore_version",
-        "### Filesystem domains",
+        "### Workspace Filesystem",
         "Web Browsing",
         "browser_navigate",
         "browser_screenshot",
         "browser_evaluate",
         "browser_download",
         "browser_wait_for_download",
-        "local://browser-downloads",
+        "browser-downloads/",
         "## Guidelines",
     ] {
         assert!(prompt.contains(expected), "missing section `{expected}`");
@@ -239,6 +239,7 @@ fn bib_http_env_user_agent_override() {
 /// `config.db` sits between the environment and the built-in defaults.
 #[test]
 fn stored_sections_apply_when_nothing_overrides_them() {
+    let _guard = BIB_HTTP_ENV_LOCK.lock().unwrap();
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("config.db");
     autonomics_config::ConfigStore::open(&db)

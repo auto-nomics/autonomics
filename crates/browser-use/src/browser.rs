@@ -49,18 +49,20 @@ pub const DEFAULT_NAV_TIMEOUT: Duration = Duration::from_secs(30);
 pub const DEFAULT_WAIT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Poll interval used while waiting for selectors to appear.
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
-/// Default agent-visible download mount used when no runtime path is supplied.
-const DEFAULT_DOWNLOAD_VFS_PATH: &str = "/browser-downloads";
-/// A download lives in the coordinator's local namespace. Escape only the
-/// filename; retain any escapes already supplied in a canonical prefix.
+/// Default agent-visible download prefix used when no runtime path is supplied.
+const DEFAULT_DOWNLOAD_VFS_PATH: &str = "browser-downloads";
+/// Build a clean workspace-relative download path (e.g. `browser-downloads/file.csv`).
 fn download_uri(prefix: &str, filename: &str) -> String {
-    let prefix = if uri::domain(prefix).is_some() {
-        prefix.to_owned()
-    } else {
-        let path = uri::virtual_path(prefix).unwrap_or(prefix);
-        format!("local://{}", uri::encode_path(path.trim_matches('/')))
+    let stripped = match uri::split_scheme(prefix) {
+        Some(("local" | "vfs", rest)) => rest,
+        _ => prefix,
     };
-    uri::join_path(&prefix, filename)
+    let base = stripped.trim_matches('/');
+    if base.is_empty() {
+        filename.trim_start_matches('/').to_owned()
+    } else {
+        format!("{base}/{}", filename.trim_start_matches('/'))
+    }
 }
 
 static PROFILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -1394,7 +1396,7 @@ mod tests {
         assert!(
             info.vfs_path
                 .as_deref()
-                .is_some_and(|path| path.starts_with("local://browser-downloads/"))
+                .is_some_and(|path| path.starts_with("browser-downloads/"))
         );
         session.close().await.unwrap();
     }
@@ -1403,8 +1405,9 @@ mod tests {
 #[cfg(test)]
 mod download_uri_tests {
     #[test]
-    fn canonical_download_uris_preserve_filename_case_and_escapes() {
+    fn download_paths_are_clean_workspace_relative_paths() {
         for prefix in [
+            "browser-downloads",
             "/browser-downloads",
             "vfs:///browser-downloads",
             "local://browser-downloads",
@@ -1412,7 +1415,7 @@ mod download_uri_tests {
         ] {
             assert_eq!(
                 super::download_uri(prefix, "Data 10%.csv"),
-                "local://browser-downloads/Data%2010%25.csv"
+                "browser-downloads/Data 10%.csv"
             );
         }
     }

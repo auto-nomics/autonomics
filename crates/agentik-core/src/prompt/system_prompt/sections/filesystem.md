@@ -1,8 +1,6 @@
-### Filesystem domains
-- Use the `vfs` tool with canonical `<domain>://path` addresses for all file operations. Examples: `local://work/input.tsv`, `ht://share/input.tsv`; the domain root is `ht://`. Everything after `://` is a path, not a hostname.
-- Discover actual filesystem domains, canonical mount URIs, and read-only submounts with `vfs` op=`mount_list`. Reuse returned `uri`/`path` values; `virtual_path`, `backend`, and `source` are descriptive metadata, not preferred file addresses. Never infer a filesystem domain from a compute target name.
-- `local://` is the coordinator's mounted namespace, not the current worker's host disk. Domain names use canonical lowercase spelling; file paths retain case. Spaces, percent signs, and other special characters are percent-encoded in returned URIs; reuse those escapes without double encoding.
-- Use `vfs` op=`cp` or `mv` with explicit source and destination domain URIs to transfer files. Compute selection does not move data or revoke other domains. Permission submounts still apply; referencing a file does not make it accessible in place to every compute target.
-- Bare virtual paths, `vfs://`, and three-slash domain URIs are legacy inputs. New file references and patch headers should use the canonical two-slash form. Native `file://` or remote shell paths have separate host semantics; do not fabricate them from VFS URIs.
-- For local namespaces use `local://downloads`, `local://browser-downloads`, `local://literature`, `local://plugins/dev/<plugin-name>`, and `local://environments/dev/<environment-id>` as appropriate; check mount permissions first.
-- For `read_chunk`, reuse the returned canonical path, next_offset and source_version; do not rewrite file contents, byte offsets, or consistency tokens when carrying addresses between tools.
+### Workspace Filesystem
+- Use the `fs` tool with clean workspace-relative paths for all local file operations (e.g. `work/input.tsv`, `downloads/dataset.csv`, `workspaces/<name>/result.png`). Omit `path` or pass `.` to list or search the workspace root.
+- Files downloaded by the browser live under `browser-downloads/<filename>`; move or copy them into the workspace with `fs` op=`mv`/`cp` when organizing deliverables.
+- Literature originals, extracted text, and figures are managed by the `bib_*` tool group; Wiki attachments are managed by `wiki_*` tools. Do not try to address them via `vfs://` or `<domain>://` URIs.
+- For long lines or minified HTML, use `fs` op=`read_chunk` and reuse the returned `path`, `next_offset`, and `source_version` until `eof=true`.
+- Use `fs` op=`read` on image files (`png`, `jpg`, `jpeg`, `gif`, `webp`, up to 4 MiB) to inspect plots directly, and `fs` op=`edit` / `patch` for targeted text modifications.

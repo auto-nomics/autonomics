@@ -23,12 +23,12 @@ when you need a narrow slice (e.g. `Array.from(document.querySelectorAll('h2'))
 with elements by CSS selector.
 - `browser_get_url` / `browser_get_title` — light state queries.
 - `browser_download(url[, tab_index, timeout_ms])` — download a URL and wait
-for completion. Completed files are visible in `local://browser-downloads`.
-- `vfs` op=`ls`/`stat`/`cp`/`mv`/`write` — manage downloaded files and persist
-extracted content. Downloads land under `local://browser-downloads`; move them
+for completion. Completed files are visible under `browser-downloads/<filename>`.
+- `fs` op=`ls`/`stat`/`cp`/`mv`/`write` — manage downloaded files and persist
+extracted content. Downloads land under `browser-downloads/`; move them
 to the destination the caller asked for, or save extracted text/tables with
-`vfs` op=`write` (e.g. `local://work/...`). See the Filesystem domains section
-for canonical addresses.
+`fs` op=`write` (e.g. `work/...`). See the Workspace Filesystem section
+for path conventions.
 - `browser_wait_for_download([timeout_ms])` — call this after clicking a
 download link or submitting a form that starts a download.
 - `browser_scroll(x, y[, tab_index])` — scroll the viewport.
@@ -42,7 +42,7 @@ is the first tab, not necessarily the active one. After every
 click, type, scroll, or navigate you MUST call `browser_extract_text` or
 `browser_screenshot` yourself to see the new state — action tools never
 auto-report page content. A click that starts a download should be followed by
-`browser_wait_for_download`; then report the returned `local://browser-downloads/...`
+`browser_wait_for_download`; then report the returned `browser-downloads/...`
 path.
 
 ### Saving discovered literature

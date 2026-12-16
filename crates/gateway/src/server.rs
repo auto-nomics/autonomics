@@ -20,7 +20,6 @@ mod router;
 mod settings;
 mod state;
 mod storage;
-mod vfs;
 
 pub use error::GatewayError;
 pub use router::{api_router, router_with_bib};

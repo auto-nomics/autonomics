@@ -20,7 +20,7 @@
 //! - [`delegation`] — the delegation ledger
 //! - [`persistence`] — durable projections of host state
 //! - [`status`] — `AgentEvent → AgentLifecycleStatus` projection
-//! - [`vfs_setup`] — VFS manifest and lifecycle-managed mounts
+//! - [`storage_dirs`] — local directory layout and `storage-layout-v1` resolution
 //! - [`bundles`] — the user data-bundle registry
 //! - [`gc`] — background GC / distiller loops
 
@@ -46,13 +46,13 @@ mod persistence;
 mod relay;
 pub(crate) mod shared_infra;
 mod status;
-mod vfs_setup;
+mod storage_dirs;
 mod wiki_demo_preview;
 
 pub use agent_handle::AgentHandle;
 pub use events::{ActivationCause, HostEvent, NextEvent, RemovalCause, TaggedEvent};
 pub use shared_infra::SharedInfra;
-pub use vfs_setup::bibliography_file_storage;
+pub use storage_dirs::bibliography_file_storage;
 
 use events::{PendingDelivery, SpawnNotice};
 

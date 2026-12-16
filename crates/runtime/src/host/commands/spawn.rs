@@ -369,7 +369,10 @@ mod spawn_tests {
 
         // Lazy contract: spawning the agent must NOT launch Chromium yet.
         assert!(
-            host.infra().live_browser_session("/root/browser").await.is_none(),
+            host.infra()
+                .live_browser_session("/root/browser")
+                .await
+                .is_none(),
             "browser session must not report live before the first browser_* call"
         );
         assert_eq!(

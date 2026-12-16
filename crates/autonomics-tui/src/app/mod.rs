@@ -41,7 +41,6 @@ mod overlays;
 mod render;
 mod runtime_events;
 mod terminal;
-mod vfs_browser;
 mod wiki_browser;
 mod workspace;
 

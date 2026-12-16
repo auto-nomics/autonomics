@@ -18,7 +18,6 @@ wiki = { path = "../wiki" }
 acp = { path = "../acp", features = ["schema"] }
 bib-base = { path = "../bib-base" }
 bib-types = { path = "../bib-types" }
-vfs = { path = "../vfs" }
 axum = { version = "0.8", features = ["macros", "ws"] }
 async-trait.workspace = true
 tokio.workspace = true

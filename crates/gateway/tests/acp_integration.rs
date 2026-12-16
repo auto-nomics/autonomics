@@ -743,7 +743,7 @@ async fn builtin_researcher_dispatches_external_acp_harness_via_shared_infra() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn research_info_mcp_endpoint_serves_wiki_bib_vfs_and_blocks_writes() {
+async fn research_info_mcp_endpoint_serves_wiki_bib_and_blocks_writes() {
     let daemon = start_mock_gateway("unused").await;
     let base = format!("http://{}/api/v1", daemon.addr);
     let mcp_url = format!("http://{}/mcp", daemon.addr);
@@ -938,16 +938,7 @@ async fn research_info_mcp_endpoint_serves_wiki_bib_vfs_and_blocks_writes() {
             .contains("artifact_id")
     );
 
-    // Write a small UTF-8 file to VFS via gateway and read it through MCP resources/*.
-    http.put(format!("{base}/vfs/text"))
-        .header("Authorization", &auth)
-        .json(&json!({ "path": "/cohort.tsv", "contents": "gene\tpval\nAPOE\t1e-9\n" }))
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap();
-
+    // VFS resources/* endpoints are retired; MCP serves Wiki & Bib tools only.
     let res_list: Value = http
         .post(&mcp_url)
         .header("Authorization", &auth)
@@ -960,36 +951,7 @@ async fn research_info_mcp_endpoint_serves_wiki_bib_vfs_and_blocks_writes() {
         .json()
         .await
         .unwrap();
-    assert!(
-        res_list["result"]["resources"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|r| r["name"] == "cohort.tsv"),
-        "expected cohort.tsv in resources/list: {res_list}"
-    );
-
-    let res_read: Value = http
-        .post(&mcp_url)
-        .header("Authorization", &auth)
-        .json(&json!({
-            "jsonrpc": "2.0",
-            "id": 6,
-            "method": "resources/read",
-            "params": { "uri": "local://cohort.tsv" }
-        }))
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(
-        res_read["result"]["contents"][0]["text"],
-        "gene\tpval\nAPOE\t1e-9\n"
-    );
+    assert_eq!(res_list["error"]["code"], -32601);
 
     // 6. Streamable HTTP GET (no unsolicited SSE) returns 405; DELETE returns 204.
     let get_resp = http
@@ -1071,13 +1033,11 @@ async fn acp_dispatch_packs_context_refs_and_auto_attaches_wiki_canvas_cell() {
     let anchor_cell_id = saved_doc["cells"][0]["id"].as_str().unwrap().to_string();
     assert!(!anchor_cell_id.is_empty());
 
-    http.put(format!("{base}/vfs/text"))
-        .header("Authorization", &auth)
-        .json(&json!({ "path": "/cohort_a.tsv", "contents": "donor\tbatch\nD1\tB1\n" }))
-        .send()
+    daemon
+        .infra
+        .workspace
+        .write_bytes("cohort_a.tsv", b"donor\tbatch\nD1\tB1\n".to_vec())
         .await
-        .unwrap()
-        .error_for_status()
         .unwrap();
 
     let mut article =
@@ -1148,7 +1108,8 @@ async fn acp_dispatch_packs_context_refs_and_auto_attaches_wiki_canvas_cell() {
         runtime::acp_tools::AcpContextSources {
             wiki: Some(daemon.infra.wiki.clone()),
             bib: Some(daemon.infra.bib.clone()),
-            file_storage: Some(daemon.infra.file_storage.clone()),
+            workspace: Some(daemon.infra.workspace.clone()),
+            browser_downloads: Some(daemon.infra.browser_downloads.clone()),
         },
     );
     let dispatch = tools
@@ -1167,7 +1128,7 @@ async fn acp_dispatch_packs_context_refs_and_auto_attaches_wiki_canvas_cell() {
             "context_refs": {
                 "wiki_entries": ["Competing Hypotheses Canvas"],
                 "bib_citekeys": [citekey],
-                "vfs_paths": ["local://cohort_a.tsv"]
+                "file_paths": ["cohort_a.tsv"]
             },
             "task": "Verify whether batch confounds disease status."
         }))
@@ -1188,8 +1149,8 @@ async fn acp_dispatch_packs_context_refs_and_auto_attaches_wiki_canvas_cell() {
         json!([citekey])
     );
     assert_eq!(
-        turn1["context_packed"]["vfs_paths_packed"],
-        json!(["local://cohort_a.tsv"])
+        turn1["context_packed"]["file_paths_packed"],
+        json!(["cohort_a.tsv"])
     );
     assert_eq!(turn1["wiki_attach"]["already_attached"], false);
     let acp_cell_id = turn1["wiki_attach"]["cell_id"]

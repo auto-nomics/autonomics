@@ -59,7 +59,6 @@ function registerShellCommands(): void {
     { id: "workbench.open-acp", title: i18n.t("workbench:commands.openAcp"), category: "go", keywords: "acp external harness sessions claude codex dsh", run: () => { openEditor({ kind: "acp" }); } },
     { id: "workbench.open-acp-harnesses", title: i18n.t("workbench:commands.openAcpHarnesses"), category: "go", keywords: "acp harness config probe claude-agent-acp codex dsh", run: () => openConfigEditor("acp") },
     { id: "workbench.open-config", title: i18n.t("workbench:commands.openConfig"), category: "go", keywords: "config model provider acp harness preferences", run: () => openEditor({ kind: "config" }) },
-    { id: "workbench.open-vfs", title: i18n.t("workbench:commands.openVfs"), category: "go", keywords: "vfs files browse mounts upload downloads 文件 浏览", run: () => { openEditor({ kind: "vfs" }); } },
     { id: "workbench.cycle-theme", title: i18n.t("workbench:commands.cycleTheme"), category: "view", keywords: "light dark system theme", run: () => { cycleThemeMode(); } },
   ]);
 }

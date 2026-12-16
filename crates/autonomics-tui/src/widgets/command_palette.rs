@@ -48,8 +48,6 @@ pub enum CommandAction {
     ModelConfig,
     /// Open the external ACP harnesses & sessions panel.
     AcpPanel,
-    /// Open the VFS browser overlay (files, mounts, container outputs).
-    VfsBrowser,
     EmbeddingConfig,
     /// Open per-agent runtime settings for the active agent.
     AgentConfig,
@@ -356,14 +354,6 @@ fn default_commands() -> Vec<Command> {
             keywords: "acp harness session claude codex antigravity dsh probe".into(),
             category: t!("tui.commandPalette.catSystem").to_string(),
             action: CommandAction::AcpPanel,
-        },
-        Command {
-            title: t!("tui.commandPalette.vfsBrowser").to_string(),
-            keywords:
-                "vfs files browse mounts container outputs upload downloads rename delete mkdir"
-                    .into(),
-            category: t!("tui.commandPalette.catSystem").to_string(),
-            action: CommandAction::VfsBrowser,
         },
         Command {
             title: t!("tui.commandPalette.embeddingModel").to_string(),

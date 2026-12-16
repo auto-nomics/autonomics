@@ -1056,8 +1056,6 @@ pub struct AppState {
     pub model_config_visible: bool,
     /// External ACP harnesses & sessions panel state.
     pub acp_panel: crate::widgets::acp_panel_widget::AcpPanelState,
-    /// VFS browser overlay (browse + preview + file management).
-    pub vfs_browser: crate::widgets::vfs_browser::VfsBrowserState,
     pub embedding_config_visible: bool,
     /// Per-agent runtime config popup state.
     pub agent_config: crate::widgets::agent_config_widget::AgentConfigState,

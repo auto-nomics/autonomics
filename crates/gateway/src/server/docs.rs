@@ -5,7 +5,7 @@ use utoipa::{Modify, OpenApi};
 
 use super::{
     acp as acp_routes, agents, config, context, events, hydration, lifecycle, model_config,
-    settings, storage, vfs,
+    settings, storage,
 };
 use crate::proto::*;
 
@@ -59,17 +59,6 @@ use crate::proto::*;
         config::get_config,
         config::get_config_section,
         config::put_config_section,
-        vfs::list,
-        vfs::stat,
-        vfs::mounts,
-        vfs::file,
-        vfs::text,
-        vfs::mkdir,
-        vfs::remove,
-        vfs::move_path,
-        vfs::copy,
-        vfs::upload,
-        vfs::save_text,
         acp_routes::list_presets,
         acp_routes::list_registry,
         acp_routes::list_harnesses,
@@ -130,9 +119,6 @@ use crate::proto::*;
         GeminiTokenState,
         SettingsMap,
         PutSettingRequest,
-        vfs::MkdirRequest,
-        vfs::TransferRequest,
-        vfs::SaveTextRequest,
         acp_routes::PromptAcceptedResponse,
         acp::PermissionMode,
         acp::PresetCategory,
@@ -180,7 +166,6 @@ use crate::proto::*;
         (name = "storage", description = "Persisted agents, sessions, and history"),
         (name = "model-config", description = "Model providers, active model, and embedding"),
         (name = "settings", description = "Display settings"),
-        (name = "vfs", description = "Virtual filesystem browse and file management"),
     ),
     modifiers(&BearerSecurityAddon)
 )]

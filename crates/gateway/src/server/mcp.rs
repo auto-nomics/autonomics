@@ -1,11 +1,10 @@
 //! Research Information Layer MCP (Model Context Protocol) server surface at `/mcp`.
 //!
-//! Exposes a strictly curated, read-first tool and resource surface over
-//! Streamable HTTP JSON-RPC 2.0 so external ACP harnesses (Claude Code, Codex,
-//! Antigravity, Gemini CLI, OpenCode, ...) injected with
-//! `http://127.0.0.1:<port>/mcp` can query Autonomics's Wiki, Bibliography,
-//! and VFS without being able to mutate or delete curated knowledge, spawn
-//! agents, or recurse into ACP:
+//! Exposes a strictly curated, read-first tool surface over Streamable HTTP
+//! JSON-RPC 2.0 so external ACP harnesses (Claude Code, Codex, Antigravity,
+//! Gemini CLI, OpenCode, ...) injected with `http://127.0.0.1:<port>/mcp` can
+//! query Autonomics's Wiki and Bibliography without being able to mutate or
+//! delete curated knowledge, spawn agents, or recurse into ACP:
 //!
 //! - **Wiki (read-only)**: `wiki_search`, `wiki_list`, `wiki_get`, `wiki_links`,
 //!   `wiki_mentions`, `wiki_citations`, `wiki_versions`, `wiki_attachments`,
@@ -15,8 +14,6 @@
 //!   scripts back against a Wiki entry / plan step.
 //! - **Bibliography (read-only)**: `bib_list_collection`, `bib_search_library`,
 //!   `bib_get_article`, `bib_resolve_citekeys`, `bib_read_figure`.
-//! - **VFS Resources (read-only)**: `resources/list`, `resources/templates/list`,
-//!   and `resources/read` (bounded UTF-8 text reads up to 1 MiB).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -32,8 +29,6 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use runtime::SharedInfra;
 use serde_json::{Value, json};
-use vfs::OpendalFileStorage;
-use vfs::browse::{self, VfsEntry};
 
 /// Agent attribution recorded when external MCP callers attach artifacts.
 pub const MCP_AGENT_ID: &str = "acp-mcp";
@@ -44,17 +39,10 @@ const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
 /// Older MCP protocol versions accepted transparently during `initialize`.
 const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &["2025-03-26", "2024-11-05"];
 
-/// Entries per `resources/list` page.
-const RESOURCE_PAGE_LIMIT: usize = 200;
-
-/// Upper bound for `resources/read` text bodies (1 MiB, matching `/api/v1/vfs/text`).
-const RESOURCE_READ_MAX_BYTES: usize = 1024 * 1024;
-
 /// Shared MCP handler state built once at gateway startup from [`SharedInfra`].
 #[derive(Clone)]
 pub struct McpServer {
     registry: Arc<ToolRegistry>,
-    vfs: Arc<OpendalFileStorage>,
     version: &'static str,
 }
 
@@ -78,7 +66,6 @@ impl McpServer {
 
         Self {
             registry: Arc::new(registry),
-            vfs: Arc::clone(&infra.file_storage),
             version,
         }
     }
@@ -144,7 +131,6 @@ impl McpServer {
                     "protocolVersion": negotiated,
                     "capabilities": {
                         "tools": { "listChanged": false },
-                        "resources": { "subscribe": false, "listChanged": false },
                     },
                     "serverInfo": {
                         "name": "autonomics-research-mcp",
@@ -153,8 +139,8 @@ impl McpServer {
                     "instructions": "Autonomics Research Information Layer MCP server. \
                         Use wiki_* tools to search and read curated Wiki entries/canvases, \
                         bib_* tools to search local literature and resolve citekeys, \
-                        resources/* to browse/read VFS files, and wiki_attach_artifact to \
-                        register generated figures, tables, or scripts back into a Wiki entry."
+                        and wiki_attach_artifact to register generated figures, tables, \
+                        or scripts back into a Wiki entry."
                 });
                 Some((rpc_ok(req_id, result), Some(session_id)))
             }
@@ -188,41 +174,6 @@ impl McpServer {
                     .unwrap_or_else(|| json!({}));
                 let call_result = self.call_tool(name, arguments).await;
                 Some((rpc_ok(req_id, call_result), None))
-            }
-            "resources/list" => {
-                let cursor = params.get("cursor").and_then(Value::as_str);
-                match self.list_resources(cursor).await {
-                    Ok(res) => Some((rpc_ok(req_id, res), None)),
-                    Err((code, msg)) => Some((rpc_error(req_id, code, &msg), None)),
-                }
-            }
-            "resources/templates/list" => Some((
-                rpc_ok(
-                    req_id,
-                    json!({
-                        "resourceTemplates": [
-                            {
-                                "uriTemplate": "local://{+path}",
-                                "name": "Autonomics VFS file",
-                                "description": "Read-only bounded UTF-8 text file from Autonomics VFS (up to 1 MiB).",
-                                "mimeType": "text/plain",
-                            }
-                        ]
-                    }),
-                ),
-                None,
-            )),
-            "resources/read" => {
-                let Some(uri) = params.get("uri").and_then(Value::as_str) else {
-                    return Some((
-                        rpc_error(req_id, -32602, "Invalid params: missing resource `uri`"),
-                        None,
-                    ));
-                };
-                match self.read_resource(uri).await {
-                    Ok(res) => Some((rpc_ok(req_id, res), None)),
-                    Err((code, msg)) => Some((rpc_error(req_id, code, &msg), None)),
-                }
             }
             other => Some((
                 rpc_error(req_id, -32601, &format!("Method not found: `{other}`")),
@@ -272,50 +223,6 @@ impl McpServer {
                 timeout.as_secs()
             )),
         }
-    }
-
-    async fn list_resources(&self, cursor: Option<&str>) -> Result<Value, (i64, String)> {
-        let (path, offset) = match cursor {
-            Some(raw) => decode_cursor(raw)
-                .ok_or_else(|| (-32602, format!("invalid pagination cursor `{raw}`")))?,
-            None => ("/".to_string(), 0usize),
-        };
-        let listing = browse::list(
-            &self.vfs,
-            &path,
-            false,
-            Some(RESOURCE_PAGE_LIMIT),
-            Some(offset),
-        )
-        .await
-        .map_err(browse_err_to_rpc)?;
-
-        let resources: Vec<Value> = listing
-            .entries
-            .into_iter()
-            .map(vfs_entry_to_resource)
-            .collect();
-        let mut out = json!({ "resources": resources });
-        if let Some(next_offset) = listing.next_offset {
-            out["nextCursor"] = Value::String(encode_cursor(&listing.path, next_offset));
-        }
-        Ok(out)
-    }
-
-    async fn read_resource(&self, uri: &str) -> Result<Value, (i64, String)> {
-        let vpath = resource_uri_to_path(uri);
-        let read = browse::read_text(&self.vfs, &vpath, RESOURCE_READ_MAX_BYTES)
-            .await
-            .map_err(browse_err_to_rpc)?;
-        Ok(json!({
-            "contents": [
-                {
-                    "uri": uri,
-                    "mimeType": "text/plain",
-                    "text": read.contents,
-                }
-            ]
-        }))
     }
 }
 
@@ -456,51 +363,4 @@ fn tool_result_to_mcp(result: ToolResult) -> Value {
         "content": blocks,
         "isError": result.is_error.unwrap_or(false),
     })
-}
-
-fn encode_cursor(path: &str, offset: usize) -> String {
-    format!("{path}\n{offset}")
-}
-
-fn decode_cursor(cursor: &str) -> Option<(String, usize)> {
-    let (path, offset) = cursor.rsplit_once('\n')?;
-    let offset = offset.parse().ok()?;
-    Some((path.to_string(), offset))
-}
-
-fn resource_uri_to_path(uri: &str) -> String {
-    let stripped = uri
-        .strip_prefix("local://")
-        .or_else(|| uri.strip_prefix("vfs://"))
-        .unwrap_or(uri);
-    if stripped.starts_with('/') {
-        stripped.to_string()
-    } else {
-        format!("/{stripped}")
-    }
-}
-
-fn vfs_entry_to_resource(entry: VfsEntry) -> Value {
-    let uri = entry
-        .uri
-        .unwrap_or_else(|| format!("local://{}", entry.path.trim_start_matches('/')));
-    let mime_type = if entry.is_dir {
-        "inode/directory"
-    } else {
-        "text/plain"
-    };
-    json!({
-        "uri": uri,
-        "name": entry.name,
-        "description": format!("{} ({} bytes)", entry.path, entry.size),
-        "mimeType": mime_type,
-    })
-}
-
-fn browse_err_to_rpc(err: browse::BrowseError) -> (i64, String) {
-    match err {
-        browse::BrowseError::NotFound(msg) => (-32002, msg),
-        browse::BrowseError::PermissionDenied(msg) => (-32003, msg),
-        other => (-32603, other.to_string()),
-    }
 }

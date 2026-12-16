@@ -1,7 +1,7 @@
 //! Research context packaging & Wiki 2D canvas auto-attachment for `acp_dispatch`.
 //!
 //! Turns Autonomics's information layer (Wiki entries, local Bibliography
-//! citekeys, VFS data paths, and the local `/mcp` server) into a structured,
+//! citekeys, workspace file paths, and the local `/mcp` server) into a structured,
 //! bounded brief for external ACP harnesses, and optionally mounts the
 //! dispatched ACP session directly onto the target Wiki 2D canvas as a live
 //! `acp` cell with a labeled edge.
@@ -9,16 +9,18 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use local_fs::LocalStore;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use wiki::cells::{AcpBody, AcpCell, CanvasEdgeInput, CellInput, CellKind, auto_place_layout};
 
 use super::truncate_chars;
+use crate::fs_tools::FsSpace;
 
 const MAX_WIKI_ENTRIES: usize = 8;
 const MAX_WIKI_PREVIEW_CHARS: usize = 600;
 const MAX_BIB_CITEKEYS: usize = 20;
-const MAX_VFS_PATHS: usize = 20;
+const MAX_FILE_PATHS: usize = 20;
 
 /// Optional information-layer handles wired into [`crate::acp_tools`] from
 /// [`crate::SharedInfra`]. All fields are optional so standalone unit tests can
@@ -27,7 +29,8 @@ const MAX_VFS_PATHS: usize = 20;
 pub struct AcpContextSources {
     pub wiki: Option<Arc<wiki::service::WikiHandle>>,
     pub bib: Option<Arc<bib_base::BibShared>>,
-    pub file_storage: Option<Arc<vfs::OpendalFileStorage>>,
+    pub workspace: Option<Arc<LocalStore>>,
+    pub browser_downloads: Option<Arc<LocalStore>>,
 }
 
 /// Explicit research references packed into an external ACP harness prompt.
@@ -39,9 +42,10 @@ pub struct DispatchContextRefs {
     /// Local bibliography citekeys (e.g. `smith2024gwas` or `@smith2024gwas`) to resolve.
     #[serde(default)]
     pub bib_citekeys: Vec<String>,
-    /// VFS paths (e.g. `local://work/cohort.tsv`) to inspect and expose to the harness.
-    #[serde(default)]
-    pub vfs_paths: Vec<String>,
+    /// Workspace or `browser-downloads` file paths (e.g. `work/cohort.tsv`) to inspect
+    /// and pass as host paths to the external harness.
+    #[serde(default, alias = "vfs_paths")]
+    pub file_paths: Vec<String>,
 }
 
 /// Summary of what context references resolved cleanly when packaging a brief.
@@ -49,7 +53,7 @@ pub struct DispatchContextRefs {
 pub struct PackedContextSummary {
     pub wiki_entries_packed: Vec<String>,
     pub bib_citekeys_packed: Vec<String>,
-    pub vfs_paths_packed: Vec<String>,
+    pub file_paths_packed: Vec<String>,
     pub unresolved: Vec<String>,
     pub mcp_hint_included: bool,
 }
@@ -204,38 +208,49 @@ pub async fn build_research_context_header(
         }
     }
 
-    // 3. VFS data pointers (stat + local host path hint when backed by data_dir).
+    // 3. Workspace / browser-downloads file pointers (stat + direct host path).
     if let Some(r) = refs
-        && !r.vfs_paths.is_empty()
+        && !r.file_paths.is_empty()
     {
+        let fs_space = sources
+            .workspace
+            .as_ref()
+            .map(|ws| FsSpace::new(Arc::clone(ws), sources.browser_downloads.clone()));
         let mut lines = Vec::new();
         for raw in r
-            .vfs_paths
+            .file_paths
             .iter()
             .map(|s| s.trim())
             .filter(|s| !s.is_empty())
-            .take(MAX_VFS_PATHS)
+            .take(MAX_FILE_PATHS)
         {
-            let vpath = normalize_vfs_path(raw);
-            let host_hint = resolve_local_host_path(default_data_dir, &vpath);
-            let stat_note = if let Some(storage) = &sources.file_storage {
-                match vfs::browse::stat(storage, &vpath).await {
-                    Ok(entry) => {
-                        summary.vfs_paths_packed.push(raw.to_string());
-                        if entry.is_dir {
-                            "directory".to_string()
-                        } else {
-                            format!("{} bytes", entry.size)
+            let (stat_note, host_hint) = if let Some(space) = &fs_space {
+                match space.resolve_host_path(raw) {
+                    Ok(host) => match tokio::fs::metadata(&host).await {
+                        Ok(meta) => {
+                            summary.file_paths_packed.push(raw.to_string());
+                            let canonical = host.canonicalize().unwrap_or(host);
+                            let note = if meta.is_dir() {
+                                "directory".to_string()
+                            } else {
+                                format!("{} bytes", meta.len())
+                            };
+                            (note, Some(canonical))
                         }
-                    }
+                        Err(_) => {
+                            summary.unresolved.push(format!("file:{raw}"));
+                            ("not found in workspace".to_string(), Some(host))
+                        }
+                    },
                     Err(_) => {
-                        summary.unresolved.push(format!("vfs:{raw}"));
-                        "not found in VFS".to_string()
+                        summary.unresolved.push(format!("file:{raw}"));
+                        ("invalid workspace path".to_string(), None)
                     }
                 }
             } else {
-                summary.vfs_paths_packed.push(raw.to_string());
-                "unverified".to_string()
+                let fallback = resolve_fallback_host_path(default_data_dir, raw);
+                summary.file_paths_packed.push(raw.to_string());
+                ("unverified".to_string(), fallback)
             };
             let host_part = host_hint
                 .map(|p| format!(" -> host path `{}`", p.display()))
@@ -243,7 +258,7 @@ pub async fn build_research_context_header(
             lines.push(format!("- `{raw}` ({stat_note}){host_part}"));
         }
         if !lines.is_empty() {
-            sections.push(format!("### Referenced VFS Paths\n{}", lines.join("\n")));
+            sections.push(format!("### Referenced Files\n{}", lines.join("\n")));
         }
     }
 
@@ -258,7 +273,7 @@ pub async fn build_research_context_header(
         };
         sections.push(format!(
             "### Autonomics Research MCP\n\
-             This session has Autonomics's local Research Information Layer MCP attached (read-only Wiki `wiki_search`/`wiki_get`, local Bibliography `bib_search_library`/`bib_get_article`/`bib_resolve_citekeys`, and VFS `resources/read`). Use it whenever you need exact literature details or curated Wiki notes.{artifact_hint}"
+             This session has Autonomics's local Research Information Layer MCP attached (read-only Wiki `wiki_search`/`wiki_get`, local Bibliography `bib_search_library`/`bib_get_article`/`bib_resolve_citekeys`, and `wiki_attach_artifact`). Use it whenever you need exact literature details or curated Wiki notes.{artifact_hint}"
         ));
     }
 
@@ -417,34 +432,16 @@ async fn resolve_wiki_entry(
     None
 }
 
-fn normalize_vfs_path(raw: &str) -> String {
+fn resolve_fallback_host_path(default_data_dir: &Path, raw: &str) -> Option<std::path::PathBuf> {
     let stripped = raw
         .strip_prefix("local://")
         .or_else(|| raw.strip_prefix("vfs://"))
-        .unwrap_or(raw);
-    if stripped.starts_with('/') {
-        stripped.to_string()
-    } else {
-        format!("/{stripped}")
-    }
-}
-
-fn resolve_local_host_path(default_data_dir: &Path, vpath: &str) -> Option<std::path::PathBuf> {
-    let rel = vpath.trim_start_matches('/');
-    if rel.is_empty() || rel.split('/').any(|seg| seg == "..") {
+        .unwrap_or(raw)
+        .trim_start_matches('/');
+    if stripped.is_empty() || stripped.split('/').any(|seg| seg == "..") {
         return None;
     }
-    // Special lifecycle mounts live under state_dir rather than data_dir.
-    if rel.starts_with("literature/")
-        || rel == "literature"
-        || rel.starts_with("wiki-attachments/")
-        || rel == "wiki-attachments"
-        || rel.starts_with("browser-downloads/")
-        || rel == "browser-downloads"
-    {
-        return None;
-    }
-    let candidate = default_data_dir.join(rel);
+    let candidate = default_data_dir.join(stripped);
     if candidate.exists() {
         Some(candidate.canonicalize().unwrap_or(candidate))
     } else {
@@ -456,7 +453,7 @@ pub fn packed_context_to_json(summary: &PackedContextSummary) -> Value {
     json!({
         "wiki_entries_packed": summary.wiki_entries_packed,
         "bib_citekeys_packed": summary.bib_citekeys_packed,
-        "vfs_paths_packed": summary.vfs_paths_packed,
+        "file_paths_packed": summary.file_paths_packed,
         "unresolved": summary.unresolved,
         "mcp_hint_included": summary.mcp_hint_included,
     })

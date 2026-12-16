@@ -22,7 +22,8 @@ const PROGRESS_POLL_INTERVAL: Duration = Duration::from_millis(500);
 #[tool(
     name = "browser_download",
     description = "Download a URL in a browser tab and wait until Chromium reports completion or \
-                  cancellation. Returns a canonical `local://browser-downloads/...` vfs_path (file_path is host metadata). \
+                  cancellation. Returns `file_path` (host path) and `vfs_path` (`browser-downloads/<filename>`, \
+                  readable via the `fs` tool). \
                   Runs in the background: the call returns a task number straight away — poll \
                   `view_task_status` for progress and use `wait_task` or `view_task_results` \
                   with that number to collect the result."
@@ -159,7 +160,7 @@ impl ToolFunction for DownloadTool {
 #[tool(
     name = "browser_wait_for_download",
     description = "Wait for a download initiated by `browser_click` or another page action, then \
-                  return its canonical `local://browser-downloads/...` vfs_path."
+                  return its host `file_path` and `browser-downloads/<filename>` workspace path."
 )]
 pub struct WaitForDownloadInput {
     #[desc = "Maximum time to wait for a final download state, in milliseconds."]

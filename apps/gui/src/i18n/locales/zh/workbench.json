@@ -107,7 +107,6 @@
     "openAcp": "打开外部 ACP 面板",
     "openAcpHarnesses": "配置外部 ACP Harness",
     "openConfig": "打开设置",
-    "openVfs": "打开 VFS 文件浏览器",
     "cycleTheme": "切换配色主题",
     "newAgent": "新建 Agent",
     "cancelAgent": "取消 Agent",
@@ -126,7 +125,6 @@
   "views": {
     "bibliography": "文献与证据",
     "wiki": "知识库",
-    "vfs": "文件",
     "agents": "Agent",
     "acp": "外部 ACP",
     "events": "事件流",
@@ -146,7 +144,6 @@
     "wikiGraphName": "知识关系图谱",
     "file": "文件",
     "entryEditing": "该标签页正在编辑中,关闭将丢弃未保存的修改。继续?",
-    "vfsDirty": "该文件有未保存的修改，关闭将丢弃修改。继续？",
     "acpHarnesses": "ACP Harness 管理",
     "acpSession": "ACP 会话"
   },
@@ -157,8 +154,6 @@
   "activityBar": {
     "navAria": "工作台活动栏",
     "wikiTitle": "知识库(条目即编辑器标签,Ctrl+K 检索)",
-    "vfsLabel": "VFS 文件",
-    "vfsTitle": "VFS 文件浏览器（挂载 / 容器输出 / 数据）",
     "agentsTitle": "Agent 概览(对话即编辑器标签)",
     "search": "搜索或输入命令",
     "searchTitle": "搜索与命令面板 (Ctrl+K)",

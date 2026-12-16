@@ -1,6 +1,6 @@
 /**
  * Editor kinds. Every feature container (bibliography, manuscripts,
- * subscriptions, reader, wiki, VFS, agent chat, ACP, config) lives in the
+ * subscriptions, reader, wiki, agent chat, ACP, config) lives in the
  * editor area and independently manages its own collapsible sidebar on demand.
  */
 
@@ -16,7 +16,6 @@ import {
   Compass,
   FilePlus2,
   FileText,
-  FolderTree,
   Library,
   ListChecks,
   Network,
@@ -46,13 +45,12 @@ import {
 import { registerWikiOpener, resolveTitleCached } from "@/features/wiki/wiki-state";
 import { findWikiDocument } from "@/features/wiki/wiki-document";
 import { getEntryDemoDiagnostics } from "@/features/wiki/demo-diagnostics";
-import { VfsFileEditorBody, VfsSidebar } from "@/features/vfs";
 import { leafName } from "@/features/agent";
 import { ConfigView } from "@/features/system";
 import { Button } from "@/components/ui/button";
 import { ContainerSidebarLayout } from "@/components/ui/container-sidebar";
 import { setAgentSlot } from "./agent-slot-registry";
-import { boundedContextText, editorContextSnapshot } from "./editor-context-snapshots";
+import { boundedContextText } from "./editor-context-snapshots";
 import { registerEditorKind, editorKind, type EditorContext } from "./editor-registry";
 import { registerAttachmentViewerEditorKind } from "./editors/attachment-viewer-editor";
 import { registerReaderEditorKind } from "./editors/reader-editor";
@@ -498,80 +496,6 @@ function WikiEntryEditorBody({ editor, tab }: EditorContext) {
 }
 
 // ---------------------------------------------------------------------------
-// VFS workspace & file editor tabs
-// ---------------------------------------------------------------------------
-
-function VfsWorkspaceBody({ editor }: EditorContext) {
-  const { t } = useTranslation(["workbench", "vfs"]);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [activeDir, setActiveDir] = useState("/");
-  useEditorSidebarToggle(editor.id, () => setSidebarOpen((open) => !open));
-  return (
-    <ContainerSidebarLayout
-      open={sidebarOpen}
-      onOpenChange={setSidebarOpen}
-      sidebarLabel={t("workbench:views.vfs")}
-      storageKey="autonomics.vfs.sidebar.width"
-      defaultWidth={260}
-      sidebar={<VfsSidebar onActiveDirChange={setActiveDir} />}
-    >
-      <div className="flex h-9 shrink-0 items-center gap-2 border-b px-2">
-        <Button
-          size="icon-sm"
-          variant={sidebarOpen ? "secondary" : "ghost"}
-          aria-label={t("workbench:commands.toggleSidebar")}
-          aria-pressed={sidebarOpen}
-          onClick={() => setSidebarOpen((open) => !open)}
-        >
-          <PanelLeft />
-        </Button>
-        <FolderTree className="size-4 text-muted-foreground" />
-        <span className="text-xs font-medium">{t("workbench:views.vfs")}</span>
-        <span className="truncate font-mono text-xs text-muted-foreground">{activeDir}</span>
-      </div>
-      <div className="grid min-h-0 flex-1 place-items-center p-8 text-center">
-        <div className="max-w-sm space-y-2">
-          <p className="text-sm font-medium">{t("vfs:sidebar.browserLabel")}</p>
-          <p className="font-mono text-xs text-muted-foreground">{activeDir}</p>
-        </div>
-      </div>
-    </ContainerSidebarLayout>
-  );
-}
-
-function VfsFileEditorTabBody({ editor }: EditorContext) {
-  const { t } = useTranslation("workbench");
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  useEditorSidebarToggle(editor.id, () => setSidebarOpen((open) => !open));
-  return (
-    <ContainerSidebarLayout
-      open={sidebarOpen}
-      onOpenChange={setSidebarOpen}
-      sidebarLabel={t("views.vfs")}
-      storageKey="autonomics.vfs.sidebar.width"
-      defaultWidth={260}
-      sidebar={<VfsSidebar />}
-    >
-      <VfsFileEditorBody
-        editor={editor}
-        headerStart={
-          <Button
-            size="icon-xs"
-            variant={sidebarOpen ? "secondary" : "ghost"}
-            aria-label={t("commands.toggleSidebar")}
-            aria-pressed={sidebarOpen}
-            title={t("commands.toggleSidebar")}
-            onClick={() => setSidebarOpen((open) => !open)}
-          >
-            <PanelLeft />
-          </Button>
-        }
-      />
-    </ContainerSidebarLayout>
-  );
-}
-
-// ---------------------------------------------------------------------------
 // Registration + bridges
 // ---------------------------------------------------------------------------
 
@@ -723,35 +647,6 @@ export function registerWorkbenchEditorKinds(): void {
   // tab on a record without spawning one tab per article.
   registerBibRecordOpener((spec) => {
     openBibliographyRecordEditor(spec.articleId);
-  });
-  registerEditorKind({
-    kind: "vfs",
-    title: () => i18n.t("workbench:views.vfs"),
-    name: () => "VFS",
-    icon: () => FolderTree,
-    body: VfsWorkspaceBody,
-    mount: "keep-alive",
-  });
-  registerEditorKind({
-    kind: "vfs-file",
-    agentContext: (editor) =>
-      editorContextSnapshot(editor.id) ?? {
-        path: String(editor.params.path ?? ""),
-        scope: "文件标识（内容尚未加载）",
-      },
-    title: (editor) => {
-      const path = String(editor.params.path ?? "");
-      return path.split("/").filter(Boolean).pop() || path || i18n.t("workbench:editorKinds.file");
-    },
-    name: (editor) => String(editor.params.path ?? ""),
-    icon: () => FileText,
-    body: VfsFileEditorTabBody,
-    // keep-alive: loaded contents and unsaved drafts survive tab
-    // switches; the dirty veto guards closing with unsaved edits.
-    mount: "keep-alive",
-    confirmLeave: (editor) =>
-      Boolean((editor.state as { dirty?: boolean } | null)?.dirty) &&
-      !window.confirm(i18n.t("workbench:editorKinds.vfsDirty")),
   });
   registerEditorKind({
     kind: "config",

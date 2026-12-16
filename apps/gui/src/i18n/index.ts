@@ -24,8 +24,6 @@ import zhWorkbench from "./locales/zh/workbench.json";
 import enWorkbench from "./locales/en/workbench.json";
 import zhSystem from "./locales/zh/system.json";
 import enSystem from "./locales/en/system.json";
-import zhVfs from "./locales/zh/vfs.json";
-import enVfs from "./locales/en/vfs.json";
 import zhContext from "./locales/zh/context.json";
 import enContext from "./locales/en/context.json";
 import zhAcp from "./locales/zh/acp.json";
@@ -42,7 +40,6 @@ export const resources = {
     wiki: zhWiki,
     workbench: zhWorkbench,
     system: zhSystem,
-    vfs: zhVfs,
     context: zhContext,
     acp: zhAcp,
   },
@@ -55,7 +52,6 @@ export const resources = {
     wiki: enWiki,
     workbench: enWorkbench,
     system: enSystem,
-    vfs: enVfs,
     context: enContext,
     acp: enAcp,
   },

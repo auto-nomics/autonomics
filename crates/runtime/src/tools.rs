@@ -18,7 +18,6 @@ use opengwas::OpengwasClient;
 use opentargets::OpenTargetsClient;
 use rcsb::RcsbClient;
 use string_sdk::StringDbClient;
-use vfs::OpendalFileStorage;
 
 use crate::config::RuntimeConfig;
 use crate::error::Result;
@@ -169,13 +168,12 @@ async fn writing_tools_with_storage(
 /// tool group according to the config's feature flags and using the
 /// config's token overrides.
 pub async fn tool_set_from_config(
-    file_storage: Arc<OpendalFileStorage>,
     workspace: Arc<LocalStore>,
     files: Arc<LiteratureFiles>,
     config: &RuntimeConfig,
 ) -> Result<Vec<ToolRegistration>> {
-    // Filesystem / shell tools — always enabled.
-    let mut tools = vfs::vbash_registrations(file_storage.clone());
+    // Filesystem tools — always enabled.
+    let mut tools = crate::fs_tools::fs_registrations(workspace.clone(), None);
 
     if config.enable_opengwas {
         match opengwas_tools_with_token(workspace.clone(), config.opengwas_token.as_deref()) {

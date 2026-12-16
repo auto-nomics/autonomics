@@ -10,7 +10,6 @@ import {
   Bot,
   Compass,
   FileText,
-  FolderTree,
   Library,
   LogOut,
   Monitor,
@@ -97,7 +96,6 @@ export function ActivityBar(props: {
     activeEditor?.kind === "wiki-entry" ||
     activeEditor?.kind === "wiki-task-board" ||
     activeEditor?.kind === "wiki-graph";
-  const vfsActive = activeEditor?.kind === "vfs" || activeEditor?.kind === "vfs-file";
   const agentsActive = activeEditor?.kind === "agent" || activeEditor?.kind === "agents";
   const acpActive =
     activeEditor?.kind === "acp" ||
@@ -171,14 +169,6 @@ export function ActivityBar(props: {
           icon={BookOpen}
           active={wikiActive}
           onClick={() => openEditor({ kind: "wiki" })}
-        />
-        <RailButton
-          mobile={props.mobile}
-          label={t("activityBar.vfsLabel")}
-          title={t("activityBar.vfsTitle")}
-          icon={FolderTree}
-          active={vfsActive}
-          onClick={() => openEditor({ kind: "vfs" })}
         />
         <RailButton
           mobile={props.mobile}
