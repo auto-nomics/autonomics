@@ -354,6 +354,7 @@ impl AcpDispatchTool {
                 wiki_entry_id: requested_wiki_entry.clone(),
                 linked_skill_roots: input.extra_skill_roots.unwrap_or_default(),
                 standing_instructions: input.standing_instructions,
+                auto_start: false,
             };
             match self.acp.create_session(create_req).await {
                 Ok(detail) => (detail.summary, clamped),

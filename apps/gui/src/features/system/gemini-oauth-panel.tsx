@@ -7,6 +7,13 @@ import type { GeminiAuthUrlResponse, GeminiOAuthCapabilities } from "@/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
 type GeminiOAuthType = "google_one" | "code_assist" | "ai_studio" | "antigravity";
 
@@ -206,20 +213,31 @@ export function GeminiOAuthPanel({
       )}
 
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="grid gap-1.5">
+        <div className="grid gap-1.5">
           <span className="text-xs text-muted-foreground">{t("config.gemini.tierLabel")}</span>
-          <select
-            className="h-8 w-full appearance-none rounded-md border border-input bg-background px-2 text-sm"
+          <Select
             value={tierId}
-            onChange={(event) => setTierId(event.target.value)}
+            onValueChange={(value) => {
+              if (value) setTierId(value);
+            }}
           >
-            {TIER_OPTIONS[oauthType].map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {t(opt.labelKey)}
-              </option>
-            ))}
-          </select>
-        </label>
+            <SelectTrigger aria-label={t("config.gemini.tierLabel")} className="w-full">
+              <SelectValue>
+                {() => {
+                  const found = TIER_OPTIONS[oauthType].find((opt) => opt.value === tierId);
+                  return found ? t(found.labelKey) : tierId;
+                }}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent align="start" alignItemWithTrigger={false}>
+              {TIER_OPTIONS[oauthType].map((opt) => (
+                <SelectItem key={opt.value} value={opt.value}>
+                  {t(opt.labelKey)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
 
         {oauthType === "code_assist" && (
           <label className="grid gap-1.5">

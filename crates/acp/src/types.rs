@@ -630,6 +630,11 @@ pub struct CreateSessionRequest {
     pub linked_skill_roots: Vec<String>,
     #[serde(default)]
     pub standing_instructions: Option<String>,
+    /// When `true`, immediately warm up the harness process in the background
+    /// after creating the session so available models, modes, and config
+    /// options populate before the first prompt is sent.
+    #[serde(default)]
+    pub auto_start: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

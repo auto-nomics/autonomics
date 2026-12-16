@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useTranslation } from "react-i18next";
 import { gatewayRequest } from "@/gateway";
 import {
+  BookOpen,
   Bot,
   ChevronDown,
   Cpu,
@@ -27,7 +28,13 @@ import type {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { NativeSelect } from "@/components/ui/native-select";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { useTheme } from "@/hooks/use-theme";
@@ -38,6 +45,7 @@ import { openPalette } from "@/app/workbench/command-registry";
 import { AcpHarnessesView, AcpMcpPanel, AcpSkillsPanel } from "@/features/acp";
 import { ExternalResourcesPanel } from "./external-resources-panel";
 import { GeminiOAuthPanel } from "./gemini-oauth-panel";
+import { WikiPreferencesPanel } from "./wiki-preferences-panel";
 import { GroupDraft, ModelGroupsEditor } from "./model-groups";
 import { selectedGroup } from "./selection";
 import {
@@ -59,6 +67,7 @@ type SettingsTabId =
   | "general"
   | "external-resources"
   | "appearance"
+  | "wiki"
   | "models"
   | "agent"
   | "embedding"
@@ -71,6 +80,7 @@ function normalizeSettingsTab(tab?: string): SettingsTabId {
     case "general":
     case "external-resources":
     case "appearance":
+    case "wiki":
     case "models":
     case "agent":
     case "embedding":
@@ -78,6 +88,8 @@ function normalizeSettingsTab(tab?: string): SettingsTabId {
     case "acp-mcp":
     case "acp-skills":
       return tab;
+    case "wiki-preferences":
+      return "wiki";
     case "external":
     case "resources":
       return "external-resources";
@@ -669,6 +681,46 @@ export function ConfigView({
         targetId: "ext-opengwas",
       },
       {
+        id: "wiki.viewMode",
+        tab: "wiki",
+        tabLabel: t("config.tabs.wiki"),
+        sectionLabel: t("config.wikiPrefs.canvasSection"),
+        title: t("config.wikiPrefs.defaultViewMode"),
+        description: t("config.wikiPrefs.defaultViewModeHint"),
+        keywords: "wiki canvas tiling bsp master-stack layout view 画布 平铺 布局 视图",
+        targetId: "wiki-default-view-mode",
+      },
+      {
+        id: "wiki.snapGrid",
+        tab: "wiki",
+        tabLabel: t("config.tabs.wiki"),
+        sectionLabel: t("config.wikiPrefs.canvasSection"),
+        title: t("config.wikiPrefs.snapToGrid"),
+        description: t("config.wikiPrefs.snapToGridHint"),
+        keywords: "wiki canvas snap grid align objects readonly 画布 吸附 网格 只读",
+        targetId: "wiki-snap-grid",
+      },
+      {
+        id: "wiki.editingMode",
+        tab: "wiki",
+        tabLabel: t("config.tabs.wiki"),
+        sectionLabel: t("config.wikiPrefs.editorSection"),
+        title: t("config.wikiPrefs.editingMode"),
+        description: t("config.wikiPrefs.editingModeHint"),
+        keywords: "wiki markdown editor live preview source outline spellcheck brackets 编辑器 实时预览 源码 大纲 拼写 双链",
+        targetId: "wiki-editing-mode",
+      },
+      {
+        id: "wiki.hoverPreview",
+        tab: "wiki",
+        tabLabel: t("config.tabs.wiki"),
+        sectionLabel: t("config.wikiPrefs.readingSection"),
+        title: t("config.wikiPrefs.hoverPreview"),
+        description: t("config.wikiPrefs.hoverPreviewHint"),
+        keywords: "wiki wikilink hover preview card properties tags aliases 悬停 预览 属性 标签 别名",
+        targetId: "wiki-hover-preview",
+      },
+      {
         id: "acp.harnesses",
         tab: "acp",
         tabLabel: t("config.tabs.acpHarnesses"),
@@ -771,6 +823,15 @@ export function ConfigView({
             label: t("config.tabs.appearance"),
             icon: <Palette />,
             keywords: tabKeywords("appearance", "appearance theme dark light display collapse thinking 外观 主题 显示 折叠"),
+          },
+          {
+            id: "wiki",
+            label: t("config.tabs.wiki"),
+            icon: <BookOpen />,
+            keywords: tabKeywords(
+              "wiki",
+              "wiki canvas tiling markdown editor live preview source snap grid hover preview properties 知识库 画布 平铺 编辑器 预览",
+            ),
           },
         ],
       },
@@ -935,17 +996,28 @@ export function ConfigView({
               title={t("config.language")}
               description={t("config.languageHint")}
             >
-              <NativeSelect
-                aria-label={t("config.language")}
+              <Select
                 value={i18n.language === "en" ? "en" : "zh"}
-                onChange={(event) => setLanguage(event.target.value as "zh" | "en")}
+                onValueChange={(value) => {
+                  if (value === "zh" || value === "en") setLanguage(value);
+                }}
               >
-                {languages.map((lang) => (
-                  <option key={lang.value} value={lang.value}>
-                    {lang.label}
-                  </option>
-                ))}
-              </NativeSelect>
+                <SelectTrigger aria-label={t("config.language")} className="min-w-36">
+                  <SelectValue>
+                    {() =>
+                      languages.find((lang) => lang.value === (i18n.language === "en" ? "en" : "zh"))
+                        ?.label ?? i18n.language
+                    }
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent align="end" alignItemWithTrigger={false}>
+                  {languages.map((lang) => (
+                    <SelectItem key={lang.value} value={lang.value}>
+                      {lang.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </SettingsRow>
             <SettingsRow
               id="reload-config"
@@ -992,6 +1064,10 @@ export function ConfigView({
         <ExternalResourcesPanel highlightedId={highlightedId} />
       )}
 
+      {!loading && !error && !searching && activeTab === "wiki" && (
+        <WikiPreferencesPanel highlightedId={highlightedId} />
+      )}
+
       {!loading && !error && !searching && activeTab === "appearance" && (
         <>
           <SettingsCard>
@@ -1001,15 +1077,31 @@ export function ConfigView({
               title={t("config.appearance")}
               description={t("config.appearanceHint")}
             >
-              <NativeSelect
-                aria-label={t("config.appearance")}
+              <Select
                 value={themeMode}
-                onChange={(event) => setThemeMode(event.target.value as ThemeMode)}
+                onValueChange={(value) => {
+                  if (value === "system" || value === "light" || value === "dark") {
+                    setThemeMode(value as ThemeMode);
+                  }
+                }}
               >
-                <option value="system">{t("config.themes.system")}</option>
-                <option value="light">{t("config.themes.light")}</option>
-                <option value="dark">{t("config.themes.dark")}</option>
-              </NativeSelect>
+                <SelectTrigger aria-label={t("config.appearance")} className="min-w-36">
+                  <SelectValue>
+                    {() =>
+                      themeMode === "light"
+                        ? t("config.themes.light")
+                        : themeMode === "dark"
+                          ? t("config.themes.dark")
+                          : t("config.themes.system")
+                    }
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent align="end" alignItemWithTrigger={false}>
+                  <SelectItem value="system">{t("config.themes.system")}</SelectItem>
+                  <SelectItem value="light">{t("config.themes.light")}</SelectItem>
+                  <SelectItem value="dark">{t("config.themes.dark")}</SelectItem>
+                </SelectContent>
+              </Select>
             </SettingsRow>
           </SettingsCard>
 
@@ -1133,7 +1225,7 @@ export function ConfigView({
                   >
                     <button
                       type="button"
-                      className="flex w-full items-center gap-3 px-5 py-3.5 text-left transition-colors hover:bg-accent/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                      className="flex w-full items-center gap-3 px-4 py-3.5 sm:px-5 text-left transition-colors hover:bg-accent/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
                       aria-expanded={open}
                       onClick={() =>
                         setExpanded((current) => {
@@ -1165,7 +1257,7 @@ export function ConfigView({
                     </button>
 
                     {open && (
-                      <div className="space-y-3 border-t border-border/50 bg-muted/20 px-5 py-4 dark:bg-background/35">
+                      <div className="space-y-3 border-t border-border/50 bg-muted/20 px-4 py-4 sm:px-5 dark:bg-background/35">
                         {models.length > 0 ? (
                           <div className="overflow-hidden rounded-lg border border-border/70 bg-card divide-y divide-border/50">
                             {models.map((model) => {
@@ -1588,25 +1680,41 @@ export function ConfigView({
                   }
                   description={t("config.reasoningEffortHint")}
                 >
-                  <NativeSelect
-                    aria-label={t("config.reasoningEffort")}
-                    value={runtime.reasoning_effort ?? ""}
-                    onChange={(event) =>
+                  <Select
+                    value={runtime.reasoning_effort ?? "__inherit__"}
+                    onValueChange={(value) => {
+                      if (!value) return;
                       setRuntime({
                         ...runtime,
-                        reasoning_effort: (event.target.value ||
-                          null) as AgentRuntimeOverrides["reasoning_effort"],
-                      })
-                    }
+                        reasoning_effort: (value === "__inherit__"
+                          ? null
+                          : value) as AgentRuntimeOverrides["reasoning_effort"],
+                      });
+                    }}
                   >
-                    {["", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"].map(
-                      (value) => (
-                        <option key={value || "inherit"} value={value}>
-                          {value || t("config.inherit")}
-                        </option>
-                      ),
-                    )}
-                  </NativeSelect>
+                    <SelectTrigger aria-label={t("config.reasoningEffort")} className="min-w-36">
+                      <SelectValue>
+                        {() => runtime.reasoning_effort ?? t("config.inherit")}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent align="end" alignItemWithTrigger={false}>
+                      {[
+                        "__inherit__",
+                        "none",
+                        "minimal",
+                        "low",
+                        "medium",
+                        "high",
+                        "xhigh",
+                        "max",
+                        "ultra",
+                      ].map((value) => (
+                        <SelectItem key={value} value={value}>
+                          {value === "__inherit__" ? t("config.inherit") : value}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </SettingsRow>
 
                 <SettingsCardFooter>

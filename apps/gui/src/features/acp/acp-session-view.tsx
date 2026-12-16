@@ -1,28 +1,27 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ShieldAlert, Square } from "lucide-react";
+import { Square } from "lucide-react";
 import { useWorkbenchRuntime } from "@/app/workbench/runtime-context";
 import { AgentComposer, AgentStatusIcon, AgentTranscript } from "@/features/agent";
 import { Button } from "@/components/ui/button";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Command, CommandGroup, CommandItem, CommandList } from "@/components/ui/command";
 import {
   cancelAcpTurn,
-  respondAcpPermission,
   sendAcpPrompt,
   setAcpConfigOption,
   setAcpModel,
+  startAcpSession,
   stopAcpSession,
 } from "./acp-api";
-import { acpEffortSource, acpModelSource, reportAcpError } from "./acp-inspector";
+import { acpEffortSource, acpModelSource, reportAcpSessionError } from "./acp-inspector";
+import { AcpPermissionGate } from "./acp-permission-gate";
 import { acpAgentStatus, acpMessages } from "./acp-transcript";
-import { loadAcpSessionDetail, useAcpState } from "./acp-store";
-import type { AvailableCommand, PendingPermission, SessionDetail } from "./acp-types";
+import { cacheAcpSessionDetail, loadAcpSessionDetail, useAcpState } from "./acp-store";
+import type { AvailableCommand, SessionDetail } from "./acp-types";
 
 /** Namespace prefix for the composer's model pill (`provider:model`). */
 const ACP_MODEL_SPEC = "acp";
 const NOOP = () => {};
-const NOOP_ASYNC = async () => {};
 
 function toModelRow(name: string) {
   return {
@@ -39,65 +38,6 @@ function toModelRow(name: string) {
     output_token_price: 0,
     custom: true,
   };
-}
-
-/** Pending harness permission request: a decision gate at the tail of the
- *  transcript, built on the shared Alert primitive. */
-function PermissionGate({ permission, sessionId, onResolved }: {
-  permission: PendingPermission;
-  sessionId: string;
-  onResolved: () => void;
-}) {
-  const { t } = useTranslation("acp");
-  const [submitting, setSubmitting] = useState(false);
-  const answer = async (decision: Parameters<typeof respondAcpPermission>[2]) => {
-    if (submitting) return;
-    setSubmitting(true);
-    try {
-      await respondAcpPermission(sessionId, permission.request_id, decision);
-      onResolved();
-    } catch (cause) {
-      reportAcpError(cause);
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  return (
-    <Alert className="border-amber-500/60 bg-amber-500/10 text-amber-900 dark:text-amber-200">
-      <ShieldAlert className="text-amber-600 dark:text-amber-400" />
-      <AlertTitle>{t("permissions.gateTitle")}</AlertTitle>
-      <AlertDescription className="text-foreground">
-        <span className="font-medium">{permission.title}</span>
-        {permission.locations.length > 0 && (
-          <span className="mt-1 block font-mono text-[11px]">
-            {permission.locations.map((loc) => `${loc.path}${loc.line != null ? `:${loc.line}` : ""}`).join(" · ")}
-          </span>
-        )}
-        {permission.raw_input !== undefined && permission.raw_input !== null && (
-          <pre className="mt-1 max-h-40 overflow-auto rounded border bg-background/80 p-2 font-mono text-[11px] whitespace-pre-wrap break-all text-foreground">
-            {typeof permission.raw_input === "string" ? permission.raw_input : JSON.stringify(permission.raw_input, null, 2)}
-          </pre>
-        )}
-      </AlertDescription>
-      <div className="col-span-2 mt-1 flex flex-wrap items-center gap-2">
-        {permission.options.map((option) => (
-          <Button
-            key={option.option_id}
-            size="xs"
-            variant={option.kind.startsWith("allow") ? "default" : option.kind.startsWith("reject") ? "destructive" : "outline"}
-            disabled={submitting}
-            onClick={() => void answer({ outcome: "selected", option_id: option.option_id })}
-          >
-            {option.name}
-          </Button>
-        ))}
-        <Button size="xs" variant="ghost" disabled={submitting} onClick={() => void answer({ outcome: "cancelled" })}>
-          {t("permissions.cancelDecision")}
-        </Button>
-      </div>
-    </Alert>
-  );
 }
 
 /** Harness slash commands and skills for `/` (and Codex `$`), grouped into
@@ -181,14 +121,20 @@ export function AcpSessionBody({
 }) {
   const { t } = useTranslation(["acp", "agent"]);
   const runtime = useWorkbenchRuntime();
-  const stream = useAcpState().streaming[detail.id];
+  const acpState = useAcpState();
+  const stream = acpState.streaming[detail.id];
+  const localErrors = acpState.localErrors[detail.id];
 
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
 
   const transcript = useMemo(
-    () => acpMessages(detail.events, stream),
-    [detail.events, stream],
+    () =>
+      acpMessages(detail.events, stream, {
+        lastError: detail.status === "error" ? detail.last_error : null,
+        localErrors,
+      }),
+    [detail.events, detail.last_error, detail.status, localErrors, stream],
   );
 
   const slashCommands = useMemo(() => {
@@ -226,7 +172,7 @@ export function AcpSessionBody({
       await sendAcpPrompt(detail.id, text);
     } catch (cause) {
       setDraft(text);
-      reportAcpError(cause);
+      reportAcpSessionError(detail.id, cause);
     } finally {
       setSending(false);
     }
@@ -242,22 +188,37 @@ export function AcpSessionBody({
       currentModelSpec={currentModelName ? `${ACP_MODEL_SPEC}:${currentModelName}` : null}
       modelCatalog={models ? models.choices.map((choice) => toModelRow(choice.name)) : []}
       modelGroups={[]}
-      onLoadModelCatalog={NOOP_ASYNC}
+      onLoadModelCatalog={async () => {
+        if (models || (detail.live && detail.status !== "starting")) return;
+        try {
+          const started = await startAcpSession(detail.id);
+          cacheAcpSessionDetail(started);
+        } catch (cause) {
+          reportAcpSessionError(detail.id, cause);
+          throw cause;
+        }
+      }}
       onChangeModel={async (_session, spec) => {
         const choice = models?.choices.find((item) => item.name === spec.slice(`${ACP_MODEL_SPEC}:`.length));
         if (!choice || !models) return;
         if (models.kind === "config") {
-          await setAcpConfigOption(detail.id, models.optionId, choice.value).catch(reportAcpError);
+          await setAcpConfigOption(detail.id, models.optionId, choice.value).catch((cause) =>
+            reportAcpSessionError(detail.id, cause),
+          );
           return;
         }
-        await setAcpModel(detail.id, choice.value).catch(reportAcpError);
+        await setAcpModel(detail.id, choice.value).catch((cause) =>
+          reportAcpSessionError(detail.id, cause),
+        );
       }}
       agentEffort={effort ? effort.current : undefined}
       effortOptions={effort?.choices}
       onRefreshEffort={NOOP}
       onChangeEffort={async (_session, value) => {
         if (!effort) return;
-        await setAcpConfigOption(detail.id, effort.optionId, value).catch(reportAcpError);
+        await setAcpConfigOption(detail.id, effort.optionId, value).catch((cause) =>
+          reportAcpSessionError(detail.id, cause),
+        );
       }}
       showEffort={Boolean(effort)}
       showCompact={detail.available_commands.some((command) => command.name === "compact")}
@@ -265,8 +226,14 @@ export function AcpSessionBody({
       imagePaste={false}
       onDraftChange={setDraft}
       onSend={() => void handleSend()}
-      onCancel={() => void cancelAcpTurn(detail.id).catch(reportAcpError)}
-      onCompact={() => void sendAcpPrompt(detail.id, "/compact").catch(reportAcpError)}
+      onCancel={() =>
+        void cancelAcpTurn(detail.id).catch((cause) => reportAcpSessionError(detail.id, cause))
+      }
+      onCompact={() =>
+        void sendAcpPrompt(detail.id, "/compact").catch((cause) =>
+          reportAcpSessionError(detail.id, cause),
+        )
+      }
       contextAttachments={
         slashCommands.length > 0 && (
           <div data-composer-popover="" className="flex min-w-0 flex-1 flex-col gap-1 rounded-md border bg-popover p-1">
@@ -292,7 +259,7 @@ export function AcpSessionBody({
       data-acp-session={detail.id}
     >
       {/* Same thin status row as `AgentWorkspace`. */}
-      <div className="flex h-8 shrink-0 items-center gap-2 border-b px-1.5 text-xs text-muted-foreground">
+      <div className="flex min-h-9 md:h-8 shrink-0 items-center gap-1.5 md:gap-2 overflow-hidden border-b px-2 md:px-1.5 text-xs text-muted-foreground">
         {headerStart}
         {detail.live && (
           <Button
@@ -300,19 +267,23 @@ export function AcpSessionBody({
             variant="ghost"
             aria-label={t("session.stop")}
             title={t("session.stopProcess")}
-            onClick={() => void stopAcpSession(detail.id).catch(reportAcpError)}
+            onClick={() =>
+              void stopAcpSession(detail.id).catch((cause) =>
+                reportAcpSessionError(detail.id, cause),
+              )
+            }
           >
             <Square className="size-3" />
           </Button>
         )}
         <AgentStatusIcon status={status} />
-        <span className="truncate font-medium text-foreground">{detail.title}</span>
-        <span>·</span>
-        <span className="shrink-0" title={detail.cwd}>{detail.harness_name}</span>
-        <span>·</span>
-        <span className="truncate">{currentModelName ?? t("agent:header.noModel")}</span>
-        <span>·</span>
-        <span className="shrink-0">{t(`status.${detail.status}`)}</span>
+        <span className="min-w-0 truncate font-medium text-foreground">{detail.title}</span>
+        <span className="shrink-0">·</span>
+        <span className="max-w-28 truncate shrink-0 sm:max-w-none" title={detail.cwd}>{detail.harness_name}</span>
+        <span className="hidden sm:inline">·</span>
+        <span className="hidden truncate sm:inline">{currentModelName ?? t("agent:header.noModel")}</span>
+        <span className="hidden sm:inline">·</span>
+        <span className="hidden shrink-0 sm:inline">{t(`status.${detail.status}`)}</span>
         {headerActions && <div className="ml-auto flex shrink-0 items-center gap-1">{headerActions}</div>}
       </div>
 
@@ -329,11 +300,13 @@ export function AcpSessionBody({
         emptyMessage={emptyMessage ?? `${t("session.emptyTitle")} — ${t("session.emptyHint")}`}
         trailing={
           <>
-            {detail.pending_permissions.map((permission) => (
-              <PermissionGate
+            {detail.pending_permissions.map((permission, index) => (
+              <AcpPermissionGate
                 key={permission.request_id}
                 permission={permission}
                 sessionId={detail.id}
+                queueIndex={index}
+                queueTotal={detail.pending_permissions.length}
                 onResolved={() => void loadAcpSessionDetail(detail.id)}
               />
             ))}

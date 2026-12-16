@@ -1,7 +1,7 @@
 //! High-level ACP Harness & Session Manager.
 //!
 //! Completely independent from internal LLM model providers and internal agent
-//! actors: owns its own Turso persistence (`acp.db`), supports all 36 Orca
+//! actors: owns its own Turso persistence (`acp.db`), supports 37 built-in
 //! built-in presets + the official ACP Registry, manages external ACP child
 //! processes, handles `authenticate` & per-harness permission-mode wire sync,
 //! attaches Autonomics's local Streamable HTTP `/mcp` server when supported,
@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use arc_swap::ArcSwapOption;
 use serde_json::{Value, json};
-use tokio::sync::{Mutex, RwLock, broadcast, mpsc, oneshot};
+use tokio::sync::{Mutex, RwLock, broadcast, mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::client::{
@@ -189,6 +189,14 @@ struct LiveSession {
     native_skill_roots: Vec<SkillRoot>,
     /// Session's linked skill directories.
     linked_skill_roots: Vec<String>,
+    /// Exact `mcpServers` array sent on `session/new` / `session/load`,
+    /// retained so Freehand model/effort switches can reload via `session/load`.
+    mcp_servers: Vec<Value>,
+    /// Resolved `$FREEHAND_HOME` when this session runs Freehand.
+    freehand_home: Option<PathBuf>,
+    /// True when Freehand's ACP server omitted native `models`/`configOptions`,
+    /// so Autonomics synthesized them from `freehand models` + `config.json`.
+    freehand_synthetic_options: bool,
     state: Mutex<LiveSessionState>,
     pump_cmd_tx: mpsc::UnboundedSender<PumpCommand>,
 }
@@ -205,7 +213,7 @@ pub struct AcpManager {
     relay: Arc<Relay>,
     versions: VersionCache,
     live: RwLock<HashMap<String, Arc<LiveSession>>>,
-    starting: Mutex<HashSet<String>>,
+    starting: std::sync::Mutex<HashMap<String, watch::Receiver<Option<Result<()>>>>>,
     events: broadcast::Sender<AcpGatewayEvent>,
 }
 
@@ -269,7 +277,7 @@ impl AcpManager {
             relay,
             versions: VersionCache::new(),
             live: RwLock::new(HashMap::new()),
-            starting: Mutex::new(HashSet::new()),
+            starting: std::sync::Mutex::new(HashMap::new()),
             events,
         }))
     }
@@ -480,7 +488,10 @@ impl AcpManager {
         Ok(out)
     }
 
-    pub async fn create_session(&self, req: CreateSessionRequest) -> Result<SessionDetail> {
+    pub async fn create_session(
+        self: &Arc<Self>,
+        req: CreateSessionRequest,
+    ) -> Result<SessionDetail> {
         let harness = self.get_harness(&req.harness_id).await?;
         if !harness.enabled {
             return Err(AcpError::InvalidConfig(format!(
@@ -514,7 +525,11 @@ impl AcpManager {
             external_session_id: None,
             permission_mode: req.permission_mode.unwrap_or(harness.permission_mode),
             attach_mcp: req.attach_mcp.unwrap_or(harness.attach_mcp),
-            status: SessionStatus::Stopped,
+            status: if req.auto_start {
+                SessionStatus::Starting
+            } else {
+                SessionStatus::Stopped
+            },
             agent_info: None,
             capabilities: None,
             config_options: vec![],
@@ -550,7 +565,29 @@ impl AcpManager {
         self.emit(AcpGatewayEvent::SessionCreated {
             session: summary.clone(),
         });
-        self.get_session(&id).await
+        let detail = self.get_session(&id).await?;
+        if req.auto_start {
+            self.spawn_session_warmup(id);
+        }
+        Ok(detail)
+    }
+
+    /// Boot the harness process for a session in the background so its
+    /// advertised models, modes, config options, and commands load before the
+    /// first user prompt.
+    pub fn spawn_session_warmup(self: &Arc<Self>, session_id: String) {
+        let manager = Arc::clone(self);
+        tokio::spawn(async move {
+            let _ = manager.ensure_live_session(&session_id).await;
+        });
+    }
+
+    /// Ensure the session's harness process is running (idempotent) and return
+    /// its hydrated [`SessionDetail`] including discovered models and config
+    /// options.
+    pub async fn start_session(self: &Arc<Self>, session_id: &str) -> Result<SessionDetail> {
+        let _ = self.ensure_live_session(session_id).await?;
+        self.get_session(session_id).await
     }
 
     pub async fn get_session(&self, id: &str) -> Result<SessionDetail> {
@@ -724,9 +761,12 @@ impl AcpManager {
             && let Some(harness) = self.storage.get_harness(&row.harness_id).await?
             && is_withheld_command(harness.preset.as_deref(), cmd)
         {
-            return Err(AcpError::InvalidConfig(format!(
+            let err = AcpError::InvalidConfig(format!(
                 "`/{cmd}` is not supported in Autonomics ACP sessions"
-            )));
+            ));
+            self.append_session_error(session_id, None, &err.to_string())
+                .await;
+            return Err(err);
         }
 
         // Check host MCP drift on an idle live session: restart it cleanly so
@@ -994,21 +1034,8 @@ impl AcpManager {
             .await;
 
         if let Some(err_text) = &error_msg {
-            if let Ok(ev) = self
-                .storage
-                .append_event(
-                    &session_id,
-                    Some(&turn_id),
-                    "error",
-                    &json!({ "message": err_text }),
-                )
-                .await
-            {
-                self.emit(AcpGatewayEvent::SessionEvent {
-                    session_id: session_id.clone(),
-                    event: ev,
-                });
-            }
+            self.append_session_error(&session_id, Some(&turn_id), err_text)
+                .await;
         } else if let Ok(ev) = self
             .storage
             .append_event(
@@ -1121,23 +1148,20 @@ impl AcpManager {
     }
 
     pub async fn set_config_option(
-        &self,
+        self: &Arc<Self>,
         session_id: &str,
         config_id: String,
         value: String,
     ) -> Result<Vec<ConfigOption>> {
-        let live = self
-            .live
-            .read()
-            .await
-            .get(session_id)
-            .cloned()
-            .ok_or_else(|| {
-                AcpError::Conflict(
-                    "start the ACP session first before changing config options".into(),
-                )
-            })?;
-        self.apply_config_option(&live, config_id, value).await
+        let live = self.ensure_live_session(session_id).await?;
+        match self.apply_config_option(&live, config_id, value).await {
+            Ok(updated) => Ok(updated),
+            Err(err) => {
+                self.append_session_error(session_id, None, &err.to_string())
+                    .await;
+                Err(err)
+            }
+        }
     }
 
     async fn apply_config_option(
@@ -1146,6 +1170,15 @@ impl AcpManager {
         config_id: String,
         value: String,
     ) -> Result<Vec<ConfigOption>> {
+        if live.freehand_synthetic_options
+            && matches!(config_id.as_str(), "model" | "reasoning_effort")
+        {
+            return self
+                .apply_freehand_setting(live, &config_id, &value)
+                .await
+                .map(|(opts, _)| opts);
+        }
+
         let result = live
             .process
             .rpc
@@ -1189,17 +1222,20 @@ impl AcpManager {
         Ok(updated)
     }
 
-    pub async fn set_mode(&self, session_id: &str, mode_id: String) -> Result<SessionModesState> {
-        let live = self
-            .live
-            .read()
-            .await
-            .get(session_id)
-            .cloned()
-            .ok_or_else(|| {
-                AcpError::Conflict("start the ACP session first before switching modes".into())
-            })?;
-        self.apply_mode(&live, mode_id).await
+    pub async fn set_mode(
+        self: &Arc<Self>,
+        session_id: &str,
+        mode_id: String,
+    ) -> Result<SessionModesState> {
+        let live = self.ensure_live_session(session_id).await?;
+        match self.apply_mode(&live, mode_id).await {
+            Ok(modes) => Ok(modes),
+            Err(err) => {
+                self.append_session_error(session_id, None, &err.to_string())
+                    .await;
+                Err(err)
+            }
+        }
     }
 
     async fn apply_mode(
@@ -1253,20 +1289,27 @@ impl AcpManager {
 
     /// Dynamically switch legacy ACP session model (`session/set_model`).
     pub async fn set_model(
-        &self,
+        self: &Arc<Self>,
         session_id: &str,
         model_id: String,
     ) -> Result<SessionModelsState> {
-        let live = self
-            .live
-            .read()
-            .await
-            .get(session_id)
-            .cloned()
-            .ok_or_else(|| {
-                AcpError::Conflict("start the ACP session first before switching models".into())
-            })?;
-        live.process
+        let live = self.ensure_live_session(session_id).await?;
+        if live.freehand_synthetic_options {
+            return match self.apply_freehand_setting(&live, "model", &model_id).await {
+                Ok((_, Some(models))) => Ok(models),
+                Ok((_, None)) => Err(AcpError::Protocol(
+                    "Freehand session has no model state".into(),
+                )),
+                Err(err) => {
+                    self.append_session_error(session_id, None, &err.to_string())
+                        .await;
+                    Err(err)
+                }
+            };
+        }
+
+        if let Err(err) = live
+            .process
             .rpc
             .call(
                 "session/set_model",
@@ -1276,7 +1319,12 @@ impl AcpManager {
                 }),
                 Some(CONTROL_TIMEOUT),
             )
-            .await?;
+            .await
+        {
+            self.append_session_error(session_id, None, &err.to_string())
+                .await;
+            return Err(err);
+        }
 
         let (config_options, modes, models) = {
             let mut st = live.state.lock().await;
@@ -1302,6 +1350,126 @@ impl AcpManager {
             models: models.clone(),
         });
         Ok(models)
+    }
+
+    /// Update a Freehand session's `model` or `reasoning_effort` in its
+    /// on-disk `config.json` and reload the live `freehand acp` conversation
+    /// via `session/load`.
+    async fn apply_freehand_setting(
+        &self,
+        live: &Arc<LiveSession>,
+        key: &str,
+        value: &str,
+    ) -> Result<(Vec<ConfigOption>, Option<SessionModelsState>)> {
+        let freehand_home = live.freehand_home.as_deref().ok_or_else(|| {
+            AcpError::InvalidConfig("Freehand home directory is not configured".into())
+        })?;
+        let cwd = {
+            let st = live.state.lock().await;
+            if st.status == SessionStatus::Running {
+                return Err(AcpError::Conflict(
+                    "Cannot change Freehand model or effort while a turn is running".into(),
+                ));
+            }
+            st.cwd.clone()
+        };
+
+        crate::freehand::update_session_config(
+            freehand_home,
+            &live.external_session_id,
+            key,
+            value,
+        )?;
+
+        if live.capabilities.load_session {
+            let _ = live.pump_cmd_tx.send(PumpCommand::SetSuppressReplay(true));
+            let reload = live
+                .process
+                .rpc
+                .call(
+                    "session/load",
+                    json!({
+                        "sessionId": live.external_session_id,
+                        "cwd": cwd,
+                        "mcpServers": live.mcp_servers,
+                    }),
+                    Some(SETUP_TIMEOUT),
+                )
+                .await;
+            let _ = live.pump_cmd_tx.send(PumpCommand::SetSuppressReplay(false));
+            reload?;
+        }
+
+        let (updated_options, modes, updated_models) = {
+            let mut st = live.state.lock().await;
+            for opt in &mut st.config_options {
+                if opt.id == key {
+                    opt.current_value = value.to_string();
+                    if !opt.options.iter().any(|choice| choice.value == value) {
+                        opt.options.push(crate::types::ConfigOptionChoice {
+                            value: value.to_string(),
+                            name: value.to_string(),
+                            description: None,
+                            group: None,
+                        });
+                    }
+                }
+            }
+            if key == "model" {
+                if let Some(models) = &mut st.models {
+                    models.current_model_id = value.to_string();
+                    if !models
+                        .available_models
+                        .iter()
+                        .any(|model| model.model_id == value)
+                    {
+                        models
+                            .available_models
+                            .push(crate::types::SessionModelInfo {
+                                model_id: value.to_string(),
+                                name: value.to_string(),
+                                description: None,
+                            });
+                    }
+                } else {
+                    st.models = Some(SessionModelsState {
+                        current_model_id: value.to_string(),
+                        available_models: vec![crate::types::SessionModelInfo {
+                            model_id: value.to_string(),
+                            name: value.to_string(),
+                            description: None,
+                        }],
+                    });
+                }
+            }
+            (
+                st.config_options.clone(),
+                st.modes.clone(),
+                st.models.clone(),
+            )
+        };
+
+        self.storage
+            .update_session_options(
+                &live.session_id,
+                &updated_options,
+                modes.as_ref(),
+                updated_models.as_ref(),
+            )
+            .await?;
+        self.emit(AcpGatewayEvent::ConfigOptionsUpdated {
+            session_id: live.session_id.clone(),
+            config_options: updated_options.clone(),
+        });
+        if key == "model"
+            && let Some(models) = &updated_models
+        {
+            self.emit(AcpGatewayEvent::ModelsUpdated {
+                session_id: live.session_id.clone(),
+                models: models.clone(),
+            });
+        }
+        Ok((updated_options, updated_models))
     }
 
     /// Best-effort sync of a harness's wire-level permission selector
@@ -1581,22 +1749,92 @@ impl AcpManager {
 
     // ── Internal process boot & pump ─────────────────────────────────
 
+    /// Persist an `"error"` event in a session's timeline and emit it over SSE
+    /// so clients render the failure directly inside that session's transcript.
+    async fn append_session_error(&self, session_id: &str, turn_id: Option<&str>, message: &str) {
+        if let Ok(ev) = self
+            .storage
+            .append_event(session_id, turn_id, "error", &json!({ "message": message }))
+            .await
+        {
+            self.emit(AcpGatewayEvent::SessionEvent {
+                session_id: session_id.to_string(),
+                event: ev,
+            });
+        }
+    }
+
+    /// Record a fatal session startup failure: mark the session `Error`,
+    /// persist an `"error"` event into its timeline, and broadcast the update.
+    async fn fail_session_startup(&self, session_id: &str, message: &str) {
+        let _ = self
+            .storage
+            .update_session_status(session_id, SessionStatus::Error, Some(message))
+            .await;
+        self.append_session_error(session_id, None, message).await;
+        self.emit_session_summary(session_id).await;
+    }
+
     async fn ensure_live_session(self: &Arc<Self>, session_id: &str) -> Result<Arc<LiveSession>> {
         if let Some(existing) = self.live.read().await.get(session_id).cloned() {
             return Ok(existing);
         }
 
-        {
-            let mut starting = self.starting.lock().await;
-            if !starting.insert(session_id.to_string()) {
-                return Err(AcpError::Busy("ACP session is already starting".into()));
+        let waiter = {
+            let mut starting = self
+                .starting
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(rx) = starting.get(session_id) {
+                Err(rx.clone())
+            } else {
+                let (tx, rx) = watch::channel(None);
+                starting.insert(session_id.to_string(), rx);
+                Ok(StartingGuard {
+                    manager: Arc::clone(self),
+                    session_id: session_id.to_string(),
+                    tx: Some(tx),
+                })
             }
-        }
-        let guard = StartingGuard {
-            manager: Arc::clone(self),
-            session_id: session_id.to_string(),
         };
 
+        let guard = match waiter {
+            Ok(guard) => {
+                // Re-check after registering in `starting` to close any
+                // race with a starter that finished just before we locked.
+                if let Some(existing) = self.live.read().await.get(session_id).cloned() {
+                    guard.finish(Ok(()));
+                    return Ok(existing);
+                }
+                guard
+            }
+            Err(mut rx) => {
+                let outcome = match rx.wait_for(Option::is_some).await {
+                    Ok(guard) => guard.clone().unwrap_or_else(|| {
+                        Err(AcpError::Process("ACP session startup aborted".into()))
+                    }),
+                    Err(_) => Err(AcpError::Process("ACP session startup aborted".into())),
+                };
+                outcome?;
+                return self
+                    .live
+                    .read()
+                    .await
+                    .get(session_id)
+                    .cloned()
+                    .ok_or_else(|| AcpError::Process("ACP session stopped during startup".into()));
+            }
+        };
+
+        let result = self.boot_live_session(session_id).await;
+        match &result {
+            Ok(_) => guard.finish(Ok(())),
+            Err(err) => guard.finish(Err(err.clone())),
+        }
+        result
+    }
+
+    async fn boot_live_session(self: &Arc<Self>, session_id: &str) -> Result<Arc<LiveSession>> {
         let row = self
             .storage
             .get_session(session_id)
@@ -1604,10 +1842,10 @@ impl AcpManager {
             .ok_or_else(|| AcpError::NotFound(format!("session `{session_id}` not found")))?;
         let harness = self.get_harness(&row.harness_id).await?;
         if !harness.enabled {
-            return Err(AcpError::InvalidConfig(format!(
-                "harness `{}` is disabled",
-                harness.name
-            )));
+            let err = AcpError::InvalidConfig(format!("harness `{}` is disabled", harness.name));
+            self.fail_session_startup(session_id, &err.to_string())
+                .await;
+            return Err(err);
         }
 
         self.storage
@@ -1717,15 +1955,8 @@ impl AcpManager {
                     prompt_prefix = Some(combined_instructions.clone());
                 }
                 Err(err) => {
-                    let _ = self
-                        .storage
-                        .update_session_status(
-                            session_id,
-                            SessionStatus::Error,
-                            Some(&err.to_string()),
-                        )
+                    self.fail_session_startup(session_id, &err.to_string())
                         .await;
-                    self.emit_session_summary(session_id).await;
                     return Err(err);
                 }
             }
@@ -1755,11 +1986,8 @@ impl AcpManager {
                 if let Some(launch) = &instructions_launch {
                     launch.release().await;
                 }
-                let _ = self
-                    .storage
-                    .update_session_status(session_id, SessionStatus::Error, Some(&err.to_string()))
+                self.fail_session_startup(session_id, &err.to_string())
                     .await;
-                self.emit_session_summary(session_id).await;
                 return Err(err);
             }
         };
@@ -1780,11 +2008,8 @@ impl AcpManager {
                 if let Some(launch) = &instructions_launch {
                     launch.release().await;
                 }
-                let _ = self
-                    .storage
-                    .update_session_status(session_id, SessionStatus::Error, Some(&err.to_string()))
+                self.fail_session_startup(session_id, &err.to_string())
                     .await;
-                self.emit_session_summary(session_id).await;
                 return Err(err);
             }
         };
@@ -1802,11 +2027,8 @@ impl AcpManager {
                 if let Some(launch) = &instructions_launch {
                     launch.release().await;
                 }
-                let _ = self
-                    .storage
-                    .update_session_status(session_id, SessionStatus::Error, Some(&err.to_string()))
+                self.fail_session_startup(session_id, &err.to_string())
                     .await;
-                self.emit_session_summary(session_id).await;
                 return Err(err);
             }
         };
@@ -1817,29 +2039,25 @@ impl AcpManager {
                 if let Some(launch) = &instructions_launch {
                     launch.release().await;
                 }
-                let msg = format!(
+                let err = AcpError::Protocol(format!(
                     "harness negotiated unsupported ACP protocol version {}",
                     o.protocol_version
-                );
-                let _ = self
-                    .storage
-                    .update_session_status(session_id, SessionStatus::Error, Some(&msg))
+                ));
+                self.fail_session_startup(session_id, &err.to_string())
                     .await;
-                self.emit_session_summary(session_id).await;
-                return Err(AcpError::Protocol(msg));
+                return Err(err);
             }
             None => {
                 process.shutdown(None, false).await;
                 if let Some(launch) = &instructions_launch {
                     launch.release().await;
                 }
-                let msg = "harness `initialize` response missing protocolVersion".to_string();
-                let _ = self
-                    .storage
-                    .update_session_status(session_id, SessionStatus::Error, Some(&msg))
+                let err = AcpError::Protocol(
+                    "harness `initialize` response missing protocolVersion".to_string(),
+                );
+                self.fail_session_startup(session_id, &err.to_string())
                     .await;
-                self.emit_session_summary(session_id).await;
-                return Err(AcpError::Protocol(msg));
+                return Err(err);
             }
         };
 
@@ -1861,14 +2079,13 @@ impl AcpManager {
                 if let Some(launch) = &instructions_launch {
                     launch.release().await;
                 }
-                let msg = "Antigravity cannot take this chat's standing instructions, so it did not start"
-                    .to_string();
-                let _ = self
-                    .storage
-                    .update_session_status(session_id, SessionStatus::Error, Some(&msg))
+                let err = AcpError::Protocol(
+                    "Antigravity cannot take this chat's standing instructions, so it did not start"
+                        .to_string(),
+                );
+                self.fail_session_startup(session_id, &err.to_string())
                     .await;
-                self.emit_session_summary(session_id).await;
-                return Err(AcpError::Protocol(msg));
+                return Err(err);
             }
             true
         } else {
@@ -1897,13 +2114,11 @@ impl AcpManager {
                 if let Some(launch) = &instructions_launch {
                     launch.release().await;
                 }
-                let msg = format!("ACP authenticate `{method_id}` failed: {err}");
-                let _ = self
-                    .storage
-                    .update_session_status(session_id, SessionStatus::Error, Some(&msg))
+                let err =
+                    AcpError::Protocol(format!("ACP authenticate `{method_id}` failed: {err}"));
+                self.fail_session_startup(session_id, &err.to_string())
                     .await;
-                self.emit_session_summary(session_id).await;
-                return Err(AcpError::Protocol(msg));
+                return Err(err);
             }
             authenticated = true;
         }
@@ -1987,15 +2202,8 @@ impl AcpManager {
                             if let Some(launch) = &instructions_launch {
                                 launch.release().await;
                             }
-                            let _ = self
-                                .storage
-                                .update_session_status(
-                                    session_id,
-                                    SessionStatus::Error,
-                                    Some(&err.to_string()),
-                                )
+                            self.fail_session_startup(session_id, &err.to_string())
                                 .await;
-                            self.emit_session_summary(session_id).await;
                             return Err(err);
                         }
                     }
@@ -2038,15 +2246,8 @@ impl AcpManager {
                             if let Some(launch) = &instructions_launch {
                                 launch.release().await;
                             }
-                            let _ = self
-                                .storage
-                                .update_session_status(
-                                    session_id,
-                                    SessionStatus::Error,
-                                    Some(&err.to_string()),
-                                )
+                            self.fail_session_startup(session_id, &err.to_string())
                                 .await;
-                            self.emit_session_summary(session_id).await;
                             return Err(err);
                         }
                     }
@@ -2085,7 +2286,7 @@ impl AcpManager {
             }
         }
 
-        let setup = match setup {
+        let mut setup = match setup {
             Some(s) => s,
             None => {
                 let rule_guard = if around_open {
@@ -2096,15 +2297,8 @@ impl AcpManager {
                             if let Some(launch) = &instructions_launch {
                                 launch.release().await;
                             }
-                            let _ = self
-                                .storage
-                                .update_session_status(
-                                    session_id,
-                                    SessionStatus::Error,
-                                    Some(&err.to_string()),
-                                )
+                            self.fail_session_startup(session_id, &err.to_string())
                                 .await;
-                            self.emit_session_summary(session_id).await;
                             return Err(err);
                         }
                     }
@@ -2143,13 +2337,12 @@ impl AcpManager {
                             if let Some(launch) = &instructions_launch {
                                 launch.release().await;
                             }
-                            let msg = format!("ACP authenticate `{method_id}` failed: {auth_err}");
-                            let _ = self
-                                .storage
-                                .update_session_status(session_id, SessionStatus::Error, Some(&msg))
+                            let err = AcpError::Protocol(format!(
+                                "ACP authenticate `{method_id}` failed: {auth_err}"
+                            ));
+                            self.fail_session_startup(session_id, &err.to_string())
                                 .await;
-                            self.emit_session_summary(session_id).await;
-                            return Err(AcpError::Protocol(msg));
+                            return Err(err);
                         }
                         match process
                             .rpc
@@ -2169,15 +2362,8 @@ impl AcpManager {
                                 if let Some(launch) = &instructions_launch {
                                     launch.release().await;
                                 }
-                                let _ = self
-                                    .storage
-                                    .update_session_status(
-                                        session_id,
-                                        SessionStatus::Error,
-                                        Some(&retry_err.to_string()),
-                                    )
+                                self.fail_session_startup(session_id, &retry_err.to_string())
                                     .await;
-                                self.emit_session_summary(session_id).await;
                                 return Err(retry_err);
                             }
                         }
@@ -2190,15 +2376,8 @@ impl AcpManager {
                         if let Some(launch) = &instructions_launch {
                             launch.release().await;
                         }
-                        let _ = self
-                            .storage
-                            .update_session_status(
-                                session_id,
-                                SessionStatus::Error,
-                                Some(&err.to_string()),
-                            )
+                        self.fail_session_startup(session_id, &err.to_string())
                             .await;
-                        self.emit_session_summary(session_id).await;
                         return Err(err);
                     }
                 };
@@ -2214,15 +2393,48 @@ impl AcpManager {
             if let Some(launch) = &instructions_launch {
                 launch.release().await;
             }
-            let msg =
-                "harness `session/new` returned no sessionId; check harness login".to_string();
-            let _ = self
-                .storage
-                .update_session_status(session_id, SessionStatus::Error, Some(&msg))
+            let err = AcpError::Protocol(
+                "harness `session/new` returned no sessionId; check harness login".to_string(),
+            );
+            self.fail_session_startup(session_id, &err.to_string())
                 .await;
-            self.emit_session_summary(session_id).await;
-            return Err(AcpError::Protocol(msg));
+            return Err(err);
         };
+
+        // Freehand's ACP server does not advertise `models` / `configOptions`
+        // on `session/new` / `session/load`; synthesize them from `freehand models`
+        // + `$FREEHAND_HOME/sessions/<id>/config.json` unless a newer Freehand
+        // already returned native model state.
+        let is_freehand = preset == "freehand"
+            || init
+                .agent_info
+                .as_ref()
+                .is_some_and(|info| info.name.eq_ignore_ascii_case("freehand"));
+        let freehand_home = is_freehand
+            .then(|| crate::freehand::resolve_freehand_home(&self.home_dir, &effective_env));
+        let mut freehand_synthetic_options = false;
+        if is_freehand
+            && setup.models.is_none()
+            && !setup
+                .config_options
+                .iter()
+                .any(|opt| opt.category.as_deref() == Some("model") || opt.id == "model")
+        {
+            let (synth_options, synth_models) = crate::freehand::synthesize_session_options(
+                &spawn_input.command,
+                &harness.args,
+                cwd_path,
+                &effective_env,
+                &self.home_dir,
+                &external_session_id,
+            )
+            .await;
+            if synth_models.is_some() || !synth_options.is_empty() {
+                setup.config_options.extend(synth_options);
+                setup.models = synth_models;
+                freehand_synthetic_options = true;
+            }
+        }
 
         self.storage
             .update_session_runtime_fields(
@@ -2290,6 +2502,9 @@ impl AcpManager {
             linked_skills_snapshot: Mutex::new(linked_section),
             native_skill_roots,
             linked_skill_roots: row.linked_skill_roots.clone(),
+            mcp_servers,
+            freehand_home,
+            freehand_synthetic_options,
             state: Mutex::new(LiveSessionState {
                 status: SessionStatus::Idle,
                 permission_mode: row.permission_mode,
@@ -2311,11 +2526,27 @@ impl AcpManager {
             pump_cmd_tx,
         });
 
+        // If the session was deleted while booting, tear down cleanly instead
+        // of publishing an orphan live handle.
+        if self.storage.get_session(session_id).await?.is_none() {
+            live.process
+                .shutdown(
+                    Some(&live.external_session_id),
+                    live.capabilities.close_session,
+                )
+                .await;
+            if let Some(launch) = &live.instructions_launch {
+                launch.release().await;
+            }
+            return Err(AcpError::NotFound(format!(
+                "session `{session_id}` not found"
+            )));
+        }
+
         self.live
             .write()
             .await
             .insert(session_id.to_string(), Arc::clone(&live));
-        drop(guard);
 
         self.spawn_session_pump(Arc::clone(&live), channels, stderr_rx, pump_cmd_rx);
 
@@ -2999,15 +3230,34 @@ impl AcpManager {
 struct StartingGuard {
     manager: Arc<AcpManager>,
     session_id: String,
+    tx: Option<watch::Sender<Option<Result<()>>>>,
+}
+
+impl StartingGuard {
+    fn finish(mut self, outcome: Result<()>) {
+        self.manager
+            .starting
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&self.session_id);
+        if let Some(tx) = self.tx.take() {
+            let _ = tx.send(Some(outcome));
+        }
+    }
 }
 
 impl Drop for StartingGuard {
     fn drop(&mut self) {
-        let manager = Arc::clone(&self.manager);
-        let sid = self.session_id.clone();
-        tokio::spawn(async move {
-            manager.starting.lock().await.remove(&sid);
-        });
+        if let Some(tx) = self.tx.take() {
+            self.manager
+                .starting
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .remove(&self.session_id);
+            let _ = tx.send(Some(Err(AcpError::Process(
+                "ACP session startup aborted".into(),
+            ))));
+        }
     }
 }
 
@@ -3347,6 +3597,7 @@ mod tests {
                 wiki_entry_id: None,
                 linked_skill_roots: vec![],
                 standing_instructions: None,
+                auto_start: false,
             })
             .await
             .unwrap();
@@ -3490,6 +3741,7 @@ mod tests {
                 wiki_entry_id: Some("wiki-1".into()),
                 linked_skill_roots: vec![],
                 standing_instructions: None,
+                auto_start: false,
             })
             .await
             .unwrap();
@@ -3634,6 +3886,7 @@ mod tests {
                 wiki_entry_id: None,
                 linked_skill_roots: vec![],
                 standing_instructions: Some("Always cite sources.".into()),
+                auto_start: false,
             })
             .await
             .unwrap();
@@ -3697,6 +3950,259 @@ mod tests {
             "drift must restart the harness before the next turn"
         );
 
+        manager.stop_session(&sid).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn freehand_synthesizes_models_and_switches_via_session_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let fh_home = dir.path().join("freehand-home");
+        let load_log = dir.path().join("loads.log");
+        std::fs::create_dir_all(&fh_home).unwrap();
+
+        let script_path = dir.path().join("mock-freehand.sh");
+        let script = format!(
+            r#"#!/bin/sh
+if [ "$1" = "models" ]; then
+    printf '%s\n' 'glm-5.3'
+    printf '%s\n' 'glm-5.4  (GLM 5.4)'
+    exit 0
+fi
+if [ "$1" != "acp" ]; then
+    exit 2
+fi
+FH_HOME="$FREEHAND_HOME"
+LOG_FILE="{load_log}"
+while IFS= read -r line; do
+    case "$line" in
+        *'"method":"initialize"'*)
+            id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+            printf '{{"jsonrpc":"2.0","id":%s,"result":{{"protocolVersion":1,"agentInfo":{{"name":"freehand","version":"0.1.5"}},"agentCapabilities":{{"loadSession":true,"mcpCapabilities":{{"http":true,"sse":false}}}},"authMethods":[]}}}}\n' "$id"
+            ;;
+        *'"method":"session/new"'*)
+            id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+            mkdir -p "$FH_HOME/sessions/20261216-200000-mock01"
+            printf '{{"provider":"openai-chat","model":"glm-5.3","reasoning_effort":"medium","workdir":"%s"}}\n' "$(pwd)" > "$FH_HOME/sessions/20261216-200000-mock01/config.json"
+            printf '{{"jsonrpc":"2.0","id":%s,"result":{{"sessionId":"20261216-200000-mock01"}}}}\n' "$id"
+            ;;
+        *'"method":"session/load"'*)
+            id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+            cat "$FH_HOME/sessions/20261216-200000-mock01/config.json" | tr '\n' ' ' >> "$LOG_FILE"
+            printf '\n' >> "$LOG_FILE"
+            printf '{{"jsonrpc":"2.0","id":%s,"result":{{}}}}\n' "$id"
+            ;;
+    esac
+done
+"#,
+            load_log = load_log.display()
+        );
+        std::fs::write(&script_path, script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        let storage = AcpStorage::open_in_memory().await.unwrap();
+        let manager = AcpManager::new(storage, dir.path().to_path_buf(), None)
+            .await
+            .unwrap();
+        let harness = manager
+            .create_harness(&HarnessInput {
+                name: "Freehand".into(),
+                preset: Some("freehand".into()),
+                command: script_path.display().to_string(),
+                args: vec!["acp".into()],
+                env: BTreeMap::from([("FREEHAND_HOME".into(), fh_home.display().to_string())]),
+                env_remove: vec![],
+                default_cwd: Some(dir.path().display().to_string()),
+                auth_method: None,
+                permission_mode: PermissionMode::Ask,
+                description: None,
+                tags: vec![],
+                attach_mcp: false,
+                enabled: true,
+            })
+            .await
+            .unwrap();
+
+        let created = manager
+            .create_session(CreateSessionRequest {
+                harness_id: harness.id.clone(),
+                title: Some("Freehand test".into()),
+                cwd: Some(dir.path().display().to_string()),
+                additional_dirs: vec![],
+                permission_mode: None,
+                attach_mcp: Some(false),
+                created_by_agent: None,
+                wiki_entry_id: None,
+                linked_skill_roots: vec![],
+                standing_instructions: None,
+                auto_start: false,
+            })
+            .await
+            .unwrap();
+        let sid = created.summary.id;
+
+        let started = manager.start_session(&sid).await.unwrap();
+        let models = started.models.expect("freehand models should be populated");
+        assert_eq!(models.current_model_id, "glm-5.3");
+        assert_eq!(models.available_models.len(), 2);
+        assert_eq!(models.available_models[1].model_id, "glm-5.4");
+        assert_eq!(models.available_models[1].name, "GLM 5.4");
+
+        let model_opt = started
+            .config_options
+            .iter()
+            .find(|opt| opt.id == "model")
+            .expect("model config option");
+        assert_eq!(model_opt.current_value, "glm-5.3");
+        assert_eq!(model_opt.options.len(), 2);
+
+        let effort_opt = started
+            .config_options
+            .iter()
+            .find(|opt| opt.id == "reasoning_effort")
+            .expect("reasoning_effort config option");
+        assert_eq!(effort_opt.current_value, "medium");
+
+        // Switch model via config option -> updates config.json + reloads via session/load.
+        let updated_opts = manager
+            .set_config_option(&sid, "model".into(), "glm-5.4".into())
+            .await
+            .unwrap();
+        assert_eq!(
+            updated_opts
+                .iter()
+                .find(|opt| opt.id == "model")
+                .unwrap()
+                .current_value,
+            "glm-5.4"
+        );
+        let detail = manager.get_session(&sid).await.unwrap();
+        assert_eq!(detail.models.unwrap().current_model_id, "glm-5.4");
+
+        // Switch reasoning_effort via config option.
+        let updated_opts = manager
+            .set_config_option(&sid, "reasoning_effort".into(), "high".into())
+            .await
+            .unwrap();
+        assert_eq!(
+            updated_opts
+                .iter()
+                .find(|opt| opt.id == "reasoning_effort")
+                .unwrap()
+                .current_value,
+            "high"
+        );
+
+        // Switch model via legacy set_model endpoint too.
+        let updated_models = manager.set_model(&sid, "glm-5.3".into()).await.unwrap();
+        assert_eq!(updated_models.current_model_id, "glm-5.3");
+        let detail = manager.get_session(&sid).await.unwrap();
+        assert_eq!(
+            detail
+                .config_options
+                .iter()
+                .find(|opt| opt.id == "model")
+                .unwrap()
+                .current_value,
+            "glm-5.3"
+        );
+
+        let loads = std::fs::read_to_string(&load_log).unwrap();
+        let lines: Vec<&str> = loads.lines().collect();
+        assert_eq!(lines.len(), 3, "each switch must reload via session/load");
+        assert!(lines[0].contains("\"glm-5.4\""));
+        assert!(lines[1].contains("\"high\""));
+        assert!(lines[2].contains("\"glm-5.3\""));
+
+        manager.stop_session(&sid).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires Freehand CLI (`freehand`) installed and configured locally"]
+    async fn live_freehand_session_discovers_and_switches_models() {
+        let workdir = tempfile::tempdir().unwrap();
+        let fh_home = tempfile::tempdir().unwrap();
+        std::fs::write(
+            fh_home.path().join("config.json"),
+            r#"{"provider":"openai-chat","api_base":"http://127.0.0.1:9999/v1","model":"glm-5.3","reasoning_effort":"medium"}"#,
+        )
+        .unwrap();
+
+        // Also check real `freehand models` under the host environment.
+        let host_env = build_effective_env(&BTreeMap::new(), &[]);
+        let live_models = crate::freehand::probe_freehand_models(
+            "freehand",
+            &["acp".into()],
+            workdir.path(),
+            &host_env,
+        )
+        .await;
+        assert!(
+            !live_models.is_empty(),
+            "expected local `freehand models` to return at least one model"
+        );
+
+        // And verify full session start + config.json/session/load switching in an isolated FREEHAND_HOME.
+        let storage = AcpStorage::open_in_memory().await.unwrap();
+        let manager = AcpManager::new(storage, workdir.path().to_path_buf(), None)
+            .await
+            .unwrap();
+        let harness = manager
+            .create_harness(&HarnessInput {
+                name: "Freehand".into(),
+                preset: Some("freehand".into()),
+                command: "freehand".into(),
+                args: vec!["acp".into()],
+                env: BTreeMap::from([(
+                    "FREEHAND_HOME".into(),
+                    fh_home.path().display().to_string(),
+                )]),
+                env_remove: vec![],
+                default_cwd: Some(workdir.path().display().to_string()),
+                auth_method: None,
+                permission_mode: PermissionMode::Ask,
+                description: None,
+                tags: vec![],
+                attach_mcp: false,
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        let session = manager
+            .create_session(CreateSessionRequest {
+                harness_id: harness.id,
+                title: Some("Live Freehand".into()),
+                cwd: Some(workdir.path().display().to_string()),
+                additional_dirs: vec![],
+                permission_mode: None,
+                attach_mcp: Some(false),
+                created_by_agent: None,
+                wiki_entry_id: None,
+                linked_skill_roots: vec![],
+                standing_instructions: None,
+                auto_start: false,
+            })
+            .await
+            .unwrap();
+        let sid = session.summary.id;
+
+        let started = manager.start_session(&sid).await.unwrap();
+        assert_eq!(started.models.as_ref().unwrap().current_model_id, "glm-5.3");
+        let switched = manager
+            .set_config_option(&sid, "model".into(), "glm-5.4".into())
+            .await
+            .unwrap();
+        assert_eq!(
+            switched
+                .iter()
+                .find(|opt| opt.id == "model")
+                .unwrap()
+                .current_value,
+            "glm-5.4"
+        );
         manager.stop_session(&sid).await.unwrap();
     }
 }

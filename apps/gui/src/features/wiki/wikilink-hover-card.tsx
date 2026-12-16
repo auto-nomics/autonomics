@@ -4,11 +4,13 @@ import { ExternalLink, FilePlus2, FileText } from "lucide-react";
 import mermaid from "mermaid";
 import { Badge } from "@/components/ui/badge";
 import { HoverCard, HoverCardContent } from "@/components/ui/hover-card";
+import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { escapeHtml } from "@/lib/markdown";
 import { openContentLink } from "./external-links";
 import { renderWikiMarkdown } from "./markdown";
 import { findEntryByReference, formatTime } from "./wiki-api";
 import { loadWikiImages } from "./wiki-images";
+import { getWikiPreferences } from "./wiki-preferences";
 import type { WikiEntry } from "./wiki-types";
 
 const WIKILINK_SELECTOR = '[data-wikilink], a[href^="wiki://"], [data-link-href^="wiki://"]';
@@ -474,13 +476,48 @@ export function attachWikilinkHoverCards(
     timer = setTimeout(hide, 180);
   };
 
-  const show = (link: HTMLElement) => {
+  const show = (link: HTMLElement, asSheet = false) => {
     clearTimeout(timer);
     if (!container.contains(link) || anchor === link) return;
     const target = wikilinkTarget(link);
     if (!target) return;
     anchor = link;
     root ??= createRoot(document.createElement("div"));
+    const body = (
+      <WikilinkPreviewBody
+        target={target}
+        hintMode={options.hintMode}
+        load={load}
+        getCachedEntry={getCachedEntry}
+        onOpen={(entryId, newTab) => {
+          hide();
+          options.onOpenEntry(entryId, newTab);
+        }}
+        onMissing={(title) => {
+          hide();
+          options.onMissingLink(title);
+        }}
+      />
+    );
+    if (asSheet || window.innerWidth < 768) {
+      root.render(
+        <Sheet
+          open
+          onOpenChange={(open) => {
+            if (!open) hide();
+          }}
+        >
+          <SheetContent
+            side="bottom"
+            aria-label={`词条预览 ${target}`}
+            className="max-h-[75dvh] overflow-y-auto p-0"
+          >
+            {body}
+          </SheetContent>
+        </Sheet>,
+      );
+      return;
+    }
     root.render(
       <HoverCard
         open
@@ -512,20 +549,7 @@ export function attachWikilinkHoverCards(
             }
           }}
         >
-          <WikilinkPreviewBody
-            target={target}
-            hintMode={options.hintMode}
-            load={load}
-            getCachedEntry={getCachedEntry}
-            onOpen={(entryId, newTab) => {
-              hide();
-              options.onOpenEntry(entryId, newTab);
-            }}
-            onMissing={(title) => {
-              hide();
-              options.onMissingLink(title);
-            }}
-          />
+          {body}
         </HoverCardContent>
       </HoverCard>,
     );
@@ -536,7 +560,44 @@ export function attachWikilinkHoverCards(
   const within = (element: HTMLElement | null, target: EventTarget | null) =>
     target instanceof Node && element?.contains(target);
 
+  // Touch long-press alternative to hover preview: hold a wikilink for 420ms
+  // to open its preview in a bottom sheet without navigating away.
+  let longPressTimer: ReturnType<typeof setTimeout> | undefined;
+  let longPressStart: { x: number; y: number } | null = null;
+  let suppressNextClick = false;
+  const cancelLongPress = () => {
+    clearTimeout(longPressTimer);
+    longPressTimer = undefined;
+    longPressStart = null;
+  };
+
+  container.addEventListener("pointerdown", (event) => {
+    if (event.pointerType !== "touch") return;
+    if (!getWikiPreferences().wikilink_hover_preview) return;
+    const link = linkOf(event.target);
+    if (!link) return;
+    cancelLongPress();
+    longPressStart = { x: event.clientX, y: event.clientY };
+    longPressTimer = setTimeout(() => {
+      longPressTimer = undefined;
+      longPressStart = null;
+      suppressNextClick = true;
+      show(link, true);
+    }, 420);
+  }, listener);
+
+  container.addEventListener("pointermove", (event) => {
+    if (!longPressStart) return;
+    if (Math.hypot(event.clientX - longPressStart.x, event.clientY - longPressStart.y) > 10) {
+      cancelLongPress();
+    }
+  }, listener);
+
+  container.addEventListener("pointerup", cancelLongPress, listener);
+  container.addEventListener("pointercancel", cancelLongPress, listener);
+
   container.addEventListener("pointerover", (event) => {
+    if (!getWikiPreferences().wikilink_hover_preview) return;
     const link = linkOf(event.target);
     if (!link || within(link, event.relatedTarget) || event.pointerType === "touch") return;
     clearTimeout(timer);
@@ -560,8 +621,14 @@ export function attachWikilinkHoverCards(
   }, { ...listener, capture: true });
 
   container.addEventListener("click", (event) => {
+    if (suppressNextClick) {
+      suppressNextClick = false;
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     if (linkOf(event.target)) hide();
-  }, listener);
+  }, { ...listener, capture: true });
 
   // Dismiss promptly when typing inside the editor so the card never obstructs input.
   container.addEventListener("keydown", () => {
@@ -571,6 +638,7 @@ export function attachWikilinkHoverCards(
   return () => {
     lifetime.abort();
     clearTimeout(timer);
+    cancelLongPress();
     anchor = null;
     popup = null;
     entryCache.clear();

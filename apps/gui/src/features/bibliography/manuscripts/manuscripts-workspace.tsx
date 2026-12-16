@@ -26,6 +26,8 @@ import { useTabSidebarToggle } from "@/app/workbench/editor-tab-api";
 import { Button } from "@/components/ui/button";
 import { ContainerSidebarLayout } from "@/components/ui/container-sidebar";
 import { Input } from "@/components/ui/input";
+import { Sheet, SheetContent } from "@/components/ui/sheet";
+import { useIsMobile } from "@/hooks/use-mobile";
 import {
   gatewayRequest,
   fetchManuscriptArtifact,
@@ -87,6 +89,8 @@ export function ManuscriptsWorkspace({
 }) {
   const { t } = useTranslation("bibliography");
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const isMobile = useIsMobile();
+  const [mobilePane, setMobilePane] = useState<"editor" | "preview">("editor");
   const [projects, setProjects] = useState<Project[]>([]),
     [detail, setDetail] = useState<Detail | null>(null),
     [path, setPath] = useState(""),
@@ -612,7 +616,10 @@ export function ManuscriptsWorkspace({
     depth: match[1].startsWith("sub") ? 1 : 0,
     line: value.slice(0, match.index).split("\n").length,
   }));
-  const toggle = (next: Panel) => setPanel(panel === next ? null : next);
+  const toggle = (next: Panel) => {
+    setPanel(panel === next ? null : next);
+    if (isMobile) setSidebarOpen(false);
+  };
   return (
     <div className="manuscript-workspace">
       {recoveryError && (
@@ -786,6 +793,10 @@ export function ManuscriptsWorkspace({
                   className={path === source.path ? "is-selected" : ""}
                   onClick={() => {
                     setPath(source.path);
+                    if (isMobile) {
+                      setSidebarOpen(false);
+                      setMobilePane("editor");
+                    }
                   }}
                 >
                   <FileText size={14} />
@@ -895,7 +906,29 @@ export function ManuscriptsWorkspace({
               <span className={`manuscript-status-dot ${dirty ? "is-dirty" : ""}`} title={busy || (dirty ? t("manuscripts.workspace.editorPane.dirtyTitle") : t("manuscripts.workspace.editorPane.savedTitle"))} aria-label={busy || (dirty ? t("manuscripts.workspace.editorPane.dirtyTitle") : t("manuscripts.workspace.editorPane.savedTitle"))} />
             </div>
             <div className="manuscript-inline">
-              <span>LaTeX · r{draft?.base.revision ?? file?.revision ?? 0}</span>
+              <span className="max-md:hidden">LaTeX · r{draft?.base.revision ?? file?.revision ?? 0}</span>
+              {isMobile && (
+                <div className="manuscript-mobile-toggle" role="tablist" aria-label={t("manuscripts.workspace.editorPane.menuAria")}>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={mobilePane === "editor"}
+                    className={mobilePane === "editor" ? "is-active" : ""}
+                    onClick={() => setMobilePane("editor")}
+                  >
+                    {t("manuscripts.workspace.editorPane.mobileEditor")}
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={mobilePane === "preview"}
+                    className={mobilePane === "preview" ? "is-active" : ""}
+                    onClick={() => setMobilePane("preview")}
+                  >
+                    {t("manuscripts.workspace.editorPane.mobilePreview")}
+                  </button>
+                </div>
+              )}
         <DropdownMenu>
           <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={t("manuscripts.workspace.editorPane.menuAria")} />}><Ellipsis /></DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="min-w-40">
@@ -955,7 +988,19 @@ export function ManuscriptsWorkspace({
         </DropdownMenu>
             </div>
           </div>
-          {file ? (
+          {isMobile && mobilePane === "preview" ? (
+            <div className="manuscript-output manuscript-output-mobile">
+              <PdfPreview
+                bytes={preview?.pdf ?? null}
+                title={detail.project.title}
+                mainFile={detail.project.main_file}
+                synctex={preview?.synctex ?? null}
+                sync={cursor?.path === path ? cursor : null}
+                live={live ? liveState : "off"}
+                onToggleLive={toggleLive}
+              />
+            </div>
+          ) : file ? (
             <SourceEditor
               key={detail.project.id}
               path={path}
@@ -979,20 +1024,136 @@ export function ManuscriptsWorkspace({
           )}
 
         </section>
-        <div className="manuscript-output">
-          <PdfPreview
-            bytes={preview?.pdf ?? null}
-            title={detail.project.title}
-            mainFile={detail.project.main_file}
-            synctex={preview?.synctex ?? null}
-            sync={cursor?.path === path ? cursor : null}
-            live={live ? liveState : "off"}
-            onToggleLive={toggleLive}
-          />
-
-        </div>
+        {!isMobile && (
+          <div className="manuscript-output">
+            <PdfPreview
+              bytes={preview?.pdf ?? null}
+              title={detail.project.title}
+              mainFile={detail.project.main_file}
+              synctex={preview?.synctex ?? null}
+              sync={cursor?.path === path ? cursor : null}
+              live={live ? liveState : "off"}
+              onToggleLive={toggleLive}
+            />
+          </div>
+        )}
         {panel && (
-          <aside className="manuscript-activity">
+          isMobile ? (
+            <Sheet open onOpenChange={(open) => { if (!open) setPanel(null); }}>
+              <SheetContent side="bottom" showCloseButton={false} className="max-h-[80dvh] flex flex-col p-0 overflow-hidden">
+                <aside className="manuscript-activity manuscript-activity-sheet">
+                  <div className="manuscript-pane-heading">
+                    <span>
+                      {
+                        {
+                          history: t("manuscripts.workspace.panels.history"),
+                          library: t("manuscripts.workspace.panels.library"),
+                          log: t("manuscripts.log.title"),
+                        }[panel]
+                      }
+                    </span>
+                    <div className="manuscript-inline">
+                      <Button
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label={t("manuscripts.workspace.panels.closeAria")}
+                        onClick={() => setPanel(null)}
+                      >
+                        <X />
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="manuscript-activity-scroll">
+                    {panel === "log" ? (
+                      !build ? (
+                        <p className="manuscript-muted">{t("manuscripts.log.noBuild")}</p>
+                      ) : (
+                        <>
+                          <p className="manuscript-panel-intro">
+                            {detail.project.title} · {t("manuscripts.log.buildLabel", { id: build.id })} · {build.status}
+                          </p>
+                          {build.diagnostics?.map((diagnostic, index) => (
+                            <button
+                              className="manuscript-diagnostic"
+                              key={index}
+                              onClick={() => {
+                                if (diagnostic.file) setPath(diagnostic.file);
+                                if (diagnostic.line) setNavigation({ line: diagnostic.line, id: Date.now() });
+                                setMobilePane("editor");
+                                setPanel(null);
+                              }}
+                            >
+                              <strong>{diagnostic.severity}</strong> {diagnostic.message}
+                              {diagnostic.file && <small>{diagnostic.file}:{diagnostic.line}</small>}
+                            </button>
+                          ))}
+                          <pre className="manuscript-log">{build.log || t("manuscripts.log.noOutput")}</pre>
+                        </>
+                      )
+                    ) : null}
+                    {panel === "library" && (
+                      <>
+                        <div className="manuscript-library-search">
+                          <Input
+                            aria-label={t("manuscripts.workspace.panels.librarySearchAria")}
+                            placeholder={t("manuscripts.workspace.panels.librarySearchPlaceholder")}
+                            value={query}
+                            onChange={(event) => setQuery(event.target.value)}
+                          />
+                        </div>
+                        <p className="manuscript-panel-intro">
+                          {t("manuscripts.workspace.panels.libraryIntro")}
+                        </p>
+                        {articles.map((article) => (
+                          <button
+                            className="manuscript-citation"
+                            key={article.id}
+                            disabled={!!busy}
+                            onClick={() => {
+                              const key = article.citekey;
+                              if (!key) {
+                                setError(t("manuscripts.workspace.panels.citationKeyMissing"));
+                                return;
+                              }
+                              const citation = `\\cite{${key}}`;
+                              if (path === "references.bib") {
+                                setPath(detail.project.main_file);
+                                setTimeout(
+                                  () => setInsertion({ text: citation, id: Date.now() }),
+                                  0,
+                                );
+                              } else
+                                setInsertion({ text: citation, id: Date.now() });
+                              setMobilePane("editor");
+                              setPanel(null);
+                            }}
+                          >
+                            <strong>{article.title}</strong>
+                            <small>
+                              {article.authors
+                                ?.map((author) => author.last_name ?? author.name)
+                                .join(", ")}{" "}
+                              · {article.year ?? "—"}
+                            </small>
+                            <span>
+                              <Plus size={12} />
+                              {t("manuscripts.workspace.panels.insertCitation")}
+                            </span>
+                          </button>
+                        ))}
+                      </>
+                    )}
+                    {panel === "history" && (
+                      <p className="manuscript-panel-intro">
+                        {t("manuscripts.workspace.panels.historyIntro", { path })}
+                      </p>
+                    )}
+                  </div>
+                </aside>
+              </SheetContent>
+            </Sheet>
+          ) : (
+            <aside className="manuscript-activity">
             <div className="manuscript-pane-heading">
               <span>
                 {
@@ -1220,6 +1381,10 @@ export function ManuscriptsWorkspace({
                           onClick={() => {
                             if (diagnostic.file) setPath(diagnostic.file);
                             if (diagnostic.line) setNavigation({ line: diagnostic.line, id: Date.now() });
+                            if (isMobile) {
+                              setMobilePane("editor");
+                              setPanel(null);
+                            }
                           }}
                         >
                           <strong>{diagnostic.severity}</strong> {diagnostic.message}
@@ -1234,6 +1399,7 @@ export function ManuscriptsWorkspace({
 
             </div>
           </aside>
+          )
         )}
       </div>
       </ContainerSidebarLayout>

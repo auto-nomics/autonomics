@@ -39,6 +39,7 @@ import { toggleEditorSidebar } from "./sidebar-toggle-registry";
 import { ActivityBar } from "./parts/activity-bar";
 import { BottomPanel } from "./parts/bottom-panel";
 import { EditorArea } from "./parts/editor-area";
+import { MobileAppBar, MobileMoreSheet, MobileNavBar, MobilePanelSheet, MobileTabSwitcher, useMobileSheets } from "./parts/mobile-shell";
 import { StatusBar } from "./parts/status-bar";
 import { WorkbenchRuntimeContext, WorkbenchSpawnContext, type AgentRuntime } from "./runtime-context";
 import { openBibliographyEditor } from "./static-commands";
@@ -51,10 +52,12 @@ import {
   clearUnreadNotices,
   closeEditor,
   getGroup,
+  getWorkbenchState,
   openAgentEditor,
   openEditor,
   openWikiEntryEditor,
   setPanelHeight,
+  setPanelVisible,
   togglePanel,
   useWorkbenchState,
 } from "./workbench-store";
@@ -199,6 +202,12 @@ export function WorkbenchShell({ runtime }: { runtime: AgentRuntime }) {
   const state = useWorkbenchState();
   const isDesktop = useMediaQuery("(min-width: 768px)");
   const mobile = !isDesktop;
+  const sheets = useMobileSheets();
+  // Entering the phone layout starts with the content: a panel left open on
+  // desktop must not greet a phone user as a modal sheet.
+  useEffect(() => {
+    if (mobile && getWorkbenchState().panel.visible) setPanelVisible(false);
+  }, [mobile]);
   useWorkbenchKeybindings();
   useWikiTaskNotices(openWikiEntryEditor, () => openEditor({ kind: "wiki-task-board" }));
 
@@ -207,17 +216,18 @@ export function WorkbenchShell({ runtime }: { runtime: AgentRuntime }) {
 
   // Mirror the bottom-panel visibility onto its collapsible panel
   // (collapse → 0%, expand — never unmount, so editor bodies keep their
-  // DOM and state).
+  // DOM and state). On phones the panel is a bottom sheet instead, so the
+  // split stays collapsed.
   const bottomPanelRef = useRef<PanelImperativeHandle | null>(null);
   useEffect(() => {
     const panel = bottomPanelRef.current;
     if (!panel) return;
-    if (state.panel.visible) {
+    if (state.panel.visible && !mobile) {
       if (panel.isCollapsed()) panel.expand();
     } else if (!panel.isCollapsed()) {
       panel.collapse();
     }
-  }, [state.panel.visible]);
+  }, [state.panel.visible, mobile]);
 
   // Unread notice badge: count notices that arrived while the notices tab
   // was not in front.
@@ -339,10 +349,15 @@ export function WorkbenchShell({ runtime }: { runtime: AgentRuntime }) {
       <WorkbenchSpawnContext.Provider value={openSpawnDialog}>
         <main
           data-workbench=""
+          data-mobile={mobile || undefined}
           className="relative grid h-full w-full min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto] bg-background text-foreground"
         >
           <div className={cn("flex min-h-0 min-w-0", mobile && "flex-col")}>
-            <ActivityBar mobile={mobile} onTogglePanel={togglePanel} onLogout={logout} />
+            {mobile ? (
+              <MobileAppBar onOpenTabs={() => sheets.setTabsOpen(true)} />
+            ) : (
+              <ActivityBar mobile={false} onTogglePanel={togglePanel} onLogout={logout} />
+            )}
             <ResizablePanelGroup
               orientation="vertical"
               onLayoutChanged={handleCenterLayout}
@@ -353,7 +368,7 @@ export function WorkbenchShell({ runtime }: { runtime: AgentRuntime }) {
               </ResizablePanel>
               <ResizableHandle
                 aria-label={t("shell.resizePanel")}
-                className={cn(!state.panel.visible && "pointer-events-none w-0 opacity-0")}
+                className={cn((!state.panel.visible || mobile) && "pointer-events-none w-0 opacity-0")}
               />
               <ResizablePanel
                 id="workbench-panel"
@@ -365,12 +380,19 @@ export function WorkbenchShell({ runtime }: { runtime: AgentRuntime }) {
                 collapsedSize="0%"
                 className="flex min-h-0 min-w-0 flex-col"
               >
-                <BottomPanel />
+                {!mobile && <BottomPanel />}
               </ResizablePanel>
             </ResizablePanelGroup>
           </div>
 
-          <StatusBar runtime={runtime} />
+          {mobile ? <MobileNavBar onMore={() => sheets.setMoreOpen(true)} /> : <StatusBar runtime={runtime} />}
+          {mobile && (
+            <>
+              <MobileTabSwitcher open={sheets.tabsOpen} onOpenChange={sheets.setTabsOpen} />
+              <MobileMoreSheet open={sheets.moreOpen} onOpenChange={sheets.setMoreOpen} onLogout={logout} />
+              <MobilePanelSheet />
+            </>
+          )}
 
           {agentEditors.map(({ id, path, visible }) => (
             <AgentWorkspaceHost

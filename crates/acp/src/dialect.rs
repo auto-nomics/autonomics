@@ -182,7 +182,12 @@ fn strip_cursor_skill_tag(description: &str) -> Option<String> {
 pub fn keeps_scanned_skills(preset: Option<&str>) -> bool {
     matches!(
         preset,
-        Some("opencode") | Some("opencode2") | Some("antigravity") | Some("hermes") | Some("dsh")
+        Some("opencode")
+            | Some("opencode2")
+            | Some("antigravity")
+            | Some("hermes")
+            | Some("dsh")
+            | Some("freehand")
     )
 }
 
@@ -572,6 +577,15 @@ mod tests {
         assert_eq!(
             merged.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
             vec!["skill:deploy", "review"]
+        );
+        // Freehand's ACP reports no commands, so scanned skills stay authoritative.
+        let freehand_merged = merge_scanned_skills(Some("freehand"), &[], &scanned);
+        assert_eq!(
+            freehand_merged
+                .iter()
+                .map(|c| c.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["review", "deploy"]
         );
     }
 

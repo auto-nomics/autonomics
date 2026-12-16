@@ -19,6 +19,7 @@
     "tabs": {
       "general": "通用",
       "appearance": "外观与显示",
+      "wiki": "Wiki 知识库",
       "models": "模型",
       "agentRuntime": "Agent 运行时",
       "embedding": "语义嵌入",
@@ -303,6 +304,52 @@
         "opengwasCacheDir": "元数据缓存目录",
         "opengwasCacheDirHint": "可选的 gwasinfo.sqlite 本地缓存目录。环境变量覆盖：{{env}}。"
       }
+    },
+    "wikiPrefs": {
+      "title": "Wiki 偏好设置",
+      "intro": "配置知识库的默认画布视图、Markdown 编辑器行为与阅读交互。更改自动持久化保存在 config.db 中并立即生效。",
+      "resetDefaults": "恢复默认",
+      "resetDone": "已将 Wiki 偏好设置恢复为默认值",
+      "canvasSection": "画布与视图",
+      "canvasSectionHint": "打开词条及操作 2D 画布时的默认行为。",
+      "defaultViewMode": "默认视图模式",
+      "defaultViewModeHint": "打开尚未保存独立布局的词条时默认使用的视图。",
+      "viewModes": {
+        "canvas": "2D 自由画布",
+        "tiling": "平铺分栏视图"
+      },
+      "defaultTilingPreset": "默认平铺预设",
+      "defaultTilingPresetHint": "切换到平铺视图时的默认分栏布局方式。",
+      "tilingPresets": {
+        "bsp": "二叉平铺 (BSP)",
+        "masterStack": "主从分栏 (Master-Stack)"
+      },
+      "snapToGrid": "网格吸附",
+      "snapToGridHint": "拖拽或调整卡片大小时自动对齐画布点阵网格。",
+      "snapToObjects": "相邻卡片对齐吸附",
+      "snapToObjectsHint": "移动卡片时显示辅助线并吸附到邻近卡片边缘。",
+      "defaultReadonly": "默认只读锁定",
+      "defaultReadonlyHint": "打开词条时默认锁定画布，避免误拖误改，可随时手动解锁。",
+      "editorSection": "Markdown 编辑器",
+      "editorSectionHint": "Wiki 单元格内原生 CodeMirror Markdown 编辑器的默认行为。",
+      "editingMode": "默认编辑模式",
+      "editingModeHint": "实时预览会在非光标行自动渲染格式；源码模式始终展示原始 Markdown。",
+      "editingModes": {
+        "ir": "实时预览",
+        "sv": "源码模式"
+      },
+      "chineseBrackets": "中文【【 自动转双链 [[",
+      "chineseBracketsHint": "使用中文输入法输入【【 时自动转换为 [[ 以触发双链补全。",
+      "showOutline": "默认展开标题大纲",
+      "showOutlineHint": "编辑 Markdown 单元格时默认打开文档大纲面板。",
+      "spellcheck": "拼写检查",
+      "spellcheckHint": "在编辑器中启用浏览器内置拼写检查提示。",
+      "readingSection": "阅读与交互",
+      "readingSectionHint": "控制双链预览与词条信息栏的默认展示方式。",
+      "hoverPreview": "双链悬停预览卡片",
+      "hoverPreviewHint": "鼠标悬停在 [[双链]] 上时弹出目标词条的富文本预览卡片。",
+      "showProperties": "默认展开词条属性",
+      "showPropertiesHint": "在词条信息栏中默认展开标签与别名区域。"
     }
   }
 }

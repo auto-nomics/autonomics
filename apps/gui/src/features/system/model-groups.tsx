@@ -5,6 +5,13 @@ import { toast } from "sonner";
 import type { ModelGroup, ModelRow, ProviderRow } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { gatewayRequest } from "@/gateway";
 import { cn } from "@/lib/utils";
@@ -19,7 +26,7 @@ export type GroupDraft = {
   members: { provider_name: string; model_name: string; weight: number }[];
 };
 
-const inputClass = "h-8 w-full rounded-md border border-input bg-background px-2 text-sm";
+const inputClass = "h-9 sm:h-8 w-full rounded-md border border-input bg-background px-2 text-sm";
 
 export function emptyDraft(providers: ProviderRow[], models: ModelRow[]): GroupDraft {
   const first = models[0];
@@ -137,41 +144,45 @@ export function ModelGroupsEditor({
             const spec = groupSpec(group);
             const active = activeModel === spec;
             return (
-              <div key={group.id} data-group-row={group.id} className="px-5 py-4">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Layers className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                  <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground" data-group-name>
-                    {group.name}
-                  </span>
-                  <Badge variant="secondary">
-                    {t(group.strategy === "failover" ? "config.strategyFailover" : "config.strategyWeighted")}
-                  </Badge>
-                  <Button
-                    data-group-activate=""
-                    size="xs"
-                    variant={active ? "secondary" : "outline"}
-                    disabled={active}
-                    onClick={() => void onSetActive(spec)}
-                  >
-                    {active ? t("config.active") : t("config.activate")}
-                  </Button>
-                  <Button
-                    size="xs"
-                    variant="ghost"
-                    onClick={() => {
-                      setConfirmDelete(null);
-                      onDraftChange(draftFromGroup(group));
-                    }}
-                  >
-                    {t("config.edit")}
-                  </Button>
-                  <Button
-                    size="xs"
-                    variant={confirmDelete === group.id ? "destructive" : "ghost"}
-                    onClick={() => void remove(group)}
-                  >
-                    {confirmDelete === group.id ? t("config.confirm") : t("config.delete")}
-                  </Button>
+              <div key={group.id} data-group-row={group.id} className="px-4 py-3.5 sm:px-5 sm:py-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <Layers className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                    <span className="min-w-0 truncate text-sm font-medium text-foreground" data-group-name>
+                      {group.name}
+                    </span>
+                    <Badge variant="secondary" className="shrink-0">
+                      {t(group.strategy === "failover" ? "config.strategyFailover" : "config.strategyWeighted")}
+                    </Badge>
+                  </div>
+                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                    <Button
+                      data-group-activate=""
+                      size="xs"
+                      variant={active ? "secondary" : "outline"}
+                      disabled={active}
+                      onClick={() => void onSetActive(spec)}
+                    >
+                      {active ? t("config.active") : t("config.activate")}
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => {
+                        setConfirmDelete(null);
+                        onDraftChange(draftFromGroup(group));
+                      }}
+                    >
+                      {t("config.edit")}
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant={confirmDelete === group.id ? "destructive" : "ghost"}
+                      onClick={() => void remove(group)}
+                    >
+                      {confirmDelete === group.id ? t("config.confirm") : t("config.delete")}
+                    </Button>
+                  </div>
                 </div>
                 <ol data-group-members="" className="mt-2.5 flex flex-wrap gap-1.5" aria-label={t("config.members")}>
                   {group.members.map((member, index) => (
@@ -209,7 +220,7 @@ export function ModelGroupsEditor({
                 void save();
               }}
             >
-              <div className="grid gap-4 px-5 py-4">
+              <div className="grid gap-4 px-4 py-4 sm:px-5">
                 <h3 className="text-sm font-medium text-foreground">
                   {draft.id ? t("config.editGroup") : t("config.newGroup")}
                 </h3>
@@ -223,20 +234,35 @@ export function ModelGroupsEditor({
                       onChange={(event) => onDraftChange({ ...draft, name: event.target.value })}
                     />
                   </label>
-                  <label className="grid gap-1.5">
+                  <div className="grid gap-1.5">
                     <span className="text-xs text-muted-foreground">{t("config.groupStrategy")}</span>
-                    <select
-                      data-group-strategy=""
-                      className={cn(inputClass, "appearance-none")}
+                    <Select
                       value={draft.strategy}
-                      onChange={(event) =>
-                        onDraftChange({ ...draft, strategy: event.target.value as GroupDraft["strategy"] })
-                      }
+                      onValueChange={(value) => {
+                        if (value === "failover" || value === "weighted") {
+                          onDraftChange({ ...draft, strategy: value });
+                        }
+                      }}
                     >
-                      <option value="failover">{t("config.strategyFailover")}</option>
-                      <option value="weighted">{t("config.strategyWeighted")}</option>
-                    </select>
-                  </label>
+                      <SelectTrigger
+                        data-group-strategy=""
+                        aria-label={t("config.groupStrategy")}
+                        className="w-full"
+                      >
+                        <SelectValue>
+                          {() =>
+                            draft.strategy === "weighted"
+                              ? t("config.strategyWeighted")
+                              : t("config.strategyFailover")
+                          }
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectContent align="start" alignItemWithTrigger={false}>
+                        <SelectItem value="failover">{t("config.strategyFailover")}</SelectItem>
+                        <SelectItem value="weighted">{t("config.strategyWeighted")}</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
                 </div>
                 <div className="space-y-2">
                   <span className="block text-xs text-muted-foreground">
@@ -252,12 +278,10 @@ export function ModelGroupsEditor({
                         <span className="w-5 text-right font-mono text-xs text-muted-foreground">
                           {index + 1}
                         </span>
-                        <select
-                          aria-label={t("config.memberProvider")}
-                          className={cn(inputClass, "w-40")}
+                        <Select
                           value={member.provider_name}
-                          onChange={(event) => {
-                            const provider_name = event.target.value;
+                          onValueChange={(provider_name) => {
+                            if (!provider_name) return;
                             const model_name = modelsFor(provider_name)[0]?.model_name ?? "";
                             onDraftChange({
                               ...draft,
@@ -267,35 +291,58 @@ export function ModelGroupsEditor({
                             });
                           }}
                         >
-                          {!providers.some((provider) => provider.name === member.provider_name) && (
-                            <option value={member.provider_name}>{member.provider_name}</option>
-                          )}
-                          {providers.map((provider) => (
-                            <option key={provider.name} value={provider.name}>
-                              {provider.name}
-                            </option>
-                          ))}
-                        </select>
-                        <select
-                          aria-label={t("config.memberModel")}
-                          className={cn(inputClass, "min-w-44 flex-1")}
+                          <SelectTrigger
+                            data-member-provider=""
+                            aria-label={t("config.memberProvider")}
+                            className="w-full sm:w-40"
+                          >
+                            <SelectValue>{() => member.provider_name}</SelectValue>
+                          </SelectTrigger>
+                          <SelectContent align="start" alignItemWithTrigger={false}>
+                            {!providers.some((provider) => provider.name === member.provider_name) && (
+                              <SelectItem value={member.provider_name}>
+                                {member.provider_name}
+                              </SelectItem>
+                            )}
+                            {providers.map((provider) => (
+                              <SelectItem key={provider.name} value={provider.name}>
+                                {provider.name}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        <Select
                           value={member.model_name}
-                          onChange={(event) =>
+                          onValueChange={(model_name) => {
+                            if (!model_name) return;
                             onDraftChange({
                               ...draft,
                               members: draft.members.map((entry, at) =>
-                                at === index ? { ...entry, model_name: event.target.value } : entry,
+                                at === index ? { ...entry, model_name } : entry,
                               ),
-                            })
-                          }
+                            });
+                          }}
                         >
-                          {!known && <option value={member.model_name}>{member.model_name}</option>}
-                          {choices.map((model) => (
-                            <option key={model.model_name} value={model.model_name}>
-                              {model.model_name}
-                            </option>
-                          ))}
-                        </select>
+                          <SelectTrigger
+                            data-member-model=""
+                            aria-label={t("config.memberModel")}
+                            className="w-full sm:min-w-44 sm:flex-1"
+                          >
+                            <SelectValue>{() => member.model_name}</SelectValue>
+                          </SelectTrigger>
+                          <SelectContent align="start" alignItemWithTrigger={false}>
+                            {!known && (
+                              <SelectItem value={member.model_name}>
+                                {member.model_name}
+                              </SelectItem>
+                            )}
+                            {choices.map((model) => (
+                              <SelectItem key={model.model_name} value={model.model_name}>
+                                {model.model_name}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
                         {draft.strategy === "weighted" && (
                           <input
                             aria-label={t("config.memberWeight")}

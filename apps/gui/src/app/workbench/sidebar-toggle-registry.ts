@@ -7,22 +7,45 @@
  * editor tab is currently focused.
  */
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { activeEditorContext } from "./active-editor-context";
 import { getWorkbenchState, type EditorId } from "./workbench-store";
 
 const toggles = new Map<EditorId, () => void>();
+const listeners = new Set<() => void>();
+let version = 0;
+
+function emit() {
+  version += 1;
+  for (const listener of listeners) listener();
+}
 
 export function registerEditorSidebarToggle(
   editorId: EditorId,
   toggle: () => void,
 ): () => void {
+  const had = toggles.has(editorId);
   toggles.set(editorId, toggle);
+  if (!had) emit();
   return () => {
     if (toggles.get(editorId) === toggle) {
       toggles.delete(editorId);
+      emit();
     }
   };
+}
+
+/** Whether the given editor currently owns a sidebar (reactive). */
+export function useHasEditorSidebarToggle(editorId: EditorId | undefined): boolean {
+  useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => version,
+    () => version,
+  );
+  return editorId ? toggles.has(editorId) : false;
 }
 
 export function toggleEditorSidebar(editorId: EditorId): boolean {

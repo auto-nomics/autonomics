@@ -78,6 +78,9 @@
     "allAuthors": "All authors",
     "retry": "Retry",
     "selectAllAria": "Select all visible articles",
+    "selectMode": "Select",
+    "done": "Done",
+    "backToList": "Back",
     "titleColumn": "Title",
     "selectedCount": " ({{count}} selected)",
     "creatorColumn": "Creator",
@@ -788,7 +791,9 @@
         "logItem": "Build log",
         "dirtyTitle": "Unsaved changes",
         "savedTitle": "All changes saved",
-        "selectFile": "Select a source file."
+        "selectFile": "Select a source file.",
+        "mobileEditor": "Editor",
+        "mobilePreview": "PDF"
       },
       "panels": {
         "history": "Version history",

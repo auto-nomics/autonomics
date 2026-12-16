@@ -31,6 +31,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useContainerSidebar } from "@/components/ui/container-sidebar";
 import { cn } from "@/lib/utils";
 import {
   createAcpSession,
@@ -49,12 +50,12 @@ import {
 } from "./acp-store";
 import { AgentStatusIcon, leafName } from "@/features/agent";
 import { AcpAgentIcon } from "./acp-agent-icon";
-import { AcpInspector, reportAcpError } from "./acp-inspector";
+import { AcpInspector, reportAcpError, reportAcpSessionError } from "./acp-inspector";
 import { acpAgentStatus } from "./acp-transcript";
 import type { PermissionMode, SessionDetail } from "./acp-types";
 
 const selectClass =
-  "h-8 w-full rounded-md border border-input bg-background px-2 text-sm";
+  "h-9 md:h-8 w-full rounded-md border border-input bg-background px-2 text-sm";
 
 export function NewAcpSessionDialog(props: {
   open: boolean;
@@ -136,6 +137,7 @@ export function NewAcpSessionDialog(props: {
         additional_dirs,
         permission_mode: permissionMode,
         attach_mcp: attachMcp,
+        auto_start: true,
       });
       cacheAcpSessionDetail(detail);
       props.onOpenChange(false);
@@ -200,6 +202,7 @@ export function NewAcpSessionDialog(props: {
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder={t("newSessionDialog.sessionTitlePlaceholder")}
+                enterKeyHint="next"
               />
             </label>
 
@@ -213,6 +216,9 @@ export function NewAcpSessionDialog(props: {
                   onChange={(e) => setCwd(e.target.value)}
                   placeholder={t("newSessionDialog.cwdPlaceholder")}
                   className="font-mono text-xs"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                 />
               </label>
               {recentCwds.length > 0 && (
@@ -245,6 +251,9 @@ export function NewAcpSessionDialog(props: {
                 onChange={(e) => setAdditionalDirsText(e.target.value)}
                 placeholder={t("newSessionDialog.additionalDirsPlaceholder")}
                 className="font-mono text-xs"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
               />
             </label>
 
@@ -303,6 +312,7 @@ export function AcpSidebar(props: { headerEnd?: ReactNode; sessionId?: string | 
   const { t } = useTranslation("acp");
   const acp = useAcpState();
   const { editor } = useActiveEditorContext();
+  const { closeIfDrawer } = useContainerSidebar();
   const [view, setView] = useState<"list" | "overview">("list");
   const [newOpen, setNewOpen] = useState(false);
   // Harness preselected for the next new-session dialog; cleared for the generic "+" flow.
@@ -393,7 +403,10 @@ export function AcpSidebar(props: { headerEnd?: ReactNode; sessionId?: string | 
           variant="ghost"
           aria-label={t("sidebar.manageHarnesses")}
           title={t("sidebar.manageHarnesses")}
-          onClick={openAcpHarnessesTab}
+          onClick={() => {
+            openAcpHarnessesTab();
+            closeIfDrawer();
+          }}
         >
           <Settings2 className="size-4" />
         </Button>
@@ -464,25 +477,34 @@ export function AcpSidebar(props: { headerEnd?: ReactNode; sessionId?: string | 
                           role="listitem"
                           aria-label={t("sidebar.openSession", { title: session.title, status: t(`status.${session.status}`) })}
                           aria-current={editor?.kind === "acp-session" && String(editor.params.sessionId ?? "") === session.id ? "true" : undefined}
-                          className={cn("flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground", editor?.kind === "acp-session" && String(editor.params.sessionId ?? "") === session.id && "bg-accent text-foreground")}
-                          onClick={() => openAcpSessionTab(session.id, session.title)}
+                          className={cn("flex w-full items-start md:items-center gap-2 rounded-sm px-2 py-2 md:py-1.5 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground", editor?.kind === "acp-session" && String(editor.params.sessionId ?? "") === session.id && "bg-accent text-foreground")}
+                          onClick={() => {
+                            openAcpSessionTab(session.id, session.title);
+                            closeIfDrawer();
+                          }}
                         >
-                          <AgentStatusIcon status={acpAgentStatus(session.status)} />
-                          <span className="min-w-0 flex-1 truncate">{session.title}</span>
-                          {session.pending_permissions_count > 0 && (
-                            <Badge variant="destructive" className="h-4 px-1 text-[10px]">
-                              {session.pending_permissions_count}
-                            </Badge>
-                          )}
-                          <span className="flex shrink-0 items-center gap-1 text-[10px] tabular-nums text-muted-foreground/80">
-                            <span className="max-w-24 truncate">{session.harness_name}</span>
-                            <span aria-hidden>·</span>
-                            <span>{leafName(session.cwd) || session.cwd}</span>
+                          <span className="mt-0.5 shrink-0 md:mt-0">
+                            <AgentStatusIcon status={acpAgentStatus(session.status)} />
+                          </span>
+                          <span className="flex min-w-0 flex-1 flex-col gap-0.5 md:flex-row md:items-center md:gap-2">
+                            <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                              <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground/90 md:text-xs md:font-normal md:text-inherit">{session.title}</span>
+                              {session.pending_permissions_count > 0 && (
+                                <Badge variant="destructive" className="h-4 shrink-0 px-1 text-[10px]">
+                                  {session.pending_permissions_count}
+                                </Badge>
+                              )}
+                            </span>
+                            <span className="flex min-w-0 shrink-0 items-center gap-1 text-[11px] md:text-[10px] tabular-nums text-muted-foreground/80">
+                              <span className="max-w-36 md:max-w-24 truncate">{session.harness_name}</span>
+                              <span aria-hidden>·</span>
+                              <span className="truncate">{leafName(session.cwd) || session.cwd}</span>
+                            </span>
                           </span>
                         </button>
                       } />
                       <ContextMenuContent>
-                        <ContextMenuItem disabled={!session.live} onClick={() => void stopAcpSession(session.id).then(() => refreshAcpOverview()).catch(reportAcpError)}>
+                        <ContextMenuItem disabled={!session.live} onClick={() => void stopAcpSession(session.id).then(() => refreshAcpOverview()).catch((cause) => reportAcpSessionError(session.id, cause))}>
                           {t("sidebar.stopProcess")}
                         </ContextMenuItem>
                         <ContextMenuSeparator />
@@ -536,13 +558,14 @@ export function AcpSidebar(props: { headerEnd?: ReactNode; sessionId?: string | 
                         onClick={() => {
                           if (!harness.enabled) {
                             openAcpHarnessesTab();
+                            closeIfDrawer();
                             return;
                           }
                           setNewHarnessId(harness.id);
                           setNewOpen(true);
                         }}
                         className={cn(
-                          "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground",
+                          "flex w-full items-center gap-2 rounded-sm px-2 py-2 md:py-1.5 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground",
                           !harness.enabled && "opacity-60",
                           creatingHarnessId === harness.id && "pointer-events-none opacity-60",
                         )}

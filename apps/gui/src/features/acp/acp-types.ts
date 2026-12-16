@@ -265,6 +265,7 @@ export type CreateSessionRequest = {
   attach_mcp?: boolean;
   linked_skill_roots?: string[];
   standing_instructions?: string;
+  auto_start?: boolean;
 };
 
 export type UpdateSessionRequest = {

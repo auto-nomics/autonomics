@@ -146,6 +146,7 @@ async fn config_sections_report_sources_and_apply_what_can_be_applied() {
         "runtime.display",
         "runtime.oauth",
         "external.resources",
+        "wiki.preferences",
     ] {
         assert!(namespaces.contains(&wanted), "{wanted}: {namespaces:?}");
     }

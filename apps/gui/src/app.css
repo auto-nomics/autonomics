@@ -121,6 +121,22 @@ html, body, #app {
   height: 100%;
 }
 
+/* App-shell sizing for mobile browsers: dvh tracks collapsing browser
+   chrome; --app-height (lib/viewport.ts) additionally follows the visual
+   viewport so the shell sits above an overlaid on-screen keyboard. */
+html, body {
+  min-height: 0;
+  height: 100dvh;
+  overflow: hidden;
+  overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+#app {
+  min-height: 0;
+  height: var(--app-height, 100dvh);
+}
+
 body {
   margin: 0;
   background: var(--background);
@@ -204,6 +220,49 @@ body {
   }
   html {
     @apply font-sans;
+    -webkit-tap-highlight-color: transparent;
+  }
+  /* No double-tap-zoom delay on controls (pinch zoom stays available). */
+  :is(a, button, input, select, textarea, label, summary, [role="button"], [role="tab"], [role="option"], [role="menuitem"], [role="treeitem"]) {
+    touch-action: manipulation;
+  }
+}
+
+/* ── Mobile & touch foundations ──
+   Conventions borrowed from mature mobile web apps (GitHub, VS Code for the
+   Web, Obsidian, ChatGPT): safe-area aware chrome, ≥ 16px form text so iOS
+   does not zoom on focus, hover-only affordances revealed on touch, and
+   finger-sized hit targets on coarse pointers. */
+@utility pt-safe { padding-top: env(safe-area-inset-top, 0px); }
+@utility pb-safe { padding-bottom: env(safe-area-inset-bottom, 0px); }
+@utility pl-safe { padding-left: env(safe-area-inset-left, 0px); }
+@utility pr-safe { padding-right: env(safe-area-inset-right, 0px); }
+@utility px-safe {
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+/* Hide visually while the on-screen keyboard is up (lib/viewport.ts). */
+@custom-variant keyboard-open (:root[data-keyboard-open] &);
+
+@media (pointer: coarse) {
+  /* iOS zooms into any focused field under 16px; keep editing text at 16px. */
+  :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea, select) {
+    font-size: max(16px, 1em);
+  }
+}
+
+@media (hover: none) {
+  /* Tailwind v4 gates `hover:` behind (hover: hover), so controls revealed
+     only by group-hover would be unreachable by touch. Show them. */
+  [class*="group-hover"][class*="opacity-0"]:not([aria-hidden="true"]) {
+    opacity: 1;
+  }
+  [class*="group-hover"][class~="invisible"] {
+    visibility: visible;
+  }
+  /* Keyboard-shortcut hints mean nothing on a phone. */
+  kbd, [data-slot="kbd"], [data-shortcut-hint] {
+    display: none !important;
   }
 }
 
@@ -572,6 +631,8 @@ body {
 .wiki-demo-player:fullscreen {
   display: flex;
   flex-direction: column;
+  background: var(--background);
+  color: var(--foreground);
 }
 .wiki-demo-player:fullscreen iframe {
   flex: 1;

@@ -47,7 +47,7 @@ try {
 
   // ── Desktop: agent chat is an editor tab in the unified strip ─────────
   {
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 900 } });
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     page.on('dialog', dialog => dialog.accept());
@@ -56,7 +56,7 @@ try {
     await page.addInitScript(() => localStorage.setItem('autonomics.openTabs', JSON.stringify(['/root/alpha', '/root/beta'])));
 
     await page.goto(origin);
-    const composer = page.getByPlaceholder('输入消息…');
+    const composer = page.getByPlaceholder('输入消息…').first();
     await composer.waitFor({ state: 'visible' });
     // The workspace portals into the active agent tab inside the editor area.
     const inEditor = await composer.evaluate(node => Boolean(node.closest('[data-editor-zone]')));
@@ -89,7 +89,7 @@ try {
 
   // ── Mobile: the editor area is fullscreen; the sidebar is a drawer ──
   {
-    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 390, height: 844 } });
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     page.on('dialog', dialog => dialog.accept());
@@ -97,7 +97,7 @@ try {
     await page.addInitScript(() => localStorage.setItem('autonomics.openTabs', JSON.stringify(['/root/alpha', '/root/beta'])));
 
     await page.goto(origin);
-    const composer = page.getByPlaceholder('输入消息…');
+    const composer = page.getByPlaceholder('输入消息…').first();
     await composer.waitFor({ state: 'visible' });
     // No FAB/drawer anymore: the chat is a fullscreen editor tab.
     assert.equal(await page.locator('[data-drawer-shell]').count(), 0, 'no drawer shell');
@@ -105,15 +105,22 @@ try {
     const inEditor = await composer.evaluate(node => Boolean(node.closest('[data-editor-zone]')));
     assert.ok(inEditor, 'workspace renders in the fullscreen editor area');
 
-    // Agents switch through the editor tab strip.
+    // Mobile uses the top app bar + bottom nav bar + tab switcher sheet instead of the desktop tab strip.
+    await page.locator('[data-mobile-app-bar]').waitFor({ state: 'visible' });
+    await page.locator('[data-mobile-nav-bar]').waitFor({ state: 'visible' });
+
+    // Agents switch through the mobile tab switcher sheet.
+    await page.locator('[data-mobile-tab-count]').click();
     await page.getByTitle('/root/beta').click();
     await assert.doesNotReject(() => page.getByText('beta prompt').waitFor({ state: 'visible' }));
 
-    // Mobile keeps the ActivityBar accessible at the top (including logout) and per-agent sidebar toggleable.
-    await page.getByRole('button', { name: '退出登录' }).waitFor({ state: 'visible' });
-    await page.locator('[data-agent-workspace="/root/beta"]').getByRole('button', { name: '切换侧边栏' }).click();
+    // Mobile exposes logout in the "More" sheet and keeps per-agent sidebar toggleable.
+    await page.locator('[data-mobile-nav="more"]').click();
+    await page.getByRole('button', { name: /退出登录|Log out/ }).waitFor({ state: 'visible' });
+    await page.keyboard.press('Escape');
+    await page.locator('[data-agent-workspace="/root/beta"]').getByRole('button', { name: /切换侧边栏|Toggle side bar/ }).click();
     await page.locator('aside[data-container-sidebar]').waitFor({ state: 'visible' });
-    await page.getByRole('button', { name: '收起侧栏' }).click({ position: { x: 340, y: 200 } });
+    await page.getByRole('button', { name: /收起侧栏|Collapse side bar/ }).click({ position: { x: 340, y: 200 } });
     await page.locator('aside[data-container-sidebar]').waitFor({ state: 'detached' });
 
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

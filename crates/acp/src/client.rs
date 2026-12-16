@@ -333,12 +333,7 @@ impl AcpProcess {
                         .remove(&id);
                     if let Some(tx) = waiter {
                         let outcome = if let Some(error) = message.get("error") {
-                            let code = error.get("code").and_then(Value::as_i64).unwrap_or(-1);
-                            let msg = error
-                                .get("message")
-                                .and_then(Value::as_str)
-                                .unwrap_or("harness returned an RPC error");
-                            Err(AcpError::Protocol(format!("{msg} (code {code})")))
+                            Err(AcpError::Protocol(format_rpc_error(error)))
                         } else if let Some(result) = message.get("result") {
                             Ok(result.clone())
                         } else {
@@ -448,6 +443,68 @@ impl Drop for AcpProcess {
                 libc::kill(-(pid as i32), libc::SIGKILL);
             }
         }
+    }
+}
+
+/// Extract human-readable detail from a JSON-RPC `error.data` payload.
+fn extract_rpc_error_detail(data: Option<&Value>) -> Option<String> {
+    const MAX_DETAIL_CHARS: usize = 512;
+    let data = data?;
+    let raw = match data {
+        Value::Null => return None,
+        Value::String(s) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            trimmed.to_string()
+        }
+        Value::Object(map) => {
+            if map.is_empty() {
+                return None;
+            }
+            for key in ["details", "detail", "message", "error"] {
+                if let Some(text) = map
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    return Some(truncate_chars(text, MAX_DETAIL_CHARS));
+                }
+            }
+            serde_json::to_string(data).ok()?
+        }
+        Value::Array(items) if items.is_empty() => return None,
+        other => serde_json::to_string(other).ok()?,
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(truncate_chars(trimmed, MAX_DETAIL_CHARS))
+    }
+}
+
+fn truncate_chars(text: &str, max_chars: usize) -> String {
+    let mut chars = text.chars();
+    let collected: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{collected}…")
+    } else {
+        collected
+    }
+}
+
+fn format_rpc_error(error: &Value) -> String {
+    let code = error.get("code").and_then(Value::as_i64).unwrap_or(-1);
+    let msg = error
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or("harness returned an RPC error");
+    match extract_rpc_error_detail(error.get("data")) {
+        Some(detail) if !msg.contains(&detail) => format!("{msg}: {detail} (code {code})"),
+        _ => format!("{msg} (code {code})"),
     }
 }
 
@@ -641,5 +698,58 @@ mod tests {
         assert_eq!(res.protocol_version, Some(1));
         assert!(res.capabilities.unwrap().mcp_http);
         assert!(!res.auth_methods.is_empty());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires Freehand CLI (`freehand`) installed locally"]
+    async fn probe_live_freehand_acp() {
+        let preset = crate::presets::builtin_presets()
+            .into_iter()
+            .find(|p| p.id == "freehand")
+            .unwrap();
+        let spec = crate::presets::preset_to_harness_input(&preset, false);
+        let res = probe_harness(&spec).await;
+        assert!(
+            res.ok,
+            "live freehand probe failed: {:?} stderr={:?}",
+            res.error, res.stderr
+        );
+        assert_eq!(res.protocol_version, Some(1));
+        assert_eq!(
+            res.agent_info.as_ref().map(|info| info.name.as_str()),
+            Some("freehand")
+        );
+        let caps = res.capabilities.unwrap();
+        assert!(caps.load_session);
+        assert!(caps.mcp_http);
+        assert!(!caps.mcp_sse);
+    }
+
+    #[test]
+    fn format_rpc_error_includes_structured_data_details() {
+        assert_eq!(
+            format_rpc_error(&json!({
+                "code": -32603,
+                "message": "Internal error",
+                "data": { "details": "mcp-client(autonomics): initial connection failed" }
+            })),
+            "Internal error: mcp-client(autonomics): initial connection failed (code -32603)"
+        );
+        assert_eq!(
+            format_rpc_error(&json!({
+                "code": -32000,
+                "message": "Authentication required",
+                "data": {}
+            })),
+            "Authentication required (code -32000)"
+        );
+        assert_eq!(
+            format_rpc_error(&json!({
+                "code": -32602,
+                "message": "Invalid params",
+                "data": "cwd must be absolute"
+            })),
+            "Invalid params: cwd must be absolute (code -32602)"
+        );
     }
 }

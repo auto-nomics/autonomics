@@ -653,7 +653,7 @@ function HarnessInlineForm({
       )}
 
       {/* Footer buttons */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3 max-md:sticky max-md:bottom-0 max-md:z-10 max-md:-mx-3 max-md:bg-card/95 max-md:px-3 max-md:py-2.5 max-md:backdrop-blur-sm">
         <div className="flex items-center gap-2">
           <Button
             type="button"
@@ -1303,7 +1303,7 @@ export function AcpHarnessesView({ embedded = false }: { embedded?: boolean }) {
       className={
         embedded
           ? "flex flex-col gap-6"
-          : "mx-auto flex w-full max-w-3xl flex-col gap-6 px-6 pb-16 pt-6"
+          : "mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 pb-16 pt-4 sm:px-6 sm:pt-6"
       }
     >
       {!embedded && (
@@ -1317,7 +1317,7 @@ export function AcpHarnessesView({ embedded = false }: { embedded?: boolean }) {
 
       {/* Compact top toolbar: search + scan & import + add custom */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="relative min-w-[200px] flex-1 sm:max-w-xs">
+        <div className="relative min-w-0 w-full flex-1 sm:w-auto sm:min-w-[200px] sm:max-w-xs">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={query}

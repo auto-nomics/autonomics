@@ -269,7 +269,7 @@ export function WikiGraph({ entryId, title }: { entryId: string; title: string }
       <Button size="icon-sm" variant="ghost" aria-label={t("graph.refresh")} title={t("graph.refresh")} onClick={() => setReload(value => value + 1)}><RefreshCw /></Button>
       <Button size="icon-sm" variant="ghost" aria-label={t("graph.settings")} title={t("graph.settings")} onClick={() => setSettingsOpen(value => !value)}><Settings2 /></Button>
     </div>
-    {settingsOpen && <aside aria-label={t("graph.settingsPanelAria")} className="absolute right-3 top-12 z-10 max-h-[calc(100%-4rem)] w-56 max-w-[calc(100%-1.5rem)] overflow-y-auto rounded-lg border bg-card/95 text-xs text-card-foreground shadow-xl backdrop-blur-sm">
+    {settingsOpen && <aside aria-label={t("graph.settingsPanelAria")} className="absolute right-3 top-12 z-10 max-h-[calc(100%-4rem)] w-56 max-w-[calc(100%-1.5rem)] overflow-y-auto rounded-lg border bg-card/95 text-xs text-card-foreground shadow-xl backdrop-blur-sm max-md:left-3 max-md:w-auto max-md:max-h-[60%]">
       <div className="border-b px-3 py-2.5 font-medium">{t("graph.filter")}</div>
       <div className="space-y-4 p-3">
         <div className="relative"><Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" /><Input aria-label={t("graph.searchEntriesAria")} placeholder={t("graph.searchPlaceholder")} className="h-8 pl-7 text-xs" value={query} onChange={event => setQuery(event.target.value)} /></div>
@@ -297,6 +297,6 @@ export function WikiGraph({ entryId, title }: { entryId: string; title: string }
       {graph.edges.some(edge => edge.dir === "lateral") && <span className="inline-flex items-center gap-1.5"><span aria-hidden className="inline-block h-0.5 w-4 border-t-2 border-dashed border-muted-foreground" />{t("graph.legendLateral")}</span>}
     </p>}
     {data && graph?.edges.length === 0 && <p className="pointer-events-none absolute bottom-8 left-3 text-xs text-muted-foreground">{t("graph.noLinks")}</p>}
-    <p className="pointer-events-none absolute bottom-2 left-3 text-xs text-muted-foreground">{t("graph.hint")}</p>
+    <p className="pointer-events-none absolute bottom-2 left-3 text-xs text-muted-foreground max-md:hidden">{t("graph.hint")}</p>
   </section>;
 }

@@ -140,6 +140,7 @@ export function SettingsShell({
         }}
         placeholder={searchPlaceholder}
         aria-label={searchPlaceholder}
+        enterKeyHint="search"
         data-settings-search=""
         className="h-9 w-full rounded-lg border border-input bg-background pl-8 pr-8 text-sm text-foreground outline-none transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 [&::-webkit-search-cancel-button]:hidden"
       />
@@ -241,7 +242,7 @@ export function SettingsShell({
             role="tablist"
             aria-label={navLabel}
             aria-orientation="horizontal"
-            className="flex items-center gap-1 overflow-x-auto pb-0.5"
+            className="flex items-center gap-1 overflow-x-auto pb-0.5 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           >
             {flatItems.map((item) => {
               const selected = item.id === activeTab;
@@ -260,7 +261,7 @@ export function SettingsShell({
                   data-settings-nav={item.id}
                   onClick={() => onSelectTab(item.id)}
                   onKeyDown={(event) => handleTabKeyDown(event, item.id)}
-                  className={cn(tabClassName(active), "shrink-0 px-2.5 py-1.5 text-xs")}
+                  className={cn(tabClassName(active), "min-h-9 shrink-0 px-3 py-1.5 text-xs")}
                 >
                   <span
                     aria-hidden="true"
@@ -392,7 +393,7 @@ export function SettingsRow({
     <div
       data-setting-id={id}
       className={cn(
-        "flex gap-3 px-5 py-4 transition-colors sm:flex-row sm:justify-between sm:gap-6",
+        "flex gap-3 px-4 py-3.5 transition-colors sm:flex-row sm:justify-between sm:gap-6 sm:px-5 sm:py-4",
         inlineOnMobile ? "flex-row items-center justify-between gap-4" : "flex-col",
         align === "center" ? "sm:items-center" : "sm:items-start",
         highlighted && "bg-primary/8",
@@ -411,7 +412,7 @@ export function SettingsRow({
         )}
       </div>
       {children && (
-        <div className={cn("flex shrink-0 flex-wrap items-center gap-2", controlClassName)}>
+        <div className={cn("flex shrink-0 flex-wrap items-center gap-2", !inlineOnMobile && "w-full sm:w-auto", controlClassName)}>
           {children}
         </div>
       )}
@@ -429,7 +430,7 @@ export function SettingsCardFooter({
   return (
     <div
       className={cn(
-        "flex flex-wrap items-center justify-end gap-2 bg-muted/25 px-5 py-3 dark:bg-background/30",
+        "flex flex-wrap items-center justify-end gap-2 bg-muted/25 px-4 py-3 sm:px-5 dark:bg-background/30",
         className,
       )}
     >

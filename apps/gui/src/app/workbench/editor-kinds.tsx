@@ -131,6 +131,7 @@ function AcpWorkspaceBody({ editor }: EditorContext) {
       sidebarLabel={t("workbench:views.acp")}
       storageKey="autonomics.acp.sidebar.width"
       defaultWidth={260}
+      openInitiallyAsDrawer
       sidebar={<AcpSidebar />}
     >
       <div className="flex h-9 shrink-0 items-center gap-2 border-b px-2">
@@ -219,6 +220,7 @@ function AgentsWorkspaceBody({ editor }: EditorContext) {
       sidebarLabel={t("workbench:views.agents")}
       storageKey="autonomics.agents.sidebar.width"
       defaultWidth={260}
+      openInitiallyAsDrawer
       sidebar={<AgentSidebar onSpawn={openSpawn} />}
     >
       <div className="flex h-9 shrink-0 items-center gap-2 border-b px-2">

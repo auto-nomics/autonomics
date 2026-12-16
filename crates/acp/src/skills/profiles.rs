@@ -34,6 +34,10 @@ pub struct SkillProfile {
     pub reads_project_skill_folders_of: &'static [&'static str],
     /// The harness never reads the shared `.agents/skills` roots.
     pub skips_shared_skill_folders: bool,
+    /// The harness reads shared project `.agents/skills` roots, but not the
+    /// home-level `~/.agents/skills` root (Freehand reads `$FREEHAND_HOME/skills`
+    /// at home level and `.agents/skills` + `.freehand/skills` per project).
+    pub skips_shared_home_skill_folders: bool,
     /// The harness lists some skills as plain commands, or none: keep folder
     /// scans for running sessions.
     pub keeps_scanned_skills: bool,
@@ -49,6 +53,7 @@ const fn profile(prefix: &'static str, owner: &'static str) -> SkillProfile {
         reads_skill_folders_of: NONE,
         reads_project_skill_folders_of: NONE,
         skips_shared_skill_folders: false,
+        skips_shared_home_skill_folders: false,
         keeps_scanned_skills: false,
     }
 }
@@ -61,6 +66,7 @@ const OPENCODE_PROFILE: SkillProfile = SkillProfile {
     reads_skill_folders_of: &["claude-code"],
     reads_project_skill_folders_of: NONE,
     skips_shared_skill_folders: false,
+    skips_shared_home_skill_folders: false,
     keeps_scanned_skills: true,
 };
 
@@ -80,6 +86,7 @@ const PROFILES: &[(&str, Option<SkillProfile>)] = &[
             reads_skill_folders_of: NONE,
             reads_project_skill_folders_of: NONE,
             skips_shared_skill_folders: true,
+            skips_shared_home_skill_folders: false,
             keeps_scanned_skills: false,
         }),
     ),
@@ -95,6 +102,7 @@ const PROFILES: &[(&str, Option<SkillProfile>)] = &[
             reads_skill_folders_of: &["claude-code", "codex", "grok"],
             reads_project_skill_folders_of: NONE,
             skips_shared_skill_folders: false,
+            skips_shared_home_skill_folders: false,
             keeps_scanned_skills: false,
         }),
     ),
@@ -109,6 +117,7 @@ const PROFILES: &[(&str, Option<SkillProfile>)] = &[
             reads_skill_folders_of: &["gemini"],
             reads_project_skill_folders_of: NONE,
             skips_shared_skill_folders: false,
+            skips_shared_home_skill_folders: false,
             keeps_scanned_skills: true,
         }),
     ),
@@ -123,6 +132,7 @@ const PROFILES: &[(&str, Option<SkillProfile>)] = &[
             reads_skill_folders_of: NONE,
             reads_project_skill_folders_of: NONE,
             skips_shared_skill_folders: false,
+            skips_shared_home_skill_folders: false,
             keeps_scanned_skills: false,
         }),
     ),
@@ -136,6 +146,7 @@ const PROFILES: &[(&str, Option<SkillProfile>)] = &[
             reads_skill_folders_of: NONE,
             reads_project_skill_folders_of: &["claude-code"],
             skips_shared_skill_folders: false,
+            skips_shared_home_skill_folders: false,
             keeps_scanned_skills: false,
         }),
     ),
@@ -149,6 +160,7 @@ const PROFILES: &[(&str, Option<SkillProfile>)] = &[
             reads_skill_folders_of: &["claude-code"],
             reads_project_skill_folders_of: NONE,
             skips_shared_skill_folders: false,
+            skips_shared_home_skill_folders: false,
             keeps_scanned_skills: false,
         }),
     ),
@@ -163,6 +175,7 @@ const PROFILES: &[(&str, Option<SkillProfile>)] = &[
             reads_skill_folders_of: NONE,
             reads_project_skill_folders_of: NONE,
             skips_shared_skill_folders: true,
+            skips_shared_home_skill_folders: false,
             keeps_scanned_skills: true,
         }),
     ),
@@ -178,6 +191,7 @@ const PROFILES: &[(&str, Option<SkillProfile>)] = &[
             reads_skill_folders_of: NONE,
             reads_project_skill_folders_of: NONE,
             skips_shared_skill_folders: true,
+            skips_shared_home_skill_folders: false,
             keeps_scanned_skills: false,
         }),
     ),
@@ -197,6 +211,7 @@ const PROFILES: &[(&str, Option<SkillProfile>)] = &[
             reads_skill_folders_of: NONE,
             reads_project_skill_folders_of: &["claude-code", "codex", "opencode"],
             skips_shared_skill_folders: false,
+            skips_shared_home_skill_folders: false,
             keeps_scanned_skills: false,
         }),
     ),
@@ -222,11 +237,28 @@ const PROFILES: &[(&str, Option<SkillProfile>)] = &[
             reads_skill_folders_of: NONE,
             reads_project_skill_folders_of: NONE,
             skips_shared_skill_folders: false,
+            skips_shared_home_skill_folders: false,
             keeps_scanned_skills: true,
         }),
     ),
     // Orca knows no Qoder CN skill folders yet; live sessions report their own commands.
     ("qoder-cn", None),
+    // Freehand loads `$FREEHAND_HOME/skills` (default `~/.freehand/skills`) and
+    // per-project `.agents/skills` + `.freehand/skills`; its ACP emits no
+    // `available_commands_update`, so running chats keep the folder scan.
+    (
+        "freehand",
+        Some(SkillProfile {
+            skill_prefix: "/",
+            skill_source_owner: "freehand",
+            skill_name_prefix: None,
+            reads_skill_folders_of: NONE,
+            reads_project_skill_folders_of: NONE,
+            skips_shared_skill_folders: false,
+            skips_shared_home_skill_folders: true,
+            keeps_scanned_skills: true,
+        }),
+    ),
 ];
 
 /// The skill profile of a harness preset (Orca `getNativeChatAgentProfile`):
@@ -265,7 +297,11 @@ pub fn reads_skill_source(
     skill_source_kind: SkillSourceKind,
 ) -> bool {
     let Some(owner) = source.owner else {
-        return !profile.skips_shared_skill_folders;
+        if profile.skips_shared_skill_folders {
+            return false;
+        }
+        return !(profile.skips_shared_home_skill_folders
+            && source.source_kind == SkillSourceKind::Home);
     };
     if owner == profile.skill_source_owner {
         return source.readers != Some(SkillReaders::Borrowers);
@@ -475,6 +511,7 @@ mod tests {
             ("devin", "/", "devin", None, &[], &[], false, false),
             ("codebuddy", "/", "codebuddy", None, &[], &[], false, false),
             ("dsh", "/", "dsh", None, &[], &[], false, true),
+            ("freehand", "/", "freehand", None, &[], &[], false, true),
         ];
         assert_eq!(
             profile_ids(),
@@ -505,6 +542,7 @@ mod tests {
                 "codebuddy",
                 "dsh",
                 "qoder-cn",
+                "freehand",
             ]
         );
         for (id, prefix, owner, name_prefix, folders, project_folders, skips, keeps) in matrix {
@@ -579,6 +617,11 @@ mod tests {
         assert!(reads("dsh", &shared, HOME));
         assert!(reads("omp", &shared, HOME));
         assert!(reads("cursor", &shared, HOME));
+        // Freehand skips home-level ~/.agents/skills, but reads project-level .agents/skills.
+        assert!(!reads("freehand", &shared, HOME));
+        assert!(reads("freehand", &info(None, REPO, None), REPO));
+        assert!(reads("freehand", &info(Some("freehand"), HOME, None), HOME));
+        assert!(reads("freehand", &info(Some("freehand"), REPO, None), REPO));
     }
 
     #[test]

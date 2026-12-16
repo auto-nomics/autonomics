@@ -20,6 +20,7 @@ const TOOL_NAME_BY_KIND: Record<string, string> = {
   think: "think",
 };
 
+const LAST_ERROR_ID = -3;
 const STREAM_THOUGHT_ID = -2;
 const STREAM_TEXT_ID = -1;
 
@@ -170,8 +171,28 @@ export function acpAgentStatus(status: SessionDetail["status"]): string {
 export function acpMessages(
   events: StoredSessionEvent[],
   stream: { text: string; thought: string } | undefined,
+  options?: {
+    lastError?: string | null;
+    localErrors?: readonly { id: number; message: string; time: number; afterSeq: number }[];
+  },
 ): { messages: ChatItem[]; streaming: ChatItem | null } {
   const messages: ChatItem[] = [];
+  const localErrors = options?.localErrors ?? [];
+  let localIdx = 0;
+
+  const pushLocalError = (err: { id: number; message: string; time: number }) => {
+    const text = err.message.trim();
+    if (!text) return;
+    const prev = messages[messages.length - 1];
+    if (prev?.role === "error" && prev.text.trim() === text) return;
+    messages.push({ id: err.id, role: "error", text, time: err.time });
+  };
+
+  while (localIdx < localErrors.length && localErrors[localIdx].afterSeq <= 0) {
+    pushLocalError(localErrors[localIdx]);
+    localIdx += 1;
+  }
+
   for (const ev of compactTimeline(events)) {
     const payload = (ev.payload ?? {}) as Record<string, unknown>;
     const base = { time: ev.created_at, fromHistory: true };
@@ -216,6 +237,42 @@ export function acpMessages(
       }
       default:
         break;
+    }
+
+    while (localIdx < localErrors.length && localErrors[localIdx].afterSeq <= ev.seq) {
+      pushLocalError(localErrors[localIdx]);
+      localIdx += 1;
+    }
+  }
+
+  while (localIdx < localErrors.length) {
+    pushLocalError(localErrors[localIdx]);
+    localIdx += 1;
+  }
+
+  const lastError = options?.lastError?.trim() ?? "";
+  if (lastError) {
+    let covered = false;
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const item = messages[i];
+      if (item.role === "status") continue;
+      if (item.role === "error") {
+        if (item.text.trim() === lastError) {
+          covered = true;
+          break;
+        }
+        continue;
+      }
+      break;
+    }
+    if (!covered) {
+      messages.push({
+        id: LAST_ERROR_ID,
+        role: "error",
+        text: lastError,
+        time: events[events.length - 1]?.created_at ?? Date.now(),
+        fromHistory: true,
+      });
     }
   }
 

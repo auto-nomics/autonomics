@@ -188,9 +188,11 @@ try {
   await shell.getByLabel("Collapse thinking").click();
   assert.deepEqual(settingWrites, [{ key: "collapse_thinking", value: "1" }]);
 
-  await shell.getByLabel("Color scheme").selectOption("light");
+  await shell.getByLabel("Color scheme").click();
+  await page.getByRole("option", { name: "Light", exact: true }).click();
   assert.equal(await page.evaluate(() => document.documentElement.classList.contains("dark")), false);
-  await shell.getByLabel("Color scheme").selectOption("dark");
+  await shell.getByLabel("Color scheme").click();
+  await page.getByRole("option", { name: "Dark", exact: true }).click();
   assert.equal(await page.evaluate(() => document.documentElement.classList.contains("dark")), true);
 
   // 3. Search across settings & providers, then click a provider result to jump and expand.
@@ -207,7 +209,8 @@ try {
 
   // 4. General page: language switcher updates live.
   await shell.getByRole("tab", { name: "General" }).click();
-  await shell.getByLabel("Language").selectOption("zh");
+  await shell.getByLabel("Language").click();
+  await page.getByRole("option", { name: "中文", exact: true }).click();
   await shell.getByText("选项", { exact: true }).waitFor();
 
   // 5. ACP Harnesses, MCP Servers, and Skills mount as independent sidebar tabs inside Settings.

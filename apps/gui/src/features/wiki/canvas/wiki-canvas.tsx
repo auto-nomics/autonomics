@@ -42,6 +42,10 @@ import {
   type WikiCell,
   type WikiCells,
 } from "../wiki-api";
+import {
+  getWikiPreferences,
+  useWikiPreferences,
+} from "../wiki-preferences";
 import type { WikiEntry } from "../wiki-types";
 import { resolveCellRects } from "./auto-layout";
 import { CanvasChrome } from "./canvas-chrome";
@@ -297,12 +301,29 @@ export function WikiCanvas({
   const [ghostNode, setGhostNode] = useState<{ kind: string; rect: Rect } | null>(null);
 
   // Settings & View Mode (Free Canvas vs BSP / Master-Stack Tiling)
-  const [snapToGrid, setSnapToGrid] = useState(true);
-  const [snapToObjects, setSnapToObjects] = useState(true);
-  const [readonly, setReadonly] = useState(false);
-  const [viewMode, setViewMode] = useState<CanvasViewMode>(() => loadSavedTiling(entry.id)?.mode ?? "canvas");
-  const [tilingPreset, setTilingPreset] = useState<TilingPreset>(() => loadSavedTiling(entry.id)?.preset ?? "bsp");
+  const wikiPrefs = useWikiPreferences();
+  const [snapToGrid, setSnapToGrid] = useState(() => getWikiPreferences().snap_to_grid);
+  const [snapToObjects, setSnapToObjects] = useState(() => getWikiPreferences().snap_to_objects);
+  const [readonly, setReadonly] = useState(() => getWikiPreferences().default_readonly);
+  const [viewMode, setViewMode] = useState<CanvasViewMode>(
+    () => loadSavedTiling(entry.id)?.mode ?? getWikiPreferences().default_view_mode,
+  );
+  const [tilingPreset, setTilingPreset] = useState<TilingPreset>(
+    () => loadSavedTiling(entry.id)?.preset ?? getWikiPreferences().default_tiling_preset,
+  );
   const [tileTree, setTileTree] = useState<TileNode | null>(() => loadSavedTiling(entry.id)?.tree ?? null);
+
+  useEffect(() => {
+    setSnapToGrid(wikiPrefs.snap_to_grid);
+  }, [wikiPrefs.snap_to_grid]);
+
+  useEffect(() => {
+    setSnapToObjects(wikiPrefs.snap_to_objects);
+  }, [wikiPrefs.snap_to_objects]);
+
+  useEffect(() => {
+    setReadonly(wikiPrefs.default_readonly);
+  }, [wikiPrefs.default_readonly]);
 
   // Auto-measured heights for unfixed-height cards
   const measuredHeightsRef = useRef<Map<string, number>>(new Map());
@@ -555,10 +576,14 @@ export function WikiCanvas({
       preMaximizeViewportRef.current = null;
       maximizeAnchorRef.current = null;
       setConnectionDropMenu(null);
+      const prefs = getWikiPreferences();
       const savedTiling = loadSavedTiling(entry.id);
-      setViewMode(savedTiling?.mode ?? "canvas");
-      setTilingPreset(savedTiling?.preset ?? "bsp");
+      setViewMode(savedTiling?.mode ?? prefs.default_view_mode);
+      setTilingPreset(savedTiling?.preset ?? prefs.default_tiling_preset);
       setTileTree(savedTiling?.tree ?? null);
+      setSnapToGrid(prefs.snap_to_grid);
+      setSnapToObjects(prefs.snap_to_objects);
+      setReadonly(prefs.default_readonly);
       const saved = loadSavedViewport(entry.id);
       if (saved) {
         setImmediateViewport(saved);
@@ -1428,8 +1453,61 @@ export function WikiCanvas({
     const el = wrapperRef.current;
     if (!el) return;
     el.addEventListener("wheel", handleWheel, { passive: false });
-    return () => el.removeEventListener("wheel", handleWheel);
-  }, [handleWheel]);
+
+    // Two-finger pinch zoom & pan on touch devices.
+    let pinchPrev: { dist: number; midX: number; midY: number } | null = null;
+    const onTouchStart = (e: TouchEvent) => {
+      if (viewMode === "tiling" || maximizedCellId) return;
+      if (e.touches.length === 2) {
+        const [a, b] = [e.touches[0], e.touches[1]];
+        pinchPrev = {
+          dist: Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY),
+          midX: (a.clientX + b.clientX) / 2,
+          midY: (a.clientY + b.clientY) / 2,
+        };
+      } else {
+        pinchPrev = null;
+      }
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      if (!pinchPrev || e.touches.length !== 2 || viewMode === "tiling" || maximizedCellId) return;
+      e.preventDefault();
+      const [a, b] = [e.touches[0], e.touches[1]];
+      const dist = Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY);
+      const midX = (a.clientX + b.clientX) / 2;
+      const midY = (a.clientY + b.clientY) / 2;
+      const dx = midX - pinchPrev.midX;
+      const dy = midY - pinchPrev.midY;
+      if (dx || dy) {
+        const cur = targetVpRef.current;
+        const scale = Math.pow(2, cur.zoom);
+        targetVpRef.current = { ...cur, x: cur.x - dx / scale, y: cur.y - dy / scale };
+        scheduleCameraFrame();
+      }
+      if (pinchPrev.dist > 8 && dist > 8) {
+        const deltaZoom = Math.log2(dist / pinchPrev.dist);
+        if (Math.abs(deltaZoom) > 0.002) {
+          zoomBy(deltaZoom, { x: midX, y: midY });
+        }
+      }
+      pinchPrev = { dist, midX, midY };
+    };
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2) pinchPrev = null;
+    };
+
+    el.addEventListener("touchstart", onTouchStart, { passive: true });
+    el.addEventListener("touchmove", onTouchMove, { passive: false });
+    el.addEventListener("touchend", onTouchEnd, { passive: true });
+    el.addEventListener("touchcancel", onTouchEnd, { passive: true });
+    return () => {
+      el.removeEventListener("wheel", handleWheel);
+      el.removeEventListener("touchstart", onTouchStart);
+      el.removeEventListener("touchmove", onTouchMove);
+      el.removeEventListener("touchend", onTouchEnd);
+      el.removeEventListener("touchcancel", onTouchEnd);
+    };
+  }, [handleWheel, maximizedCellId, scheduleCameraFrame, viewMode, zoomBy]);
 
   // Global keyboard shortcuts (Space pan, Undo/Redo, Ctrl+A/S/D, Delete, Arrow nudge)
   useEffect(() => {
@@ -1777,6 +1855,12 @@ export function WikiCanvas({
       if (editingEdgeId) setEditingEdgeId(null);
 
       if (e.button === 1 || e.button === 2 || (e.button === 0 && isHoldingSpace)) {
+        startPanDrag(e);
+        return;
+      }
+      if (e.pointerType === "touch") {
+        setSelectedIds(new Set());
+        setSelectedEdgeId(null);
         startPanDrag(e);
         return;
       }

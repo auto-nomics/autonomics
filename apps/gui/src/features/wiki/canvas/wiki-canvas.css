@@ -1477,3 +1477,51 @@
   max-height: 70vh;
 }
 
+
+/* ── Mobile & touch ergonomics ── */
+.wiki-canvas-node table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.wiki-canvas-node pre,
+.wiki-canvas-node .katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .wiki-canvas-wrapper {
+    --wiki-resizer-size: 24px;
+  }
+
+  .wiki-canvas-node.is-selected .wiki-canvas-port,
+  .wiki-canvas-node.is-focused .wiki-canvas-port {
+    opacity: 0.9;
+    pointer-events: auto;
+  }
+
+  .wiki-canvas-node.is-selected .wiki-canvas-node-actions,
+  .wiki-canvas-node.is-focused .wiki-canvas-node-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+@media (max-width: 767px) {
+  .wiki-canvas-node-maximized {
+    inset: 4px !important;
+  }
+
+  .wiki-canvas-controls {
+    right: 8px;
+    top: 8px;
+  }
+
+  .wiki-canvas-dock {
+    bottom: max(8px, env(safe-area-inset-bottom));
+  }
+}

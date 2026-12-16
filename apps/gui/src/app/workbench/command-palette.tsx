@@ -620,7 +620,7 @@ function CommandPaletteContent({
     >
       <DialogContent
         showCloseButton={false}
-        className="@container/palette top-[min(10%,4rem)] w-[min(820px,94vw)] max-w-[min(820px,94vw)] translate-y-0 gap-0 overflow-hidden rounded-xl! border border-border/75 bg-popover p-0 text-foreground shadow-[0_26px_84px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.06)] ring-0 sm:max-w-[min(820px,94vw)] dark:shadow-[0_28px_84px_rgba(0,0,0,0.58),inset_0_1px_0_rgba(255,255,255,0.06)]"
+        className="@container/palette top-[max(0.75rem,env(safe-area-inset-top))] md:top-[min(10%,4rem)] w-[min(820px,94vw)] max-w-[min(820px,94vw)] translate-y-0 gap-0 overflow-hidden rounded-xl! border border-border/75 bg-popover p-0 text-foreground shadow-[0_26px_84px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.06)] ring-0 sm:max-w-[min(820px,94vw)] dark:shadow-[0_28px_84px_rgba(0,0,0,0.58),inset_0_1px_0_rgba(255,255,255,0.06)]"
       >
         <DialogHeader className="sr-only">
           <DialogTitle>{t("palette.title")}</DialogTitle>
@@ -878,7 +878,7 @@ function CommandPaletteContent({
 
           <div
             data-slot="palette-footer"
-            className="flex items-center justify-between gap-3 border-t border-border/60 py-2.5 pl-[22px] pr-[calc(22px+var(--palette-scrollbar-gutter,0px))] text-[10px] text-muted-foreground/85"
+            className="hidden md:flex items-center justify-between gap-3 border-t border-border/60 py-2.5 pl-[22px] pr-[calc(22px+var(--palette-scrollbar-gutter,0px))] text-[10px] text-muted-foreground/85"
           >
             <span className="hidden truncate tabular-nums @[460px]/palette:inline">
               {agentsLoading && !wikiLoading

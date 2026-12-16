@@ -27,6 +27,13 @@ export type AcpStreamingBuffer = {
   thought: string;
 };
 
+export type AcpLocalError = {
+  id: number;
+  message: string;
+  time: number;
+  afterSeq: number;
+};
+
 export type AcpStoreState = {
   revision: number;
   mcpRevision: number;
@@ -40,6 +47,7 @@ export type AcpStoreState = {
   details: Record<string, SessionDetail>;
   detailLoading: Record<string, boolean>;
   streaming: Record<string, AcpStreamingBuffer>;
+  localErrors: Record<string, AcpLocalError[]>;
 };
 
 let state: AcpStoreState = {
@@ -55,7 +63,59 @@ let state: AcpStoreState = {
   details: {},
   detailLoading: {},
   streaming: {},
+  localErrors: {},
 };
+
+let nextLocalErrorId = -1000;
+
+function hasTrailingPersistedError(
+  events: SessionDetail["events"],
+  message: string,
+): boolean {
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const ev = events[i];
+    if (ev.kind === "permission_request" || ev.kind === "plan" || ev.kind === "turn_end") {
+      continue;
+    }
+    if (ev.kind === "error") {
+      if (String(ev.payload?.message ?? "").trim() === message) {
+        return true;
+      }
+      continue;
+    }
+    break;
+  }
+  return false;
+}
+
+/** Record an error against a specific ACP session so it renders directly in
+ *  that session's message transcript even if the failure happened before the
+ *  backend could persist a session event (e.g. network or HTTP errors). */
+export function recordAcpSessionError(sessionId: string, cause: unknown): string {
+  const message =
+    (cause instanceof Error ? cause.message : String(cause)).trim() ||
+    "Unknown ACP error";
+  const existing = state.details[sessionId];
+  if (existing && hasTrailingPersistedError(existing.events, message)) {
+    return message;
+  }
+  const current = state.localErrors[sessionId] ?? [];
+  const prev = current[current.length - 1];
+  const now = Date.now();
+  if (prev && prev.message === message && now - prev.time < 5_000) {
+    return message;
+  }
+  const afterSeq = existing?.events.length
+    ? existing.events[existing.events.length - 1].seq
+    : 0;
+  emit({
+    localErrors: {
+      ...state.localErrors,
+      [sessionId]: [...current, { id: nextLocalErrorId--, message, time: now, afterSeq }],
+    },
+  });
+  return message;
+}
 
 const listeners = new Set<() => void>();
 
@@ -156,15 +216,77 @@ export function ensureAcpLoaded(): void {
   }
 }
 
+function mergeSessionDetail(
+  existing: SessionDetail | undefined,
+  fetched: SessionDetail,
+  sseAdvanced: boolean,
+): SessionDetail {
+  if (!existing || !sseAdvanced) return fetched;
+  const eventsBySeq = new Map<number, SessionDetail["events"][number]>();
+  for (const ev of fetched.events) eventsBySeq.set(ev.seq, ev);
+  for (const ev of existing.events) {
+    if (!eventsBySeq.has(ev.seq)) eventsBySeq.set(ev.seq, ev);
+  }
+  const mergedEvents = Array.from(eventsBySeq.values()).sort((a, b) => a.seq - b.seq);
+  const existingNewer = existing.updated_at > fetched.updated_at;
+  const keepExistingOptions =
+    (existingNewer || fetched.config_options.length === 0) && existing.config_options.length > 0;
+  const keepExistingModels = (existingNewer || !fetched.models) && Boolean(existing.models);
+  const keepExistingModes = (existingNewer || !fetched.modes) && Boolean(existing.modes);
+  const keepExistingCommands =
+    (existingNewer || fetched.available_commands.length === 0) &&
+    existing.available_commands.length > 0;
+
+  return {
+    ...fetched,
+    ...(existingNewer
+      ? {
+          status: existing.status,
+          live: existing.live,
+          last_error: existing.last_error,
+          updated_at: existing.updated_at,
+          pending_permissions: existing.pending_permissions,
+          pending_permissions_count: existing.pending_permissions_count,
+        }
+      : {}),
+    config_options: keepExistingOptions ? existing.config_options : fetched.config_options,
+    models: keepExistingModels ? existing.models : fetched.models,
+    modes: keepExistingModes ? existing.modes : fetched.modes,
+    available_commands: keepExistingCommands
+      ? existing.available_commands
+      : fetched.available_commands,
+    events: mergedEvents,
+  };
+}
+
 export async function loadAcpSessionDetail(sessionId: string): Promise<SessionDetail | null> {
   emit({ detailLoading: { ...state.detailLoading, [sessionId]: true } });
+  const revisionAtStart = state.revision;
   try {
-    const detail = await fetchAcpSession(sessionId);
+    const fetched = await fetchAcpSession(sessionId);
+    const detail = mergeSessionDetail(
+      state.details[sessionId],
+      fetched,
+      state.revision !== revisionAtStart,
+    );
     const nextSessions = upsertSummary(state.sessions, extractSummary(detail));
+    const currentLocal = state.localErrors[sessionId];
+    let nextLocalErrors = state.localErrors;
+    if (currentLocal && currentLocal.length > 0) {
+      const remaining = currentLocal.filter(
+        (entry) => !hasTrailingPersistedError(detail.events, entry.message),
+      );
+      if (remaining.length !== currentLocal.length) {
+        nextLocalErrors = { ...state.localErrors };
+        if (remaining.length > 0) nextLocalErrors[sessionId] = remaining;
+        else delete nextLocalErrors[sessionId];
+      }
+    }
     emit({
       sessions: nextSessions,
       details: { ...state.details, [sessionId]: detail },
       detailLoading: { ...state.detailLoading, [sessionId]: false },
+      localErrors: nextLocalErrors,
     });
     return detail;
   } catch {
@@ -216,7 +338,13 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
       const sessions = state.sessions.filter((s) => s.id !== event.session_id);
       const { [event.session_id]: _removed, ...restDetails } = state.details;
       const { [event.session_id]: _removedStream, ...restStreaming } = state.streaming;
-      emit({ sessions, details: restDetails, streaming: restStreaming });
+      const { [event.session_id]: _removedErrors, ...restLocalErrors } = state.localErrors;
+      emit({
+        sessions,
+        details: restDetails,
+        streaming: restStreaming,
+        localErrors: restLocalErrors,
+      });
       return;
     }
     case "session_event": {
@@ -236,12 +364,30 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
           },
         };
       }
+      let nextLocalErrors = state.localErrors;
+      if (event.event.kind === "error") {
+        const persistedMsg = String(event.event.payload?.message ?? "").trim();
+        const currentLocal = state.localErrors[event.session_id];
+        if (currentLocal && currentLocal.length > 0 && persistedMsg) {
+          const idx = currentLocal.findIndex((entry) => entry.message === persistedMsg);
+          if (idx >= 0) {
+            const remaining = [
+              ...currentLocal.slice(0, idx),
+              ...currentLocal.slice(idx + 1),
+            ];
+            nextLocalErrors = { ...state.localErrors };
+            if (remaining.length > 0) nextLocalErrors[event.session_id] = remaining;
+            else delete nextLocalErrors[event.session_id];
+          }
+        }
+      }
       emit({
         details: {
           ...state.details,
           [event.session_id]: { ...existing, events: nextEvents },
         },
         streaming: nextStreaming,
+        localErrors: nextLocalErrors,
       });
       return;
     }

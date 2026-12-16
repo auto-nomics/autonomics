@@ -186,6 +186,66 @@ function ZaiIcon({ size }: { size: number }) {
   );
 }
 
+function FreehandIcon({ size }: { size: number }) {
+  const prefix = `${useId().replace(/:/g, "")}-fh`;
+  return (
+    <svg width={size} height={size} viewBox="0 0 512 512" aria-hidden="true">
+      <defs>
+        <radialGradient id={`${prefix}-b0`} gradientUnits="userSpaceOnUse" cx="-88" cy="392" r="285">
+          <stop offset="0" stopColor="#FFC42E" stopOpacity="1" />
+          <stop offset="1" stopColor="#FFC42E" stopOpacity="0" />
+        </radialGradient>
+        <radialGradient id={`${prefix}-b1`} gradientUnits="userSpaceOnUse" cx="256" cy="195" r="273">
+          <stop offset="0" stopColor="#FF8A2A" stopOpacity="1" />
+          <stop offset="1" stopColor="#FF8A2A" stopOpacity="0" />
+        </radialGradient>
+        <radialGradient id={`${prefix}-b2`} gradientUnits="userSpaceOnUse" cx="626" cy="307" r="273">
+          <stop offset="0" stopColor="#22C3F3" stopOpacity="1" />
+          <stop offset="1" stopColor="#22C3F3" stopOpacity="0" />
+        </radialGradient>
+        <radialGradient id={`${prefix}-b3`} gradientUnits="userSpaceOnUse" cx="209" cy="405" r="273">
+          <stop offset="0" stopColor="#3A78FF" stopOpacity="1" />
+          <stop offset="1" stopColor="#3A78FF" stopOpacity="0" />
+        </radialGradient>
+        <radialGradient id={`${prefix}-b4`} gradientUnits="userSpaceOnUse" cx="411" cy="-80" r="285">
+          <stop offset="0" stopColor="#FF8A2A" stopOpacity="1" />
+          <stop offset="1" stopColor="#FF8A2A" stopOpacity="0" />
+        </radialGradient>
+        <radialGradient id={`${prefix}-b5`} gradientUnits="userSpaceOnUse" cx="299" cy="-176" r="322">
+          <stop offset="0" stopColor="#FF4A4A" stopOpacity="1" />
+          <stop offset="1" stopColor="#FF4A4A" stopOpacity="0" />
+        </radialGradient>
+        <radialGradient id={`${prefix}-b6`} gradientUnits="userSpaceOnUse" cx="194" cy="20" r="285">
+          <stop offset="0" stopColor="#FF4D8D" stopOpacity="1" />
+          <stop offset="1" stopColor="#FF4D8D" stopOpacity="0" />
+        </radialGradient>
+        <radialGradient id={`${prefix}-b7`} gradientUnits="userSpaceOnUse" cx="129" cy="600" r="298">
+          <stop offset="0" stopColor="#7A4DFF" stopOpacity="1" />
+          <stop offset="1" stopColor="#7A4DFF" stopOpacity="0" />
+        </radialGradient>
+        <radialGradient id={`${prefix}-b8`} gradientUnits="userSpaceOnUse" cx="-1" cy="680" r="322">
+          <stop offset="0" stopColor="#3A78FF" stopOpacity="1" />
+          <stop offset="1" stopColor="#3A78FF" stopOpacity="0" />
+        </radialGradient>
+      </defs>
+      <rect width="512" height="512" rx="115.2" fill="#D43DD0" />
+      <rect width="512" height="512" rx="115.2" fill={`url(#${prefix}-b0)`} />
+      <rect width="512" height="512" rx="115.2" fill={`url(#${prefix}-b1)`} />
+      <rect width="512" height="512" rx="115.2" fill={`url(#${prefix}-b2)`} />
+      <rect width="512" height="512" rx="115.2" fill={`url(#${prefix}-b3)`} />
+      <rect width="512" height="512" rx="115.2" fill={`url(#${prefix}-b4)`} />
+      <rect width="512" height="512" rx="115.2" fill={`url(#${prefix}-b5)`} />
+      <rect width="512" height="512" rx="115.2" fill={`url(#${prefix}-b6)`} />
+      <rect width="512" height="512" rx="115.2" fill={`url(#${prefix}-b7)`} />
+      <rect width="512" height="512" rx="115.2" fill={`url(#${prefix}-b8)`} />
+      <path
+        fill="#FFFFFF"
+        d="M144.48 320.96 Q138.94 322.57 133.89 319.79 Q128.85 317.01 127.24 311.48 Q125.63 305.94 128.41 300.89 Q131.19 295.84 136.72 294.25 Q159.71 287.53 185.64 270.45 Q193.69 265.15 201.54 259.19 Q202.69 239.12 203.73 215.12 Q203.87 211.9 203.94 210.29 Q204.02 208.67 204.15 205.64 Q205.41 177 206.27 162.67 Q206.36 161.16 206.53 158.1 Q207.97 132.97 211.33 121.05 Q217.83 97.98 233.78 85.52 Q248.19 74.3 266.21 74.92 Q284.55 75.54 297.68 88.19 Q307.99 98.12 312.94 114.07 Q323.08 146.85 302.17 186.96 Q285.01 219.9 253.16 251.2 Q252.34 267.19 251.62 278.19 Q251.18 284.9 250.69 291.29 Q261.23 287.11 272.76 283.31 Q316.55 268.9 369.51 261.57 Q375.21 260.79 379.8 264.26 Q384.39 267.74 385.18 273.45 Q385.96 279.15 382.49 283.74 Q379.01 288.34 373.31 289.13 Q331.28 294.93 295.25 305.5 Q269.05 313.18 247.8 322.83 Q245.44 344.39 242.41 360.93 Q237.72 386.4 232.21 399.96 Q225.47 416.56 213.48 426.29 Q199.06 438.02 181.68 437.02 Q169.08 436.29 160.13 428.85 Q146.49 417.55 147.18 396.58 Q147.71 380.35 156.11 363.72 Q165.44 345.27 184.68 329.02 Q190.46 324.14 196.98 319.54 Q198.11 308.69 199.17 295.02 Q171.29 313.13 144.48 320.96 Z M255.2 207.55 Q259.84 201.82 264 196.04 Q282.02 170.92 287.03 149.53 Q289.15 140.49 288.54 133.02 Q287.83 124.41 284.23 116.74 Q282.29 112.57 279.74 109.78 Q273.78 103.23 269.15 107.19 Q263.56 111.97 260.02 128.95 Q258.63 135.62 257.91 149.5 Q257.85 150.7 257.81 151.29 L257.28 161.8 L256.66 174.53 Q256.17 184.94 255.28 205.78 Q255.24 206.7 255.2 207.55 Z M191.14 361.36 Q182.08 371.78 178.06 383.03 Q175.58 389.98 175.08 395.73 Q174.75 399.54 175.44 402.8 Q176.02 405.52 176.84 406.12 Q177.11 405.94 177.5 405.54 Q179.18 403.84 181.07 399.86 Q183.65 394.4 185.78 386.6 Q188.27 377.54 191.14 361.36 Z"
+      />
+    </svg>
+  );
+}
+
 const PRESET_ALIASES: Record<string, string> = {
   claude: "claude-code",
   "claude-acp": "claude-code",
@@ -204,6 +264,8 @@ const PRESET_ALIASES: Record<string, string> = {
   "muse-code": "muse",
   "pi-acp": "pi",
   kilocode: "kilo",
+  "freehand-ai": "freehand",
+  "freehand-acp": "freehand",
 };
 
 const SVG_ICONS: Record<string, (size: number) => ReactNode> = {
@@ -220,6 +282,7 @@ const SVG_ICONS: Record<string, (size: number) => ReactNode> = {
   aider: (size) => <AiderIcon size={size} />,
   junie: (size) => <JunieIcon size={size} />,
   "glm-acp-agent": (size) => <ZaiIcon size={size} />,
+  freehand: (size) => <FreehandIcon size={size} />,
 };
 
 const PNG_ICONS: Record<string, string> = {

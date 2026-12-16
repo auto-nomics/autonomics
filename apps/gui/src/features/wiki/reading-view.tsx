@@ -13,12 +13,19 @@ import { gatewayRequest } from "@/gateway";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { TaskDialog } from "./task-board";
 import { WikiCanvas, type StoredCellsBridge } from "./canvas/wiki-canvas";
 import "./canvas/wiki-canvas.css";
 import { cellKind } from "./cell-kinds";
 import { cellSummary } from "./cell-renderers";
 import { formatTime, updateEntryMeta } from "./wiki-api";
+import {
+  getWikiPreferences,
+  updateWikiPreferences,
+  useWikiPreferences,
+} from "./wiki-preferences";
 import type { UpdateWikiMetaBody, WikiEntry } from "./wiki-types";
 
 export type WikiMode = "read" | "edit";
@@ -328,29 +335,29 @@ export function ReadingView({
   const [taskInstruction, setTaskInstruction] = useState("");
   const [taskSaving, setTaskSaving] = useState(false);
   const [taskError, setTaskError] = useState("");
+  const wikiPrefs = useWikiPreferences();
   const [metaOpen, setMetaOpen] = useState(false);
-  const [propsOpen, setPropsOpen] = useState(() => {
-    try {
-      return window.localStorage.getItem("autonomics:wiki-sidebar-props-open") !== "false";
-    } catch {
-      return true;
-    }
-  });
+  const [propsOpen, setPropsOpen] = useState(
+    () => getWikiPreferences().show_properties_by_default,
+  );
   const [rightDrawer, setRightDrawer] = useState<"none" | "stored" | "info">("none");
   const [storedBridge, setStoredBridge] = useState<StoredCellsBridge | null>(null);
+  const isMobile = useIsMobile();
   const { t } = useTranslation("wiki");
   const entryIdRef = useRef(entry.id);
   const latestMtimeRef = useRef(entry.mtime);
   const metaSaveChainRef = useRef<Promise<void>>(Promise.resolve());
 
+  useEffect(() => {
+    setPropsOpen(wikiPrefs.show_properties_by_default);
+  }, [wikiPrefs.show_properties_by_default]);
+
   function toggleProps() {
     setPropsOpen((prev) => {
       const next = !prev;
-      try {
-        window.localStorage.setItem("autonomics:wiki-sidebar-props-open", String(next));
-      } catch {
-        // ignore storage errors
-      }
+      void updateWikiPreferences({ show_properties_by_default: next }).catch(() => {
+        // Local cache already updated when offline.
+      });
       return next;
     });
   }
@@ -449,7 +456,13 @@ export function ReadingView({
             >
               <Pencil className="h-3.5 w-3.5" />
             </Button>
-            <Button size="icon-sm" variant="ghost" title={t("reading.moveToRecycle")} onClick={() => void onDelete()}>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              title={t("reading.moveToRecycle")}
+              aria-label={t("reading.moveToRecycle")}
+              onClick={() => void onDelete()}
+            >
               <Trash2 className="h-3.5 w-3.5" />
             </Button>
           </span>
@@ -467,7 +480,7 @@ export function ReadingView({
           onStoredBridgeChange={setStoredBridge}
         />
 
-        {rightDrawer !== "none" && (
+        {rightDrawer !== "none" && !isMobile && (
           <aside className="flex w-80 shrink-0 flex-col border-l bg-background shadow-lg">
             {rightDrawer === "stored" ? (
               <div className="flex items-center justify-between border-b px-3 py-2 text-xs font-semibold">
@@ -595,6 +608,121 @@ export function ReadingView({
           </aside>
         )}
       </div>
+
+      <Sheet open={isMobile && rightDrawer !== "none"} onOpenChange={(open) => { if (!open) setRightDrawer("none"); }}>
+        <SheetContent side="bottom" className="flex max-h-[82dvh] flex-col p-0">
+          <SheetHeader className="border-b px-4 py-3 text-left">
+            <SheetTitle className="text-sm">
+              {rightDrawer === "stored"
+                ? t("reading.storedDrawerTitle", { count: storedCount })
+                : t("reading.infoDrawerTitle")}
+            </SheetTitle>
+          </SheetHeader>
+          <div className="min-h-0 flex-1 overflow-y-auto p-4">
+            {rightDrawer === "stored" ? (
+              storedCount === 0 ? (
+                <p className="text-xs text-muted-foreground">暂无收纳卡片</p>
+              ) : (
+                <ul className="m-0 flex list-none flex-col gap-2 p-0">
+                  {storedBridge?.stored.map((cell) => (
+                    <li
+                      key={cell.id}
+                      data-stored-cell={cell.id}
+                      className="flex items-center gap-2 rounded-md border bg-card px-2.5 py-2 text-xs"
+                    >
+                      <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                        {cellKind(cell.kind).label}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate" title={cellSummary(cell)}>
+                        {cellSummary(cell)}
+                      </span>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        onClick={() => {
+                          storedBridge.restore(cell);
+                          setRightDrawer("none");
+                        }}
+                      >
+                        放入画布
+                      </Button>
+                      <Button
+                        size="icon-xs"
+                        variant="ghost"
+                        aria-label="删除收纳卡片"
+                        onClick={() => storedBridge.discard(cell)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )
+            ) : (
+              <div className="space-y-4">
+                <section data-wiki-properties-panel="" aria-label={t("reading.properties")}>
+                  <button
+                    type="button"
+                    aria-expanded={propsOpen}
+                    aria-label={t("reading.toggleProperties")}
+                    title={t("reading.toggleProperties")}
+                    onClick={toggleProps}
+                    className="flex w-full items-center gap-1.5 text-sm font-semibold text-foreground transition-colors hover:text-foreground/85"
+                  >
+                    {propsOpen ? (
+                      <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+                    ) : (
+                      <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
+                    )}
+                    <Tags className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span>{t("reading.properties")}</span>
+                    {propertyCount > 0 && (
+                      <span className="text-xs font-normal text-muted-foreground">{propertyCount}</span>
+                    )}
+                  </button>
+                  {propsOpen && (
+                    <div className="wiki-properties mt-2 text-xs">
+                      <EditableListProperty
+                        property="tags"
+                        entryId={entry.id}
+                        values={entry.tags}
+                        badgeVariant="secondary"
+                        editLabel={t("reading.editTags")}
+                        placeholder={t("reading.addTagPlaceholder")}
+                        addMorePlaceholder={t("reading.addMorePlaceholder")}
+                        onCommit={(tags) => saveProperty({ tags })}
+                      />
+                      <EditableListProperty
+                        property="aliases"
+                        entryId={entry.id}
+                        values={entry.alias}
+                        badgeVariant="outline"
+                        editLabel={t("reading.editAliases")}
+                        placeholder={t("reading.addAliasPlaceholder")}
+                        addMorePlaceholder={t("reading.addMorePlaceholder")}
+                        onCommit={(alias) => saveProperty({ alias })}
+                      />
+                      <div className="wiki-properties-row" data-property="created">
+                        <span className="wiki-properties-key">created</span>
+                        <span className="wiki-properties-value text-[11px] text-muted-foreground">
+                          {formatTime(entry.ctime)}
+                        </span>
+                      </div>
+                      <div className="wiki-properties-row" data-property="modified">
+                        <span className="wiki-properties-key">modified</span>
+                        <span className="wiki-properties-value text-[11px] text-muted-foreground">
+                          {formatTime(entry.mtime)}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </section>
+                {footer && <div className="border-t pt-4">{footer}</div>}
+              </div>
+            )}
+          </div>
+        </SheetContent>
+      </Sheet>
 
       <TaskDialog
         open={Boolean(taskAnchor)}

@@ -304,5 +304,18 @@
   "navigation": {
     "back": "Back",
     "forward": "Forward"
+  },
+  "mobile": {
+    "openTabs": "Open tabs",
+    "tabCount_one": "{{count}} open tab",
+    "tabCount_other": "{{count}} open tabs",
+    "closeOthers": "Close others",
+    "noTabs": "No open tabs",
+    "navAria": "Main navigation",
+    "acp": "ACP",
+    "more": "More",
+    "workspaces": "Workspaces",
+    "panel": "Events & notices",
+    "theme": "Theme"
   }
 }

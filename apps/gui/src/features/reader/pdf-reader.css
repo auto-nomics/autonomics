@@ -552,7 +552,7 @@
   display: block;
   position: absolute;
   inset: 0;
-  z-index: 4;
+  z-index: 70;
   background: var(--scrim);
 }
 .zotero-pdf-reader[data-sidebar-mode="drawer"].sidebar-closed .reader-backdrop {
@@ -563,7 +563,7 @@
   top: 0;
   bottom: 0;
   left: 0;
-  z-index: 5;
+  z-index: 71;
   width: calc(var(--reader-sidebar-width) + var(--reader-resizer-width));
   max-width: 88%;
   box-shadow: 10px 0 28px rgba(0, 0, 0, .42);
@@ -1057,3 +1057,113 @@
 
 /* Status is retained for reader updates without reserving a bottom row. */
 .reader-status { display: none; }
+
+/* Mobile & touch overrides placed after base toolbar/popup rules so z-index,
+   slide transitions, bottom-sheet popups, and touch targets take precedence. */
+@media (max-width: 768px) {
+  .zotero-pdf-reader:not([data-reader-kind="txt"]) .reader-toolbar {
+    z-index: 60;
+    opacity: 1;
+    transition: transform .2s ease;
+  }
+  .zotero-pdf-reader:not([data-reader-kind="txt"]) .reader-mobile-bar {
+    z-index: 60;
+  }
+  .zotero-pdf-reader[data-reader-kind="txt"] .reader-reflow-article {
+    padding-top: 56px;
+  }
+  .reader-appearance-popup {
+    left: 0 !important;
+    right: 0;
+    bottom: 0;
+    top: auto !important;
+    width: 100%;
+    max-height: min(75dvh, calc(var(--app-height, 100dvh) - 60px));
+    border-radius: 16px 16px 0 0;
+    border-left: 0;
+    border-right: 0;
+    border-bottom: 0;
+    padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
+  }
+  .reader-note-composer {
+    left: 8px !important;
+    right: 8px;
+    bottom: calc(8px + env(safe-area-inset-bottom));
+    top: auto !important;
+    width: auto;
+    max-height: calc(var(--app-height, 100dvh) - 24px);
+    overflow: auto;
+  }
+  .reader-note-composer textarea {
+    font-size: 16px;
+  }
+  .reader-note-actions button {
+    min-height: 36px;
+    padding: 8px 14px;
+  }
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+  .reader-sidebar-header button,
+  .reader-rail-button {
+    width: 36px;
+    height: 36px;
+  }
+  .reader-selection-popup {
+    max-width: calc(100vw - 16px);
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 8px;
+    border-radius: 10px;
+  }
+  .reader-selection-popup .reader-swatch {
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+  }
+  .reader-selection-popup .reader-popup-action {
+    width: 34px;
+    height: 34px;
+  }
+  .reader-selection-popup .reader-popup-action svg {
+    width: 18px;
+    height: 18px;
+  }
+  .reader-annotation-popup header {
+    padding: 8px 10px;
+  }
+  .reader-annotation-popup header button {
+    min-width: 32px;
+    min-height: 32px;
+    display: inline-grid;
+    place-items: center;
+  }
+  .reader-annotation-popup textarea,
+  .reader-annotation-tag-input {
+    font-size: 16px;
+  }
+  .reader-annotation-colors {
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .reader-annotation-colors button {
+    width: 30px;
+    height: 30px;
+    border-radius: 6px;
+  }
+  .reader-annotation-options > button {
+    min-height: 36px;
+    padding: 8px 10px;
+  }
+  .reader-highlight-note-indicator {
+    width: 28px;
+    height: 28px;
+    opacity: .85;
+  }
+  .reader-note-marker {
+    min-width: 28px;
+    max-width: 28px;
+    min-height: 28px;
+    max-height: 28px;
+  }
+}

@@ -29,6 +29,7 @@ pub(super) fn routes() -> Router<GatewayState> {
                 .patch(update_session)
                 .delete(delete_session),
         )
+        .route("/acp/sessions/{id}/start", post(start_session))
         .route("/acp/sessions/{id}/prompt", post(send_prompt))
         .route("/acp/sessions/{id}/cancel", post(cancel_turn))
         .route("/acp/sessions/{id}/stop", post(stop_session))
@@ -300,6 +301,21 @@ pub(crate) async fn delete_session(
 ) -> GatewayResult<StatusCode> {
     state.acp.delete_session(&id).await.map_err(map_err)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/sessions/{id}/start",
+    tag = "acp",
+    params(("id" = String, Path, description = "ACP Session ID")),
+    responses((status = 200, body = acp::SessionDetail))
+)]
+pub(crate) async fn start_session(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+) -> GatewayResult<Json<acp::SessionDetail>> {
+    let detail = state.acp.start_session(&id).await.map_err(map_err)?;
+    Ok(Json(detail))
 }
 
 #[utoipa::path(

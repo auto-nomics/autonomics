@@ -17,7 +17,7 @@ Object.assign(window, {
       const frame = document.createElement("iframe");
       frame.title = "Demo preview";
       frame.sandbox.add("allow-scripts");
-      frame.style.cssText = "display:block;width:100%;height:100vh;border:0";
+      frame.style.cssText = "display:block;width:100%;height:100vh;border:0;background:transparent;color-scheme:dark";
       let ready = false;
       let captureScheduled = false;
       let nextAction = 0;

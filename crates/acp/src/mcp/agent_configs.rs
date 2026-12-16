@@ -40,9 +40,10 @@ pub enum McpConfigAgent {
     Droid,
     Amp,
     Antigravity,
+    Freehand,
 }
 
-pub const MCP_CONFIG_AGENTS: [McpConfigAgent; 11] = [
+pub const MCP_CONFIG_AGENTS: [McpConfigAgent; 12] = [
     McpConfigAgent::Claude,
     McpConfigAgent::Codex,
     McpConfigAgent::Opencode,
@@ -54,6 +55,7 @@ pub const MCP_CONFIG_AGENTS: [McpConfigAgent; 11] = [
     McpConfigAgent::Droid,
     McpConfigAgent::Amp,
     McpConfigAgent::Antigravity,
+    McpConfigAgent::Freehand,
 ];
 
 impl McpConfigAgent {
@@ -70,6 +72,7 @@ impl McpConfigAgent {
             Self::Droid => "droid",
             Self::Amp => "amp",
             Self::Antigravity => "antigravity",
+            Self::Freehand => "freehand",
         }
     }
 
@@ -207,6 +210,13 @@ fn user_files(agent: McpConfigAgent, context: &AgentMcpConfigContext<'_>) -> Vec
         McpConfigAgent::Antigravity => {
             vec![home.join(".gemini").join("config").join("mcp_config.json")]
         }
+        // Freehand stores global MCP servers under `mcp_servers` in `$FREEHAND_HOME/config.json`.
+        McpConfigAgent::Freehand => vec![
+            env_dir(context.env, "FREEHAND_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join(".freehand"))
+                .join("config.json"),
+        ],
     }
 }
 
@@ -223,7 +233,10 @@ fn project_files(agent: McpConfigAgent, project: &Path) -> Vec<PathBuf> {
         McpConfigAgent::Grok => vec![project.join(".grok").join("config.toml")],
         McpConfigAgent::Cursor => vec![project.join(".cursor").join("mcp.json")],
         McpConfigAgent::Droid => vec![project.join(".factory").join("mcp.json")],
-        McpConfigAgent::Copilot | McpConfigAgent::Amp | McpConfigAgent::Antigravity => Vec::new(),
+        McpConfigAgent::Copilot
+        | McpConfigAgent::Amp
+        | McpConfigAgent::Antigravity
+        | McpConfigAgent::Freehand => Vec::new(),
     }
 }
 
@@ -442,6 +455,9 @@ pub fn agent_mcp_server_blocks(
         }
         McpConfigAgent::Antigravity => {
             vec![server_block(&["mcpServers"], AgentMcpDialect::McpJson)]
+        }
+        McpConfigAgent::Freehand => {
+            vec![server_block(&["mcp_servers"], AgentMcpDialect::McpJson)]
         }
     }
 }
@@ -1617,6 +1633,10 @@ mod tests {
             vec!["/home/u/.gemini/config/mcp_config.json"]
         );
         assert_eq!(
+            paths(McpConfigAgent::Freehand),
+            vec!["/home/u/.freehand/config.json"]
+        );
+        assert_eq!(
             paths(McpConfigAgent::Opencode),
             vec![
                 "/home/u/.config/opencode/opencode.json",
@@ -1632,6 +1652,7 @@ mod tests {
             ("GROK_HOME", "/elsewhere/grok"),
             ("CLAUDE_CONFIG_DIR", "/elsewhere/claude"),
             ("OPENCODE_CONFIG_DIR", "/elsewhere/oc"),
+            ("FREEHAND_HOME", "/elsewhere/freehand"),
             ("XDG_CONFIG_HOME", "  "),
         ]);
         let ctx = context(home, &moved);
@@ -1656,6 +1677,10 @@ mod tests {
             agent_mcp_config_locations(McpConfigAgent::Amp, &ctx, None)[0].path,
             PathBuf::from("/home/u/.config/amp/settings.json")
         );
+        assert_eq!(
+            agent_mcp_config_locations(McpConfigAgent::Freehand, &ctx, None)[0].path,
+            PathBuf::from("/elsewhere/freehand/config.json")
+        );
     }
 
     #[test]
@@ -1671,6 +1696,10 @@ mod tests {
         assert_eq!(
             McpConfigAgent::for_preset("codex"),
             Some(McpConfigAgent::Codex)
+        );
+        assert_eq!(
+            McpConfigAgent::for_preset("freehand"),
+            Some(McpConfigAgent::Freehand)
         );
         assert_eq!(McpConfigAgent::for_preset("kimi"), None);
         assert_eq!(McpConfigAgent::for_preset(""), None);

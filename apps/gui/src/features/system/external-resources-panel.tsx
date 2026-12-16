@@ -416,6 +416,15 @@ export function ExternalResourcesPanel({
                           <Input
                             aria-label={t(field.labelKey)}
                             type={field.secret && !shown ? "password" : "text"}
+                            inputMode={
+                              field.key.includes("email") || field.key.includes("mailto")
+                                ? "email"
+                                : field.key.includes("url")
+                                  ? "url"
+                                  : undefined
+                            }
+                            autoCapitalize="none"
+                            autoCorrect="off"
                             autoComplete="off"
                             spellCheck={false}
                             className={field.secret ? "pr-8" : undefined}

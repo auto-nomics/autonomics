@@ -365,6 +365,16 @@ pub fn skill_providers() -> &'static [SkillProvider] {
             workspace_segments: NULL,
             home_env: None,
         },
+        // Freehand reads `$FREEHAND_HOME/skills` (default `~/.freehand/skills`)
+        // for user skills and `<repo>/.agents/skills` + `<repo>/.freehand/skills`
+        // for project skills.
+        SkillProvider {
+            id: "freehand",
+            display_name: "Freehand",
+            global_segments: Some(&[".freehand", "skills"]),
+            workspace_segments: NULL,
+            home_env: Some("FREEHAND_HOME"),
+        },
     ];
     PROVIDERS
 }
@@ -780,6 +790,7 @@ mod tests {
                 "jcode",
                 "dsh",
                 "reasonix",
+                "freehand",
             ]
         );
         assert!(provider_for("claude").is_none());
@@ -861,6 +872,15 @@ mod tests {
                         Some(PathBuf::from("/home/u/.zcode/skills"))
                     );
                 }
+                "freehand" => {
+                    assert_eq!(
+                        provider.global_root(home, &empty),
+                        Some(PathBuf::from("/home/u/.freehand/skills"))
+                    );
+                    assert_eq!(provider.workspace_root(cwd), None);
+                    assert!(!provider.reads_canonical_root(true));
+                    assert!(provider.reads_canonical_root(false));
+                }
                 _ => {
                     // Every other provider reads the canonical roots only.
                     assert_eq!(
@@ -915,6 +935,16 @@ mod tests {
         assert_eq!(
             openclaude.global_root(home, &env(&[("OPENCLAUDE_CONFIG_DIR", "/mnt/oc")])),
             Some(PathBuf::from("/mnt/oc/skills"))
+        );
+        let freehand = provider_for("freehand").unwrap();
+        assert_eq!(
+            freehand.global_root(home, &env(&[("FREEHAND_HOME", "/mnt/freehand")])),
+            Some(PathBuf::from("/mnt/freehand/skills"))
+        );
+        assert_eq!(freehand.workspace_root(cwd), None);
+        assert_eq!(
+            freehand.default_global_root(home),
+            home.join(".freehand/skills")
         );
 
         // A provider without a homeEnv ignores every variable.

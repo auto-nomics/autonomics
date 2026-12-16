@@ -153,7 +153,33 @@ async fn gateway_host_mcp_relay_and_skills_end_to_end() {
         .unwrap();
     assert_eq!(browser_origin.status(), 403);
 
-    // Valid harness call succeeds and lists research tools.
+    // Valid harness call succeeds, returns clean JSON content-type (never
+    // Axum's default application/octet-stream), and lists research tools.
+    let discover_reply = raw_client
+        .post(&relay_url)
+        .header("authorization", format!("Bearer {grant_token}"))
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": "server-discover-probe-1",
+            "method": "server/discover",
+            "params": {}
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(discover_reply.status(), 200);
+    let discover_cts: Vec<&str> = discover_reply
+        .headers()
+        .get_all(reqwest::header::CONTENT_TYPE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .collect();
+    assert_eq!(
+        discover_cts,
+        vec!["application/json"],
+        "relay must return a single application/json content-type without octet-stream"
+    );
+
     let init_reply = raw_client
         .post(&relay_url)
         .header("authorization", format!("Bearer {grant_token}"))
@@ -167,16 +193,46 @@ async fn gateway_host_mcp_relay_and_skills_end_to_end() {
         .await
         .unwrap();
     assert_eq!(init_reply.status(), 200);
-    let tools_reply: Value = raw_client
+    let init_cts: Vec<&str> = init_reply
+        .headers()
+        .get_all(reqwest::header::CONTENT_TYPE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .collect();
+    assert_eq!(init_cts, vec!["application/json"]);
+
+    let notif_reply = raw_client
+        .post(&relay_url)
+        .header("authorization", format!("Bearer {grant_token}"))
+        .json(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(notif_reply.status(), 202);
+    assert!(
+        notif_reply
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .is_none(),
+        "202 Accepted empty body must not carry a spurious content-type"
+    );
+
+    let tools_resp = raw_client
         .post(&relay_url)
         .header("authorization", format!("Bearer {grant_token}"))
         .json(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }))
         .send()
         .await
-        .unwrap()
-        .json()
-        .await
         .unwrap();
+    assert_eq!(tools_resp.status(), 200);
+    let tools_cts: Vec<&str> = tools_resp
+        .headers()
+        .get_all(reqwest::header::CONTENT_TYPE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .collect();
+    assert_eq!(tools_cts, vec!["application/json"]);
+    let tools_reply: Value = tools_resp.json().await.unwrap();
     let tools = tools_reply["result"]["tools"].as_array().unwrap();
     assert!(
         tools.iter().any(|t| t["name"] == "wiki_search"),
@@ -268,4 +324,92 @@ async fn gateway_host_mcp_relay_and_skills_end_to_end() {
             .unwrap()
             .is_empty()
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires DeepSeek Harness (`dsh`) installed locally"]
+async fn dsh_live_acp_session_connects_with_research_mcp() {
+    let daemon = start_mock_gateway("unused").await;
+    let client = reqwest::Client::builder()
+        .default_headers({
+            let mut h = reqwest::header::HeaderMap::new();
+            h.insert(
+                reqwest::header::AUTHORIZATION,
+                format!("Bearer {}", daemon.token).parse().unwrap(),
+            );
+            h
+        })
+        .build()
+        .unwrap();
+    let base = format!("http://{}/api/v1", daemon.addr);
+
+    let preset = acp::presets::builtin_presets()
+        .into_iter()
+        .find(|p| p.id == "dsh")
+        .expect("dsh preset");
+    let harness_input = acp::presets::preset_to_harness_input(&preset, false);
+    let harness: Value = client
+        .post(format!("{base}/acp/harnesses"))
+        .json(&harness_input)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let harness_id = harness["id"].as_str().unwrap();
+
+    let created: Value = client
+        .post(format!("{base}/acp/sessions"))
+        .json(&json!({
+            "harness_id": harness_id,
+            "attach_mcp": true,
+            "auto_start": true,
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let session_id = created["id"].as_str().unwrap();
+
+    // Coalescing `/start` awaits the background warm-up triggered by
+    // `auto_start: true` and returns hydrated models + MCP status.
+    let started: Value = client
+        .post(format!("{base}/acp/sessions/{session_id}/start"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(started["status"], "idle");
+    assert_eq!(started["live"], true);
+    assert_eq!(started["mcp_attached"], true);
+    assert!(
+        started["last_error"].is_null(),
+        "unexpected error: {started}"
+    );
+    let model_opt = started["config_options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|opt| opt["category"] == "model" || opt["id"] == "model")
+        .expect("dsh should advertise model config option on auto-start");
+    assert!(
+        !model_opt["options"].as_array().unwrap().is_empty(),
+        "dsh should expose available models: {model_opt}"
+    );
+
+    let _ = client
+        .post(format!("{base}/acp/sessions/{session_id}/stop"))
+        .send()
+        .await;
 }

@@ -10,6 +10,9 @@ const GUI_INDEX: &str = include_str!("../../gui-dist/index.html");
 const GUI_JAVASCRIPT: &str = include_str!("../../gui-dist/assets/gui.js");
 const GUI_WORKER: &str = include_str!("../../gui-dist/assets/gui.mjs");
 const GUI_STYLESHEET: &str = include_str!("../../gui-dist/assets/gui.css");
+const GUI_MANIFEST: &str = include_str!("../../gui-dist/manifest.webmanifest");
+const GUI_ICON_512: &[u8] = include_bytes!("../../gui-dist/icons/icon-512.png");
+const GUI_APPLE_TOUCH_ICON: &[u8] = include_bytes!("../../gui-dist/icons/apple-touch-icon.png");
 
 // Generated next to the copied bundle by `npm run build:gateway`.
 #[path = "../../gui-dist/gui-fonts.rs"]
@@ -27,6 +30,9 @@ pub fn router() -> Router {
         .route("/assets/gui.js", get(gui_javascript))
         .route("/assets/gui.mjs", get(gui_worker))
         .route("/assets/gui.css", get(gui_stylesheet))
+        .route("/manifest.webmanifest", get(gui_manifest))
+        .route("/icons/icon-512.png", get(gui_icon_512))
+        .route("/icons/apple-touch-icon.png", get(gui_apple_touch_icon))
         .route("/excalidraw/fonts/{*path}", get(excalidraw_font))
 }
 
@@ -61,6 +67,36 @@ async fn gui_stylesheet() -> impl IntoResponse {
             (header::CACHE_CONTROL, "no-cache"),
         ],
         GUI_STYLESHEET,
+    )
+}
+
+async fn gui_manifest() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "application/manifest+json; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        GUI_MANIFEST,
+    )
+}
+
+async fn gui_icon_512() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "image/png"),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        GUI_ICON_512,
+    )
+}
+
+async fn gui_apple_touch_icon() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "image/png"),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        GUI_APPLE_TOUCH_ICON,
     )
 }
 
@@ -108,7 +144,14 @@ mod tests {
     #[tokio::test]
     async fn serves_embedded_assets() {
         let app = router();
-        for uri in ["/assets/gui.js", "/assets/gui.mjs", "/assets/gui.css"] {
+        for uri in [
+            "/assets/gui.js",
+            "/assets/gui.mjs",
+            "/assets/gui.css",
+            "/manifest.webmanifest",
+            "/icons/icon-512.png",
+            "/icons/apple-touch-icon.png",
+        ] {
             let response = app
                 .clone()
                 .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())

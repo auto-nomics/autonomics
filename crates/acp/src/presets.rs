@@ -1,7 +1,7 @@
 //! Complete catalog of built-in external ACP harnesses modeled after Orca's
 //! ACP launch registry (`stablyai/orca`) and the official ACP Registry.
 //!
-//! Covers all 36 ACP-capable harnesses across Flagship, Coding, and Ecosystem
+//! Covers all 37 ACP-capable harnesses across Flagship, Coding, and Ecosystem
 //! tiers, including:
 //! - Exact CLI flags, environment variables, and env-scrub rules verified by Orca.
 //! - Per-harness extra install directory scanning (`~/.opencode/bin`,
@@ -584,6 +584,23 @@ const PRESETS: &[PresetSpec] = &[
         permission_wire: None,
     },
     PresetSpec {
+        id: "freehand",
+        name: "Freehand",
+        description: "Microsoft's minimalist bash-native coding agent in native ACP mode (`freehand acp`).",
+        category: PresetCategory::Coding,
+        command: "freehand",
+        command_aliases: &[],
+        args: &["acp"],
+        host_cli: None,
+        fallback_command: Some("uvx"),
+        fallback_args: &["--from", "freehand-ai", "freehand", "acp"],
+        env: &[],
+        env_remove: &[],
+        home_bin_dirs: &[".local/bin"],
+        install_hint: Some("uv tool install freehand-ai"),
+        permission_wire: None,
+    },
+    PresetSpec {
         id: "qoder-cn",
         name: "Qoder CLI China",
         description: "Qoder CLI China edition (`qoderclicn --acp`).",
@@ -756,7 +773,7 @@ const PRESETS: &[PresetSpec] = &[
     },
 ];
 
-/// Return the curated 36-harness preset catalog enriched with live local
+/// Return the curated 37-harness preset catalog enriched with live local
 /// binary & fallback runner detection.
 pub fn builtin_presets() -> Vec<HarnessPreset> {
     PRESETS.iter().map(materialize_preset).collect()
@@ -1103,6 +1120,7 @@ mod tests {
             "codebuddy",
             "qoder",
             "qoder-cn",
+            "freehand",
             "mistral-vibe",
             "muse",
             "minimax-code",
@@ -1138,6 +1156,30 @@ mod tests {
         assert!(!mcp_policy("qoder").absolute_mcp_commands);
         assert!(mcp_policy("antigravity").direct_bridged_mcp);
         assert!(!mcp_policy("cursor").direct_bridged_mcp);
+    }
+
+    #[test]
+    fn freehand_preset_spec_matches_cli_contract() {
+        let presets = builtin_presets();
+        let freehand = presets
+            .iter()
+            .find(|preset| preset.id == "freehand")
+            .expect("missing freehand preset");
+        assert_eq!(freehand.name, "Freehand");
+        assert_eq!(freehand.category, PresetCategory::Coding);
+        assert_eq!(freehand.command, "freehand");
+        assert_eq!(freehand.args, vec!["acp"]);
+        assert_eq!(freehand.fallback_command.as_deref(), Some("uvx"));
+        assert_eq!(
+            freehand.fallback_args,
+            vec!["--from", "freehand-ai", "freehand", "acp"]
+        );
+        assert_eq!(
+            freehand.install_hint.as_deref(),
+            Some("uv tool install freehand-ai")
+        );
+        assert!(!freehand.supports_wire_permission_modes);
+        assert!(mcp_policy("freehand").bot_tools_off.is_none());
     }
 
     #[test]

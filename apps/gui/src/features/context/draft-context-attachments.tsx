@@ -14,7 +14,7 @@ export function DraftAttachmentChip({ icon, children, previewLabel, previewTitle
   onRemove: () => void;
 }) {
   return (
-    <span className="inline-flex h-6 min-w-0 max-w-56 items-center rounded-md bg-secondary text-xs text-muted-foreground">
+    <span className="inline-flex h-8 min-w-0 max-w-full items-center rounded-md bg-secondary text-xs text-muted-foreground sm:max-w-56 md:h-6">
       {onPreview ? (
         <button type="button" className="flex h-full min-w-0 items-center gap-1 rounded-sm pl-2 pr-1 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" aria-label={previewLabel} title={previewTitle} onClick={onPreview}>
           {icon}<span className="truncate">{children}</span>
@@ -24,7 +24,7 @@ export function DraftAttachmentChip({ icon, children, previewLabel, previewTitle
           {icon}<span className="truncate">{children}</span>
         </span>
       )}
-      <button type="button" className="flex size-6 shrink-0 items-center justify-center rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" aria-label={removeLabel} title={removeLabel} onClick={onRemove}>
+      <button type="button" className="flex size-8 shrink-0 items-center justify-center rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring md:size-6" aria-label={removeLabel} title={removeLabel} onClick={onRemove}>
         <X className="size-3" />
       </button>
     </span>

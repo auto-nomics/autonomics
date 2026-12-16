@@ -304,5 +304,17 @@
   "navigation": {
     "back": "后退",
     "forward": "前进"
+  },
+  "mobile": {
+    "openTabs": "打开的标签页",
+    "tabCount_other": "{{count}} 个标签页",
+    "closeOthers": "关闭其他",
+    "noTabs": "没有打开的标签页",
+    "navAria": "主导航",
+    "acp": "ACP",
+    "more": "更多",
+    "workspaces": "工作区",
+    "panel": "事件与通知",
+    "theme": "主题"
   }
 }

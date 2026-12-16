@@ -31,7 +31,9 @@ import {
   CommandItem,
   CommandList,
 } from "@/components/ui/command";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { agentStatusTone, statusLabel } from "./agent";
 
@@ -140,6 +142,7 @@ export type AgentComposerProps = {
  *  回合进行中发送键变终止键,外圈虚线环旋转,颜色随生命周期状态。 */
 export function AgentComposer(props: AgentComposerProps) {
   const { t } = useTranslation("agent");
+  const isMobile = useIsMobile();
   const { activeAgent, draft, busy, streamingActive, status } = props;
   const showEffort = props.showEffort !== false;
   const showCompact = props.showCompact !== false;
@@ -286,136 +289,158 @@ export function AgentComposer(props: AgentComposerProps) {
     return () => document.removeEventListener("pointerdown", onPointerDown, true);
   }, [modelPickerOpen, effortPickerOpen, wikiOpen]);
 
+  const modelPickerBody = (
+    <Command
+      loop
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.stopPropagation();
+          setModelPickerOpen(false);
+        }
+      }}
+    >
+      <div className="flex h-10 items-center gap-1.5 border-b px-2 md:h-9 md:px-1.5">
+        <Cpu className="size-3.5 shrink-0 text-muted-foreground" />
+        <div className="min-w-0 flex-1 [&>div]:p-0">
+          <CommandInput autoFocus={!isMobile} placeholder={t("modelPicker.placeholder")} />
+        </div>
+      </div>
+      <CommandList className="max-h-[55dvh] md:max-h-64">
+        {modelPickerError ? (
+          <div className="p-4 text-xs text-destructive">{t("modelPicker.loadFailed", { error: modelPickerError })}</div>
+        ) : (
+          <>
+            {!props.modelCatalog.length && (
+              <div className="p-4 text-center text-sm text-muted-foreground">
+                {t("modelPicker.empty")}
+              </div>
+            )}
+            {props.modelGroups.length > 0 && <CommandGroup heading={t("modelPicker.groupsLabel")}>
+              {props.modelGroups.map((group) => {
+                const spec = `group:${group.id}`;
+                const active = group.name === props.modelInfo?.group;
+                return (
+                  <CommandItem
+                    key={spec}
+                    value={`${t("modelPicker.groupsLabel")} ${group.name}`}
+                    data-checked={active ? "true" : undefined}
+                    data-model-option={spec}
+                    className="py-2.5 md:py-1.5"
+                    onSelect={() => {
+                      setModelPickerOpen(false);
+                      if (!active) void props.onChangeModel(activeAgent, spec);
+                    }}
+                  >
+                    <Layers className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="min-w-0 flex-1 truncate">{group.name}</span>
+                    <span className="shrink-0 pl-2 text-xs text-muted-foreground">
+                      {t("modelGroup.groupMembers", { count: group.members.length })}
+                    </span>
+                  </CommandItem>
+                );
+              })}
+            </CommandGroup>}
+            <CommandGroup>
+              {props.modelCatalog.map((model) => {
+                const spec = `${model.provider_name}:${model.model_name}`;
+                const active = spec === props.currentModelSpec;
+                return (
+                  <CommandItem
+                    key={spec}
+                    value={`${model.model_name} ${model.provider_name}`}
+                    data-model-option={spec}
+                    data-checked={active ? "true" : undefined}
+                    className="py-2.5 md:py-1.5"
+                    onSelect={() => {
+                      setModelPickerOpen(false);
+                      if (!active) void props.onChangeModel(activeAgent, spec);
+                    }}
+                  >
+                    <span className="min-w-0 flex-1 truncate">{model.model_name}</span>
+                    <span className="shrink-0 pl-2 text-xs text-muted-foreground">
+                      {model.provider_name}
+                    </span>
+                  </CommandItem>
+                );
+              })}
+            </CommandGroup>
+          </>
+        )}
+      </CommandList>
+    </Command>
+  );
+
+  const effortPickerBody = props.agentEffort === null ? (
+    <div className="p-3 text-xs text-muted-foreground">{t("composer.noThinking")}</div>
+  ) : (
+    <div className="p-1">
+      {effortItems.map((option) => {
+        const active = props.agentEffort === option.value;
+        return (
+          <button
+            key={option.value}
+            type="button"
+            onClick={() => {
+              setEffortPickerOpen(false);
+              if (!active) void props.onChangeEffort(activeAgent, option.value);
+            }}
+            data-checked={active ? "true" : undefined}
+            data-effort-option={option.value}
+            className="flex min-h-10 w-full items-center gap-2 rounded-md px-3 py-2 text-sm outline-none hover:bg-accent focus-visible:bg-accent md:min-h-0 md:px-2 md:py-1.5"
+          >
+            <span>{option.label}</span>
+            {option.hint && option.hint !== option.label && (
+              <span className="text-xs text-muted-foreground">{option.hint}</span>
+            )}
+            {active && <Check className="ml-auto size-3.5 shrink-0" />}
+          </button>
+        );
+      })}
+    </div>
+  );
+
   return (
     <form
-      className="relative shrink-0 px-2 pb-2 pt-0 sm:px-3 sm:pb-3"
+      className="relative shrink-0 px-2 pb-2 pt-0 sm:px-3 sm:pb-3 keyboard-open:pb-1"
       onSubmit={(event) => {
         event.preventDefault();
         if (!pasting) props.onSend();
       }}
     >
-      {/* Model switcher: floats above the composer card so the
-          textarea keeps focus-relevant layout; the list reuses the
-          same Command shape as the agent picker. */}
-      {modelPickerOpen && (
+      {/* Model switcher: bottom sheet on mobile, floating popover on desktop. */}
+      {isMobile ? (
+        <Sheet open={modelPickerOpen} onOpenChange={setModelPickerOpen}>
+          <SheetContent side="bottom" data-composer-popover="" className="p-0 pb-safe">
+            <SheetHeader className="px-4 pb-2 pt-3">
+              <SheetTitle className="text-sm">{t("composer.switchModel")}</SheetTitle>
+            </SheetHeader>
+            {modelPickerBody}
+          </SheetContent>
+        </Sheet>
+      ) : modelPickerOpen && (
         <div
           data-composer-popover=""
           className="absolute inset-x-2 bottom-full z-30 mb-2 overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-lg sm:inset-x-3"
         >
-          <Command
-            loop
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                event.stopPropagation();
-                setModelPickerOpen(false);
-              }
-            }}
-          >
-            <div className="flex h-9 items-center gap-1.5 border-b px-1.5">
-              <Cpu className="size-3.5 shrink-0 text-muted-foreground" />
-              <div className="min-w-0 flex-1 [&>div]:p-0">
-                <CommandInput autoFocus placeholder={t("modelPicker.placeholder")} />
-              </div>
-            </div>
-            <CommandList className="max-h-64">
-              {modelPickerError ? (
-                <div className="p-4 text-xs text-destructive">{t("modelPicker.loadFailed", { error: modelPickerError })}</div>
-              ) : (
-                <>
-                  {!props.modelCatalog.length && (
-                    <div className="p-4 text-center text-sm text-muted-foreground">
-                      {t("modelPicker.empty")}
-                    </div>
-                  )}
-                  {props.modelGroups.length > 0 && <CommandGroup heading={t("modelPicker.groupsLabel")}>
-                    {props.modelGroups.map((group) => {
-                      const spec = `group:${group.id}`;
-                      const active = group.name === props.modelInfo?.group;
-                      return (
-                        <CommandItem
-                          key={spec}
-                          value={`${t("modelPicker.groupsLabel")} ${group.name}`}
-                          data-checked={active ? "true" : undefined}
-                          data-model-option={spec}
-                          onSelect={() => {
-                            setModelPickerOpen(false);
-                            if (!active) void props.onChangeModel(activeAgent, spec);
-                          }}
-                        >
-                          <Layers className="size-3.5 shrink-0 text-muted-foreground" />
-                          <span className="min-w-0 flex-1 truncate">{group.name}</span>
-                          <span className="shrink-0 pl-2 text-xs text-muted-foreground">
-                            {t("modelGroup.groupMembers", { count: group.members.length })}
-                          </span>
-                        </CommandItem>
-                      );
-                    })}
-                  </CommandGroup>}
-                  <CommandGroup>
-                    {props.modelCatalog.map((model) => {
-                      const spec = `${model.provider_name}:${model.model_name}`;
-                      const active = spec === props.currentModelSpec;
-                      return (
-                        <CommandItem
-                          key={spec}
-                          value={`${model.model_name} ${model.provider_name}`}
-                          data-model-option={spec}
-                          data-checked={active ? "true" : undefined}
-                          onSelect={() => {
-                            setModelPickerOpen(false);
-                            if (!active) void props.onChangeModel(activeAgent, spec);
-                          }}
-                        >
-                          <span className="min-w-0 flex-1 truncate">{model.model_name}</span>
-                          <span className="shrink-0 pl-2 text-xs text-muted-foreground">
-                            {model.provider_name}
-                          </span>
-                        </CommandItem>
-                      );
-                    })}
-                  </CommandGroup>
-                </>
-              )}
-            </CommandList>
-          </Command>
+          {modelPickerBody}
         </div>
       )}
-      {/* Reasoning-effort switcher: fixed eight-step ladder, no
-          search; hidden behind a disabled pill when the model lacks
-          thinking support. */}
-      {effortPickerOpen && (
+      {/* Reasoning-effort switcher: bottom sheet on mobile, floating popover on desktop. */}
+      {isMobile ? (
+        <Sheet open={effortPickerOpen} onOpenChange={setEffortPickerOpen}>
+          <SheetContent side="bottom" data-composer-popover="" className="px-2 pb-safe pt-2">
+            <SheetHeader className="px-2 pb-1">
+              <SheetTitle className="text-sm">{t("composer.effortLabel")}</SheetTitle>
+            </SheetHeader>
+            {effortPickerBody}
+          </SheetContent>
+        </Sheet>
+      ) : effortPickerOpen && (
         <div
           data-composer-popover=""
           className="absolute bottom-full left-2 z-30 mb-2 w-48 overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-lg sm:left-3"
         >
-          {props.agentEffort === null ? (
-            <div className="p-3 text-xs text-muted-foreground">{t("composer.noThinking")}</div>
-          ) : (
-            <div className="p-1">
-              {effortItems.map((option) => {
-                const active = props.agentEffort === option.value;
-                return (
-                  <button
-                    key={option.value}
-                    type="button"
-                    onClick={() => {
-                      setEffortPickerOpen(false);
-                      if (!active) void props.onChangeEffort(activeAgent, option.value);
-                    }}
-                    data-checked={active ? "true" : undefined}
-                    data-effort-option={option.value}
-                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none hover:bg-accent focus-visible:bg-accent"
-                  >
-                    <span>{option.label}</span>
-                    {option.hint && option.hint !== option.label && (
-                      <span className="text-xs text-muted-foreground">{option.hint}</span>
-                    )}
-                    {active && <Check className="ml-auto size-3.5 shrink-0" />}
-                  </button>
-                );
-              })}
-            </div>
-          )}
+          {effortPickerBody}
         </div>
       )}
       {/* Wikilink completion popover triggered by `[[` or `【【`. */}
@@ -424,7 +449,7 @@ export function AgentComposer(props: AgentComposerProps) {
           data-composer-popover=""
           data-testid="composer-wikilink-menu"
           role="listbox"
-          className="absolute inset-x-2 bottom-full z-30 mb-2 max-h-64 overflow-y-auto rounded-xl border bg-popover p-1 text-popover-foreground shadow-lg sm:inset-x-3"
+          className="absolute inset-x-2 bottom-full z-30 mb-2 max-h-48 overflow-y-auto rounded-xl border bg-popover p-1 text-popover-foreground shadow-lg sm:inset-x-3 md:max-h-64"
         >
           {wikiItems.length > 0 ? (
             wikiItems.map((item, index) => {
@@ -442,7 +467,7 @@ export function AgentComposer(props: AgentComposerProps) {
                   }}
                   onMouseEnter={() => setWikiActiveIndex(index)}
                   className={cn(
-                    "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-none transition-colors",
+                    "flex min-h-10 w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm outline-none transition-colors md:min-h-0 md:px-2 md:py-1.5",
                     active ? "bg-accent text-accent-foreground" : "hover:bg-accent/60",
                   )}
                 >
@@ -578,9 +603,11 @@ export function AgentComposer(props: AgentComposerProps) {
                 }
               }
             }}
+            enterKeyHint="enter"
+            autoCapitalize="sentences"
             aria-label={t("composer.placeholder")}
             placeholder={t("composer.inputPlaceholder", { prompt: t("composer.placeholder") })}
-            className="max-h-48 min-h-9 resize-none overflow-y-auto border-0 bg-transparent px-0 py-1 focus-visible:ring-0 md:text-sm dark:bg-transparent"
+            className="max-h-36 min-h-9 resize-none overflow-y-auto border-0 bg-transparent px-0 py-1 focus-visible:ring-0 md:max-h-48 md:text-sm dark:bg-transparent"
           />
           {turnActive ? (
             /* 回合进行中:发送键变终止键,外圈虚线环旋转,颜色跟随
@@ -619,7 +646,7 @@ export function AgentComposer(props: AgentComposerProps) {
             </Button>
           )}
         </div>
-        <div className="flex items-center gap-2 px-2.5 pb-2 pt-1 text-[11px] text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2.5 pb-2 pt-1 text-xs text-muted-foreground md:flex-nowrap md:text-[11px]">
           <button
             type="button"
             data-composer-popover=""
@@ -630,7 +657,7 @@ export function AgentComposer(props: AgentComposerProps) {
               ? t("modelGroup.groupTitle", { group: currentGroup.name, model: props.currentModelSpec ?? "?", reason: switchReason ? t("modelGroup.switched", { reason: switchReason }) : "" })
               : props.currentModelSpec ? t("composer.currentModelTitle", { spec: props.currentModelSpec }) : t("composer.chooseModel")}
             className={cn(
-              "flex max-w-[45%] shrink-0 items-center gap-1 rounded-md border border-transparent px-1.5 py-0.5 transition hover:border-border hover:bg-background",
+              "flex min-h-8 max-w-[55%] shrink-0 items-center gap-1 rounded-md border border-transparent px-2 py-1 transition hover:border-border hover:bg-background sm:max-w-[45%] md:min-h-0 md:px-1.5 md:py-0.5",
               modelPickerOpen && "border-border bg-background",
             )}
           >
@@ -654,7 +681,7 @@ export function AgentComposer(props: AgentComposerProps) {
             disabled={props.agentEffort === null}
             title={props.agentEffort === null ? t("composer.noThinking") : t("composer.effortTitle", { effort: currentEffortLabel })}
             className={cn(
-              "flex shrink-0 items-center gap-1 rounded-md border border-transparent px-1.5 py-0.5 transition hover:border-border hover:bg-background disabled:pointer-events-none disabled:opacity-50",
+              "flex min-h-8 shrink-0 items-center gap-1 rounded-md border border-transparent px-2 py-1 transition hover:border-border hover:bg-background disabled:pointer-events-none disabled:opacity-50 md:min-h-0 md:px-1.5 md:py-0.5",
               effortPickerOpen && "border-border bg-background",
             )}
           >

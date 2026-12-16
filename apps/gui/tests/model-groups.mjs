@@ -167,11 +167,15 @@ try {
   await form.locator('[data-group-name-input]').fill('本地优先');
   const rows = form.locator('[data-group-member-row]');
   assert.equal(await rows.count(), 1, 'a new group starts with one member');
-  await rows.nth(0).locator('select').nth(0).selectOption('ollama');
-  await rows.nth(0).locator('select').nth(1).selectOption('qwen3:8b');
+  const pickOption = async (trigger, optionName) => {
+    await trigger.click();
+    await page.getByRole('option', { name: optionName, exact: typeof optionName === 'string' }).click();
+  };
+  await pickOption(rows.nth(0).locator('[data-member-provider]'), 'ollama');
+  await pickOption(rows.nth(0).locator('[data-member-model]'), 'qwen3:8b');
   await form.getByRole('button', { name: /Add member|添加成员/ }).click();
-  await rows.nth(1).locator('select').nth(0).selectOption('openai');
-  await rows.nth(1).locator('select').nth(1).selectOption('gpt-x');
+  await pickOption(rows.nth(1).locator('[data-member-provider]'), 'openai');
+  await pickOption(rows.nth(1).locator('[data-member-model]'), 'gpt-x');
   await form.locator('button[type="submit"]').click();
 
   await groupsSection.locator('[data-group-row]').waitFor({ state: 'visible' });
@@ -197,7 +201,7 @@ try {
   // ── Edit: weighted split, with the cloud model first. ────────────────
   await row.getByRole('button', { name: /Edit|编辑/ }).click();
   const editForm = groupsSection.locator('[data-group-form]');
-  await editForm.locator('[data-group-strategy]').selectOption('weighted');
+  await pickOption(editForm.locator('[data-group-strategy]'), /weighted|加权分流/);
   await editForm.locator('[data-group-member-row]').nth(1).getByRole('button', { name: /Move up|上移/ }).click();
   await editForm.locator('[data-group-member-row]').nth(0).locator('input[type="number"]').fill('3');
   await editForm.locator('button[type="submit"]').click();

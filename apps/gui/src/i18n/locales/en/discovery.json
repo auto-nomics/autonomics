@@ -4,6 +4,7 @@
     "queryAria": "Discover literature",
     "queryPlaceholder": "Title, author, DOI, or a research topic",
     "advanced": "Advanced",
+    "filters": "Filters",
     "searchSources": "Search sources",
     "stopSearch": "Stop search",
     "unavailable": "(unavailable for discovery)",

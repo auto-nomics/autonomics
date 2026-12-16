@@ -159,7 +159,7 @@ export function AgentDialogs(props: AgentDialogsProps) {
   return (
     <>
       <Dialog open={resumeOpen} onOpenChange={setResumeOpen}>
-        <DialogContent className="max-w-3xl">
+        <DialogContent className="max-w-[calc(100vw-1.5rem)] sm:max-w-3xl">
           <DialogHeader>
             <DialogTitle>{t("dialogs.resumeTitle")}</DialogTitle>
             <DialogDescription>{t("dialogs.resumeDescription")}</DialogDescription>
@@ -251,7 +251,7 @@ export function AgentDialogs(props: AgentDialogsProps) {
       </Dialog>
 
       <Dialog open={picker.open} onOpenChange={(open) => setPicker((current) => ({ ...current, open }))}>
-        <DialogContent className="max-w-2xl">
+        <DialogContent className="max-w-[calc(100vw-1.5rem)] sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>{t("dialogs.copyTitle")}</DialogTitle>
             <DialogDescription>{t("dialogs.copyDescription")}</DialogDescription>

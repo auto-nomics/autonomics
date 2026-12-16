@@ -79,11 +79,15 @@ export function EditorToolbar({
   const currentMode = editingModes.find((m) => m.value === editingMode) ?? editingModes[1];
   const nextMode = editingModes[(editingModes.indexOf(currentMode) + 1) % editingModes.length];
 
-  const btnCls = "wiki-editor-tool-btn";
-  const sep = <span className="wiki-editor-tool-sep" aria-hidden="true" />;
+  const btnCls = "wiki-editor-tool-btn shrink-0 max-md:min-h-[34px] max-md:min-w-[34px]";
+  const sep = <span className="wiki-editor-tool-sep shrink-0" aria-hidden="true" />;
 
   return (
-    <div className="wiki-editor-toolbar" role="toolbar" aria-label="Markdown 工具栏">
+    <div
+      className="wiki-editor-toolbar max-md:flex-nowrap max-md:overflow-x-auto max-md:py-1"
+      role="toolbar"
+      aria-label="Markdown 工具栏"
+    >
       <div className="relative" ref={headingRef}>
         <button
           type="button"

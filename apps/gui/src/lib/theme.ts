@@ -42,7 +42,9 @@ export function getResolvedTheme(): "light" | "dark" {
 }
 
 function apply() {
-  document.documentElement.classList.toggle("dark", getResolvedTheme() === "dark");
+  const resolved = getResolvedTheme();
+  document.documentElement.classList.toggle("dark", resolved === "dark");
+  document.documentElement.style.colorScheme = resolved;
 }
 
 function emit() {
@@ -75,6 +77,7 @@ export function initTheme(): void {
   // Chromium-only target (Electron/browser) — addEventListener is universal
   // there, and the legacy addListener API is deprecated.
   media.addEventListener("change", onSystemChange);
+  snapshot = { mode, resolved: getResolvedTheme() };
   apply();
 }
 

@@ -7,10 +7,12 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/h
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
+import { useContainerSidebar } from "@/components/ui/container-sidebar";
 import type { AgentRuntime } from "../runtime-context";
 import { openAgentEditor } from "../workbench-store";
 
 export function AgentListPanel({ runtime, active }: { runtime: AgentRuntime; active: boolean }) {
+  const sidebar = useContainerSidebar();
   const { t } = useTranslation("workbench");
   const [query, setQuery] = useState("");
   const paths = [...new Set([...runtime.openTabs, ...runtime.agents.map(agent => agent.path)])];
@@ -58,7 +60,7 @@ export function AgentListPanel({ runtime, active }: { runtime: AgentRuntime; act
           return <div role="listitem" key={path}><ContextMenu onOpenChange={open => { if (open) { loadCatalog(); void runtime.refreshAgentEffort(path); } }}><HoverCard onOpenChange={open => { if (open) void runtime.refreshAgentEffort(path); }}>
             <HoverCardTrigger delay={150} closeDelay={100} render={
               <ContextMenuTrigger render={
-                <button type="button" aria-label={t("agentList.openAgent", { path, status: statusLabel(status) })} aria-current={path === runtime.activeAgent ? "true" : undefined} className={cn("flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground", path === runtime.activeAgent && "bg-accent text-foreground")} onClick={() => { runtime.selectAgent(path); openAgentEditor(path); }}>
+                <button type="button" aria-label={t("agentList.openAgent", { path, status: statusLabel(status) })} aria-current={path === runtime.activeAgent ? "true" : undefined} className={cn("flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground", path === runtime.activeAgent && "bg-accent text-foreground")} onClick={() => { runtime.selectAgent(path); openAgentEditor(path); sidebar.closeIfDrawer(); }}>
                   <AgentStatusIcon status={status} />
                   <span className="min-w-0 flex-1 truncate">{leafName(path)}</span>
                   <span className="flex shrink-0 items-center gap-1 text-[10px] tabular-nums text-muted-foreground/80">

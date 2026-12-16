@@ -15,6 +15,19 @@ export {
 export { WikiTaskBoard, useWikiTaskNotices } from "./task-board";
 export { createWikiEntry } from "./wiki-new-entry";
 export {
+  DEFAULT_WIKI_PREFERENCES,
+  getWikiPreferences,
+  loadWikiPreferences,
+  resetWikiPreferences,
+  subscribeWikiPreferences,
+  updateWikiPreferences,
+  useWikiPreferences,
+  type WikiEditingMode,
+  type WikiPreferences,
+  type WikiTilingPreset,
+  type WikiViewMode,
+} from "./wiki-preferences";
+export {
   applyWikiLinkCompletion,
   convertChineseBracketsInText,
   findActiveWikiLinkQuery,

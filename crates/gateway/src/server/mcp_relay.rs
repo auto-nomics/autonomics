@@ -84,7 +84,7 @@ async fn handle_relay(
 
     let reply = acp.relay().handle(req).await;
     let status = StatusCode::from_u16(reply.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-    let mut response = (status, reply.body).into_response();
+    let mut response = (status, axum::body::Body::from(reply.body)).into_response();
     for (name, value) in reply.headers {
         if let (Ok(hname), Ok(hval)) = (
             HeaderName::from_bytes(name.as_bytes()),

@@ -197,6 +197,7 @@ impl App {
                         wiki_entry_id: None,
                         linked_skill_roots: Vec::new(),
                         standing_instructions: None,
+                        auto_start: true,
                     };
                     let res = client
                         .acp_create_session(&req)

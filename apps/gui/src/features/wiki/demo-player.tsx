@@ -220,8 +220,9 @@ export function DemoPlayer({ title, loadSource, actions, autoRun = true, entryId
           )}
         </div>
       )}
+      {/* Match the sandboxed document's color-scheme so browsers keep the iframe transparent in both light and dark host themes. */}
       {document && <iframe key={document.id} ref={iframe} sandbox="allow-scripts" title={title} srcDoc={document.html}
-        style={fullscreen ? undefined : { height: `${frameHeight}px` }}
+        style={fullscreen ? { colorScheme: "dark" } : { height: `${frameHeight}px`, colorScheme: "dark" }}
         className={fullscreen ? "block min-h-0 w-full flex-1 bg-transparent" : "block w-full bg-transparent transition-[height] duration-150"} />}
     </section>
   );

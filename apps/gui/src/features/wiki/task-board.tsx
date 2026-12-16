@@ -407,16 +407,19 @@ export function WikiTaskBoard({
   const [offset, setOffset] = useState(0);
   const { tasks, error } = useTasks(`?offset=${offset}`);
   const columns = ["pending", "claimed", "completed"] as const;
-  return <section className="min-h-0 flex-1 overflow-auto p-4">
-    <h1 className="mb-4 text-lg font-medium">任务看板</h1>
+  return <section className="min-h-0 flex-1 overflow-auto p-4 max-md:p-3">
+    <h1 className="mb-4 text-lg font-medium max-md:mb-3">任务看板</h1>
     {error && <p role="alert" className="mb-3 text-sm text-destructive">{error}</p>}
-    <div className="grid items-start gap-4 lg:grid-cols-3">
+    <div className="md:grid md:items-start md:gap-4 lg:grid-cols-3 max-md:-mx-3 max-md:flex max-md:snap-x max-md:snap-mandatory max-md:gap-3 max-md:overflow-x-auto max-md:px-3 max-md:pb-2">
       {columns.map((status) => {
         const list = tasks.filter(task => task.status === status);
         const meta = STATUS_META[status];
         const StatusIcon = meta.Icon;
         return (
-          <section key={status} className="space-y-2.5">
+          <section
+            key={status}
+            className="space-y-2.5 max-md:w-[86vw] max-md:max-w-[340px] max-md:shrink-0 max-md:snap-center max-md:rounded-lg max-md:border max-md:bg-muted/20 max-md:p-3"
+          >
             <div className="flex items-center justify-between gap-2 border-b pb-1.5">
               <div className="flex items-center gap-1.5">
                 <span className="wiki-task-status-dot" data-status={status}>

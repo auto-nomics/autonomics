@@ -6,7 +6,9 @@ import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import {
+  ArrowLeft,
   BookOpen,
+  CheckSquare,
   ChevronDown,
   ChevronRight,
   Download,
@@ -73,6 +75,8 @@ import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { useTabSidebarToggle } from "@/app/workbench/editor-tab-api";
 import { SearchAssist, ColumnsPicker, readResultColumns, useQueryHistory } from "./search-assist";
@@ -613,6 +617,8 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
   const [busy, setBusy] = useState<string | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const isMobile = useIsMobile();
+  const [selectMode, setSelectMode] = useState(false);
   const toggleLibrarySidebar = () => {
     if (roomy) setSidebarOpen(open => !open);
     else setLibraryOpen(open => !open);
@@ -1297,12 +1303,13 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
       </aside>}
 
       <section className="flex min-h-0 flex-col overflow-hidden bg-card">
-        <div className="flex h-10 shrink-0 items-center gap-2 border-b px-2">
+        <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-1.5 border-b px-2 py-1.5 md:h-10 md:flex-nowrap md:gap-2 md:py-0">
           <Button
             size="icon-sm"
             variant={(roomy ? sidebarOpen : libraryOpen) ? "secondary" : "ghost"}
             aria-label={t("main.openLibrary")}
             aria-pressed={roomy ? sidebarOpen : libraryOpen}
+            className="max-md:hidden"
             onClick={toggleLibrarySidebar}
           >
             <PanelLeft />
@@ -1327,16 +1334,17 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
             </SelectContent>
           </Select>
           <form
-            className="min-w-0 flex-1"
+            className="min-w-[100px] flex-1"
             onSubmit={(event) => {
               event.preventDefault();
               if (!composing.current) commitMainQuery();
             }}
           >
-            <InputGroup className="h-7">
+            <InputGroup className="h-9 md:h-7">
               <InputGroupAddon><Search aria-hidden="true" /></InputGroupAddon>
               <InputGroupInput
                 ref={searchInputRef}
+                enterKeyHint="search"
                 aria-label={t("main.searchBibliographyAria")}
                 value={mode === "hybrid" ? topicDraft : queryDraft}
                 onCompositionStart={() => { composing.current = true; setIsComposing(true); }}
@@ -1360,13 +1368,14 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
           </form>
           {mode === "hybrid" && <Button size="xs" variant="secondary" disabled={!topicDraft.trim() || isComposing} onClick={commitMainQuery}>{t("main.searchTopic")}</Button>}
           {mode === "hybrid" && loading && <Button size="xs" variant="ghost" aria-label={t("main.cancelSearchAria")} onClick={() => {requestSequence.current++;listAbort.current?.abort();setLoading(false);setError(null);setSearchCancelled(true);}}>{t("main.cancel")}</Button>}
-          <SearchAssist topic={mode === "hybrid"} history={history} onClear={clearHistory} onPick={text=>{if (mode === "hybrid") {setTopicDraft(text);setTopic(text);} else {setQueryDraft(text);commitQuery(text);}searchInputRef.current?.focus();}} />
-          <Button size="xs" variant="ghost" disabled={indexEngine === "legacy"} onClick={() => setAdvancedOpen(true)}>{t("main.advanced")}</Button>
-          <Separator orientation="vertical" className="h-4 data-vertical:self-center" />
+          <span className="max-md:hidden"><SearchAssist topic={mode === "hybrid"} history={history} onClear={clearHistory} onPick={text=>{if (mode === "hybrid") {setTopicDraft(text);setTopic(text);} else {setQueryDraft(text);commitQuery(text);}searchInputRef.current?.focus();}} /></span>
+          <Button size="xs" variant="ghost" className="max-md:hidden" disabled={indexEngine === "legacy"} onClick={() => setAdvancedOpen(true)}>{t("main.advanced")}</Button>
+          <Separator orientation="vertical" className="h-4 data-vertical:self-center max-md:hidden" />
           <Button size="icon-sm" variant="ghost" aria-label={t("main.newArticle")} title={t("main.newArticle")} onClick={() => { setEditingRevision(undefined); setCreatingArticle(true); }}><Plus /></Button>
           <DropdownMenu>
             <DropdownMenuTrigger render={<Button size="icon-sm" variant="ghost" aria-label={t("main.libraryMenuAria")} title={t("main.libraryMenuTitle")} />}><Ellipsis /></DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-52">
+              {isMobile && <DropdownMenuItem disabled={indexEngine === "legacy"} onClick={() => setAdvancedOpen(true)}><Search />{t("main.advanced")}</DropdownMenuItem>}
               <DropdownMenuItem onClick={() => setTrashOpen(true)}><Trash2 />{t("main.articleTrash")}</DropdownMenuItem>
               <DropdownMenuItem disabled={busy === "import"} onClick={() => void importArticle()}><Link2 />{t("main.importArticle")}</DropdownMenuItem>
               {!roomy && <DropdownMenuItem onClick={() => setDetailsOpen(true)}><PanelRight />{t("main.openEntryDetails")}</DropdownMenuItem>}
@@ -1390,11 +1399,11 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
           <ZoteroBundleImport trigger={false} open={zoteroOpen} onOpenChange={setZoteroOpen} onImported={() => { invalidateMetadata(); void loadLibrary(query); }} />
         </div>
 
-        {checkedIds.length > 0 && <div className="flex shrink-0 flex-wrap items-center gap-1 border-b px-2 py-1" aria-label={t("main.libraryActionsAria")}>
+        {!isMobile && checkedIds.length > 0 && <div className="flex shrink-0 flex-wrap items-center gap-1 border-b px-2 py-1" aria-label={t("main.libraryActionsAria")}>
           <Button size="xs" variant="secondary" onClick={() => setOrganizingIds([...checkedIds])}>{t("main.organize", { count: checkedIds.length })}</Button>
         </div>}
-        <Collapsible open={filtersOpen} onOpenChange={setFiltersOpen} className="shrink-0 border-b">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1 text-xs">
+        <Collapsible open={!isMobile && filtersOpen} onOpenChange={setFiltersOpen} className="shrink-0 border-b">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1.5 text-xs md:py-1">
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <span role="status" className="shrink-0 font-medium">{loading ? t("main.searching") : t(retrieval ? "main.candidateCount" : "main.articleCount", { count: total.toLocaleString() })}</span>
               {selectedCollection && <span
@@ -1403,12 +1412,23 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
               >{scopeLabel}{includeDescendants ? t("main.includingSubcollections") : ""}</span>}
             </div>
             <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
-              <CollapsibleTrigger
-                disabled={indexEngine === "legacy"}
-                render={<Button size="sm" variant={filtersOpen || hasFilters(filters) || defaultFields.length > 0 || sameChild ? "secondary" : "outline"} />}
-              >
-                <SlidersHorizontal data-icon="inline-start" />{t("main.filters")}
-              </CollapsibleTrigger>
+              {isMobile ? (
+                <Button
+                  size="sm"
+                  disabled={indexEngine === "legacy"}
+                  variant={filtersOpen || hasFilters(filters) || defaultFields.length > 0 || sameChild ? "secondary" : "outline"}
+                  onClick={() => setFiltersOpen(open => !open)}
+                >
+                  <SlidersHorizontal data-icon="inline-start" />{t("main.filters")}
+                </Button>
+              ) : (
+                <CollapsibleTrigger
+                  disabled={indexEngine === "legacy"}
+                  render={<Button size="sm" variant={filtersOpen || hasFilters(filters) || defaultFields.length > 0 || sameChild ? "secondary" : "outline"} />}
+                >
+                  <SlidersHorizontal data-icon="inline-start" />{t("main.filters")}
+                </CollapsibleTrigger>
+              )}
               <Select
                 items={sortOptions}
                 value={sort}
@@ -1424,10 +1444,28 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
                   </SelectGroup>
                 </SelectContent>
               </Select>
-              <ColumnsPicker columns={columns} onChange={setColumns} snippets={showSnippets} onSnippets={setShowSnippets} />
+              {isMobile ? (
+                <Button
+                  size="sm"
+                  variant={selectMode || checkedIds.length > 0 ? "secondary" : "outline"}
+                  onClick={() => {
+                    if (selectMode || checkedIds.length > 0) {
+                      setSelectMode(false);
+                      setCheckedIds([]);
+                    } else {
+                      setSelectMode(true);
+                    }
+                  }}
+                >
+                  <CheckSquare data-icon="inline-start" />
+                  {selectMode || checkedIds.length > 0 ? t("main.done") : t("main.selectMode")}
+                </Button>
+              ) : (
+                <ColumnsPicker columns={columns} onChange={setColumns} snippets={showSnippets} onSnippets={setShowSnippets} />
+              )}
             </div>
           </div>
-          <CollapsibleContent>
+          {!isMobile && <CollapsibleContent>
             <div className="flex flex-wrap items-center gap-2 border-t px-2 py-1.5 text-xs">
               <label className="flex items-center gap-1.5">
                 {t("main.quickFieldsAria")}
@@ -1444,8 +1482,35 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
               </label>
             </div>
             <SearchFiltersPanel value={filters} facets={facets} onChange={setFilters} />
-          </CollapsibleContent>
+          </CollapsibleContent>}
         </Collapsible>
+        {isMobile && (
+          <Sheet open={filtersOpen} onOpenChange={setFiltersOpen}>
+            <SheetContent side="bottom" className="max-h-[85dvh] overflow-y-auto">
+              <SheetHeader>
+                <SheetTitle>{t("main.filters")}</SheetTitle>
+              </SheetHeader>
+              <div className="space-y-2 px-2 pb-4 text-xs">
+                <div className="flex flex-wrap items-center gap-2 border-b pb-2">
+                  <label className="flex items-center gap-1.5">
+                    {t("main.quickFieldsAria")}
+                    <NativeSelect size="sm" aria-label={t("main.quickFieldsAria")} title={t("main.quickFieldsTitle")} disabled={indexEngine === "legacy"} value={Object.keys(quickFields).find(key => JSON.stringify(quickFields[key]) === JSON.stringify(defaultFields)) ?? "custom"} onChange={event => setDefaultFields(quickFields[event.target.value] ?? [])}>
+                      <NativeSelectOption value="all">{t("main.fieldsEverything")}</NativeSelectOption>
+                      <NativeSelectOption value="title">{t("main.fieldsTitle")}</NativeSelectOption>
+                      <NativeSelectOption value="metadata">{t("main.fieldsMetadata")}</NativeSelectOption>
+                      <NativeSelectOption value="custom" disabled>{t("main.fieldsCustom")}</NativeSelectOption>
+                    </NativeSelect>
+                  </label>
+                  <label className="flex shrink-0 items-center gap-1.5" title={t("main.sameAttachmentTitle")}>
+                    <Checkbox aria-label={t("main.sameAttachment")} disabled={indexEngine === "legacy"} checked={sameChild} onCheckedChange={setSameChild} />
+                    {t("main.sameAttachment")}
+                  </label>
+                </div>
+                <SearchFiltersPanel value={filters} facets={facets} onChange={setFilters} />
+              </div>
+            </SheetContent>
+          </Sheet>
+        )}
         {mode === "hybrid" && <>
           <div className="space-y-1 border-b px-2 py-2 text-xs">
             <label className="flex flex-wrap items-center gap-2">{t("main.requiredConditions")}<Input aria-label={t("main.requiredConditionsAria")} className="h-7 min-w-40 flex-1 text-xs" value={queryDraft} placeholder={t("main.requiredConditionsPlaceholder")} onChange={event => {setLocationError("");setQueryDraft(event.target.value);}} onCompositionStart={() => {composing.current=true;setIsComposing(true);}} onCompositionEnd={event => {composing.current=false;setIsComposing(false);setQueryDraft(event.currentTarget.value);}} onKeyDown={event => {if (event.key === "Enter" && !event.nativeEvent.isComposing && !composing.current) {event.preventDefault();commitQuery();}}} /></label>
@@ -1487,35 +1552,54 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
         {error && <div role="alert" className="border-b border-destructive/30 bg-destructive/10 p-2 text-xs text-destructive">{error}<Button size="xs" variant="ghost" onClick={() => void loadLibrary(query)}>{t("main.retry")}</Button></div>}
         {/* Mirror the row structure (24px checkbox track outside the row's
             px-2 padding) so the header checkbox lands on the row checkboxes. */}
-        <div className="grid h-8 shrink-0 grid-cols-[24px_minmax(0,1fr)] items-center border-b bg-muted/60 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
-          <span className="flex items-center justify-center">
+        {!isMobile ? (
+          <div className="grid h-8 shrink-0 grid-cols-[24px_minmax(0,1fr)] items-center border-b bg-muted/60 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+            <span className="flex items-center justify-center">
+              <Checkbox
+                aria-label={t("main.selectAllAria")}
+                checked={allVisibleChecked}
+                indeterminate={!allVisibleChecked && someVisibleChecked}
+                onCheckedChange={(checked) => toggleAllChecked(checked === true)}
+              />
+            </span>
+            <div style={{gridTemplateColumns:buttonColumns}} className="grid h-8 items-center px-2">
+              <span />
+              <span>{t("main.titleColumn")}{checkedIds.length ? t("main.selectedCount", { count: checkedIds.length }) : ""}</span>
+              {wideColumns && columns.creator && <span>{t("main.creatorColumn")}</span>}
+              {columns.year && <span>{t("main.yearColumn")}</span>}
+              {wideColumns && columns.journal && <span>{t("main.journalColumn")}</span>}
+              {columns.files && <span className="text-center">{t("main.filesColumn")}</span>}
+            </div>
+          </div>
+        ) : (selectMode || checkedIds.length > 0) && (
+          <div className="flex shrink-0 items-center gap-2 border-b bg-muted/60 px-3 py-1.5 text-xs" aria-label={t("main.libraryActionsAria")}>
             <Checkbox
               aria-label={t("main.selectAllAria")}
               checked={allVisibleChecked}
               indeterminate={!allVisibleChecked && someVisibleChecked}
               onCheckedChange={(checked) => toggleAllChecked(checked === true)}
             />
-          </span>
-          <div style={{gridTemplateColumns:buttonColumns}} className="grid h-8 items-center px-2">
-            <span />
-            <span>{t("main.titleColumn")}{checkedIds.length ? t("main.selectedCount", { count: checkedIds.length }) : ""}</span>
-            {wideColumns && columns.creator && <span>{t("main.creatorColumn")}</span>}
-            {columns.year && <span>{t("main.yearColumn")}</span>}
-            {wideColumns && columns.journal && <span>{t("main.journalColumn")}</span>}
-            {columns.files && <span className="text-center">{t("main.filesColumn")}</span>}
+            <span className="font-medium text-muted-foreground">
+              {checkedIds.length ? t("main.selectedCount", { count: checkedIds.length }).trim() : t("main.selectMode")}
+            </span>
+            {checkedIds.length > 0 && (
+              <Button size="xs" variant="secondary" className="ml-auto" onClick={() => setOrganizingIds([...checkedIds])}>
+                {t("main.organize", { count: checkedIds.length })}
+              </Button>
+            )}
           </div>
-        </div>
+        )}
 
         <ScrollArea className="min-h-0 flex-1" contentClassName="pb-6" viewportRef={resultsViewport} viewportLabel={t("virtualList.viewport")} viewportTabIndex={0} viewportClassName="focus-visible:ring-1 focus-visible:ring-ring" tabIndex={-1}>
           {loading && !visibleArticles.length && (
             <div className="space-y-px">
               {Array.from({ length: 10 }).map((_, index) => (
-                <div key={index} className="h-9 animate-pulse border-b bg-muted/30" />
+                <div key={index} className={cn("animate-pulse border-b bg-muted/30", isMobile ? "h-18" : "h-9")} />
               ))}
             </div>
           )}
 
-          <VirtualArticleList articles={visibleArticles} total={total} viewport={resultsViewport} contextKey={JSON.stringify({request:currentRequest,snippets:showSnippets})} estimatedHeight={showSnippets && Boolean(query.trim() || expression) ? 76 : 37} selectedId={selectedArticle} revealId={revealId} onNavigate={selectArticle} onToggle={id => toggleChecked(id, !checkedIds.includes(id))}>{(article) => {
+          <VirtualArticleList articles={visibleArticles} total={total} viewport={resultsViewport} contextKey={JSON.stringify({request:currentRequest,snippets:showSnippets,mobile:isMobile})} estimatedHeight={isMobile ? (showSnippets && Boolean(query.trim() || expression) ? 116 : 78) : (showSnippets && Boolean(query.trim() || expression) ? 76 : 37)} selectedId={selectedArticle} revealId={revealId} onNavigate={selectArticle} onToggle={id => toggleChecked(id, !checkedIds.includes(id))}>{(article) => {
             const isSelected = article.id === selectedArticle;
             const bibKey = resolveBibKey(article);
             const summary = article.id === selected?.id
@@ -1527,57 +1611,103 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
                   count: attachmentSummaries[article.id]?.count ?? (activeDetail ? attachments.length : 0),
                 }
               : attachmentSummaries[article.id] ?? emptyAttachmentSummary;
+            const showMobileCheck = selectMode || checkedIds.length > 0;
 
             return (
               <ContextMenu key={article.id}>
                 <ContextMenuTrigger render={<div className="border-b border-border/60" />}>
-                  <div
-                    style={{gridTemplateColumns:"24px minmax(0,1fr)"}}
-                    className={cn(
-                      "grid items-center",
-                      (isSelected || checkedIds.includes(article.id)) && "bg-accent",
-                    )}
-                  >
-                    <span className="flex h-9 items-center justify-center">
-                      <Checkbox
-                        aria-label={t("main.selectArticleAria", { title: article.title })}
-                        checked={checkedIds.includes(article.id)}
-                        onCheckedChange={(checked) => toggleChecked(article.id, checked === true)}
-                      />
-                    </span>
-                    <button
-                      type="button"
-                      data-bib-row-primary
-                      tabIndex={isSelected || (!selectedArticle && visibleArticles[0]?.id === article.id) ? 0 : -1}
-                      draggable
-                      onDragStart={event => { event.dataTransfer.setData("application/x-autonomics-article", article.id); event.dataTransfer.effectAllowed = "copy"; }}
-                      aria-expanded={isSelected && attachmentsOpen}
-                      onClick={() => isSelected ? setAttachmentsOpen(!attachmentsOpen) : selectArticle(article.id)}
-                      style={{gridColumn:"2",gridTemplateColumns:buttonColumns}}
-                      className="grid h-9 w-full items-center px-2 text-left transition-colors hover:bg-accent/70"
+                  {isMobile ? (
+                    <div
+                      className={cn(
+                        "flex items-start gap-2.5 px-3 py-2.5 transition-colors",
+                        (isSelected || checkedIds.includes(article.id)) && "bg-accent",
+                      )}
                     >
-                      <span className="flex items-center justify-center">
-                        {isSelected && attachmentsOpen ? (
-                          <ChevronDown className="size-3.5 text-muted-foreground" />
-                        ) : (
-                          <ChevronRight className="size-3.5 text-muted-foreground/60" />
-                        )}
+                      {showMobileCheck && (
+                        <span className="flex pt-0.5 items-center justify-center">
+                          <Checkbox
+                            aria-label={t("main.selectArticleAria", { title: article.title })}
+                            checked={checkedIds.includes(article.id)}
+                            onCheckedChange={(checked) => toggleChecked(article.id, checked === true)}
+                          />
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        data-bib-row-primary
+                        tabIndex={isSelected || (!selectedArticle && visibleArticles[0]?.id === article.id) ? 0 : -1}
+                        onClick={() => {
+                          if (selectMode) {
+                            toggleChecked(article.id, !checkedIds.includes(article.id));
+                          } else {
+                            selectArticle(article.id);
+                          }
+                        }}
+                        className="min-w-0 flex-1 text-left"
+                      >
+                        <div className="line-clamp-2 text-[14px] font-medium leading-snug text-foreground">
+                          {article.title}
+                        </div>
+                        <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
+                          <span className="min-w-0 truncate">
+                            {creatorDisplay(article, t("main.unknown"), surname => t("main.etAl", { surname }))}
+                          </span>
+                          {article.year && <span className="shrink-0 tabular-nums">· {article.year}</span>}
+                          <span className="ml-auto flex shrink-0 items-center text-muted-foreground">
+                            <AttachmentTypeIcons summary={summary} />
+                          </span>
+                        </div>
+                      </button>
+                    </div>
+                  ) : (
+                    <div
+                      style={{gridTemplateColumns:"24px minmax(0,1fr)"}}
+                      className={cn(
+                        "grid items-center",
+                        (isSelected || checkedIds.includes(article.id)) && "bg-accent",
+                      )}
+                    >
+                      <span className="flex h-9 items-center justify-center">
+                        <Checkbox
+                          aria-label={t("main.selectArticleAria", { title: article.title })}
+                          checked={checkedIds.includes(article.id)}
+                          onCheckedChange={(checked) => toggleChecked(article.id, checked === true)}
+                        />
                       </span>
-                      <span className="min-w-0 truncate pr-3 text-[13px]">{article.title}</span>
-                      {wideColumns && columns.creator && <span className="min-w-0 truncate pr-3 text-[13px] text-muted-foreground">{creatorDisplay(article, t("main.unknown"), surname => t("main.etAl", { surname }))}</span>}
-                      {columns.year && <span className="text-xs text-muted-foreground">{article.year ?? "—"}</span>}
-                      {wideColumns && columns.journal && <span className="min-w-0 truncate pr-3 text-xs text-muted-foreground">{article.journal ?? "—"}</span>}
-                      {columns.files && <span className="flex items-center justify-center text-muted-foreground"><AttachmentTypeIcons summary={summary} /></span>}
-                    </button>
-                  </div>
+                      <button
+                        type="button"
+                        data-bib-row-primary
+                        tabIndex={isSelected || (!selectedArticle && visibleArticles[0]?.id === article.id) ? 0 : -1}
+                        draggable
+                        onDragStart={event => { event.dataTransfer.setData("application/x-autonomics-article", article.id); event.dataTransfer.effectAllowed = "copy"; }}
+                        aria-expanded={isSelected && attachmentsOpen}
+                        onClick={() => isSelected ? setAttachmentsOpen(!attachmentsOpen) : selectArticle(article.id)}
+                        style={{gridColumn:"2",gridTemplateColumns:buttonColumns}}
+                        className="grid h-9 w-full items-center px-2 text-left transition-colors hover:bg-accent/70"
+                      >
+                        <span className="flex items-center justify-center">
+                          {isSelected && attachmentsOpen ? (
+                            <ChevronDown className="size-3.5 text-muted-foreground" />
+                          ) : (
+                            <ChevronRight className="size-3.5 text-muted-foreground/60" />
+                          )}
+                        </span>
+                        <span className="min-w-0 truncate pr-3 text-[13px]">{article.title}</span>
+                        {wideColumns && columns.creator && <span className="min-w-0 truncate pr-3 text-[13px] text-muted-foreground">{creatorDisplay(article, t("main.unknown"), surname => t("main.etAl", { surname }))}</span>}
+                        {columns.year && <span className="text-xs text-muted-foreground">{article.year ?? "—"}</span>}
+                        {wideColumns && columns.journal && <span className="min-w-0 truncate pr-3 text-xs text-muted-foreground">{article.journal ?? "—"}</span>}
+                        {columns.files && <span className="flex items-center justify-center text-muted-foreground"><AttachmentTypeIcons summary={summary} /></span>}
+                      </button>
+                    </div>
+                  )}
 
-                  {showSnippets && Boolean(query.trim() || expression || retrieval) && searchHits[article.id] && <div className="px-9 pb-2 text-xs text-muted-foreground">
+                  {showSnippets && Boolean(query.trim() || expression || retrieval) && searchHits[article.id] && <div className={cn("pb-2 text-xs text-muted-foreground", isMobile ? "px-3" : "px-9")}>
                     <RecallLabel recall={retrieval?.hits[article.id]} />
                     <span className="mr-2 font-medium">{searchHits[article.id].matched_field}</span>
                     <SearchSnippet text={searchHits[article.id].snippet} ranges={searchHits[article.id].highlight_ranges} />
                     <Button size="xs" variant="ghost" onClick={() => selectArticle(article.id)}>{t("main.viewEvidence")}</Button>
                   </div>}
-                  {isSelected && attachmentsOpen && (
+                  {!isMobile && isSelected && attachmentsOpen && (
                     <div className="bg-muted/25">
                       {detailLoading && (
                         <div className="px-7 py-2 text-xs text-muted-foreground">{t("main.loadingAttachments")}</div>
@@ -1657,7 +1787,7 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
       <aside
         className={cn(
           "relative flex min-h-0 flex-col overflow-hidden border-l bg-card",
-          !roomy && "absolute top-0 bottom-0 right-0 z-[35] w-[min(94%,360px)] shadow-2xl transition-transform",
+          !roomy && "absolute top-0 bottom-0 right-0 z-[35] w-full md:w-[min(94%,360px)] shadow-2xl transition-transform",
           !roomy && !detailsOpen && "translate-x-full",
         )}
         onDragOver={(event) => {
@@ -1677,9 +1807,23 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
         }}
       >
         <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b px-3">
-          <span className="min-w-0 truncate text-[13px] font-medium">
-            {selected ? t("main.entryDetails") : t("main.bibliography")}
-          </span>
+          <div className="flex min-w-0 items-center gap-1.5">
+            {!roomy && (
+              <Button
+                size="xs"
+                variant="ghost"
+                aria-label={t("main.closeEntryDetails")}
+                className="md:hidden -ml-1.5"
+                onClick={() => setDetailsOpen(false)}
+              >
+                <ArrowLeft data-icon="inline-start" />
+                {t("main.backToList")}
+              </Button>
+            )}
+            <span className="min-w-0 truncate text-[13px] font-medium">
+              {selected ? t("main.entryDetails") : t("main.bibliography")}
+            </span>
+          </div>
           <div className="flex shrink-0 items-center gap-1">
             {selected && <Button size="icon-xs" variant="ghost" aria-label={t("main.editMetadata")} title={t("main.editMetadata")}
               disabled={detailLoading || !activeDetail} onClick={() => { if (activeDetail) { setEditingRevision(activeDetail.revision); setEditingArticle(activeDetail.article); } }}><Pencil /></Button>}

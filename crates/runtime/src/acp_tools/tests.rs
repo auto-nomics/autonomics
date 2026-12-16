@@ -389,6 +389,7 @@ async fn acp_dispatch_abort_cancels_inflight_external_turn() {
             wiki_entry_id: None,
             linked_skill_roots: vec![],
             standing_instructions: None,
+            auto_start: false,
         })
         .await
         .unwrap();

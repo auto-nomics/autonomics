@@ -1240,3 +1240,189 @@ async fn acp_dispatch_packs_context_refs_and_auto_attaches_wiki_canvas_cell() {
         .await
         .unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn acp_startup_error_persists_error_event_and_details() {
+    let daemon = start_mock_gateway("unused").await;
+    let base = format!("http://{}/api/v1", daemon.addr);
+    let http = reqwest::Client::new();
+    let auth = format!("Bearer {}", daemon.token);
+
+    let failing_script = r#"
+        IFS= read -r init_line
+        printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"failing-acp","version":"0.1"},"agentCapabilities":{"mcpCapabilities":{"http":true}},"authMethods":[]}}'
+        IFS= read -r new_line
+        printf '%s\n' '{"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"Internal error","data":{"details":"mcp-client(autonomics): initial connection or tool synchronization failed"}}}'
+    "#;
+
+    let harness: Value = http
+        .post(format!("{base}/acp/harnesses"))
+        .header("Authorization", &auth)
+        .json(&json!({
+            "name": "Failing Startup Harness",
+            "command": "sh",
+            "args": ["-c", failing_script],
+            "attach_mcp": false,
+            "enabled": true
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let harness_id = harness["id"].as_str().unwrap();
+
+    let session: Value = http
+        .post(format!("{base}/acp/sessions"))
+        .header("Authorization", &auth)
+        .json(&json!({ "harness_id": harness_id }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let session_id = session["id"].as_str().unwrap();
+
+    let prompt_resp = http
+        .post(format!("{base}/acp/sessions/{session_id}/prompt"))
+        .header("Authorization", &auth)
+        .json(&json!({ "text": "hello" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(prompt_resp.status(), reqwest::StatusCode::BAD_GATEWAY);
+    let prompt_err: Value = prompt_resp.json().await.unwrap();
+    let expected = "protocol error: Internal error: mcp-client(autonomics): initial connection or tool synchronization failed (code -32603)";
+    assert_eq!(prompt_err["error"], expected);
+
+    // The error must be persisted into the session's timeline as an `"error"`
+    // event (so the UI renders it in the session message list, not only a toast).
+    let detail: Value = http
+        .get(format!("{base}/acp/sessions/{session_id}"))
+        .header("Authorization", &auth)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(detail["status"], "error");
+    assert_eq!(detail["last_error"], expected);
+    let error_events: Vec<&Value> = detail["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|ev| ev["kind"] == "error")
+        .collect();
+    assert_eq!(error_events.len(), 1, "events: {:?}", detail["events"]);
+    assert_eq!(error_events[0]["payload"]["message"], expected);
+
+    tokio::time::timeout(Duration::from_secs(10), daemon.stop())
+        .await
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn acp_create_session_auto_start_loads_models_without_prompt() {
+    let daemon = start_mock_gateway("unused").await;
+    let base = format!("http://{}/api/v1", daemon.addr);
+    let http = reqwest::Client::new();
+    let auth = format!("Bearer {}", daemon.token);
+
+    let script = r#"
+        IFS= read -r init_line
+        printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"model-acp","version":"1.0"},"agentCapabilities":{"sessionCapabilities":{"close":{}}},"authMethods":[]}}'
+        IFS= read -r new_line
+        printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"ext-models-1","configOptions":[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"deepseek-v4-flash","options":[{"group":"deepseek-official","name":"DeepSeek","options":[{"value":"deepseek-v4-flash","name":"deepseek-v4-flash"},{"value":"deepseek-v4-pro","name":"deepseek-v4-pro"}]}]},{"id":"reasoning_effort","name":"Reasoning effort","category":"thought_level","type":"select","currentValue":"high","options":[{"value":"low","name":"Low"},{"value":"high","name":"High"}]}]}}'
+        while IFS= read -r req; do
+            case "$req" in
+                *'"method":"session/close"'*)
+                    req_id=$(printf '%s' "$req" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+                    printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$req_id"
+                    exit 0
+                    ;;
+            esac
+        done
+    "#;
+
+    let harness: Value = http
+        .post(format!("{base}/acp/harnesses"))
+        .header("Authorization", &auth)
+        .json(&json!({
+            "name": "Auto Start Model Harness",
+            "command": "sh",
+            "args": ["-c", script],
+            "attach_mcp": false,
+            "enabled": true
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let harness_id = harness["id"].as_str().unwrap();
+
+    // Creating a session with `auto_start: true` warms up the harness in the
+    // background so models & effort load automatically before any prompt.
+    let created: Value = http
+        .post(format!("{base}/acp/sessions"))
+        .header("Authorization", &auth)
+        .json(&json!({
+            "harness_id": harness_id,
+            "auto_start": true
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let session_id = created["id"].as_str().unwrap().to_string();
+
+    // Calling `/start` immediately coalesces with the in-flight warm-up and
+    // returns the hydrated SessionDetail once models are discovered.
+    let started: Value = http
+        .post(format!("{base}/acp/sessions/{session_id}/start"))
+        .header("Authorization", &auth)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(started["status"], "idle");
+    assert_eq!(started["live"], true);
+    let model_opt = started["config_options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|opt| opt["id"] == "model")
+        .expect("model config option should be populated automatically");
+    assert_eq!(model_opt["current_value"], "deepseek-v4-flash");
+    let option_names: Vec<&str> = model_opt["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|o| o["name"].as_str())
+        .collect();
+    assert_eq!(option_names, vec!["deepseek-v4-flash", "deepseek-v4-pro"]);
+
+    tokio::time::timeout(Duration::from_secs(10), daemon.stop())
+        .await
+        .unwrap();
+}

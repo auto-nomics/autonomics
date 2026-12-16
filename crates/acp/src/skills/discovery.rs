@@ -361,6 +361,7 @@ const PROJECT_SKILL_FOLDERS: &[(&str, &str, &[SkillProviderTag])] = &[
     ),
     ("omp", ".omp", &[SkillProviderTag::AgentSkills]),
     ("dsh", ".dsh", &[SkillProviderTag::AgentSkills]),
+    ("freehand", ".freehand", &[SkillProviderTag::AgentSkills]),
 ];
 
 fn source(
@@ -1372,6 +1373,7 @@ mod tests {
             "home-kiro",
             "home-antigravity",
             "home-openclaude",
+            "home-freehand",
             "home-gemini",
             "home-droid",
             "home-pi",
@@ -1408,6 +1410,7 @@ mod tests {
                 "repo-prime-agent",
                 "repo-omp",
                 "repo-dsh",
+                "repo-freehand",
             ]
             .iter()
             .map(|id| format!("{id}-{repo}")),
@@ -1453,6 +1456,14 @@ mod tests {
         );
         assert_eq!(root("home-dsh".into()).path, home.join(".dsh/skills"));
         assert_eq!(root("home-hermes".into()).path, home.join(".hermes/skills"));
+        assert_eq!(
+            root("home-freehand".into()).path,
+            home.join(".freehand/skills")
+        );
+        assert_eq!(
+            root(format!("repo-freehand-{repo}")).path,
+            cwd.join(".freehand/skills")
+        );
         assert_eq!(root("home-codex".into()).path, home.join(".codex/skills"));
         assert_eq!(
             root("codex-plugin-cache".into()).path,
@@ -1567,7 +1578,7 @@ mod tests {
 
         // No workspace: no project roots.
         let roots = build_skill_discovery_sources(home, None, &BTreeMap::new(), &[]);
-        assert_eq!(roots.len(), 27);
+        assert_eq!(roots.len(), 28);
         assert!(!roots.iter().any(|root| root.id.starts_with("repo-")));
         assert!(
             build_skill_discovery_sources(home, None, &BTreeMap::new(), &[])
@@ -2036,9 +2047,14 @@ mod tests {
             by_name("hermes-only").visible_to,
             vec!["hermes".to_string()]
         );
-        let shared: Vec<String> = SHARED_READERS.iter().map(|id| (*id).to_string()).collect();
+        let shared_repo: Vec<String> = SHARED_READERS
+            .iter()
+            .copied()
+            .chain(std::iter::once("freehand"))
+            .map(ToOwned::to_owned)
+            .collect();
         assert_eq!(by_name("team").scope, SkillScope::Workspace);
-        assert_eq!(by_name("team").visible_to, shared);
+        assert_eq!(by_name("team").visible_to, shared_repo);
         assert_eq!(by_name("team").source_label, "Repo repo .agents");
         assert_eq!(
             by_name("copilot-sees").visible_to,
@@ -2060,7 +2076,7 @@ mod tests {
         assert_eq!(by_name("gh").visible_to, vec!["copilot".to_string()]);
         let ref_oss = by_name("ref-oss");
         assert_eq!(ref_oss.scope, SkillScope::Linked);
-        assert_eq!(ref_oss.visible_to, shared);
+        assert_eq!(ref_oss.visible_to, shared_repo);
 
         // Sources: order by label, each with its answer.
         let labels: Vec<String> = result
@@ -2071,7 +2087,7 @@ mod tests {
         let mut sorted_labels = labels.clone();
         sorted_labels.sort_by_key(|label| collator_key(label));
         assert_eq!(labels, sorted_labels);
-        assert_eq!(result.sources.len(), 27 + 18 + 2);
+        assert_eq!(result.sources.len(), 28 + 19 + 2);
         let canonical = source_of(&result.sources, "home-agents");
         assert!(canonical.exists && canonical.skipped_reason.is_none());
         assert_eq!(canonical.owner, None);
@@ -2200,7 +2216,7 @@ mod tests {
                 .iter()
                 .all(|source| !source.id.starts_with("repo-"))
         );
-        assert_eq!(home_only.sources.len(), 27 + 2);
+        assert_eq!(home_only.sources.len(), 28 + 2);
         clear_skill_scan_cache();
     }
 

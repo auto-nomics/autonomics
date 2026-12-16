@@ -17,7 +17,7 @@ export { AcpSkillsPanel } from "./acp-skills-panel";
 export { AcpSessionBody, AcpSessionView } from "./acp-session-view";
 export { acpAgentStatus } from "./acp-transcript";
 export { createAcpSession } from "./acp-api";
-export { reportAcpError } from "./acp-inspector";
+export { reportAcpError, reportAcpSessionError } from "./acp-inspector";
 export {
   applyAcpEvent,
   bumpAcpRevision,
@@ -26,6 +26,7 @@ export {
   loadAcpSessionDetail,
   openAcpHarnessesTab,
   openAcpSessionTab,
+  recordAcpSessionError,
   refreshAcpOverview,
   registerAcpOpeners,
   useAcpPendingPermissionCount,

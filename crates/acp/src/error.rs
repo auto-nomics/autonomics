@@ -2,7 +2,7 @@
 
 use thiserror::Error;
 
-#[derive(Debug, Error)]
+#[derive(Debug, Clone, Error)]
 pub enum AcpError {
     #[error("invalid configuration: {0}")]
     InvalidConfig(String),

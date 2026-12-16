@@ -380,6 +380,17 @@ try {
       if (opt) opt.current_value = body.value;
       return route.fulfill({ json: details['sess-1'].config_options });
     }
+    if (path === '/acp/sessions/sess-1/prompt' && method === 'POST') {
+      const body = req.postDataJSON();
+      calls.push({ method, path, body });
+      return route.fulfill({
+        status: 502,
+        json: {
+          error:
+            'protocol error: Internal error: mcp-client(autonomics): initial connection failed (code -32603)',
+        },
+      });
+    }
 
     return route.fulfill({ status: 404, json: { error: 'Not mocked: ' + path } });
   });
@@ -437,9 +448,13 @@ try {
   await acpBlock.getByRole('button', { name: /DeepSeek Harness/i }).click();
   await acpBlock.getByText(/enter the full path to its executable/i).waitFor();
 
-  // 3. Create an ACP session from a configured harness.
+  // 3. Create an ACP session from a configured harness (auto_start warms up models).
   await acpBlock.getByRole('button', { name: 'New session', exact: true }).first().click();
   await page.getByRole('button', { name: 'Create & open' }).click();
+  assert.equal(
+    calls.find((c) => c.method === 'POST' && c.path === '/acp/sessions')?.body?.auto_start,
+    true,
+  );
 
   // 4. Verify the ACP session reuses the shared agent transcript + composer + inspector:
   //    decision gate, work container with the tool diff, composer model pill,
@@ -483,6 +498,18 @@ try {
     calls.find((c) => c.path === '/acp/sessions/sess-1/permissions/perm-1')?.body,
     { outcome: 'selected', option_id: 'allow-once' },
   );
+
+  // 5. Failed ACP prompt renders the error directly in that session's message
+  //    list (not only as a toast notification) and restores the user draft.
+  const composer = sessionView.locator('textarea');
+  await composer.fill('Trigger startup error');
+  await composer.press('Control+Enter');
+  await sessionView
+    .getByText(
+      'protocol error: Internal error: mcp-client(autonomics): initial connection failed (code -32603)',
+    )
+    .waitFor();
+  assert.equal(await composer.inputValue(), 'Trigger startup error');
 
   assert.equal(errors.length, 0, `unexpected page errors: ${errors.join('; ')}`);
   console.log('PASS: acp-workspace.mjs');

@@ -78,7 +78,8 @@
 
 .attachment-viewer-meta-bar {
   display: flex;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 8px 14px;
   padding: 4px 10px;
   border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
   font-variant-numeric: tabular-nums;
@@ -163,4 +164,27 @@
   tab-size: 4;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+  .attachment-viewer-toolbar {
+    gap: 6px;
+    padding: 6px 10px;
+  }
+  .attachment-viewer-toolbar button {
+    min-height: 36px;
+    min-width: 36px;
+    padding: 0 8px;
+  }
+  .attachment-viewer-toolbar button svg {
+    width: 16px;
+    height: 16px;
+  }
+  .attachment-viewer-tabs button {
+    min-height: 34px;
+  }
+  .attachment-viewer-text {
+    font-size: 13px;
+    padding: 10px 14px;
+  }
 }

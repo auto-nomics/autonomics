@@ -769,6 +769,7 @@ mod tests {
         for preset in [
             "claude-code",
             "codex",
+            "freehand",
             "pi",
             "amp",
             "qoder",

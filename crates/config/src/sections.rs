@@ -493,6 +493,96 @@ impl Section for ExternalResourcesConfig {
     }
 }
 
+/// `wiki.preferences` — persistent user preferences for the Wiki canvas,
+/// Markdown editor, and reading experience.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WikiPreferencesConfig {
+    /// Default entry view mode when an entry has no per-entry layout saved:
+    /// `"canvas"` or `"tiling"`.
+    pub default_view_mode: String,
+    /// Default tiling layout preset: `"bsp"` or `"master-stack"`.
+    pub default_tiling_preset: String,
+    /// Enable canvas snap-to-grid by default.
+    pub snap_to_grid: bool,
+    /// Enable canvas object alignment snapping by default.
+    pub snap_to_objects: bool,
+    /// Open Wiki entries in read-only mode by default.
+    pub default_readonly: bool,
+    /// Markdown editor mode: `"ir"` (Live Preview) or `"sv"` (Source).
+    pub editing_mode: String,
+    /// Auto-convert Chinese `【【` into `[[` wikilinks while typing.
+    pub chinese_bracket_conversion: bool,
+    /// Open the Markdown heading outline panel by default.
+    pub show_outline_by_default: bool,
+    /// Enable browser spellcheck inside the Markdown editor.
+    pub spellcheck: bool,
+    /// Show rich hover preview cards over wikilinks.
+    pub wikilink_hover_preview: bool,
+    /// Expand entry properties (tags and aliases) by default in the info panel.
+    pub show_properties_by_default: bool,
+}
+
+impl Default for WikiPreferencesConfig {
+    fn default() -> Self {
+        Self {
+            default_view_mode: "canvas".to_string(),
+            default_tiling_preset: "bsp".to_string(),
+            snap_to_grid: true,
+            snap_to_objects: true,
+            default_readonly: false,
+            editing_mode: "ir".to_string(),
+            chinese_bracket_conversion: true,
+            show_outline_by_default: false,
+            spellcheck: false,
+            wikilink_hover_preview: true,
+            show_properties_by_default: true,
+        }
+    }
+}
+
+impl Section for WikiPreferencesConfig {
+    const SPEC: SectionSpec = SectionSpec {
+        namespace: "wiki.preferences",
+        restart_required: false,
+        fields: &[
+            field("default_view_mode", None, Kind::Str),
+            field("default_tiling_preset", None, Kind::Str),
+            field("snap_to_grid", None, Kind::Bool),
+            field("snap_to_objects", None, Kind::Bool),
+            field("default_readonly", None, Kind::Bool),
+            field("editing_mode", None, Kind::Str),
+            field("chinese_bracket_conversion", None, Kind::Bool),
+            field("show_outline_by_default", None, Kind::Bool),
+            field("spellcheck", None, Kind::Bool),
+            field("wikilink_hover_preview", None, Kind::Bool),
+            field("show_properties_by_default", None, Kind::Bool),
+        ],
+    };
+
+    fn validate(&self) -> Result<()> {
+        if !matches!(self.default_view_mode.as_str(), "canvas" | "tiling") {
+            return Err(ConfigError::Invalid(format!(
+                "default_view_mode must be canvas or tiling, found {:?}",
+                self.default_view_mode
+            )));
+        }
+        if !matches!(self.default_tiling_preset.as_str(), "bsp" | "master-stack") {
+            return Err(ConfigError::Invalid(format!(
+                "default_tiling_preset must be bsp or master-stack, found {:?}",
+                self.default_tiling_preset
+            )));
+        }
+        if !matches!(self.editing_mode.as_str(), "ir" | "sv") {
+            return Err(ConfigError::Invalid(format!(
+                "editing_mode must be ir or sv, found {:?}",
+                self.editing_mode
+            )));
+        }
+        Ok(())
+    }
+}
+
 /// Every section kept in `config_sections`.
 pub const SECTIONS: &[SectionSpec] = &[
     <RuntimeHttpConfig as Section>::SPEC,
@@ -503,6 +593,7 @@ pub const SECTIONS: &[SectionSpec] = &[
     <RuntimeDisplayConfig as Section>::SPEC,
     <RuntimeOAuthConfig as Section>::SPEC,
     <ExternalResourcesConfig as Section>::SPEC,
+    <WikiPreferencesConfig as Section>::SPEC,
 ];
 
 /// The spec of the section named `namespace`.
@@ -680,6 +771,10 @@ macro_rules! per_section {
             }
             "external.resources" => {
                 type $t = ExternalResourcesConfig;
+                $body
+            }
+            "wiki.preferences" => {
+                type $t = WikiPreferencesConfig;
                 $body
             }
             other => return Err(ConfigError::UnknownNamespace(other.to_string())),
@@ -865,5 +960,51 @@ mod tests {
                 env: Some("EUTILS_API_KEY".into()),
             }
         );
+    }
+
+    #[test]
+    fn wiki_preferences_defaults_and_enum_validation() {
+        let r = resolve::<WikiPreferencesConfig>(None, None);
+        assert_eq!(
+            r.typed::<WikiPreferencesConfig>().unwrap(),
+            WikiPreferencesConfig::default()
+        );
+        assert!(
+            validate::<WikiPreferencesConfig>(&db(&[(
+                "default_view_mode",
+                Value::String("list".into()),
+            )]))
+            .is_err()
+        );
+        assert!(
+            validate::<WikiPreferencesConfig>(&db(&[(
+                "default_tiling_preset",
+                Value::String("grid".into()),
+            )]))
+            .is_err()
+        );
+        assert!(
+            validate::<WikiPreferencesConfig>(&db(&[(
+                "editing_mode",
+                Value::String("wysiwyg".into()),
+            )]))
+            .is_err()
+        );
+        let valid = db(&[
+            ("default_view_mode", Value::String("tiling".into())),
+            (
+                "default_tiling_preset",
+                Value::String("master-stack".into()),
+            ),
+            ("editing_mode", Value::String("sv".into())),
+            ("snap_to_grid", Value::Bool(false)),
+            ("wikilink_hover_preview", Value::Bool(false)),
+        ]);
+        let parsed = validate::<WikiPreferencesConfig>(&valid).unwrap();
+        assert_eq!(parsed.default_view_mode, "tiling");
+        assert_eq!(parsed.default_tiling_preset, "master-stack");
+        assert_eq!(parsed.editing_mode, "sv");
+        assert!(!parsed.snap_to_grid);
+        assert!(!parsed.wikilink_hover_preview);
     }
 }

@@ -73,6 +73,7 @@ use crate::proto::*;
         acp_routes::get_session,
         acp_routes::update_session,
         acp_routes::delete_session,
+        acp_routes::start_session,
         acp_routes::send_prompt,
         acp_routes::cancel_turn,
         acp_routes::stop_session,

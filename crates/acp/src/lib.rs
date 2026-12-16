@@ -1,6 +1,6 @@
 //! Independent ACP (Agent Client Protocol v1) subsystem for Autonomics ARE.
 //!
-//! Manages all Orca-supported external ACP harnesses (36 built-in presets +
+//! Manages all external ACP harnesses (37 built-in presets +
 //! live Official ACP Registry import), independent Turso persistence (`acp.db`),
 //! full-duplex stdio JSON-RPC sessions, `authenticate` handshake, per-harness
 //! wire permission-mode sync, interactive Decision Gates, live config/mode/model
@@ -9,6 +9,7 @@
 pub mod client;
 pub mod dialect;
 pub mod error;
+pub mod freehand;
 pub mod instructions;
 pub mod jsonc;
 pub mod manager;

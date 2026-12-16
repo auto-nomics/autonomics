@@ -348,8 +348,17 @@ pub async fn deliver(
             }
         }
     }
-    // The research MCP is one of Autonomics's servers too.
-    let research = ctx.research && !ignores;
+    // The research MCP is one of Autonomics's servers too. Freehand rejects
+    // any ACP `mcpServers` entry that shadows a global name in its own
+    // `config.json`, so leave `"autonomics"` shadowed if the user defined one there.
+    let research_shadowed = ctx.research
+        && !ignores
+        && ctx.preset == "freehand"
+        && config.names.iter().any(|name| name == "autonomics");
+    if research_shadowed {
+        shadowed.push("autonomics".to_string());
+    }
+    let research = ctx.research && !ignores && !research_shadowed;
     // A server with saved values or a sign-in goes through the relay, and so
     // does a command server Autonomics runs once for every session.
     let through_relay =
@@ -1465,5 +1474,36 @@ mod tests {
                 .await
                 .unwrap()
         );
+    }
+
+    #[tokio::test]
+    async fn freehand_shadows_global_mcp_servers_including_autonomics() {
+        let rig = rig().await;
+        rig.host
+            .add(
+                &[command("alpha", "uvx"), command("beta", "npx")],
+                true,
+                None,
+                vec![],
+            )
+            .await
+            .unwrap();
+        let freehand_dir = rig.home.join(".freehand");
+        std::fs::create_dir_all(&freehand_dir).unwrap();
+        std::fs::write(
+            freehand_dir.join("config.json"),
+            r#"{"mcp_servers":{"alpha":{"command":"echo","args":["local"]},"autonomics":{"url":"http://127.0.0.1:9999/mcp"}}}"#,
+        )
+        .unwrap();
+        let cwd = rig.home.join("repo");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let env = BTreeMap::new();
+        let mut ctx = context("freehand", &cwd, &env, "session-fh");
+        ctx.research = true;
+        let delivery = deliver(&rig.host, &rig.relay, &ctx).await.unwrap();
+        let delivered_names: Vec<&str> = delivery.servers.iter().map(|s| s.name()).collect();
+        assert_eq!(delivered_names, vec!["beta"]);
+        assert!(delivery.shadowed.contains(&"alpha".to_string()));
+        assert!(delivery.shadowed.contains(&"autonomics".to_string()));
     }
 }

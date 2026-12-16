@@ -9,6 +9,8 @@ import { BookOpen, Library, Settings } from "lucide-react";
 import { cn } from "@/lib/utils";
 import i18n from "@/i18n";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
+import { SidebarHostActiveContext } from "@/components/ui/container-sidebar";
+import { useIsMobile } from "@/hooks/use-mobile";
 import type { Layout } from "react-resizable-panels";
 import { editorKind } from "../editor-registry";
 import { openPalette } from "../command-registry";
@@ -55,7 +57,9 @@ function EditorBody(props: { editor: EditorRef; active: boolean }) {
       )}
     >
       <EditorTabProvider value={tab}>
-        <Body editor={props.editor} tab={tab} />
+        <SidebarHostActiveContext.Provider value={active}>
+          <Body editor={props.editor} tab={tab} />
+        </SidebarHostActiveContext.Provider>
       </EditorTabProvider>
     </div>
   );
@@ -123,6 +127,7 @@ function EditorGroupPane(props: { groupId: GroupId; group: EditorGroup; registry
   const [dropZone, setDropZone] = useState<"center" | DropDirection | null>(null);
   const runtime = useWorkbenchRuntime();
   const workbench = useWorkbenchState();
+  const mobile = useIsMobile();
   const setZone = useCallback((node: HTMLDivElement | null) => {
     if (!node) { props.registry.zones.delete(props.groupId); return; }
     props.registry.zones.set(props.groupId, node);
@@ -149,7 +154,7 @@ function EditorGroupPane(props: { groupId: GroupId; group: EditorGroup; registry
   };
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col" data-editor-group={props.groupId} onPointerDownCapture={activateGroup} onFocusCapture={activateGroup}>
-      <EditorTabs groupId={props.groupId} group={props.group} />
+      {!mobile && <EditorTabs groupId={props.groupId} group={props.group} />}
       <div
         className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
         ref={setZone}
@@ -295,10 +300,15 @@ function EditorHost({ editor, groupId, active, registry }: { editor: EditorRef; 
 }
 export function EditorArea() {
   const state = useWorkbenchState();
+  const mobile = useIsMobile();
   const registry = useRef<HostRegistry>({ zones: new Map(), hosts: new Map(), scrollPositions: new Map() }).current;
   const editors = allGroups(state.groups).flatMap(([groupId, group]) => group.editors.map(editor => ({ editor, groupId, active: editor.id === group.activeId })));
+  // Phones show one pane at a time (the active group), like VS Code's and
+  // Obsidian's mobile layouts; splits persist and return on wider screens.
+  const activeGroup = getGroup(state.groups, state.groups.active) ? state.groups.active : "main";
+  const layout: EditorLayout = mobile ? { group: activeGroup } : state.editorLayout;
   return <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
-    <LayoutNode node={state.editorLayout} path="" registry={registry} />
+    <LayoutNode node={layout} path="" registry={registry} />
     {editors.map(item => <EditorHost key={item.editor.id} {...item} registry={registry} />)}
   </div>;
 }

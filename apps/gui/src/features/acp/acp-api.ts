@@ -88,6 +88,10 @@ export function deleteAcpSession(id: string): Promise<void> {
   return gatewayRequest("DELETE", `/acp/sessions/${encodeURIComponent(id)}`);
 }
 
+export function startAcpSession(id: string): Promise<SessionDetail> {
+  return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(id)}/start`);
+}
+
 export function sendAcpPrompt(id: string, text: string): Promise<{ turn_id: string }> {
   return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(id)}/prompt`, { text });
 }

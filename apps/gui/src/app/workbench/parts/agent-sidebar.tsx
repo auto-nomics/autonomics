@@ -4,6 +4,7 @@ import { History, List, Plus, SlidersHorizontal } from "lucide-react";
 import { AgentInspector, openAgentDialog } from "@/features/agent";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { useContainerSidebar } from "@/components/ui/container-sidebar";
 import { useWorkbenchRuntime } from "../runtime-context";
 import { AgentListPanel } from "./agent-list-panel";
 
@@ -18,6 +19,7 @@ export function AgentSidebar({
 }) {
   const { t } = useTranslation("workbench");
   const runtime = useWorkbenchRuntime();
+  const sidebar = useContainerSidebar();
   const [view, setView] = useState<"list" | "overview">(initialView);
   const inspectedAgent = agentPath ?? runtime.activeAgent;
 
@@ -65,7 +67,7 @@ export function AgentSidebar({
           variant="ghost"
           aria-label={t("agentSidebar.resume")}
           title={t("agentSidebar.resume")}
-          onClick={() => openAgentDialog("resume")}
+          onClick={() => { sidebar.closeIfDrawer(); openAgentDialog("resume"); }}
         >
           <History />
         </Button>
@@ -74,7 +76,7 @@ export function AgentSidebar({
           variant="ghost"
           aria-label={t("agentSidebar.create")}
           title={t("agentSidebar.create")}
-          onClick={onSpawn}
+          onClick={() => { sidebar.closeIfDrawer(); onSpawn(); }}
         >
           <Plus />
         </Button>

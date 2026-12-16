@@ -112,7 +112,7 @@ export function AssistantMarkdown({ text, streaming }: { text: string; streaming
   const html = useAgentMarkdown(text, streaming);
   return (
     <div
-      className={`md${streaming && html ? " md-streaming" : ""}`}
+      className={`md min-w-0 max-w-full [overflow-wrap:anywhere]${streaming && html ? " md-streaming" : ""}`}
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );
@@ -138,8 +138,8 @@ function MessageActions({ copyLabel, onCopy, onBranch }: {
   onBranch?: () => void;
 }) {
   const { t } = useTranslation("agent");
-  const action = "flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground";
-  return <div className="mt-0.5 flex items-center gap-3 opacity-0 transition focus-within:opacity-100 group-hover:opacity-100">
+  const action = "flex min-h-8 items-center gap-1 rounded px-1.5 py-1 text-xs text-muted-foreground hover:text-foreground md:min-h-0 md:px-0 md:py-0 md:text-[11px]";
+  return <div className="mt-0.5 flex items-center gap-2 opacity-0 transition focus-within:opacity-100 group-hover:opacity-100 md:gap-3">
     <button type="button" className={action} title={copyLabel} aria-label={copyLabel} onClick={onCopy}>
       <Copy className="size-3" />
       {copyLabel}
@@ -219,7 +219,7 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, dis
     const attached = parseContextMessage(message.text);
     return (
       <div className="group flex flex-col items-end">
-        <div className="max-w-[85%] rounded-2xl rounded-br-md border border-primary/25 bg-primary/10 px-3.5 py-2.5 text-sm whitespace-pre-wrap sm:max-w-[75%]">
+        <div className="max-w-[88%] rounded-2xl rounded-br-md border border-primary/25 bg-primary/10 px-3.5 py-2.5 text-sm whitespace-pre-wrap break-words sm:max-w-[75%]">
           {attached?.text ?? message.text}
           {attached && <details className="mt-2 whitespace-normal border-t pt-2 text-xs">
             <summary className="cursor-pointer">{t("message.attachedRefs", { count: attached.resources.length })}</summary>
@@ -339,7 +339,7 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, dis
     return (
       <div className="flex items-start gap-2.5 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-destructive">
         <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-        <pre className="min-w-0 flex-1 font-sans text-xs whitespace-pre-wrap">{message.text}</pre>
+        <pre className="min-w-0 flex-1 font-sans text-xs whitespace-pre-wrap break-words">{message.text}</pre>
       </div>
     );
   }
@@ -516,7 +516,7 @@ export function TranscriptArea({
         type="button"
         aria-label={t("transcript.scrollToBottom")}
         onClick={onScrollToBottom}
-        className="absolute right-4 bottom-4 grid size-8 place-items-center rounded-full border bg-popover text-muted-foreground shadow-lg hover:bg-accent hover:text-foreground"
+        className="absolute right-4 bottom-4 grid size-10 place-items-center rounded-full border bg-popover text-muted-foreground shadow-lg hover:bg-accent hover:text-foreground md:size-8"
       >
         <ArrowDown className="size-4" />
       </button>

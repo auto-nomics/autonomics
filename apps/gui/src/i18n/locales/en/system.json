@@ -19,6 +19,7 @@
     "tabs": {
       "general": "General",
       "appearance": "Appearance",
+      "wiki": "Wiki",
       "models": "Models",
       "agentRuntime": "Agent Runtime",
       "embedding": "Embedding",
@@ -303,6 +304,52 @@
         "opengwasCacheDir": "Metadata cache directory",
         "opengwasCacheDirHint": "Optional directory for gwasinfo.sqlite. Environment override: {{env}}."
       }
+    },
+    "wikiPrefs": {
+      "title": "Wiki Preferences",
+      "intro": "Configure default canvas layout, Markdown editing behavior, and reading interactions. Changes are persisted in config.db and apply immediately.",
+      "resetDefaults": "Reset defaults",
+      "resetDone": "Wiki preferences reset to defaults",
+      "canvasSection": "Canvas & View",
+      "canvasSectionHint": "Defaults applied when opening entries and working on the 2D canvas.",
+      "defaultViewMode": "Default view mode",
+      "defaultViewModeHint": "View opened for entries without a saved per-entry layout.",
+      "viewModes": {
+        "canvas": "2D Canvas",
+        "tiling": "Tiling View"
+      },
+      "defaultTilingPreset": "Default tiling layout",
+      "defaultTilingPresetHint": "Initial pane arrangement when entering tiling mode.",
+      "tilingPresets": {
+        "bsp": "Binary Split (BSP)",
+        "masterStack": "Master & Stack"
+      },
+      "snapToGrid": "Snap to grid",
+      "snapToGridHint": "Align dragged and resized cells to the canvas dot grid.",
+      "snapToObjects": "Snap to nearby cells",
+      "snapToObjectsHint": "Show alignment guides and snap to edges of neighboring cells.",
+      "defaultReadonly": "Open in read-only mode",
+      "defaultReadonlyHint": "Lock canvas dragging and editing until manually unlocked.",
+      "editorSection": "Markdown Editor",
+      "editorSectionHint": "Behavior of the native CodeMirror Markdown editor inside Wiki cells.",
+      "editingMode": "Default editing mode",
+      "editingModeHint": "Live Preview hides Markdown syntax away from the cursor; Source shows raw Markdown.",
+      "editingModes": {
+        "ir": "Live Preview",
+        "sv": "Source Mode"
+      },
+      "chineseBrackets": "Convert Chinese brackets to wikilinks",
+      "chineseBracketsHint": "Automatically turn 【【 into [[ while typing with a Chinese IME.",
+      "showOutline": "Show heading outline by default",
+      "showOutlineHint": "Open the document heading outline drawer when editing Markdown cells.",
+      "spellcheck": "Browser spellcheck",
+      "spellcheckHint": "Highlight spelling mistakes using the browser's built-in dictionary.",
+      "readingSection": "Reading & Interaction",
+      "readingSectionHint": "Controls for wikilink previews and entry metadata panels.",
+      "hoverPreview": "Wikilink hover preview",
+      "hoverPreviewHint": "Show a rich preview popover when hovering over [[wikilinks]].",
+      "showProperties": "Expand entry properties by default",
+      "showPropertiesHint": "Show tags and aliases expanded in the entry info panel."
     }
   }
 }

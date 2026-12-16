@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { SlidersHorizontal } from "lucide-react";
 import { gatewayRequest } from "@/gateway";
 import type { BibCollection } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { AdvancedSearchBuilder, VirtualArticleList, type SearchExpr } from "@/features/bibliography";
 import { useDiscovery } from "./use-discovery";
 import { useDiscoveryPresence } from "./use-discovery-presence";
@@ -44,6 +47,8 @@ export function DiscoveryView() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const isMobile = useIsMobile();
   const [variants, setVariants] = useState<Record<string, number>>({});
   const [selections, setSelections] = useState<DiscoverySelection[]>([]);
   const [collection, setCollection] = useState("");
@@ -171,29 +176,54 @@ export function DiscoveryView() {
   const articles = useMemo(() => discovery.candidates.map(candidate => ({ ...candidate.article, id: candidate.id })), [discovery.candidates]);
   const byId = useMemo(() => new Map(discovery.candidates.map(candidate => [candidate.id, candidate])), [discovery.candidates]);
 
-  return <section ref={root} aria-label={t("view.sectionAria")} className="flex min-h-0 flex-1 flex-col gap-2">
+  const filterControls = <>
+    <div className="flex flex-wrap items-center gap-3 text-xs">
+      {capabilities.map(source => <label key={source.source} title={source.notes.join(" ")} className="flex items-center gap-1"><input type={native ? "radio" : "checkbox"} name={native ? "discovery-native-source" : undefined} checked={sources.includes(source.source)} disabled={!source.searchable || (native && !source.native_query)} onChange={event => selectSource(source.source,event.target.checked)} />{source.source}{!source.searchable && ` ${t("view.unavailable")}`}</label>)}
+      <label className="flex items-center gap-1"><input type="checkbox" checked={native} disabled={!native && !capabilities.some(source => source.searchable && source.native_query)} onChange={event => { setNative(event.target.checked); if (event.target.checked) chooseNativeSource(sources.find(name => capabilities.some(cap => cap.source === name && cap.native_query)) ?? "pubmed"); }} />{t("view.nativeQuery")}</label>
+      <label className="flex items-center gap-1">{t("view.sourceOrder")}<select aria-label={t("view.sourceOrderAria")} className="rounded border bg-background p-1" value={sourceSort} onChange={event => setSourceSort(event.target.value as NonNullable<DiscoveryRequest["sort"]>)}><option value="relevance">{t("view.sortRelevance")}</option><option value="newest">{t("view.sortNewest")}</option><option value="oldest">{t("view.sortOldest")}</option><option value="citation_count">{t("view.sortCitations")}</option></select></label>
+    </div>
+    {native ? <label className="block text-xs">{t("view.sourceParameters")}<span className="my-1 block text-muted-foreground">{t("view.nativeModeNote")}</span><textarea aria-label={t("view.sourceParametersAria")} className="mt-1 block w-full rounded border bg-background p-2 font-mono" rows={3} value={nativeParameters} onChange={event => { setNativeParameters(event.target.value); if(sources.length===1) nativeDrafts.current[sources[0]]=event.target.value; }} /></label> : <div className="flex flex-wrap items-center gap-2 text-xs">
+      <Input aria-label={t("view.yearFromAria")} className="w-28" placeholder={t("view.yearFromPlaceholder")} inputMode="numeric" value={yearFrom} onChange={event => setYearFrom(event.target.value)} />
+      <Input aria-label={t("view.yearToAria")} className="w-28" placeholder={t("view.yearToPlaceholder")} inputMode="numeric" value={yearTo} onChange={event => setYearTo(event.target.value)} />
+      <select aria-label={t("view.publicationTypeAria")} className="rounded border bg-background p-2" value={publicationType} onChange={event => setPublicationType(event.target.value)}><option value="">{t("view.typeAll")}</option><option value="article">{t("view.typeArticle")}</option><option value="review">{t("view.typeReview")}</option><option value="preprint">{t("view.typePreprint")}</option><option value="clinical_trial">{t("view.typeClinicalTrial")}</option></select>
+      <label className="flex items-center gap-1"><input type="checkbox" checked={openAccess} onChange={event => setOpenAccess(event.target.checked)} />{t("view.openAccessOnly")}</label>
+      <label className="flex items-center gap-1" title={t("view.allowApproximateTitle")}><input type="checkbox" checked={allowApproximate} onChange={event => setAllowApproximate(event.target.checked)} />{t("view.allowApproximate")}</label>
+      <span className="text-muted-foreground">{t("view.unsupportedNote")}</span>
+    </div>}
+  </>;
+
+  return <section ref={root} aria-label={t("view.sectionAria")} className="flex min-h-0 flex-1 flex-col gap-2 p-2 md:p-0">
     {advanced && <AdvancedSearchBuilder query={query} expression={expression} onClose={() => setAdvanced(false)} onApply={(expr, text) => { setExpression(expr); setQuery(text); setAdvanced(false); }} />}
-    <form className="space-y-2 rounded border p-3" onSubmit={event => { event.preventDefault(); submit(); }}>
-      <div className="flex flex-wrap gap-2">
-        <Input aria-label={queryAria} className="min-w-40 flex-1" placeholder={t("view.queryPlaceholder")} value={query} disabled={native} onChange={event => { setQuery(event.target.value); setExpression(null); }} />
-        <Button type="button" variant="secondary" disabled={native} onClick={() => setAdvanced(true)}>{t("view.advanced")}</Button>
+    <form className="space-y-2 rounded border p-2.5 md:p-3" onSubmit={event => { event.preventDefault(); submit(); }}>
+      <div className="flex flex-wrap items-center gap-2">
+        <Input aria-label={queryAria} enterKeyHint="search" className="min-w-40 flex-1" placeholder={t("view.queryPlaceholder")} value={query} disabled={native} onChange={event => { setQuery(event.target.value); setExpression(null); }} />
+        {isMobile ? (
+          <Button type="button" size="sm" variant={filtersOpen || yearFrom || yearTo || publicationType || openAccess || native ? "secondary" : "outline"} onClick={() => setFiltersOpen(true)}>
+            <SlidersHorizontal data-icon="inline-start" />{t("view.filters")}
+          </Button>
+        ) : (
+          <Button type="button" variant="secondary" disabled={native} onClick={() => setAdvanced(true)}>{t("view.advanced")}</Button>
+        )}
         <Button type="submit" disabled={!sources.length || discovery.creating}>{t("view.searchSources")}</Button>
         {(discovery.creating || discovery.session?.phase === "running") && <Button type="button" variant="outline" onClick={() => discovery.creating ? discovery.cancelCreation() : void discovery.sourceAction("cancel")}>{t("view.stopSearch")}</Button>}
       </div>
-      <div className="flex flex-wrap items-center gap-3 text-xs">
-        {capabilities.map(source => <label key={source.source} title={source.notes.join(" ")} className="flex items-center gap-1"><input type={native ? "radio" : "checkbox"} name={native ? "discovery-native-source" : undefined} checked={sources.includes(source.source)} disabled={!source.searchable || (native && !source.native_query)} onChange={event => selectSource(source.source,event.target.checked)} />{source.source}{!source.searchable && ` ${t("view.unavailable")}`}</label>)}
-        <label className="flex items-center gap-1"><input type="checkbox" checked={native} disabled={!native && !capabilities.some(source => source.searchable && source.native_query)} onChange={event => { setNative(event.target.checked); if (event.target.checked) chooseNativeSource(sources.find(name => capabilities.some(cap => cap.source === name && cap.native_query)) ?? "pubmed"); }} />{t("view.nativeQuery")}</label>
-        <label className="flex items-center gap-1">{t("view.sourceOrder")}<select aria-label={t("view.sourceOrderAria")} className="rounded border bg-background p-1" value={sourceSort} onChange={event => setSourceSort(event.target.value as NonNullable<DiscoveryRequest["sort"]>)}><option value="relevance">{t("view.sortRelevance")}</option><option value="newest">{t("view.sortNewest")}</option><option value="oldest">{t("view.sortOldest")}</option><option value="citation_count">{t("view.sortCitations")}</option></select></label>
-      </div>
-      {native ? <label className="block text-xs">{t("view.sourceParameters")}<span className="my-1 block text-muted-foreground">{t("view.nativeModeNote")}</span><textarea aria-label={t("view.sourceParametersAria")} className="mt-1 block w-full rounded border bg-background p-2 font-mono" rows={3} value={nativeParameters} onChange={event => { setNativeParameters(event.target.value); if(sources.length===1) nativeDrafts.current[sources[0]]=event.target.value; }} /></label> : <div className="flex flex-wrap items-center gap-2 text-xs">
-        <Input aria-label={t("view.yearFromAria")} className="w-28" placeholder={t("view.yearFromPlaceholder")} inputMode="numeric" value={yearFrom} onChange={event => setYearFrom(event.target.value)} />
-        <Input aria-label={t("view.yearToAria")} className="w-28" placeholder={t("view.yearToPlaceholder")} inputMode="numeric" value={yearTo} onChange={event => setYearTo(event.target.value)} />
-        <select aria-label={t("view.publicationTypeAria")} className="rounded border bg-background p-2" value={publicationType} onChange={event => setPublicationType(event.target.value)}><option value="">{t("view.typeAll")}</option><option value="article">{t("view.typeArticle")}</option><option value="review">{t("view.typeReview")}</option><option value="preprint">{t("view.typePreprint")}</option><option value="clinical_trial">{t("view.typeClinicalTrial")}</option></select>
-        <label className="flex items-center gap-1"><input type="checkbox" checked={openAccess} onChange={event => setOpenAccess(event.target.checked)} />{t("view.openAccessOnly")}</label>
-        <label className="flex items-center gap-1" title={t("view.allowApproximateTitle")}><input type="checkbox" checked={allowApproximate} onChange={event => setAllowApproximate(event.target.checked)} />{t("view.allowApproximate")}</label>
-        <span className="text-muted-foreground">{t("view.unsupportedNote")}</span>
-      </div>}
+      {!isMobile && filterControls}
     </form>
+    {isMobile && (
+      <Sheet open={filtersOpen} onOpenChange={setFiltersOpen}>
+        <SheetContent side="bottom" className="max-h-[85dvh] overflow-y-auto">
+          <SheetHeader>
+            <SheetTitle>{t("view.filters")}</SheetTitle>
+          </SheetHeader>
+          <div className="space-y-3 px-2 pb-4">
+            {filterControls}
+            <div className="flex justify-end border-t pt-2">
+              <Button type="button" size="sm" variant="secondary" disabled={native} onClick={() => { setFiltersOpen(false); setAdvanced(true); }}>{t("view.advanced")}</Button>
+            </div>
+          </div>
+        </SheetContent>
+      </Sheet>
+    )}
     {(error || discovery.error) && <div role="alert" className="flex items-center gap-2 rounded border p-2 text-xs text-destructive"><span>{error || discovery.error}</span>{discovery.error && <Button size="xs" variant="outline" onClick={discovery.resume}>{t("view.resumeProgress")}</Button>}</div>}
     <div className="flex gap-2 lg:hidden"><Button size="xs" variant="outline" onClick={() => setSourcesOpen(value => !value)}>{t("view.sourceStatus")}</Button><Button size="xs" variant="outline" disabled={!selected} onClick={() => setDetailsOpen(value => !value)}>{t("view.candidateDetails")}</Button></div>
     <div className="relative grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)] gap-2 lg:grid-cols-[230px_minmax(0,1fr)_minmax(250px,32%)]">
@@ -236,6 +266,7 @@ export function DiscoveryView() {
           {!articles.length && <p className="p-4 text-sm text-muted-foreground">{discovery.session?.phase === "running" ? t("view.waitingForResults") : discovery.session ? t("view.noCandidates") : t("view.resultsAppearHere")}</p>}
           {discovery.nextOffset !== null && <Button className="m-2" variant="outline" disabled={discovery.loadingResults || discovery.updatesPending} onClick={discovery.more}>{t("view.loadMoreCandidates")}</Button>}
         </div>
+        {(!isMobile || selections.length > 0 || preview || outcome || acquisition) && (
         <div className="max-h-[45%] space-y-2 overflow-auto border-t p-2 text-xs">
           <div className="flex flex-wrap items-center gap-2"><span>{t("view.selectedCount", { count: selections.length })}</span><Button size="xs" variant="ghost" onClick={() => setSelections([])}>{t("view.clearSelection")}</Button><select aria-label={t("view.importTargetAria")} className="max-w-60 rounded border bg-background p-1" value={collection} onChange={event => setCollection(event.target.value)}><option value="">{t("view.myLibraryUnfiled")}</option>{collections.filter(item => !item.deleted).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
           <div className="flex flex-wrap items-center gap-2"><label className="flex gap-1"><input type="checkbox" checked={fetchFulltext} onChange={event => setFetchFulltext(event.target.checked)} />{t("view.fetchFulltext")}</label><Button size="xs" disabled={!selections.length || busy || !sessionId} onClick={() => void importAction(false)}>{t("view.previewImport")}</Button></div>
@@ -243,6 +274,7 @@ export function DiscoveryView() {
           {outcome && <div role="status"><p>{t("view.outcomeSummary", { imported: outcome.imported, present: outcome.items.filter(item => item.status === "already_present").length, failed: outcome.failed })}</p>{outcome.items.filter(item => item.error).map(item => <p key={item.candidate_id} className="text-destructive">{item.error}</p>)}</div>}
           {acquisition && <details open><summary>{t("view.fulltextAcquisition")}</summary>{acquisition.items.map(item => <p key={item.article_id}>{outcome?.items.find(result => result.article?.id === item.article_id)?.article?.title ?? item.article_id}: {item.status}{item.error && ` · ${item.error}`}</p>)}{!acquisition.completed_at && <Button size="xs" variant="outline" onClick={() => { void gatewayRequest("POST", `/bib/search/acquisitions/${encodeURIComponent(acquisition.id)}/cancel`).then(response => setAcquisition(response.acquisition)).catch(failure => setError(String(failure))); }}>{t("view.stopQueuedDownloads")}</Button>}</details>}
         </div>
+        )}
       </div>
       <aside aria-label={t("view.candidateDetailsAria")} className={`${detailsOpen ? "absolute inset-0 z-10 block lg:static" : "hidden lg:block"} overflow-auto rounded border bg-background p-3 text-sm`}>
         <Button size="xs" variant="outline" className="mb-2 lg:hidden" onClick={() => setDetailsOpen(false)}>{t("view.closeCandidateDetails")}</Button>

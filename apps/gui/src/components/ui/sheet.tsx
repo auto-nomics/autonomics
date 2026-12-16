@@ -40,7 +40,7 @@ function SheetContent({
   showCloseButton = true,
   ...props
 }: DialogPrimitive.Popup.Props & {
-  side?: "left" | "right"
+  side?: "left" | "right" | "bottom"
   showCloseButton?: boolean
 }) {
   return (
@@ -48,12 +48,18 @@ function SheetContent({
       <SheetOverlay />
       <DialogPrimitive.Popup
         data-slot="sheet-content"
+        data-side={side}
         className={cn(
-          "fixed inset-y-0 z-50 flex h-dvh w-3/4 max-w-sm flex-col gap-3 bg-popover p-4 text-sm text-popover-foreground shadow-lg ring-1 ring-foreground/10 duration-200 outline-none",
+          "fixed z-50 flex flex-col gap-3 bg-popover p-4 text-sm text-popover-foreground shadow-lg ring-1 ring-foreground/10 duration-200 outline-none",
+          side !== "bottom" && "inset-y-0 h-dvh w-3/4 max-w-sm",
           side === "left" &&
-            "left-0 border-r data-open:animate-in data-open:slide-in-from-left data-closed:animate-out data-closed:slide-out-to-left",
+            "left-0 border-r pl-[max(1rem,env(safe-area-inset-left))] data-open:animate-in data-open:slide-in-from-left data-closed:animate-out data-closed:slide-out-to-left",
           side === "right" &&
-            "right-0 border-l data-open:animate-in data-open:slide-in-from-right data-closed:animate-out data-closed:slide-out-to-right",
+            "right-0 border-l pr-[max(1rem,env(safe-area-inset-right))] data-open:animate-in data-open:slide-in-from-right data-closed:animate-out data-closed:slide-out-to-right",
+          // Bottom sheet (iOS/Material modal bottom sheet): grabber, rounded
+          // top, height-capped below the status bar, home-indicator padding.
+          side === "bottom" &&
+            "inset-x-0 bottom-0 max-h-[calc(var(--app-height,100dvh)-env(safe-area-inset-top,0px)-2.5rem)] rounded-t-2xl border-t pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] before:mx-auto before:mb-1 before:h-1 before:w-9 before:shrink-0 before:rounded-full before:bg-muted-foreground/30 data-open:animate-in data-open:slide-in-from-bottom data-closed:animate-out data-closed:slide-out-to-bottom",
           className,
         )}
         {...props}

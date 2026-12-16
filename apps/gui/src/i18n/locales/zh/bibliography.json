@@ -78,6 +78,9 @@
     "allAuthors": "全部作者",
     "retry": "重试",
     "selectAllAria": "全选可见文献",
+    "selectMode": "选择",
+    "done": "完成",
+    "backToList": "返回",
     "titleColumn": "标题",
     "selectedCount": "（已选 {{count}}）",
     "creatorColumn": "作者",
@@ -788,7 +791,9 @@
         "logItem": "编译日志",
         "dirtyTitle": "有未保存的修改",
         "savedTitle": "所有修改已保存",
-        "selectFile": "请选择源文件。"
+        "selectFile": "请选择源文件。",
+        "mobileEditor": "编辑",
+        "mobilePreview": "PDF"
       },
       "panels": {
         "history": "版本历史",

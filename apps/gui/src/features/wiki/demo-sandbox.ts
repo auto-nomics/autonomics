@@ -65,7 +65,7 @@ export async function buildDemoDocument(source: string, title = "demo"): Promise
     `addEventListener("load",report);requestAnimationFrame(report);})();`;
   const innerShortcutProbe = buildShortcutProbe("window.parent!==window.top");
   const outerShortcutProbe = buildShortcutProbe("window.parent!==window");
-  const inner = head + "<style>html,body{margin:0;padding:0;overflow:hidden;scrollbar-width:none;background:transparent}html::-webkit-scrollbar,body::-webkit-scrollbar{display:none}body{color:#eef5fa;font-family:system-ui,sans-serif;color-scheme:dark}*{box-sizing:border-box}#demo-root>*{border-radius:0!important;border:0!important;box-shadow:none!important}" +
+  const inner = head + "<style>html,body{margin:0;padding:0;overflow:hidden;scrollbar-width:none;background:transparent;color-scheme:dark}html::-webkit-scrollbar,body::-webkit-scrollbar{display:none}body{color:#eef5fa;font-family:system-ui,sans-serif}*{box-sizing:border-box}#demo-root>*{border-radius:0!important;border:0!important;box-shadow:none!important}" +
     // A demo's own heading repeats the attachment's title, which the wiki already
     // shows on the frame; the attachment's title is the only one.
     "#demo-root .ad-heading h1{display:none}" +
@@ -76,7 +76,7 @@ export async function buildDemoDocument(source: string, title = "demo"): Promise
   // file carries the same title as the attachment in the wiki.
   const document = head.replace("<meta charset=\"utf-8\">",
     "<meta charset=\"utf-8\"><title>" + title.replace(/[&<>"]/g, character => `&#${character.charCodeAt(0)};`).slice(0, 200) + "</title>");
-  return document + '<style>html,body{margin:0;height:100%;overflow:hidden}iframe{display:block;width:100%;height:100%;border:0}</style>' +
+  return document + '<style>html,body{margin:0;height:100%;overflow:hidden;background:transparent;color-scheme:dark}iframe{display:block;width:100%;height:100%;border:0;background:transparent;color-scheme:dark}</style>' +
     '<iframe title="Demo document" sandbox="allow-scripts"></iframe><script>' +
     'const frame=document.querySelector("iframe");' +
     'addEventListener("message",event=>{' +

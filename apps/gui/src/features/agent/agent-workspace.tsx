@@ -383,7 +383,7 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
 
   const content = (
     <div className="flex min-h-0 flex-1 flex-col" data-agent-workspace={activeAgent}>
-      <div className="flex h-8 shrink-0 items-center gap-2 border-b px-1.5 text-xs text-muted-foreground">
+      <div className="flex min-h-10 shrink-0 items-center gap-1.5 overflow-hidden border-b px-1.5 text-xs text-muted-foreground md:h-8 md:min-h-0 md:gap-2">
         {props.onToggleSidebar && (
           <Button
             size="icon-sm"
@@ -397,11 +397,11 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
           </Button>
         )}
         {searchToggle}
-        <span className="truncate">{activeAgent || t("header.noAgentOpen")}</span>
+        <span className="min-w-0 truncate">{activeAgent || t("header.noAgentOpen")}</span>
         {activeAgent && (
           <>
-            <span>·</span>
-            <span className="shrink-0">{activeInfo?.model ?? t("header.noModel")}</span>
+            <span className="hidden sm:inline">·</span>
+            <span className="hidden shrink-0 sm:inline">{activeInfo?.model ?? t("header.noModel")}</span>
             <span>·</span>
             <AgentStatusIcon status={statuses[activeAgent]} />
             <span className="shrink-0">{running}</span>

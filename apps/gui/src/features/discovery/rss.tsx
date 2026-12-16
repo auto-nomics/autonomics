@@ -18,7 +18,7 @@ import { toast } from "sonner";
 import { useTabSidebarToggle } from "@/app/workbench/editor-tab-api";
 import { gatewayRequest } from "@/gateway";
 import { Button } from "@/components/ui/button";
-import { ContainerSidebarLayout } from "@/components/ui/container-sidebar";
+import { ContainerSidebarLayout, useContainerSidebar } from "@/components/ui/container-sidebar";
 import { Input } from "@/components/ui/input";
 import type { BibCollection } from "@/types";
 import { SearchDialog } from "@/features/bibliography";
@@ -209,6 +209,12 @@ function FeedEditor({
   );
 }
 
+function SidebarCloseBridge({ closeRef }: { closeRef: React.MutableRefObject<() => void> }) {
+  const { closeIfDrawer } = useContainerSidebar();
+  closeRef.current = closeIfDrawer;
+  return null;
+}
+
 export function RssSubscriptions({
   active = true,
 }: {
@@ -233,7 +239,10 @@ export function RssSubscriptions({
   const [busy, setBusy] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const loadedPages = useRef(1);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(
+    () => typeof window === "undefined" || window.innerWidth >= 840,
+  );
+  const closeSidebarRef = useRef<() => void>(() => {});
   useTabSidebarToggle(() => setSidebarOpen((open) => !open), active);
   const [query, setQuery] = useState("");
   const [unreadOnly, setUnreadOnly] = useState(false);
@@ -355,6 +364,7 @@ export function RssSubscriptions({
   const selected = visibleItems.find((item) => item.id === selectedId);
   const unreadCount = feeds.reduce((sum, feed) => sum + feed.unread_count, 0);
   const selectFeed = (id: string) => {
+    closeSidebarRef.current();
     if (id === filterRef.current) return;
     loadedPages.current = 1;
     loadSeq.current++;
@@ -614,7 +624,7 @@ export function RssSubscriptions({
       aria-label={t("rss.sectionAria")}
       className="rss-workspace"
     >
-      <header className="rss-header">
+      <header className="rss-header max-md:hidden">
         <div className="rss-brand">
           <Button
             size="icon-sm"
@@ -729,7 +739,7 @@ export function RssSubscriptions({
         storageKey="autonomics.rss.sidebar.width"
         defaultWidth={220}
         drawerBreakpoint={840}
-        sidebar={sidebar}
+        sidebar={<><SidebarCloseBridge closeRef={closeSidebarRef} />{sidebar}</>}
       >
       <div className={`rss-columns ${selected ? "rss-has-selection" : ""}`}>
 

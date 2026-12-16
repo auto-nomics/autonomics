@@ -9,6 +9,7 @@ import { FileText, FilePlus2, Folder, Network, Loader2, RotateCcw, Search, Trash
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
+import { useContainerSidebar } from "@/components/ui/container-sidebar";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { PAGE_SIZE } from "./home-view";
 import { Input } from "@/components/ui/input";
@@ -61,6 +62,7 @@ export function WikiSidebarView({
   const [recycleOpen, setRecycleOpen] = useState(false);
   const [recycle, setRecycle] = useState<RecycleItem[] | null>(null);
   const revision = useWikiRevision();
+  const { closeIfDrawer } = useContainerSidebar();
   const { t } = useTranslation("wiki");
   const [mode, setMode] = useState<"browse" | "search">("search");
   const [query, setQuery] = useState("");
@@ -163,8 +165,22 @@ export function WikiSidebarView({
         {(loading && !searchingQuery) || (searching && !results.length) ? <div className="px-2 py-3 text-xs text-muted-foreground">{t("sidebar.loading")}</div> : shown.length === 0 ? <div className="px-2 py-3 text-xs text-muted-foreground">{searchingQuery ? t("common.noMatches") : t("common.noEntries")}</div> : (
           <div role="list" aria-label={searchingQuery ? t("sidebar.resultsAria") : t("sidebar.listAria")}>
             {shown.map((item) => <div key={item.id} role="listitem">
-              <button type="button" title={item.title} className={cn("flex min-h-7 w-full items-start gap-1 rounded-sm px-1 py-1 text-left text-[13px] leading-5 text-muted-foreground hover:bg-accent hover:text-foreground")} onClick={() => openWikiEntry(item.id, { title: item.title })} onAuxClick={(event) => { if (event.button === 1) { event.preventDefault(); openWikiEntry(item.id, { title: item.title }); } }}>
-                <FileText className="mt-0.5 size-4 shrink-0 opacity-50" /><span className="min-w-0 break-words">{item.title}</span>
+              <button
+                type="button"
+                title={item.title}
+                className={cn("flex min-h-7 w-full items-start gap-1 rounded-sm px-1 py-1 text-left text-[13px] leading-5 text-muted-foreground hover:bg-accent hover:text-foreground max-md:min-h-[40px] max-md:items-center max-md:gap-2 max-md:px-2 max-md:py-2 max-md:text-sm")}
+                onClick={() => {
+                  openWikiEntry(item.id, { title: item.title });
+                  closeIfDrawer();
+                }}
+                onAuxClick={(event) => {
+                  if (event.button === 1) {
+                    event.preventDefault();
+                    openWikiEntry(item.id, { title: item.title });
+                  }
+                }}
+              >
+                <FileText className="mt-0.5 size-4 shrink-0 opacity-50 max-md:mt-0" /><span className="min-w-0 break-words">{item.title}</span>
               </button>
             </div>)}
           </div>
@@ -189,7 +205,7 @@ export function WikiSidebarView({
               {recycle.map((item) => (
                 <li
                   key={item.entry.id}
-                  className="flex items-center justify-between gap-2 rounded-md border p-2"
+                  className="flex items-center justify-between gap-2 rounded-md border p-2 max-md:flex-col max-md:items-stretch"
                 >
                   <span className="min-w-0">
                     <span className="block truncate text-sm font-medium">{item.entry.title}</span>

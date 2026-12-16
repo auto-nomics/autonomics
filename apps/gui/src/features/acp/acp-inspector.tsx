@@ -22,24 +22,42 @@ import {
   stopAcpSession,
   updateAcpSession,
 } from "./acp-api";
-import { loadAcpSessionDetail, useAcpState } from "./acp-store";
+import { loadAcpSessionDetail, recordAcpSessionError, useAcpState } from "./acp-store";
 import type { ConfigOption, PermissionMode, SessionDetail, SessionMcpView } from "./acp-types";
 
 export function reportAcpError(cause: unknown) {
   toast.error(cause instanceof Error ? cause.message : String(cause));
 }
 
+/** Surface an ACP session error inside that session's message list as well as
+ *  a toast notification so errors remain visible in context. */
+export function reportAcpSessionError(sessionId: string, cause: unknown) {
+  const message = recordAcpSessionError(sessionId, cause);
+  toast.error(message);
+}
+
 /** The session's model: a `model` config option when the harness exposes
  *  one, else the legacy `session/set_model` state. */
 export function acpModelSource(detail: SessionDetail) {
   const option = detail.config_options.find((opt) => opt.category === "model" || opt.id === "model");
-  if (option) {
+  if (option && (option.options.length > 0 || !detail.models?.available_models.length)) {
+    const nameCounts = new Map<string, number>();
+    for (const choice of option.options) {
+      nameCounts.set(choice.name, (nameCounts.get(choice.name) ?? 0) + 1);
+    }
     return {
       kind: "config" as const,
       optionId: option.id,
       current: option.current_value,
       // The composer pill lists and returns choice names; `value` is the wire id.
-      choices: option.options.map((choice) => ({ name: choice.name, value: choice.value })),
+      // Disambiguate colliding display names across groups so selection stays exact.
+      choices: option.options.map((choice) => ({
+        name:
+          (nameCounts.get(choice.name) ?? 0) > 1 && choice.group
+            ? `${choice.name} (${choice.group})`
+            : choice.name,
+        value: choice.value,
+      })),
     };
   }
   if (detail.models?.available_models.length) {
@@ -75,7 +93,7 @@ export function acpEffortSource(detail: SessionDetail) {
 }
 
 const selectClass =
-  "h-7 w-full min-w-0 rounded-md border border-input bg-background px-2 text-xs";
+  "h-9 md:h-7 w-full min-w-0 rounded-md border border-input bg-background px-2 text-xs";
 
 function SettingRow({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -94,11 +112,12 @@ function SelectSetting({ label, value, disabled, onChange, children }: {
   children: ReactNode;
 }) {
   return (
-    <SettingRow label={label}>
+    <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
+      <span className="shrink-0 text-muted-foreground sm:text-foreground">{label}</span>
       <select aria-label={label} title={label} disabled={disabled} className={selectClass} value={value} onChange={(event) => onChange(event.target.value)}>
         {children}
       </select>
-    </SettingRow>
+    </div>
   );
 }
 
@@ -176,7 +195,7 @@ export function AcpInspector({ sessionId }: { sessionId: string | null }) {
     try {
       await action();
     } catch (cause) {
-      reportAcpError(cause);
+      reportAcpSessionError(detail.id, cause);
     } finally {
       setBusy(false);
     }
@@ -245,7 +264,7 @@ export function AcpInspector({ sessionId }: { sessionId: string | null }) {
                   key={option.id}
                   label={option.name}
                   value={option.current_value}
-                  disabled={!detail.live || busy}
+                  disabled={busy || detail.status === "running" || detail.status === "starting"}
                   onChange={(value) => void run(() => setAcpConfigOption(detail.id, option.id, value))}
                 >
                   {option.options.map((choice) => (
@@ -257,7 +276,7 @@ export function AcpInspector({ sessionId }: { sessionId: string | null }) {
                 <SelectSetting
                   label={t("session.modelLabel")}
                   value={detail.models.current_model_id}
-                  disabled={!detail.live || busy}
+                  disabled={busy || detail.status === "running" || detail.status === "starting"}
                   onChange={(value) => void run(() => setAcpModel(detail.id, value))}
                 >
                   {detail.models.available_models.map((model) => (
@@ -269,7 +288,7 @@ export function AcpInspector({ sessionId }: { sessionId: string | null }) {
                 <SelectSetting
                   label={t("session.modeLabel")}
                   value={detail.modes.current_mode_id}
-                  disabled={!detail.live || busy}
+                  disabled={busy || detail.status === "running" || detail.status === "starting"}
                   onChange={(value) => void run(() => setAcpMode(detail.id, value))}
                 >
                   {detail.modes.available_modes.map((mode) => (

@@ -11,6 +11,11 @@ import { getResolvedTheme, subscribeTheme } from "@/lib/theme";
 import { attachCitationHoverCards } from "../citation-hover-card";
 import { attachWikilinkHoverCards } from "../wikilink-hover-card";
 import { openWikiEntry } from "../wiki-state";
+import {
+  getWikiPreferences,
+  updateWikiPreferences,
+  useWikiPreferences,
+} from "../wiki-preferences";
 import { uploadAttachment } from "../wiki-api";
 import {
   applyWikiLinkCompletion,
@@ -25,19 +30,7 @@ import { livePreviewExtension } from "./live-preview";
 import type { EditingMode, ImageUploadJob, OutlineItem, WikiMarkdownEditorProps } from "./types";
 import { WikiLinkPopup, type WikiLinkPopupState } from "./wikilink-popup";
 
-const modePreferenceKey = "autonomics.wiki.editingMode";
 const externalSyncAnnotation = Annotation.define<boolean>();
-
-function preferredEditingMode(): EditingMode {
-  try {
-    const saved = localStorage.getItem(modePreferenceKey);
-    if (saved === "sv" || saved === "ir") return saved;
-    if (saved === "wysiwyg") return "ir";
-  } catch {
-    // Editing also works when browser storage is unavailable.
-  }
-  return "ir";
-}
 
 const uploadMarker = (token: string) => `<!--wiki-image-upload:${token}-->`;
 
@@ -59,12 +52,15 @@ export function WikiMarkdownEditor({
   const viewRef = useRef<EditorView | null>(null);
   const modeCompartmentRef = useRef(new Compartment());
   const themeCompartmentRef = useRef(new Compartment());
+  const spellcheckCompartmentRef = useRef(new Compartment());
+  const bracketsCompartmentRef = useRef(new Compartment());
+  const wikiPrefs = useWikiPreferences();
 
   const callbacksRef = useRef({ onChange, onUploadsChange, onUploaded, getContent, onSaveNext, onOpenEntry, onMissingLink });
   callbacksRef.current = { onChange, onUploadsChange, onUploaded, getContent, onSaveNext, onOpenEntry, onMissingLink };
 
   const [ready, setReady] = useState(false);
-  const [editingMode, setEditingMode] = useState<EditingMode>(preferredEditingMode);
+  const [editingMode, setEditingMode] = useState<EditingMode>(() => getWikiPreferences().editing_mode);
   const editingModeRef = useRef<EditingMode>(editingMode);
   editingModeRef.current = editingMode;
 
@@ -72,7 +68,7 @@ export function WikiMarkdownEditor({
   const isDarkRef = useRef(isDark);
   isDarkRef.current = isDark;
 
-  const [outlineOpen, setOutlineOpen] = useState(false);
+  const [outlineOpen, setOutlineOpen] = useState(() => getWikiPreferences().show_outline_by_default);
   const outlineOpenRef = useRef(outlineOpen);
   outlineOpenRef.current = outlineOpen;
   const [outline, setOutline] = useState<OutlineItem[]>([]);
@@ -90,15 +86,15 @@ export function WikiMarkdownEditor({
     remove: (_token: string) => {},
   });
 
-  const switchMode = useCallback(
-    (next: EditingMode) => {
+  const applyEditingMode = useCallback(
+    (next: EditingMode, persist: boolean) => {
       if (next === editingModeRef.current) return;
       editingModeRef.current = next;
       setEditingMode(next);
-      try {
-        localStorage.setItem(modePreferenceKey, next);
-      } catch {
-        // Session only.
+      if (persist) {
+        void updateWikiPreferences({ editing_mode: next }).catch(() => {
+          // Local cache already updated when offline.
+        });
       }
       const view = viewRef.current;
       if (view) {
@@ -113,6 +109,37 @@ export function WikiMarkdownEditor({
     },
     [entryId],
   );
+
+  const switchMode = useCallback(
+    (next: EditingMode) => {
+      applyEditingMode(next, true);
+    },
+    [applyEditingMode],
+  );
+
+  useEffect(() => {
+    if (wikiPrefs.editing_mode !== editingModeRef.current) {
+      applyEditingMode(wikiPrefs.editing_mode, false);
+    }
+  }, [wikiPrefs.editing_mode, applyEditingMode]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: [
+        spellcheckCompartmentRef.current.reconfigure(
+          EditorView.contentAttributes.of({
+            "aria-label": t("vditor.bodyAria"),
+            spellcheck: wikiPrefs.spellcheck ? "true" : "false",
+          }),
+        ),
+        bracketsCompartmentRef.current.reconfigure(
+          wikiPrefs.chinese_bracket_conversion ? chineseBracketConversionExtension() : [],
+        ),
+      ],
+    });
+  }, [wikiPrefs.spellcheck, wikiPrefs.chinese_bracket_conversion, t]);
 
   const switchModeRef = useRef(switchMode);
   switchModeRef.current = switchMode;
@@ -294,6 +321,9 @@ export function WikiMarkdownEditor({
 
     const modeCompartment = modeCompartmentRef.current;
     const themeCompartment = themeCompartmentRef.current;
+    const spellcheckCompartment = spellcheckCompartmentRef.current;
+    const bracketsCompartment = bracketsCompartmentRef.current;
+    const initialPrefs = getWikiPreferences();
     const startMode = editingModeRef.current;
 
     const state = EditorState.create({
@@ -304,10 +334,12 @@ export function WikiMarkdownEditor({
         dropCursor(),
         EditorView.lineWrapping,
         cmPlaceholder(t("vditor.placeholder")),
-        EditorView.contentAttributes.of({
-          "aria-label": t("vditor.bodyAria"),
-          spellcheck: "false",
-        }),
+        spellcheckCompartment.of(
+          EditorView.contentAttributes.of({
+            "aria-label": t("vditor.bodyAria"),
+            spellcheck: initialPrefs.spellcheck ? "true" : "false",
+          }),
+        ),
         markdown({ base: markdownLanguage, codeLanguages: languages }),
         wikiEditorBaseTheme,
         themeCompartment.of(wikiSyntaxTheme(darkNow)),
@@ -316,7 +348,9 @@ export function WikiMarkdownEditor({
             ? livePreviewExtension({ entryId, dark: darkNow })
             : wikiSourceModeTheme,
         ),
-        chineseBracketConversionExtension(),
+        bracketsCompartment.of(
+          initialPrefs.chinese_bracket_conversion ? chineseBracketConversionExtension() : [],
+        ),
         wikiKeymapExtension({
           getOnSaveNext: () => callbacksRef.current.onSaveNext,
           switchMode: (mode) => switchModeRef.current(mode),
