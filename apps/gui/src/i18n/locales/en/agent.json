@@ -231,7 +231,20 @@
   "json": {
     "items": "{{count}} items",
     "fields": "{{count}} fields",
-    "collectionCount": "{{count}} {{collection}}"
+    "collectionCount": "{{count}} {{collection}}",
+    "lines_one": "{{count}} line",
+    "lines_other": "{{count}} lines",
+    "showRaw": "JSON",
+    "showStructured": "Formatted",
+    "expand": "Expand",
+    "collapse": "Collapse",
+    "copy": "Copy",
+    "copied": "Copied",
+    "showMoreItems": "Show {{count}} more items",
+    "showAllLines": "Show all {{count}} lines",
+    "diffLabel": "Diff",
+    "errorLabel": "Error",
+    "textLabel": "Output"
   },
   "legacyVisualizationSource": {
     "legacySource": "View source of an older visualization"

@@ -47,14 +47,10 @@ pub fn open() -> Result<ConfigStore> {
     ConfigStore::open(&config_db_path())
 }
 
-/// Open the default configuration database only if it already exists.
+/// Open the default configuration database to read it, only if it
+/// already exists. Creates nothing and migrates nothing.
 pub fn open_existing() -> Result<Option<ConfigStore>> {
-    let path = config_db_path();
-    if path.exists() {
-        Ok(Some(ConfigStore::open(&path)?))
-    } else {
-        Ok(None)
-    }
+    ConfigStore::open_existing_readonly(&config_db_path())
 }
 
 /// Resolve the `runtime.gateway` section from the default database.

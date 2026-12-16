@@ -261,6 +261,17 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, dis
   if (message.role === "tool") {
     if (message.kind === "tool_call") {
       const { name, input, inputJson } = parseToolCall(message.text);
+      const title = message.label ?? name;
+      if (!input) {
+        return (
+          <TraceLine status={isStreaming ? "running" : undefined}>
+            <TraceIcon>
+              <Wrench className="size-3.5" />
+            </TraceIcon>
+            <TraceTitle>{title}</TraceTitle>
+          </TraceLine>
+        );
+      }
       const open = expanded[message.id] ?? !display.collapse_tool_calls;
       return (
         <TraceCollapsible open={open} onOpenChange={(next) => onToggle(message.id, next)}>
@@ -269,25 +280,31 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, dis
               <TraceIcon>
                 <Wrench className="size-3.5" />
               </TraceIcon>
-              <TraceTitle>{message.label ?? name}</TraceTitle>
-              {input && (
-                <TraceDescription className="min-w-0 shrink max-w-[min(32rem,55vw)] truncate text-xs">
-                  {inputJson ? <ToolPayloadPreview value={inputJson} /> : preview(input)}
-                </TraceDescription>
-              )}
+              <TraceTitle>{title}</TraceTitle>
+              <TraceDescription className="min-w-0 shrink max-w-[min(32rem,55vw)] truncate text-xs">
+                {inputJson ? <ToolPayloadPreview value={inputJson} exclude={title} /> : preview(input)}
+              </TraceDescription>
             </TraceLine>
           </TraceCollapsibleTrigger>
-          {input && (
-            <TraceCollapsibleContent className="max-h-48 overflow-y-auto font-mono text-[11px]">
-              <ToolPayloadView value={inputJson} fallback={input} />
-            </TraceCollapsibleContent>
-          )}
+          <TraceCollapsibleContent className="text-xs">
+            <ToolPayloadView value={inputJson} fallback={input} />
+          </TraceCollapsibleContent>
         </TraceCollapsible>
       );
     }
     if (message.kind === "tool_result") {
       const { ok, content } = parseToolResult(message.text);
       const resultJson = parseMaybeJson(content);
+      if (!content) {
+        return (
+          <TraceLine status={ok ? undefined : "error"}>
+            <TraceIcon>
+              {ok ? <CheckCircle2 className="text-emerald-500" /> : <XCircle />}
+            </TraceIcon>
+            <TraceTitle>{ok ? t("message.result") : t("message.failed")}</TraceTitle>
+          </TraceLine>
+        );
+      }
       const open = expanded[message.id] ?? !display.collapse_tool_results;
       return (
         <TraceCollapsible open={open} onOpenChange={(next) => onToggle(message.id, next)}>
@@ -297,22 +314,14 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, dis
                 {ok ? <CheckCircle2 className="text-emerald-500" /> : <XCircle />}
               </TraceIcon>
               <TraceTitle>{ok ? t("message.result") : t("message.failed")}</TraceTitle>
-              {content && (
-                <TraceDescription className="min-w-0 shrink max-w-[min(32rem,55vw)] truncate text-xs">
-                  {resultJson ? <ToolPayloadPreview value={resultJson} /> : preview(content)}
-                </TraceDescription>
-              )}
+              <TraceDescription className="min-w-0 shrink max-w-[min(32rem,55vw)] truncate text-xs">
+                {resultJson ? <ToolPayloadPreview value={resultJson} /> : preview(content)}
+              </TraceDescription>
             </TraceLine>
           </TraceCollapsibleTrigger>
-          {content && (
-            <TraceCollapsibleContent className="max-h-48 overflow-y-auto font-mono text-[11px]">
-              {resultJson !== undefined ? (
-                <ToolPayloadView value={resultJson} fallback={content} />
-              ) : (
-                <div className={cn("whitespace-pre-wrap", !ok && "text-destructive")}>{content}</div>
-              )}
-            </TraceCollapsibleContent>
-          )}
+          <TraceCollapsibleContent className="text-xs">
+            <ToolPayloadView value={resultJson} fallback={content} error={!ok} />
+          </TraceCollapsibleContent>
         </TraceCollapsible>
       );
     }

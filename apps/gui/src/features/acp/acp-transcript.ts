@@ -82,21 +82,53 @@ function contentToText(blocks: unknown): string {
   return parts.join("\n\n");
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function formatLocations(locations: unknown): string[] | undefined {
+  if (!Array.isArray(locations) || !locations.length) return undefined;
+  const formatted: string[] = [];
+  for (const loc of locations) {
+    if (typeof loc === "string" && loc) {
+      formatted.push(loc);
+      continue;
+    }
+    if (!loc || typeof loc !== "object") continue;
+    const { path, line } = loc as { path?: unknown; line?: unknown };
+    if (typeof path === "string" && path) {
+      formatted.push(typeof line === "number" ? `${path}:${line}` : path);
+    }
+  }
+  return formatted.length ? formatted : undefined;
+}
+
 function toolCallItems(ev: StoredSessionEvent): ChatItem[] {
   const call = (ev.payload ?? {}) as Record<string, unknown>;
   const kind = typeof call.kind === "string" ? call.kind : "";
   const title = typeof call.title === "string" && call.title.trim() ? call.title.trim() : "";
   const name = TOOL_NAME_BY_KIND[kind] ?? (title ? slug(title) : "tool");
-  const input: Record<string, unknown> = {};
-  if (title) input.title = title;
-  if (Array.isArray(call.locations) && call.locations.length) input.locations = call.locations;
+  const locations = formatLocations(call.locations);
   const rawInput = call.rawInput ?? call.raw_input;
-  if (rawInput !== undefined) input.input = rawInput;
+  let serializedInput = "";
+  if (isPlainObject(rawInput)) {
+    const payload: Record<string, unknown> = { ...rawInput };
+    if (locations && payload.locations === undefined) payload.locations = locations;
+    if (Object.keys(payload).length > 0) serializedInput = JSON.stringify(payload, null, 2);
+  } else if (rawInput !== undefined && rawInput !== null) {
+    if (locations) {
+      serializedInput = JSON.stringify({ input: rawInput, locations }, null, 2);
+    } else {
+      serializedInput = typeof rawInput === "string" ? rawInput : JSON.stringify(rawInput, null, 2);
+    }
+  } else if (locations) {
+    serializedInput = JSON.stringify({ locations }, null, 2);
+  }
   const items: ChatItem[] = [{
     id: ev.seq * 4,
     role: "tool",
     kind: "tool_call",
-    text: `${name}: ${JSON.stringify(input, null, 2)}`,
+    text: serializedInput ? `${name}: ${serializedInput}` : name,
     label: title || name,
     time: ev.created_at,
   }];

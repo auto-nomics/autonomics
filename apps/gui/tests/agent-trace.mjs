@@ -166,6 +166,77 @@ try {
   assert.equal(await zhTrigger.locator('[data-work-failed]').count(), 0, 'no failure badge when all tools succeed');
   await zhPage.close();
 
+  // Verify optimized expanded tool payload rendering: full-width code block,
+  // Raw/Formatted JSON toggle, meaningful key previews, and diff highlighting.
+  const payloadPage = await browser.newPage({ viewport: { width: 520, height: 900 }, locale: 'en-US' });
+  payloadPage.on('pageerror', error => errors.push(error.message));
+  await payloadPage.addInitScript(() => localStorage.setItem('autonomics.openTabs', JSON.stringify(['/root/alpha'])));
+  await payloadPage.route(`${origin}/api/session`, route => route.fulfill({ json: {} }));
+  await payloadPage.route('**/api/v1/events', () => new Promise(() => {}));
+  await payloadPage.route('**/api/v1/state', route => route.fulfill({ json: {
+    last_seq: 0,
+    agents: [{ path: '/root/alpha', agent_id: 'a1', status: 'Idle' }],
+    contexts: { '/root/alpha': { id: 's1', title: 'Alpha main', created_at: 1, last_active: 2 } },
+    display_settings: { collapse_thinking: true, collapse_tool_calls: false, collapse_tool_results: false },
+  } }));
+  await payloadPage.route('**/api/v1/agents/a1/sessions/s1/history', route => route.fulfill({ json: { messages: [
+    { id: 'p1', role: 'user', content: [{ type: 'text', text: 'Run execute and inspect diff' }] },
+    { id: 'p2', role: 'assistant', content: [
+      {
+        type: 'tool_use',
+        name: 'execute',
+        input: {
+          code: 'await (async () => {\n  const r1 = await search("mcp");\n  return { mcp: r1 };\n})()',
+        },
+      },
+      {
+        type: 'tool_result',
+        content: {
+          mcp: ['gateway_search', 'wiki_read'],
+          knowledge: [{ id: 'k1', score: 0.94 }],
+        },
+      },
+      {
+        type: 'tool_result',
+        content: '--- /tmp/a.R\n+++ /tmp/a.R\n@@ -1,1 +1,1 @@\n- alpha <- 0.05\n+ alpha <- 0.01',
+      },
+      { type: 'text', text: 'Payload checks ready.' },
+    ] },
+  ] } }));
+  await payloadPage.route('**/api/v1/bib/**', route => route.fulfill({ json: { collections: [], articles: [], total: 0 } }));
+
+  await payloadPage.goto(origin);
+  await payloadPage.getByText('Payload checks ready.').waitFor({ state: 'visible' });
+  await payloadPage.locator('[data-slot="work-trigger"]').click();
+  await payloadPage.waitForTimeout(260);
+
+  const payloadTrace = payloadPage.locator('[data-slot="trace"]');
+  // Meaningful collapsed previews for code input and multi-field object result.
+  await assert.doesNotReject(() => payloadTrace.getByText(/await \(async \(\) =>/).first().waitFor({ state: 'visible' }));
+  await assert.doesNotReject(() => payloadTrace.getByText('mcp (2) · knowledge (1)').waitFor({ state: 'visible' }));
+
+  // Code payload occupies full card width (no squeezed fixed-width key column).
+  const codeCard = payloadTrace.locator('[data-tool-payload]').first();
+  const codePre = codeCard.locator('pre');
+  const [cardBox, preBox] = await Promise.all([codeCard.boundingBox(), codePre.boundingBox()]);
+  assert.ok(cardBox && preBox && preBox.width >= cardBox.width * 0.85, 'code block must use full payload card width');
+
+  // Toggle between structured view and Raw JSON.
+  await codeCard.getByRole('button', { name: 'JSON', exact: true }).click();
+  await assert.doesNotReject(() => codeCard.getByText(/"code":/).waitFor({ state: 'visible' }));
+  await codeCard.getByRole('button', { name: 'Formatted', exact: true }).click();
+  await assert.doesNotReject(() => codeCard.getByText('code', { exact: true }).waitFor({ state: 'visible' }));
+
+  // Multi-field object renders compact chips and nested object fields.
+  await assert.doesNotReject(() => payloadTrace.getByText('gateway_search', { exact: true }).waitFor({ state: 'visible' }));
+  await assert.doesNotReject(() => payloadTrace.getByText('0.94', { exact: true }).waitFor({ state: 'visible' }));
+
+  // Diff output renders via the dedicated diff viewer.
+  await assert.doesNotReject(() => payloadTrace.locator('[data-tool-diff]').waitFor({ state: 'visible' }));
+  await assert.doesNotReject(() => payloadTrace.locator('[data-tool-diff]').getByText('+ alpha <- 0.01').waitFor({ state: 'visible' }));
+
+  await payloadPage.close();
+
   assert.deepEqual(errors, []);
   console.log('agent-trace: all assertions passed');
 } finally {

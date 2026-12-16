@@ -472,15 +472,19 @@ fn agent_bool(field: &dyn Fn(&str) -> Option<serde_json::Value>, name: &str) -> 
     field(name).as_ref().and_then(serde_json::Value::as_bool)
 }
 
-/// Open the configuration database if it exists. A database holding sealed
-/// secrets without its key is reported and treated as absent here; the
-/// model store refuses it outright when the daemon starts.
+/// Open the configuration database if it exists, to read it only: no
+/// key is created and no migration is run here, so resolving settings
+/// never alters what the database holds (the daemon and `autonomics
+/// config` writes own that). A database holding sealed secrets without
+/// its key is reported and treated as absent here; the model store
+/// refuses it outright when the daemon starts.
 fn open_config_db(app_db_path: &std::path::Path) -> Option<autonomics_config::ConfigStore> {
     if !app_db_path.exists() {
         return None;
     }
-    match autonomics_config::ConfigStore::open(app_db_path) {
-        Ok(store) => Some(store),
+    match autonomics_config::ConfigStore::open_existing_readonly(app_db_path) {
+        Ok(Some(store)) => Some(store),
+        Ok(None) => None,
         Err(error) => {
             tracing::warn!(
                 db = %app_db_path.display(),

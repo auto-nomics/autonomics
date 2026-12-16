@@ -13,6 +13,12 @@ use crate::cli::{ConfigAction, ConfigArgs, Format};
 
 type Result<T> = std::result::Result<T, color_eyre::Report>;
 
+/// The configuration database for a command that only reads it.
+fn read_only() -> Result<ConfigStore> {
+    Ok(autonomics_config::open_existing()?
+        .unwrap_or_else(|| ConfigStore::open_in_memory().expect("in-memory store")))
+}
+
 fn format(fmt: Format) -> ExportFormat {
     match fmt {
         Format::Toml => ExportFormat::Toml,
@@ -116,7 +122,8 @@ pub fn run_config(args: ConfigArgs) -> Result<()> {
             format: fmt,
             with_sources,
         } => {
-            let store = autonomics_config::open()?;
+            // Reading never creates the database or migrates it.
+            let store = read_only()?;
             if with_sources {
                 for spec in SECTIONS {
                     let resolved = store.resolve(spec.namespace, None)?;
@@ -154,7 +161,7 @@ pub fn run_config(args: ConfigArgs) -> Result<()> {
         }
         ConfigAction::Get { key } => {
             let (namespace, field) = split_key(&key)?;
-            let store = autonomics_config::open()?;
+            let store = read_only()?;
             let resolved = store.resolve(namespace, None)?;
             let value = resolved.values.get(field).cloned().unwrap_or(Json::Null);
             // A secret is never printed; only whether one is configured.

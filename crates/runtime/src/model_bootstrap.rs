@@ -1101,6 +1101,26 @@ pub struct SqliteModelStorage {
     store: autonomics_config::ConfigStore,
 }
 
+/// Open one provider's stored credential. A credential that cannot be
+/// opened (sealed with a key that is no longer available) reads as *not
+/// configured* instead of failing the whole read: one provider whose
+/// secret is lost must not keep the daemon from starting or from listing
+/// the others.
+fn open_credential(provider: &str, stored: &str, store: &autonomics_config::ConfigStore) -> String {
+    match store.reveal(&key_scope(provider), stored) {
+        Ok(opened) => opened,
+        Err(error) => {
+            tracing::warn!(
+                provider,
+                %error,
+                "stored credential cannot be opened; the provider reads as having no credential \
+                 until it is entered again"
+            );
+            String::new()
+        }
+    }
+}
+
 /// The sealing scope of a provider row's `api_key`.
 fn key_scope(provider: &str) -> String {
     autonomics_config::scope("providers", provider, "api_key")
@@ -1135,7 +1155,7 @@ impl ModelStorage for SqliteModelStorage {
         self.store.with_conn_res(|conn| {
             let mut rows = ProviderRow::all(conn)?;
             for row in &mut rows {
-                row.api_key = self.store.reveal(&key_scope(&row.name), &row.api_key)?;
+                row.api_key = open_credential(&row.name, &row.api_key, &self.store);
             }
             Ok(rows)
         })
@@ -1159,7 +1179,7 @@ impl ModelStorage for SqliteModelStorage {
                 Some(auth) => Some(ProviderAuth {
                     provider_type: auth.provider_type,
                     base_url: auth.base_url,
-                    api_key: self.store.reveal(&key_scope(name), &auth.api_key)?,
+                    api_key: open_credential(name, &auth.api_key, &self.store),
                 }),
                 None => None,
             })
@@ -1282,7 +1302,18 @@ impl SqliteModelStorage {
         read: fn(&Connection, &str) -> Option<String>,
     ) -> StorageResult<Option<String>> {
         store.with_conn_res(|conn| match read(conn, provider) {
-            Some(stored) => Ok(Some(store.reveal(&key_scope(provider), &stored)?)),
+            Some(stored) => match store.reveal(&key_scope(provider), &stored) {
+                Ok(opened) => Ok(Some(opened)),
+                Err(error) => {
+                    tracing::warn!(
+                        provider,
+                        %error,
+                        "stored sign-in cannot be opened; the provider reads as signed out until \
+                         the sign-in is repeated"
+                    );
+                    Ok(None)
+                }
+            },
             None => Ok(None),
         })
     }
@@ -2444,5 +2475,84 @@ mod tests {
                 .as_deref(),
             Some("x:y")
         );
+    }
+
+    #[tokio::test]
+    async fn a_credential_sealed_with_a_lost_key_reads_as_not_configured() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.db");
+        let storage = SqliteModelStorage::open(&path).unwrap();
+        for (name, key) in [("Custom", "lost-secret"), ("Other", "other-secret")] {
+            storage
+                .save_provider(&SaveProviderParams {
+                    name: name.into(),
+                    provider_type: "Custom".into(),
+                    base_url: "http://localhost:9".into(),
+                    api_key: key.into(),
+                })
+                .await
+                .unwrap();
+        }
+        // `Custom`'s credential and `openai`'s sign-in blob are sealed with
+        // keys nobody holds any more.
+        let foreign =
+            autonomics_config::SecretBox::ephemeral().protect(&key_scope("Custom"), "lost-secret");
+        let foreign_oauth =
+            autonomics_config::SecretBox::ephemeral().protect(&key_scope("openai"), "{}");
+        storage.save_chatgpt_blob_json("{}").await.unwrap();
+        let conn = Connection::open(&path).unwrap();
+        conn.execute(
+            "UPDATE providers SET api_key = ?1 WHERE name = 'Custom'",
+            [&foreign],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE providers SET api_key = ?1 WHERE name = 'openai'",
+            [&foreign_oauth],
+        )
+        .unwrap();
+        drop(conn);
+
+        let storage = SqliteModelStorage::open(&path).unwrap();
+        let rows = storage.providers().await.unwrap();
+        let key = |name: &str| {
+            rows.iter()
+                .find(|r| r.name == name)
+                .expect("provider row")
+                .api_key
+                .clone()
+        };
+        assert_eq!(key("Custom"), "", "reads as not configured");
+        assert_eq!(
+            key("Other"),
+            "other-secret",
+            "other providers are unaffected"
+        );
+        assert_eq!(
+            storage
+                .provider_auth("Custom")
+                .await
+                .unwrap()
+                .unwrap()
+                .api_key,
+            ""
+        );
+        assert_eq!(
+            storage.chatgpt_blob_json().await.unwrap(),
+            None,
+            "unopenable OAuth blob reads as signed out"
+        );
+        // The orphaned row stays exactly as it was: nothing was re-sealed.
+        let stored: String = storage
+            .config_store()
+            .with_conn(|conn| {
+                Ok(conn.query_row(
+                    "SELECT api_key FROM providers WHERE name = 'Custom'",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(stored, foreign);
     }
 }

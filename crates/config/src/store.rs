@@ -64,7 +64,9 @@ impl ConfigStore {
             })
     }
 
-    /// Open (creating if needed) the database at `db_path`.
+    /// Open (creating if needed) the database at `db_path`. This is the
+    /// writing owner's entry point: it creates the sealing key when the
+    /// database has none and completes the pending migrations.
     pub fn open(db_path: &Path) -> Result<Self> {
         if let Some(parent) = db_path.parent() {
             if !parent.as_os_str().is_empty() {
@@ -75,7 +77,25 @@ impl ConfigStore {
             }
         }
         let key_path = Self::key_path_for(db_path);
-        Self::open_inner(db_path, Some(key_path))
+        let store = Self::open_inner(db_path, Some(key_path))?;
+        store.migrate_plaintext_provider_keys()?;
+        store.migrate_legacy_display_settings()?;
+        Ok(store)
+    }
+
+    /// Open an existing database to read it. Never creates the database,
+    /// its key file, or a migration: a reader that finds no key seals
+    /// nothing, so opening a database from a test or a front-end cannot
+    /// change what is stored in it. `None` when the file does not exist.
+    pub fn open_existing_readonly(db_path: &Path) -> Result<Option<Self>> {
+        if !db_path.exists() {
+            return Ok(None);
+        }
+        let key_path = Self::key_path_for(db_path);
+        // A missing key with nothing sealed needs no key: legacy plaintext
+        // is read as it is until the writing owner migrates it.
+        let key_path = key_path.exists().then_some(key_path);
+        Ok(Some(Self::open_inner(db_path, key_path)?))
     }
 
     /// An in-memory store with an in-memory key (tests, throwaway runs).
@@ -120,13 +140,10 @@ impl ConfigStore {
             Some(path) => Arc::new(SecretBox::load_or_create(&path)?),
             None => Arc::new(SecretBox::ephemeral()),
         };
-        let store = Self {
+        Ok(Self {
             conn: Mutex::new(conn),
             secrets,
-        };
-        store.migrate_plaintext_provider_keys()?;
-        store.migrate_legacy_display_settings()?;
-        Ok(store)
+        })
     }
 
     pub fn secrets(&self) -> &SecretBox {
@@ -765,5 +782,71 @@ mod tests {
             reopened.section("runtime.oauth").unwrap()["gemini_client_secret"],
             "s"
         );
+    }
+
+    #[test]
+    fn a_read_only_open_never_creates_a_key_or_seals_anything() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("config.db");
+        {
+            let writer = ConfigStore::open(&db).unwrap();
+            provider_table(&writer);
+            // A legacy row written by something other than this store.
+            writer
+                .with_conn(|conn| {
+                    conn.execute(
+                        "INSERT INTO providers (name, provider_type, base_url, api_key, auth_method)
+                         VALUES ('openai', 'openai', 'u', 'sk-legacy', 'api_key')",
+                        (),
+                    )
+                })
+                .unwrap();
+        }
+        std::fs::remove_file(dir.path().join(KEY_FILE)).unwrap();
+        let key_path = dir.path().join(KEY_FILE);
+
+        let reader = ConfigStore::open_existing_readonly(&db).unwrap().unwrap();
+        assert!(!key_path.exists(), "a reader must not create the key");
+        let stored: String = reader
+            .with_conn(|conn| {
+                Ok(conn.query_row(
+                    "SELECT api_key FROM providers WHERE name = 'openai'",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(stored, "sk-legacy", "a reader must not migrate");
+        // Legacy plaintext still reads.
+        assert_eq!(
+            reader
+                .reveal(&scope("providers", "openai", "api_key"), &stored)
+                .unwrap(),
+            "sk-legacy"
+        );
+        // A missing database is `None`, and nothing is created.
+        assert!(
+            ConfigStore::open_existing_readonly(&dir.path().join("nope.db"))
+                .unwrap()
+                .is_none()
+        );
+        assert!(!dir.path().join("nope.db").exists());
+
+        // The writing owner does migrate and seal.
+        let owner = ConfigStore::open(&db).unwrap();
+        assert!(key_path.exists());
+        assert!(is_sealed(&stored_api_key(&owner, "openai")));
+    }
+
+    fn stored_api_key(store: &ConfigStore, provider: &str) -> String {
+        store
+            .with_conn(|conn| {
+                Ok(conn.query_row(
+                    "SELECT api_key FROM providers WHERE name = ?1",
+                    [provider],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap()
     }
 }

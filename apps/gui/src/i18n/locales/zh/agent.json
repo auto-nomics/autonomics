@@ -219,7 +219,19 @@
   "json": {
     "items": "{{count}} 项",
     "fields": "{{count}} 个字段",
-    "collectionCount": "{{count}} 个 {{collection}}"
+    "collectionCount": "{{count}} 个 {{collection}}",
+    "lines": "{{count}} 行",
+    "showRaw": "JSON",
+    "showStructured": "格式化",
+    "expand": "展开",
+    "collapse": "收起",
+    "copy": "复制",
+    "copied": "已复制",
+    "showMoreItems": "展开其余 {{count}} 项",
+    "showAllLines": "显示全部 {{count}} 行",
+    "diffLabel": "变更",
+    "errorLabel": "错误",
+    "textLabel": "输出"
   },
   "legacyVisualizationSource": {
     "legacySource": "查看旧版可视化源码"
