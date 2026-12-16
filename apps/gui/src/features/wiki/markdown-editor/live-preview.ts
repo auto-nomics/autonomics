@@ -554,12 +554,32 @@ function buildLivePreviewDecorations(state: EditorState): DecorationSet {
       const target = (pipe === -1 ? match[1] : match[1].slice(0, pipe)).trim();
       const display = (pipe === -1 ? match[1] : match[1].slice(pipe + 1)).trim() || target;
       if (!target) continue;
-      if (!selectionTouches(state, from, to) && replaced.add(from, to)) {
-        decos.push(
-          Decoration.replace({
-            widget: new WikiLinkWidget(match[0], target, display, from, to),
-          }).range(from, to),
-        );
+      if (!selectionTouches(state, from, to)) {
+        if (replaced.add(from, to)) {
+          decos.push(
+            Decoration.replace({
+              widget: new WikiLinkWidget(match[0], target, display, from, to),
+            }).range(from, to),
+          );
+        }
+      } else {
+        // Keep wikilink visual identity while revealing muted `[[` `|` `]]` markers for editing.
+        decos.push(Decoration.mark({ class: "cm-md-marker" }).range(from, from + 2));
+        decos.push(Decoration.mark({ class: "cm-md-marker" }).range(to - 2, to));
+        const innerFrom = from + 2;
+        const innerTo = to - 2;
+        if (pipe !== -1) {
+          const pipePos = innerFrom + pipe;
+          if (innerFrom < pipePos) {
+            decos.push(Decoration.mark({ class: "cm-md-wikilink-source" }).range(innerFrom, pipePos));
+          }
+          decos.push(Decoration.mark({ class: "cm-md-marker" }).range(pipePos, pipePos + 1));
+          if (pipePos + 1 < innerTo) {
+            decos.push(Decoration.mark({ class: "cm-md-wikilink-source" }).range(pipePos + 1, innerTo));
+          }
+        } else if (innerFrom < innerTo) {
+          decos.push(Decoration.mark({ class: "cm-md-wikilink-source" }).range(innerFrom, innerTo));
+        }
       }
     }
 
@@ -607,7 +627,12 @@ function buildLivePreviewDecorations(state: EditorState): DecorationSet {
         const to = from + match[0].length;
         const innerFrom = from + openLen;
         const innerTo = to - closeLen;
-        if (innerFrom >= innerTo || inInlineCode(from, to) || replaced.overlaps(from, to)) continue;
+        if (
+          innerFrom >= innerTo ||
+          inInlineCode(from, to) ||
+          replaced.overlaps(from, innerFrom) ||
+          replaced.overlaps(innerTo, to)
+        ) continue;
         decos.push(Decoration.mark({ tagName, class: cls }).range(innerFrom, innerTo));
         if (!selectionTouches(state, from, to)) {
           if (replaced.add(from, innerFrom)) {

@@ -9,6 +9,8 @@ import { useTranslation } from "react-i18next";
 import { wikiImageMarkdown } from "@/lib/wiki-attachment-ref";
 import { getResolvedTheme, subscribeTheme } from "@/lib/theme";
 import { attachCitationHoverCards } from "../citation-hover-card";
+import { attachWikilinkHoverCards } from "../wikilink-hover-card";
+import { openWikiEntry } from "../wiki-state";
 import { uploadAttachment } from "../wiki-api";
 import {
   applyWikiLinkCompletion,
@@ -47,6 +49,8 @@ export function WikiMarkdownEditor({
   onUploaded,
   getContent,
   onSaveNext,
+  onOpenEntry,
+  onMissingLink,
   header,
 }: WikiMarkdownEditorProps) {
   const { t } = useTranslation("wiki");
@@ -56,8 +60,8 @@ export function WikiMarkdownEditor({
   const modeCompartmentRef = useRef(new Compartment());
   const themeCompartmentRef = useRef(new Compartment());
 
-  const callbacksRef = useRef({ onChange, onUploadsChange, onUploaded, getContent, onSaveNext });
-  callbacksRef.current = { onChange, onUploadsChange, onUploaded, getContent, onSaveNext };
+  const callbacksRef = useRef({ onChange, onUploadsChange, onUploaded, getContent, onSaveNext, onOpenEntry, onMissingLink });
+  callbacksRef.current = { onChange, onUploadsChange, onUploaded, getContent, onSaveNext, onOpenEntry, onMissingLink };
 
   const [ready, setReady] = useState(false);
   const [editingMode, setEditingMode] = useState<EditingMode>(preferredEditingMode);
@@ -365,6 +369,23 @@ export function WikiMarkdownEditor({
     rootEl.addEventListener("paste", onPaste, true);
 
     const releaseCitations = attachCitationHoverCards(mount);
+    const releaseWikilinkHover = attachWikilinkHoverCards(mount, {
+      hintMode: "editor",
+      onOpenEntry: (id, newTab) => {
+        if (callbacksRef.current.onOpenEntry) {
+          callbacksRef.current.onOpenEntry(id, newTab);
+        } else {
+          openWikiEntry(id, { forceNew: newTab });
+        }
+      },
+      onMissingLink: (title) => {
+        if (callbacksRef.current.onMissingLink) {
+          callbacksRef.current.onMissingLink(title);
+        } else {
+          toast.info(t("vditor.wikilinkToast", { title }));
+        }
+      },
+    });
 
     const unsubscribeTheme = subscribeTheme(() => {
       if (disposed) return;
@@ -387,6 +408,7 @@ export function WikiMarkdownEditor({
       viewRef.current = null;
       unsubscribeTheme();
       releaseCitations();
+      releaseWikilinkHover();
       rootEl.removeEventListener("paste", onPaste, true);
       const current = callbacksRef.current.getContent();
       const cleaned = current.replace(

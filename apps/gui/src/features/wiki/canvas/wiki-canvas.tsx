@@ -2607,6 +2607,8 @@ export function WikiCanvas({
             onUploadsChange={setUploading}
             onUploaded={(meta) => void handleEditorUploadedImage(meta)}
             onSaveNext={() => void commitTextEdit()}
+            onOpenEntry={onOpenEntry}
+            onMissingLink={onMissingLink}
           />
         </div>
       );

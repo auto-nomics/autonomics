@@ -35,5 +35,9 @@ export interface WikiMarkdownEditorProps {
   getContent: () => string;
   /** Shift+Enter inside the editor, as in a notebook: save this cell and move to the next one. */
   onSaveNext?: () => void;
+  /** Open a linked wiki entry from hover preview or Ctrl/Cmd+Click. */
+  onOpenEntry?: (entryId: string, newTab: boolean) => void;
+  /** Handle creating a missing linked wiki entry from hover preview. */
+  onMissingLink?: (title: string) => void;
   header?: ReactNode;
 }
