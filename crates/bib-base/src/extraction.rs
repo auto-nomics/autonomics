@@ -18,6 +18,8 @@
 //! - [`sweep_pending`] — startup recovery: reset orphaned `running` rows
 //!   and re-spawn everything still unfinished.
 
+use crate::LiteratureFiles;
+use local_fs::LocalFsError;
 use std::sync::Arc;
 
 use tokio::sync::Semaphore;
@@ -28,7 +30,7 @@ use crate::extract::{ExtractedText, SimpleExtractor, TextExtractor};
 use crate::mineru::MineruExtractor;
 use crate::shared::BibShared;
 use crate::stored_files::{
-    extracted_attachment_object_path, extracted_object_path, figure_object_path, vfs_virtual_path,
+    extracted_attachment_object_path, extracted_object_path, figure_object_path, literature_address,
 };
 use crate::zotero_extract::ZoteroExtractor;
 use bib_types::FileFormat;
@@ -119,9 +121,9 @@ pub fn default_extractor(http: reqwest::Client) -> Arc<dyn TextExtractor> {
 /// The storage layer only exposes ranged reads; extraction wants the full
 /// file, so stat the length and read `0..len`.
 pub async fn read_full(
-    storage: &vfs::OpendalFileStorage,
+    storage: &LiteratureFiles,
     virtual_path: &str,
-) -> std::result::Result<Vec<u8>, opendal::Error> {
+) -> std::result::Result<Vec<u8>, LocalFsError> {
     let length = storage.content_length(virtual_path).await?;
     let buffer = storage.read_range(virtual_path, 0..length).await?;
     Ok(buffer.to_vec())
@@ -138,7 +140,7 @@ pub async fn read_full(
 /// only need the returned [`ExtractedText`] / message for reporting.
 pub async fn run_extraction_parts(
     bib: &BibBase,
-    storage: &vfs::OpendalFileStorage,
+    storage: &LiteratureFiles,
     extractor: &dyn TextExtractor,
     article_id: &str,
 ) -> std::result::Result<ExtractedText, String> {
@@ -179,7 +181,7 @@ pub async fn run_extraction_parts(
         return Err("full-text row disappeared before extraction".to_owned());
     };
 
-    let Some(virtual_path) = vfs_virtual_path(&fulltext.file_path) else {
+    let Some(virtual_path) = literature_address(&fulltext.file_path) else {
         let message = format!(
             "original file is not VFS-stored ({}); re-upload it to retry",
             fulltext.file_path
@@ -231,7 +233,7 @@ pub async fn run_extraction_parts(
             // break the agent's `fulltext_path`.
             let extracted_path = extracted_object_path(article_id, extracted.format);
             let extracted_virtual =
-                vfs_virtual_path(&extracted_path).expect("canonical extracted path is VFS");
+                literature_address(&extracted_path).expect("canonical extracted path is VFS");
             if let Err(error) = storage
                 .write_bytes(&extracted_virtual, extracted.text.clone().into_bytes())
                 .await
@@ -269,7 +271,7 @@ pub async fn run_extraction_parts(
 /// Claim and run extraction for one Zotero attachment item key.
 pub async fn run_attachment_extraction_parts(
     bib: &BibBase,
-    storage: &vfs::OpendalFileStorage,
+    storage: &LiteratureFiles,
     extractor: &dyn TextExtractor,
     article_id: &str,
     attachment_key: &str,
@@ -297,7 +299,7 @@ pub async fn run_attachment_extraction_parts(
         .await;
         return Err("attachment full-text row disappeared before extraction".to_owned());
     };
-    let Some(virtual_path) = vfs_virtual_path(&fulltext.file_path) else {
+    let Some(virtual_path) = literature_address(&fulltext.file_path) else {
         let message = format!(
             "attachment original is not VFS-stored ({}); re-upload it to retry",
             fulltext.file_path
@@ -335,7 +337,7 @@ pub async fn run_attachment_extraction_parts(
             let extracted_path =
                 extracted_attachment_object_path(article_id, attachment_key, extracted.format);
             let extracted_virtual =
-                vfs_virtual_path(&extracted_path).expect("attachment extracted path is VFS");
+                literature_address(&extracted_path).expect("attachment extracted path is VFS");
             if let Err(error) = storage
                 .write_bytes(&extracted_virtual, extracted.text.clone().into_bytes())
                 .await
@@ -381,13 +383,13 @@ pub async fn run_attachment_extraction_parts(
 /// worker and the on-demand Reading Mode generation in
 /// [`crate::zotero_extract::structured_fulltext`].
 pub(crate) async fn store_figures(
-    storage: &vfs::OpendalFileStorage,
+    storage: &LiteratureFiles,
     article_id: &str,
     extracted: &mut ExtractedText,
 ) {
     for image in &mut extracted.images {
         let object = figure_object_path(article_id, &image.name);
-        let Some(virtual_path) = vfs_virtual_path(&object) else {
+        let Some(virtual_path) = literature_address(&object) else {
             tracing::warn!(article_id, name = %image.name, "figure path is not VFS-addressable");
             continue;
         };
@@ -404,7 +406,7 @@ pub(crate) async fn store_figures(
 }
 
 pub(crate) async fn store_attachment_figures(
-    storage: &vfs::OpendalFileStorage,
+    storage: &LiteratureFiles,
     article_id: &str,
     attachment_key: &str,
     extracted: &mut ExtractedText,
@@ -415,7 +417,7 @@ pub(crate) async fn store_attachment_figures(
             attachment_key,
             &image.name,
         );
-        let Some(virtual_path) = vfs_virtual_path(&object) else {
+        let Some(virtual_path) = literature_address(&object) else {
             tracing::warn!(
                 article_id,
                 attachment_key,
@@ -602,7 +604,7 @@ pub async fn backfill_extracted_objects(shared: &BibShared) {
     for item in rows {
         let path =
             extracted_attachment_object_path(&item.article_id, &item.attachment_key, item.format);
-        let Some(virtual_path) = vfs_virtual_path(&path) else {
+        let Some(virtual_path) = literature_address(&path) else {
             continue;
         };
         if storage.content_length(&virtual_path).await.is_ok() {
@@ -657,7 +659,7 @@ pub async fn repair_extracted_objects(shared: &BibShared) {
             Some(key) => extracted_attachment_object_path(&item.article_id, key, item.format),
             None => extracted_object_path(&item.article_id, item.format),
         };
-        let Some(virtual_path) = vfs_virtual_path(&path) else {
+        let Some(virtual_path) = literature_address(&path) else {
             continue;
         };
         let stale = match read_full(storage, &virtual_path).await {
@@ -712,7 +714,7 @@ mod tests {
 
     async fn shared_with_temp_storage() -> BibShared {
         let mut shared = BibShared::open_in_memory().await.unwrap();
-        shared = shared.with_file_storage(Arc::new(vfs::OpendalFileStorage::new_temp()));
+        shared = shared.with_file_storage(Arc::new(LiteratureFiles::new_temp()));
         shared
     }
 
@@ -723,7 +725,7 @@ mod tests {
             .await
             .unwrap();
         let stored = stored_fulltext(article_id, filename, content);
-        let virtual_path = vfs_virtual_path(&stored.path).unwrap();
+        let virtual_path = literature_address(&stored.path).unwrap();
         shared
             .file_storage
             .as_ref()
@@ -797,7 +799,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        let path = vfs_virtual_path(&extracted_attachment_object_path(
+        let path = literature_address(&extracted_attachment_object_path(
             article_id,
             &attachment.key,
             BibTextFormat::Plain,
@@ -845,7 +847,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        let path = vfs_virtual_path(&extracted_attachment_object_path(
+        let path = literature_address(&extracted_attachment_object_path(
             article_id,
             &attachment.key,
             BibTextFormat::Markdown,
@@ -974,7 +976,7 @@ mod tests {
         assert_eq!(stored.extract_status, Some(ExtractStatus::Failed));
         assert!(stored.text_content.is_none());
         // Upload remains recoverable: the original PDF is still available.
-        let path = vfs_virtual_path(&stored.file_path).unwrap();
+        let path = literature_address(&stored.file_path).unwrap();
         assert_eq!(
             read_full(shared.file_storage.as_ref().unwrap(), &path)
                 .await
@@ -1150,7 +1152,7 @@ mod tests {
             .unwrap()
             .unwrap();
         let figure = |name: &str| {
-            vfs_virtual_path(&crate::stored_files::attachment_figure_object_path(
+            literature_address(&crate::stored_files::attachment_figure_object_path(
                 article_id,
                 &attachment.key,
                 name,
@@ -1213,7 +1215,7 @@ mod tests {
         drop(conn);
         drop(legacy);
 
-        let storage = Arc::new(vfs::OpendalFileStorage::new_temp());
+        let storage = Arc::new(LiteratureFiles::new_temp());
         let shared = BibShared::open(&db_path)
             .await
             .unwrap()
@@ -1227,7 +1229,7 @@ mod tests {
                 .unwrap()
                 .expect("fulltext row");
             let key = fulltext.attachment_key.expect("mirrored attachment");
-            crate::stored_files::vfs_virtual_path(
+            crate::stored_files::literature_address(
                 &crate::stored_files::extracted_attachment_object_path(
                     article_id,
                     &key,
@@ -1302,7 +1304,7 @@ mod structured_tests {
         let shared = BibShared::open_in_memory()
             .await
             .unwrap()
-            .with_file_storage(Arc::new(vfs::OpendalFileStorage::new_temp()));
+            .with_file_storage(Arc::new(LiteratureFiles::new_temp()));
         let id = "doi:10.1/structured";
         shared
             .bib
@@ -1313,7 +1315,7 @@ mod structured_tests {
         let storage = shared.file_storage.as_ref().unwrap();
         storage
             .write_bytes(
-                &vfs_virtual_path(&stored.path).unwrap(),
+                &literature_address(&stored.path).unwrap(),
                 b"PDF source".to_vec(),
             )
             .await
@@ -1352,7 +1354,7 @@ mod structured_tests {
             Some("First paragraph.\n\nSecond paragraph.")
         );
         let attachment = shared.bib.zotero_attachment(id).await.unwrap().unwrap();
-        let path = vfs_virtual_path(&structured_object_path(id, Some(&attachment.key))).unwrap();
+        let path = literature_address(&structured_object_path(id, Some(&attachment.key))).unwrap();
         let bytes = read_full(storage, &path).await.unwrap();
         let mut cache: StructuredCache = serde_json::from_slice(&bytes).unwrap();
         assert!(cache.matches(&fulltext));
@@ -1398,7 +1400,7 @@ mod structured_tests {
             .write_bytes(&path, serde_json::to_vec(&cache).unwrap())
             .await
             .unwrap();
-        let figure_path = vfs_virtual_path(&crate::stored_files::attachment_figure_object_path(
+        let figure_path = literature_address(&crate::stored_files::attachment_figure_object_path(
             id,
             &attachment.key,
             "z-figure.png",

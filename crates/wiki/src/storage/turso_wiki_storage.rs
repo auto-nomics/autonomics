@@ -425,7 +425,7 @@ impl TursoWikiStorage {
         Ok(crate::task_board::TaskBoard(self.conn.clone()))
     }
 
-    /// 配置附件 blob 后端(生产用 `vfs_blob::VfsBlobStore`,测试用
+    /// 配置附件 blob 后端(生产用 `local_blob::LocalBlobStore`,测试用
     /// `blob::MemoryBlobStore`)。未配置时 attach/get 报错,list(纯
     /// 元数据)仍可用。
     pub fn with_blob_store(mut self, blob: Arc<dyn BlobStore>) -> Self {

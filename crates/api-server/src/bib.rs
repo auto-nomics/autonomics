@@ -1,3 +1,5 @@
+use bib_base::LiteratureFiles;
+use local_fs::LocalFsError;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -14,8 +16,8 @@ use bib_base::extraction::read_full;
 use bib_base::{
     AttachmentTypeSummary, BibShared, NewAttachment, attachment_figure_object_path,
     extracted_attachment_object_path, extracted_object_path, fetch_fulltext_stored,
-    figure_object_path, sanitize_figure_name, scan_image_refs, spawn_attachment_extraction,
-    stored_attachment, stored_fulltext, vfs_virtual_path,
+    figure_object_path, literature_address, sanitize_figure_name, scan_image_refs,
+    spawn_attachment_extraction, stored_attachment, stored_fulltext,
 };
 use bib_types::{
     AddedBy, AnnotationKind, AnnotationRect, Article, ArticleRole, ArticleSource, Author,
@@ -1306,7 +1308,7 @@ async fn permanently_delete_article(
             paths.insert(file.file_path);
         }
         for path in paths {
-            if let Some(path) = vfs_virtual_path(&path) {
+            if let Some(path) = literature_address(&path) {
                 if let Err(failure) = delete_stored_file(&shared, &path).await {
                     tracing::warn!(path=%path,error=%failure.1.error,"article removed but stored object remains");
                 }
@@ -1590,18 +1592,24 @@ async fn upload_attachment(
         .await
         .map_err(internal)?;
     let stored = match stored_attachment(&article.id, &attachment.key, &filename, &content)
-        .canonicalized(file_storage(&shared)?)
-    {
+        .canonicalized()
+        .ok_or_else(|| {
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "stored attachment address is not a literature address",
+            )
+        }) {
         Ok(stored) => stored,
         Err(failure) => {
             let _ = shared
                 .bib
                 .delete_zotero_attachment(&id, &attachment.key)
                 .await;
-            return Err(internal(failure));
+            return Err(failure);
         }
     };
-    let virtual_path = vfs_virtual_path(&stored.path).expect("stored attachment uses a VFS path");
+    let virtual_path = literature_address(&stored.path)
+        .expect("stored attachment address is a literature address");
     if let Err(write_error) = write_stored_file(&shared, &virtual_path, content.to_vec()).await {
         let _ = shared
             .bib
@@ -1836,7 +1844,7 @@ async fn download_attachment(
             "attachment content changed; refresh search results",
         ));
     }
-    let virtual_path = vfs_virtual_path(
+    let virtual_path = literature_address(
         attachment
             .vfs_path
             .as_deref()
@@ -1927,7 +1935,7 @@ async fn set_preferred_attachment(
         .await
         .map_err(internal)?
         .ok_or_else(|| error(StatusCode::NOT_FOUND, format!("attachment {key} not found")))?;
-    let virtual_path = vfs_virtual_path(
+    let virtual_path = literature_address(
         attachment
             .vfs_path
             .as_deref()
@@ -2024,7 +2032,7 @@ async fn delete_attachment_by_key(
         .attachment
         .vfs_path
         .as_deref()
-        .and_then(vfs_virtual_path)
+        .and_then(literature_address)
     {
         if let Err(cleanup_error) = delete_stored_file(&shared, &path).await {
             tracing::warn!(
@@ -2101,7 +2109,7 @@ async fn reextract_attachment_fulltext(
         .await
         .map_err(internal)?
         .ok_or_else(|| error(StatusCode::NOT_FOUND, format!("attachment {key} not found")))?;
-    if vfs_virtual_path(attachment.vfs_path.as_deref().unwrap_or_default()).is_none() {
+    if literature_address(attachment.vfs_path.as_deref().unwrap_or_default()).is_none() {
         return Err(error(
             StatusCode::BAD_REQUEST,
             format!("attachment {key} has no VFS-stored original"),
@@ -2197,9 +2205,15 @@ async fn upload_fulltext(
     }
 
     let stored = stored_fulltext(&article.id, &filename, &content)
-        .canonicalized(file_storage(&shared)?)
-        .map_err(internal)?;
-    let path = vfs_virtual_path(&stored.path).expect("stored fulltext uses a VFS path");
+        .canonicalized()
+        .ok_or_else(|| {
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "stored file address is not a literature address",
+            )
+        })?;
+    let path =
+        literature_address(&stored.path).expect("stored fulltext address is a literature address");
     write_stored_file(&shared, &path, content.to_vec()).await?;
     let fulltext = FullText {
         article_id: article.id.clone(),
@@ -2238,7 +2252,7 @@ async fn upload_fulltext(
     }
     if let Some(previous) = previous {
         if previous.file_path != fulltext.file_path {
-            if let Some(path) = vfs_virtual_path(&previous.file_path) {
+            if let Some(path) = literature_address(&previous.file_path) {
                 if let Err(cleanup_error) = delete_stored_file(&shared, &path).await {
                     tracing::warn!(
                         path = %path,
@@ -2300,7 +2314,7 @@ async fn reextract_fulltext(
                 format!("full text for {id} not found"),
             )
         })?;
-    if vfs_virtual_path(&existing.file_path).is_none() {
+    if literature_address(&existing.file_path).is_none() {
         return Err(error(
             StatusCode::BAD_REQUEST,
             format!(
@@ -2363,7 +2377,7 @@ async fn download_fulltext(
     let fulltext = bib_base::managed_fulltext::materialize_legacy(&shared, fulltext)
         .await
         .map_err(internal)?;
-    let path = vfs_virtual_path(&fulltext.file_path).ok_or_else(|| {
+    let path = literature_address(&fulltext.file_path).ok_or_else(|| {
         error(
             StatusCode::NOT_FOUND,
             "original file is not stored in the VFS",
@@ -2519,9 +2533,9 @@ async fn download_figure(
         Some(key) => attachment_figure_object_path(&id, key, &name),
         None => figure_object_path(&id, &name),
     };
-    let path = vfs_virtual_path(&object).expect("figure path is VFS-addressable");
+    let path = literature_address(&object).expect("figure path is a literature address");
     let length = storage.content_length(&path).await.map_err(|failure| {
-        if failure.kind() == opendal::ErrorKind::NotFound {
+        if failure.is_not_found() {
             error(
                 StatusCode::NOT_FOUND,
                 format!("figure {name} not found for this article"),
@@ -2579,7 +2593,7 @@ async fn delete_fulltext(
     let existing = shared.bib.get_fulltext(&id).await.map_err(internal)?;
     shared.bib.delete_fulltext(&id).await.map_err(internal)?;
     if let Some(existing) = existing {
-        if let Some(path) = vfs_virtual_path(&existing.file_path) {
+        if let Some(path) = literature_address(&existing.file_path) {
             if let Err(cleanup_error) = delete_stored_file(&shared, &path).await {
                 tracing::warn!(
                     path = %path,
@@ -3467,9 +3481,7 @@ fn parse_range_header(
     Ok(Some((start, end)))
 }
 
-fn file_storage(
-    shared: &BibShared,
-) -> Result<&Arc<vfs::OpendalFileStorage>, (StatusCode, Json<ApiError>)> {
+fn file_storage(shared: &BibShared) -> Result<&Arc<LiteratureFiles>, (StatusCode, Json<ApiError>)> {
     shared.file_storage.as_ref().ok_or_else(|| {
         error(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -3478,7 +3490,7 @@ fn file_storage(
     })
 }
 
-fn storage_error(failure: opendal::Error) -> (StatusCode, Json<ApiError>) {
+fn storage_error(failure: LocalFsError) -> (StatusCode, Json<ApiError>) {
     error(StatusCode::INTERNAL_SERVER_ERROR, failure.to_string())
 }
 
@@ -3500,7 +3512,7 @@ async fn delete_stored_file(
     path: &str,
 ) -> Result<(), (StatusCode, Json<ApiError>)> {
     let storage = file_storage(shared)?;
-    storage.delete_object(path).await.map_err(storage_error)?;
+    storage.delete(path).await.map_err(storage_error)?;
     Ok(())
 }
 
@@ -3524,8 +3536,8 @@ async fn delete_article_figures(shared: &BibShared, fulltext: &FullText) {
         fulltext.attachment_key.as_deref(),
     );
     let structure_refs = read_structure_figure_refs(storage, &object).await;
-    if let Some(path) = vfs_virtual_path(&object) {
-        if let Err(failure) = storage.delete_object(&path).await {
+    if let Some(path) = literature_address(&object) {
+        if let Err(failure) = storage.delete(&path).await {
             tracing::warn!(path = %path, error = %failure, "failed to remove Zotero structure");
         }
     }
@@ -3534,8 +3546,8 @@ async fn delete_article_figures(shared: &BibShared, fulltext: &FullText) {
     // whatever produced the row.
     if let Some(format) = fulltext.text_format {
         let extracted = extracted_object_path(&fulltext.article_id, format);
-        if let Some(path) = vfs_virtual_path(&extracted) {
-            if let Err(failure) = storage.delete_object(&path).await {
+        if let Some(path) = literature_address(&extracted) {
+            if let Err(failure) = storage.delete(&path).await {
                 tracing::warn!(path = %path, error = %failure, "failed to remove extracted text object");
             }
         }
@@ -3549,7 +3561,7 @@ async fn delete_article_figures(shared: &BibShared, fulltext: &FullText) {
         // Scan the markdown for figure references: the canonical file is the
         // source of truth, with the row's inline copy as the fallback for
         // legacy rows the startup backfill has not materialized yet.
-        let markdown = match vfs_virtual_path(&extracted_object_path(
+        let markdown = match literature_address(&extracted_object_path(
             &fulltext.article_id,
             TextFormat::Markdown,
         )) {
@@ -3566,10 +3578,11 @@ async fn delete_article_figures(shared: &BibShared, fulltext: &FullText) {
         }
     }
     for name in names {
-        let Some(path) = vfs_virtual_path(&figure_object_path(&fulltext.article_id, &name)) else {
+        let Some(path) = literature_address(&figure_object_path(&fulltext.article_id, &name))
+        else {
             continue;
         };
-        if let Err(failure) = storage.delete_object(&path).await {
+        if let Err(failure) = storage.delete(&path).await {
             tracing::warn!(path = %path, error = %failure, "failed to remove figure object");
         }
     }
@@ -3579,10 +3592,10 @@ async fn delete_article_figures(shared: &BibShared, fulltext: &FullText) {
 /// MinerU's markdown keeps naming its figures after the sidecar is gone; the
 /// Zotero structure is the only place `z-*.png` objects are named from.
 async fn read_structure_figure_refs(
-    storage: &vfs::OpendalFileStorage,
+    storage: &LiteratureFiles,
     structure_object: &str,
 ) -> Vec<String> {
-    let Some(path) = vfs_virtual_path(structure_object) else {
+    let Some(path) = literature_address(structure_object) else {
         return Vec::new();
     };
     let bytes = match read_full(storage, &path).await {
@@ -3614,15 +3627,15 @@ async fn delete_attachment_figures(
     };
     let object = bib_base::stored_files::structured_object_path(article_id, Some(attachment_key));
     let structure_refs = read_structure_figure_refs(storage, &object).await;
-    if let Some(path) = vfs_virtual_path(&object) {
-        if let Err(failure) = storage.delete_object(&path).await {
+    if let Some(path) = literature_address(&object) {
+        if let Err(failure) = storage.delete(&path).await {
             tracing::warn!(path = %path, error = %failure, "failed to remove attachment Zotero structure");
         }
     }
     let format = fulltext.text_format.unwrap_or_default();
     let extracted = extracted_attachment_object_path(article_id, attachment_key, format);
-    if let Some(path) = vfs_virtual_path(&extracted) {
-        if let Err(failure) = storage.delete_object(&path).await {
+    if let Some(path) = literature_address(&extracted) {
+        if let Err(failure) = storage.delete(&path).await {
             tracing::warn!(path = %path, error = %failure, "failed to remove attachment extracted text");
         }
     }
@@ -3636,10 +3649,10 @@ async fn delete_attachment_figures(
     }
     for name in names {
         let object = attachment_figure_object_path(article_id, attachment_key, &name);
-        let Some(path) = vfs_virtual_path(&object) else {
+        let Some(path) = literature_address(&object) else {
             continue;
         };
-        if let Err(failure) = storage.delete_object(&path).await {
+        if let Err(failure) = storage.delete(&path).await {
             tracing::warn!(path = %path, error = %failure, "failed to remove attachment figure");
         }
     }

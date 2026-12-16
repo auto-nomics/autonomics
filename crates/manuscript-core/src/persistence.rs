@@ -8,17 +8,17 @@ pub(super) struct Head {
     pub(super) snapshot: String,
 }
 impl ManuscriptStore {
-    /// Open a standalone local VFS rooted at the supplied directory.
+    /// Open a standalone store whose `manuscripts/` directory lives under
+    /// the supplied directory.
     pub async fn open(path: impl AsRef<str>) -> Result<Self> {
-        Self::from_storage(
-            Arc::new(OpendalFileStorage::new(path.as_ref())),
-            "/manuscripts",
-        )
+        Self::from_storage(Arc::new(LocalStore::new(path.as_ref())), "/manuscripts")
     }
     pub async fn open_in_memory() -> Result<Self> {
-        Self::from_storage(Arc::new(OpendalFileStorage::new_temp()), "/manuscripts")
+        Self::from_storage(Arc::new(LocalStore::new_temp()), "/manuscripts")
     }
-    pub fn from_storage(storage: Arc<OpendalFileStorage>, root: &str) -> Result<Self> {
+    /// Address a `root` directory inside `storage`. `root` is a path relative
+    /// to the store's root, such as `/manuscripts`.
+    pub fn from_storage(storage: Arc<LocalStore>, root: &str) -> Result<Self> {
         validate_path(root.trim_matches('/'))?;
         Ok(Self {
             storage,
@@ -39,7 +39,7 @@ impl ManuscriptStore {
     async fn read(&self, path: &str) -> Result<Vec<u8>> {
         match self.storage.read_bytes(path).await {
             Ok(bytes) => Ok(bytes),
-            Err(error) if error.kind() == opendal::ErrorKind::NotFound => Err(Error::NotFound),
+            Err(error) if error.is_not_found() => Err(Error::NotFound),
             Err(error) => Err(error.into()),
         }
     }
@@ -158,32 +158,17 @@ impl ManuscriptStore {
         self.commit(Some(bytes), generation + 1, state).await
     }
     pub async fn list_projects(&self) -> Result<Vec<Project>> {
-        let dir = format!("{}/", self.root);
-        self.storage.check_listable(&dir)?;
-        let entries = match self
-            .storage
-            .resolve(&dir)
-            .list(&format!(
-                "{}/",
-                self.storage.resolve_path(&dir).trim_end_matches('/')
-            ))
-            .await
-        {
+        let entries = match self.storage.list_dir(&self.root, false).await {
             Ok(entries) => entries,
-            Err(error) if error.kind() == opendal::ErrorKind::NotFound => return Ok(vec![]),
+            Err(error) if error.is_not_found() => return Ok(vec![]),
             Err(error) => return Err(error.into()),
         };
         let mut projects = vec![];
         for entry in entries {
-            if !entry.metadata().is_dir() {
+            if !entry.is_dir {
                 continue;
             }
-            let id = entry
-                .path()
-                .trim_end_matches('/')
-                .rsplit('/')
-                .next()
-                .unwrap_or("");
+            let id = entry.path.rsplit('/').next().unwrap_or("");
             match self.head(id).await {
                 Ok(_) => projects.push(self.load(id).await?.1.detail.project),
                 Err(Error::NotFound) => (), // An uncommitted staging directory.
@@ -305,8 +290,8 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn shared_vfs_stores_publish_only_one_snapshot_for_observed_generation() {
-        let storage = Arc::new(OpendalFileStorage::new_temp());
+    async fn shared_store_publishes_only_one_snapshot_for_observed_generation() {
+        let storage = Arc::new(LocalStore::new_temp());
         let a = ManuscriptStore::from_storage(storage.clone(), "/papers").unwrap();
         let b = ManuscriptStore::from_storage(storage.clone(), "/papers").unwrap();
         let project = a.create_project("VFS protocol").await.unwrap();
@@ -345,7 +330,7 @@ mod tests {
 
     #[tokio::test]
     async fn ignores_unpublished_snapshots_but_reports_missing_committed_sources() {
-        let storage = Arc::new(OpendalFileStorage::new_temp());
+        let storage = Arc::new(LocalStore::new_temp());
         let store = ManuscriptStore::from_storage(storage.clone(), "/papers").unwrap();
         storage
             .write_bytes(
@@ -358,7 +343,7 @@ mod tests {
         let project = store.create_project("Committed").await.unwrap();
         let (_, head) = store.head(&project.id).await.unwrap();
         storage
-            .delete_object(&format!(
+            .delete(&format!(
                 "/papers/{}/snapshots/{}/files/main.tex",
                 project.id, head.snapshot
             ))

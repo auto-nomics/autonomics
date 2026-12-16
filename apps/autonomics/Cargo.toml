@@ -24,7 +24,6 @@ tokio-util = { version = "0.7", features = ["rt"] }
 headless = { path = "../../crates/headless" }
 autonomics-config = { path = "../../crates/config" }
 bib-base = { path = "../../crates/bib-base" }
-vfs = { path = "../../crates/vfs" }
 chrono = { workspace = true }
 tracing.workspace = true
 tracing-subscriber = { version = "0.3", features = ["env-filter", "time"] }

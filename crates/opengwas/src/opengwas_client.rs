@@ -5,7 +5,7 @@ use reqwest::{Client, header, multipart};
 use rusqlite::Connection;
 use serde_json::Value;
 
-use vfs::OpendalFileStorage;
+use local_fs::LocalStore;
 
 use crate::error::{OpengwasError, Result};
 use crate::types::*;
@@ -943,14 +943,14 @@ impl OpengwasClient {
         &self.client
     }
 
-    /// Download a file from a URL and store it in [`OpendalFileStorage`].
+    /// Download a file from a URL and store it in [`LocalStore`].
     ///
     /// Uses the existing `Client` (with auth headers) to fetch the file,
     /// then writes the entire body to OpenDAL at the given path.
     pub async fn download_file_to_storage(
         &self,
         url: &str,
-        storage: &OpendalFileStorage,
+        storage: &LocalStore,
         path: &str,
     ) -> Result<u64> {
         let resp = self.client.get(url).send().await?;
@@ -978,7 +978,7 @@ impl OpengwasClient {
     pub async fn download_stream_to_storage<F>(
         &self,
         url: &str,
-        storage: &OpendalFileStorage,
+        storage: &LocalStore,
         path: &str,
         mut on_progress: F,
     ) -> Result<u64>

@@ -7,6 +7,7 @@
 //! every non-excluded image block as a PNG (named `z-<content hash>.png` and
 //! linked from the node via `imageRef`) so figures live in the VFS next to
 //! the MinerU ones and are served by the same route.
+use crate::LiteratureFiles;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
@@ -118,21 +119,21 @@ pub(crate) struct PdfQuoteGeometry {
 
 /// Fail closed before inserting a note if its source PDF cannot be positioned.
 pub(crate) async fn anchor_pdf_quote(
-    storage: &vfs::OpendalFileStorage,
+    storage: &LiteratureFiles,
     article_id: &str,
     attachment_key: Option<&str>,
     fulltext: &bib_types::FullText,
     quote: &str,
 ) -> Result<PdfQuoteGeometry> {
     let object = crate::stored_files::structured_object_path(article_id, attachment_key);
-    let path = crate::stored_files::vfs_virtual_path(&object).expect("SDT path");
+    let path = crate::stored_files::literature_address(&object).expect("SDT path");
     let bytes = match crate::extraction::read_full(storage, &path).await {
         Ok(bytes) => Ok(bytes),
-        Err(error) if error.kind() == opendal::ErrorKind::NotFound && attachment_key.is_some() => {
+        Err(error) if error.is_not_found() && attachment_key.is_some() => {
             let legacy = crate::stored_files::structured_object_path(article_id, None);
             crate::extraction::read_full(
                 storage,
-                &crate::stored_files::vfs_virtual_path(&legacy).expect("SDT path"),
+                &crate::stored_files::literature_address(&legacy).expect("SDT path"),
             )
             .await
         }
@@ -377,14 +378,14 @@ impl StructuredCache {
 }
 
 pub async fn store_structure(
-    storage: &vfs::OpendalFileStorage,
+    storage: &LiteratureFiles,
     article_id: &str,
     attachment_key: Option<&str>,
     fulltext: &bib_types::FullText,
     structure: Option<&Value>,
 ) -> std::result::Result<(), String> {
     let object = crate::stored_files::structured_object_path(article_id, attachment_key);
-    let path = crate::stored_files::vfs_virtual_path(&object).expect("SDT path is VFS");
+    let path = crate::stored_files::literature_address(&object).expect("SDT path is VFS");
     if let Some(structure) = structure {
         let cache = StructuredCache {
             file_path: fulltext.file_path.clone(),
@@ -401,7 +402,7 @@ pub async fn store_structure(
         // live — nor the Zotero-rendered figures only it still referenced.
         delete_structure_figures(storage, article_id, attachment_key, &path).await;
         storage
-            .delete_object(&path)
+            .delete(&path)
             .await
             .map_err(|error| format!("removing stale Zotero structure: {error}"))
     }
@@ -411,7 +412,7 @@ pub async fn store_structure(
 /// references. Called right before the sidecar itself goes away, when no
 /// other artifact can still name those files.
 async fn delete_structure_figures(
-    storage: &vfs::OpendalFileStorage,
+    storage: &LiteratureFiles,
     article_id: &str,
     attachment_key: Option<&str>,
     sidecar_virtual_path: &str,
@@ -427,10 +428,10 @@ async fn delete_structure_figures(
             Some(key) => attachment_figure_object_path(article_id, key, &name),
             None => figure_object_path(article_id, &name),
         };
-        let Some(path) = crate::stored_files::vfs_virtual_path(&object) else {
+        let Some(path) = crate::stored_files::literature_address(&object) else {
             continue;
         };
-        if let Err(error) = storage.delete_object(&path).await {
+        if let Err(error) = storage.delete(&path).await {
             tracing::warn!(path = %path, error = %error, "failed to remove Zotero figure");
         }
     }
@@ -480,7 +481,7 @@ pub async fn structured_fulltext(
         .as_ref()
         .ok_or_else(|| Error::Unknown("bibliography VFS storage is not configured".into()))?;
     let object = crate::stored_files::structured_object_path(article_id, key.as_deref());
-    let path = crate::stored_files::vfs_virtual_path(&object).expect("SDT VFS path");
+    let path = crate::stored_files::literature_address(&object).expect("SDT VFS path");
     match crate::extraction::read_full(storage, &path).await {
         Ok(bytes) => {
             if let Ok(cache) = serde_json::from_slice::<StructuredCache>(&bytes) {
@@ -489,7 +490,7 @@ pub async fn structured_fulltext(
                 }
             }
         }
-        Err(error) if error.kind() == opendal::ErrorKind::NotFound => {}
+        Err(error) if error.is_not_found() => {}
         Err(error) => return Err(Error::Unknown(format!("reading Zotero structure: {error}"))),
     }
     if !generate {
@@ -500,7 +501,7 @@ pub async fn structured_fulltext(
         .acquire()
         .await
         .map_err(|error| Error::Unknown(error.to_string()))?;
-    let original = crate::stored_files::vfs_virtual_path(&fulltext.file_path)
+    let original = crate::stored_files::literature_address(&fulltext.file_path)
         .ok_or_else(|| Error::Unknown("PDF original is not stored in the VFS".into()))?;
     let bytes = crate::extraction::read_full(storage, &original)
         .await
@@ -548,7 +549,7 @@ pub async fn structured_fulltext(
         } else {
             crate::stored_files::extracted_object_path(article_id, extracted.format)
         };
-        let path = crate::stored_files::vfs_virtual_path(&object).expect("extracted VFS path");
+        let path = crate::stored_files::literature_address(&object).expect("extracted VFS path");
         storage
             .write_bytes(&path, extracted.text.clone().into_bytes())
             .await

@@ -155,7 +155,7 @@ async fn invalid_budgets_offsets_and_missing_paths_fail_explicitly() {
 }
 
 #[tokio::test]
-async fn read_chunk_obeys_vfs_mount_and_permission_checks() {
+async fn read_chunk_obeys_vfs_mount_checks() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("page.html"), b"mounted source").unwrap();
     let mut manifest = crate::VfsManifest::local_root(dir.path().to_string_lossy());
@@ -174,42 +174,4 @@ async fn read_chunk_obeys_vfs_mount_and_permission_checks() {
     let mut request = input(0, None, 4096);
     request.path = Some("/outside/page.html".into());
     assert!(tool.run(request).await.is_err());
-    use crate::permission::{
-        MountPermissions, VfsAccess, VfsMode, VfsOwnership, VfsPathRule, VfsPrincipal,
-    };
-    manifest.mount[0].permissions = MountPermissions::unix(
-        VfsOwnership { uid: 0, gid: 100 },
-        VfsMode::from_bits(0o777),
-        VfsMode::from_bits(0o666),
-        VfsMode::from_bits(0o777),
-    )
-    .with_rules(vec![VfsPathRule::Deny {
-        path: "page.html".into(),
-        access: vec![VfsAccess::Read],
-    }]);
-    let denied_mounts = Arc::new(crate::MountedObjectStore::from_manifest(&manifest).unwrap());
-    let denied = VfsBashTool {
-        storage: Arc::new(
-            OpendalFileStorage::with_mounts(dir.path(), denied_mounts)
-                .with_principal(VfsPrincipal::plugin_developer(10000)),
-        ),
-    };
-    let mut request = input(0, None, 4096);
-    request.path = Some("/mounted/page.html".into());
-    assert!(denied.run(request).await.is_err());
-}
-
-#[tokio::test]
-async fn old_long_line_read_gives_an_actionable_range_recovery_hint() {
-    let original = "x".repeat(100000);
-    let (_dir, tool) = fixture(original.as_bytes());
-    let mut request = input(0, None, 4096);
-    request.op = "read".into();
-    request.offset = Some(1);
-    request.limit = Some(1);
-    let result = value(tool.run(request).await.unwrap());
-    assert_eq!(result["output_truncated"], true);
-    assert_eq!(result["read_chunk_request"]["op"], "read_chunk");
-    assert_eq!(result["read_chunk_request"]["path"], "local://page.html");
-    assert_eq!(result["read_chunk_request"]["offset"], 0);
 }

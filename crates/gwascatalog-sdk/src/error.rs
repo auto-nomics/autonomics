@@ -16,7 +16,7 @@ pub enum GwasCatalogError {
     /// pattern, so the FTP block directory cannot be derived.
     #[error("invalid GWAS Catalog accession: {0}")]
     InvalidAccession(String),
-    /// Storage (OpenDAL) I/O error while writing a downloaded file.
+    /// Storage I/O error while writing a downloaded file.
     #[error("storage error: {0}")]
     Storage(String),
 }

@@ -26,7 +26,7 @@ pub(crate) async fn fetch_pdf(
         return Ok(None);
     }
     if let Some(ft) = shared.bib.get_fulltext(&article.id).await? {
-        if ft.file_format == FileFormat::Pdf && crate::vfs_virtual_path(&ft.file_path).is_some() {
+        if ft.file_format == FileFormat::Pdf && crate::literature_address(&ft.file_path).is_some() {
             return Ok(Some(ft));
         }
         if managed_fulltext::needs_materialization(&ft) {
@@ -47,7 +47,7 @@ pub(crate) async fn fetch_pdf(
             && attachment
                 .vfs_path
                 .as_deref()
-                .is_some_and(|u| crate::vfs_virtual_path(u).is_some())
+                .is_some_and(|u| crate::literature_address(u).is_some())
         {
             return shared
                 .bib

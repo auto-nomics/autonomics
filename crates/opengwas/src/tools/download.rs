@@ -7,8 +7,8 @@ use agentik_core::tools::{ExecutionMode, ProgressRecord, ToolContext, ToolError,
 use agentik_proc::tool;
 use agentik_sdk::types::ToolResult as AgentToolResult;
 use async_trait::async_trait;
+use local_fs::LocalStore;
 use serde_json::Value;
-use vfs::OpendalFileStorage;
 
 #[tool(
     name = "opengwas_download_files",
@@ -60,11 +60,11 @@ fn human_bytes(n: u64) -> String {
 
 pub struct DownloadFilesTool {
     client: Arc<OpengwasClient>,
-    storage: Arc<OpendalFileStorage>,
+    storage: Arc<LocalStore>,
 }
 
 impl DownloadFilesTool {
-    pub fn new(client: Arc<OpengwasClient>, storage: Arc<OpendalFileStorage>) -> Self {
+    pub fn new(client: Arc<OpengwasClient>, storage: Arc<LocalStore>) -> Self {
         Self { client, storage }
     }
 }

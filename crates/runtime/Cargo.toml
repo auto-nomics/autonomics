@@ -30,6 +30,7 @@ browser-use = { path = "../browser-use" }
 resource-downloader = { path = "../resource-downloader" }
 anyhow = "1"
 libc = "0.2"
+local-fs = { path = "../local-fs" }
 vfs = { path = "../vfs" }
 text-embedding = { path = "../text-embedding" }
 bib-base = { path = "../bib-base" }
@@ -45,7 +46,7 @@ arc-swap.workspace = true
 serde_json = { workspace = true }
 uuid = { version = "1.12", features = ["v4", "serde"] }
 futures = { workspace = true }
-wiki = { path = "../wiki", features = ["vfs"] }
+wiki = { path = "../wiki" }
 schemars.workspace = true
 tempfile = "3"
 

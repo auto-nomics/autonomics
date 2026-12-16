@@ -1,3 +1,4 @@
+use bib_base::LiteratureFiles;
 use bib_base::{
     BibShared,
     managed_fulltext::{materialize_legacy, repair_legacy_open_access, store_pdf},
@@ -7,7 +8,6 @@ use bib_types::{
     AnnotationKind, Article, ExtractStatus, FileFormat, FullText, FullTextSource, TextFormat,
 };
 use std::sync::Arc;
-use vfs::OpendalFileStorage;
 
 fn legacy(article: &str, text: &str) -> FullText {
     FullText {
@@ -37,7 +37,7 @@ fn pdf() -> PmcPdf {
 
 #[tokio::test]
 async fn repairs_inline_text_without_replacing_attachment_identity_or_annotations() {
-    let storage = Arc::new(OpendalFileStorage::new_temp());
+    let storage = Arc::new(LiteratureFiles::new_temp());
     let shared = BibShared::open_in_memory()
         .await
         .unwrap()
@@ -75,7 +75,7 @@ async fn repairs_inline_text_without_replacing_attachment_identity_or_annotation
     assert_eq!(repaired.attachment_key.as_deref(), Some(key.as_str()));
     let bytes = bib_base::read_full(
         &storage,
-        &bib_base::vfs_virtual_path(&repaired.file_path).unwrap(),
+        &bib_base::literature_address(&repaired.file_path).unwrap(),
     )
     .await
     .unwrap();
@@ -116,7 +116,7 @@ async fn repairs_inline_text_without_replacing_attachment_identity_or_annotation
 
 #[tokio::test]
 async fn downloaded_pdf_becomes_a_new_preferred_attachment_preserving_old_text_and_notes() {
-    let storage = Arc::new(OpendalFileStorage::new_temp());
+    let storage = Arc::new(LiteratureFiles::new_temp());
     let shared = BibShared::open_in_memory()
         .await
         .unwrap()
@@ -191,7 +191,7 @@ async fn downloaded_pdf_becomes_a_new_preferred_attachment_preserving_old_text_a
     );
     let bytes = bib_base::read_full(
         &storage,
-        &bib_base::vfs_virtual_path(&ft.file_path).unwrap(),
+        &bib_base::literature_address(&ft.file_path).unwrap(),
     )
     .await
     .unwrap();
@@ -201,7 +201,7 @@ async fn downloaded_pdf_becomes_a_new_preferred_attachment_preserving_old_text_a
 #[tokio::test]
 async fn auto_download_does_not_replace_user_selected_file_and_write_failures_leave_no_attachment()
 {
-    let storage = Arc::new(OpendalFileStorage::new_temp());
+    let storage = Arc::new(LiteratureFiles::new_temp());
     let shared = BibShared::open_in_memory()
         .await
         .unwrap()
@@ -244,9 +244,9 @@ async fn auto_download_does_not_replace_user_selected_file_and_write_failures_le
             .source,
         FullTextSource::UserUpload
     );
-    let blocked = Arc::new(OpendalFileStorage::new_temp());
+    let blocked = Arc::new(LiteratureFiles::new_temp());
     blocked
-        .write_bytes("/literature", b"blocked".to_vec())
+        .write_bytes("/literature/paper", b"blocked".to_vec())
         .await
         .unwrap();
     let shared = BibShared::open_in_memory()

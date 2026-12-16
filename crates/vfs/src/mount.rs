@@ -13,12 +13,6 @@
 //! type = "local"
 //! root = "/data/autonomics"
 //!
-//! [[backend]]
-//! id = "oss-prod"
-//! type = "oss"
-//! bucket = "autonomics-data"
-//! endpoint = "https://oss-cn-hangzhou.aliyuncs.com"
-//!
 //! [[mount]]
 //! path = "/"
 //! backend = "default"
@@ -35,18 +29,18 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 
-use datafusion::object_store::path::Path;
-use datafusion::object_store::{
-    Error as ObjectStoreError, GetOptions, GetResult, ListResult, MultipartUpload, ObjectMeta,
-    ObjectStore, ObjectStoreExt, PutMultipartOptions, PutOptions, PutPayload, PutResult, Result,
-};
 use futures::stream::BoxStream;
 use futures::{StreamExt, TryStreamExt};
+use object_store::path::Path;
+use object_store::{
+    CopyOptions, Error as ObjectStoreError, GetOptions, GetResult, ListResult, MultipartUpload,
+    ObjectMeta, ObjectStore, ObjectStoreExt, PutMultipartOptions, PutOptions, PutPayload,
+    PutResult, Result,
+};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::OpendalFileStorage;
-use crate::permission::{MountPermissions, VfsAccess, VfsPrincipal};
 
 #[derive(Debug, Error)]
 pub enum MountError {
@@ -75,16 +69,6 @@ pub enum BackendConfig {
     Local {
         root: String,
     },
-    /// Read-only SSH data home. Credentials and known hosts remain in
-    /// operator-owned OpenSSH configuration, outside this manifest.
-    Ssh {
-        alias: String,
-        root: String,
-        #[serde(default = "default_ssh_python")]
-        python: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        endpoint: Option<crate::SshEndpoint>,
-    },
     S3 {
         bucket: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -105,10 +89,11 @@ pub enum BackendConfig {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         secret_access_key: Option<String>,
     },
-}
-
-fn default_ssh_python() -> String {
-    "python3".into()
+    /// A backend kind this build no longer provides (retired SSH remotes).
+    /// Accepted while parsing so an older manifest still loads; building or
+    /// mounting one is an error.
+    #[serde(untagged)]
+    Unsupported {},
 }
 
 impl BackendConfig {
@@ -167,12 +152,10 @@ impl BackendConfig {
     /// mounts or path mappings.
     pub fn build(&self) -> Result<opendal::Operator, opendal::Error> {
         match self {
-            Self::Ssh {
-                alias,
-                root,
-                python,
-                endpoint,
-            } => crate::ssh::build_ssh_operator(alias, root, python, endpoint.clone()),
+            Self::Unsupported {} => Err(opendal::Error::new(
+                opendal::ErrorKind::ConfigInvalid,
+                "unsupported VFS backend type",
+            )),
             Self::Local { root } => {
                 opendal::Operator::new(opendal::services::Fs::default().root(root))
                     .map(|op| op.finish())
@@ -248,9 +231,6 @@ pub struct MountDefinition {
     /// At most one mount may declare a given domain.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub domain: Option<String>,
-    /// Unix-style defaults and path policies enforced by this mount.
-    #[serde(default)]
-    pub permissions: MountPermissions,
 }
 
 /// Complete declarative mount manifest.
@@ -295,7 +275,7 @@ impl VfsManifest {
                 }
                 continue;
             }
-            // Permission submounts inherit their declared ancestor's domain.
+            // Unnamed submounts inherit their declared ancestor's domain.
             if original.iter().any(|parent| {
                 parent.domain.is_some()
                     && parent.backend == mount.backend
@@ -353,7 +333,6 @@ impl VfsManifest {
                 backend: "default".into(),
                 source: "/".into(),
                 read_only: false,
-                permissions: MountPermissions::default(),
             }],
         }
     }
@@ -384,7 +363,6 @@ struct Mount {
     /// wrapper, which exposes an OpenDAL-style surface). Wrapped in
     /// `Arc` so cloning the outer [`MountedObjectStore`] is cheap.
     backend_op: Arc<opendal::Operator>,
-    ssh_backend: Option<(String, String, Option<crate::SshEndpoint>)>,
 
     /// Whether mutations through this mount are rejected. Read access remains
     /// allowed when true.
@@ -404,12 +382,10 @@ pub struct MountHandle {
     pub definition: MountDefinition,
     pub(crate) backend_op: Arc<opendal::Operator>,
     pub read_only: bool,
-    pub permissions: MountPermissions,
     /// Backend-relative key that `definition.source` maps to inside the
     /// backend operator. Mirrors `Mount::source_prefix`; callers that
     /// dispatch to `backend_op` must prepend this to the virtual suffix.
     pub source_prefix: Path,
-    pub(crate) ssh_backend: Option<(String, String, Option<crate::SshEndpoint>)>,
 }
 
 impl MountHandle {
@@ -436,7 +412,7 @@ fn backend_source_key(config: &BackendConfig, source: &str) -> Result<String, St
     }
 
     match config {
-        BackendConfig::Local { root } | BackendConfig::Ssh { root, .. } => {
+        BackendConfig::Local { root } => {
             let root = lexical_absolute(PathBuf::from(root));
             let source_path = PathBuf::from(trimmed);
             let source_abs = if source_path.is_absolute() {
@@ -455,6 +431,7 @@ fn backend_source_key(config: &BackendConfig, source: &str) -> Result<String, St
                     )
                 })
         }
+        BackendConfig::Unsupported {} => Err("unsupported VFS backend type".into()),
         BackendConfig::S3 { .. } | BackendConfig::Oss { .. } => {
             Ok(trimmed.trim_start_matches('/').to_string())
         }
@@ -482,14 +459,20 @@ fn lexical_absolute(path: PathBuf) -> PathBuf {
     normalized
 }
 
-/// A prefix-routed DataFusion `ObjectStore`.
+fn permission_error(message: String) -> ObjectStoreError {
+    ObjectStoreError::NotSupported {
+        source: message.into(),
+    }
+}
+
+/// A prefix-routed `ObjectStore`.
 ///
 /// Paths are matched against the longest virtual prefix, rewritten to the
-/// backend key, and forwarded to that backend's opendal-backed store.
+/// backend key, and forwarded to that backend's opendal-backed store. Reads
+/// are open; only `read_only` mounts restrict writes.
 #[derive(Clone, Default)]
 pub struct MountedObjectStore {
     mounts: Arc<RwLock<Vec<Mount>>>,
-    principal: VfsPrincipal,
 }
 
 impl MountedObjectStore {
@@ -503,6 +486,10 @@ impl MountedObjectStore {
 
         let mut built_backends: HashMap<String, Arc<opendal::Operator>> = HashMap::new();
         for definition in &manifest.backend {
+            // Retired backends are only an error once a mount needs them.
+            if matches!(definition.config, BackendConfig::Unsupported {}) {
+                continue;
+            }
             let operator =
                 definition
                     .config
@@ -554,18 +541,17 @@ impl MountedObjectStore {
                         path: definition.path.clone(),
                         backend: definition.backend.clone(),
                     })?;
-            // SSH mounts are writable when the operator declares them so:
-            // isolation comes from explicit mount partitions (each mount is
-            // one filesystem domain) plus the permission layer, not from a
-            // blanket read-only rule. Publishing/retained namespaces must
-            // still be declared read_only — consumers (e.g. the compute
-            // catalog's data domains) validate that invariant themselves.
+            // Writability is declared per mount: publishing and retained
+            // namespaces opt into `read_only` explicitly.
             let operator = built_backends
                 .get(&definition.backend)
                 .cloned()
-                .ok_or_else(|| MountError::UnknownBackend {
-                    path: definition.path.clone(),
-                    backend: definition.backend.clone(),
+                .ok_or_else(|| MountError::BuildBackend {
+                    id: definition.backend.clone(),
+                    source: opendal::Error::new(
+                        opendal::ErrorKind::ConfigInvalid,
+                        "unsupported VFS backend type",
+                    ),
                 })?;
             // Share the same operator between the DataFusion-side
             // `store` (which already wraps it as an ObjectStore) and
@@ -593,19 +579,6 @@ impl MountedObjectStore {
                 source_prefix,
                 store,
                 backend_op: operator,
-                ssh_backend: match &backend.config {
-                    BackendConfig::Ssh {
-                        alias,
-                        root,
-                        endpoint,
-                        ..
-                    } => Some((
-                        alias.clone(),
-                        root.trim_end_matches('/').into(),
-                        endpoint.clone(),
-                    )),
-                    _ => None,
-                },
                 read_only: definition.read_only,
                 definition: definition.clone(),
             });
@@ -621,7 +594,6 @@ impl MountedObjectStore {
         });
         Ok(Self {
             mounts: Arc::new(RwLock::new(mounts)),
-            principal: VfsPrincipal::root(),
         })
     }
 
@@ -666,18 +638,8 @@ impl MountedObjectStore {
             definition: m.definition.clone(),
             backend_op: m.backend_op.clone(),
             read_only: m.read_only,
-            permissions: m.definition.permissions.clone(),
             source_prefix: m.source_prefix.clone(),
-            ssh_backend: m.ssh_backend.clone(),
         })
-    }
-
-    /// Return a credential-carrying view of the same mount table.
-    pub fn with_principal(&self, principal: VfsPrincipal) -> Self {
-        Self {
-            mounts: self.mounts.clone(),
-            principal,
-        }
     }
 
     /// Returns a snapshot of every mount's declarative definition, in
@@ -691,8 +653,8 @@ impl MountedObjectStore {
             .collect()
     }
 
-    /// Add a storage namespace to all existing principal-scoped clones.
-    /// Existing paths cannot be rebound or shadowed, including nested mounts.
+    /// Add a storage namespace. Existing paths cannot be rebound or
+    /// shadowed, including nested mounts.
     pub fn add_data_mount(&self, manifest: &VfsManifest) -> Result<(), MountError> {
         let additions = Self::from_manifest(manifest)?;
         let additions = additions
@@ -731,7 +693,7 @@ impl MountedObjectStore {
         Ok(())
     }
 
-    /// Remove exact mount paths from all principal-scoped views.
+    /// Remove exact mount paths.
     pub fn remove_data_mounts(&self, paths: &[String]) -> Result<(), MountError> {
         let mut mounts = self
             .mounts
@@ -765,59 +727,17 @@ impl MountedObjectStore {
         Ok((mount, remote))
     }
 
-    fn authorize(
-        &self,
-        path: &Path,
-        access: VfsAccess,
-        is_directory: bool,
-    ) -> Result<(), ObjectStoreError> {
+    /// The only surviving access rule: read-only mounts reject writes.
+    fn authorize(&self, path: &Path, write: bool) -> Result<(), ObjectStoreError> {
         let mount = self.find(path).ok_or_else(|| not_mounted(path))?;
-        if mount.read_only && access == VfsAccess::Write {
+        if mount.read_only && write {
             return Err(permission_error(format!(
                 "mount '{}' is read-only",
                 mount.definition.path
             )));
         }
-        let relative = mount_relative_path(&mount, path);
-        let segments: Vec<&str> = relative
-            .split('/')
-            .filter(|part| !part.is_empty())
-            .collect();
-        for index in 0..segments.len().saturating_sub(1) {
-            mount
-                .definition
-                .permissions
-                .authorize(
-                    &self.principal,
-                    &segments[..=index].join("/"),
-                    true,
-                    VfsAccess::Execute,
-                )
-                .map_err(|error| permission_error(error.to_string()))?;
-        }
-        mount
-            .definition
-            .permissions
-            .authorize(&self.principal, &relative, is_directory, access)
-            .map_err(|error| permission_error(error.to_string()))
+        Ok(())
     }
-}
-
-fn permission_error(message: String) -> ObjectStoreError {
-    ObjectStoreError::NotSupported {
-        source: message.into(),
-    }
-}
-
-fn mount_relative_path(mount: &Mount, path: &Path) -> String {
-    path.prefix_match(&mount.virtual_prefix)
-        .map(|parts| {
-            parts
-                .map(|part| part.as_ref().to_string())
-                .collect::<Vec<_>>()
-                .join("/")
-        })
-        .unwrap_or_default()
 }
 
 impl fmt::Display for MountedObjectStore {
@@ -849,7 +769,7 @@ impl ObjectStore for MountedObjectStore {
         payload: PutPayload,
         opts: PutOptions,
     ) -> Result<PutResult> {
-        self.authorize(location, VfsAccess::Write, false)?;
+        self.authorize(location, true)?;
         let (mount, remote) = self.resolve(location).map_err(|_| not_mounted(location))?;
         mount.store.put_opts(&remote, payload, opts).await
     }
@@ -859,14 +779,14 @@ impl ObjectStore for MountedObjectStore {
         location: &Path,
         opts: PutMultipartOptions,
     ) -> Result<Box<dyn MultipartUpload>> {
-        self.authorize(location, VfsAccess::Write, false)?;
-        self.authorize(location, VfsAccess::Read, false)?;
+        self.authorize(location, true)?;
+        self.authorize(location, false)?;
         let (mount, remote) = self.resolve(location).map_err(|_| not_mounted(location))?;
         mount.store.put_multipart_opts(&remote, opts).await
     }
 
     async fn get_opts(&self, location: &Path, options: GetOptions) -> Result<GetResult> {
-        self.authorize(location, VfsAccess::Read, false)?;
+        self.authorize(location, false)?;
         let (mount, remote) = self.resolve(location).map_err(|_| not_mounted(location))?;
         let result = mount.store.get_opts(&remote, options).await?;
         let GetResult {
@@ -891,7 +811,7 @@ impl ObjectStore for MountedObjectStore {
         let Some(prefix) = prefix else {
             return futures::stream::iter([Err(not_mounted(&Path::ROOT))]).boxed();
         };
-        if let Err(error) = self.authorize(prefix, VfsAccess::Read, true) {
+        if let Err(error) = self.authorize(prefix, false) {
             return futures::stream::iter([Err(error)]).boxed();
         }
         let Ok((mount, remote)) = self.resolve(prefix) else {
@@ -913,7 +833,7 @@ impl ObjectStore for MountedObjectStore {
                             Ok(location) => {
                                 meta.location = location;
                                 authorization
-                                    .authorize(&meta.location, VfsAccess::Read, false)
+                                    .authorize(&meta.location, false)
                                     .is_ok()
                                     .then_some(Ok(meta))
                             }
@@ -929,7 +849,7 @@ impl ObjectStore for MountedObjectStore {
         let Some(prefix) = prefix else {
             return Err(not_mounted(&Path::ROOT));
         };
-        self.authorize(prefix, VfsAccess::Read, true)
+        self.authorize(prefix, false)
             .map_err(|_| not_mounted(prefix))?;
         let (mount, remote) = self.resolve(prefix).map_err(|_| not_mounted(prefix))?;
         let result = mount.store.list_with_delimiter(Some(&remote)).await?;
@@ -944,7 +864,7 @@ impl ObjectStore for MountedObjectStore {
                     Err(error) => Some(Err(error)),
                     Ok(location) => {
                         meta.location = location;
-                        self.authorize(&meta.location, VfsAccess::Read, false)
+                        self.authorize(&meta.location, false)
                             .is_ok()
                             .then_some(Ok(meta))
                     }
@@ -958,7 +878,7 @@ impl ObjectStore for MountedObjectStore {
                 |location| match remap_location(&location, &source_prefix, &mount_prefix) {
                     Err(error) => Some(Err(error)),
                     Ok(location) => self
-                        .authorize(&location, VfsAccess::Read, true)
+                        .authorize(&location, false)
                         .is_ok()
                         .then_some(Ok(location)),
                 },
@@ -980,7 +900,7 @@ impl ObjectStore for MountedObjectStore {
             .and_then(move |location| {
                 let this = this.clone();
                 async move {
-                    this.authorize(&location, VfsAccess::Write, false)?;
+                    this.authorize(&location, true)?;
                     let (mount, remote) = this
                         .resolve(&location)
                         .map_err(|_| not_mounted(&location))?;
@@ -991,14 +911,9 @@ impl ObjectStore for MountedObjectStore {
             .boxed()
     }
 
-    async fn copy_opts(
-        &self,
-        from: &Path,
-        to: &Path,
-        options: datafusion::object_store::CopyOptions,
-    ) -> Result<()> {
-        self.authorize(to, VfsAccess::Write, false)?;
-        self.authorize(from, VfsAccess::Read, false)?;
+    async fn copy_opts(&self, from: &Path, to: &Path, options: CopyOptions) -> Result<()> {
+        self.authorize(to, true)?;
+        self.authorize(from, false)?;
         let (from_mount, from_remote) = self.resolve(from).map_err(|_| not_mounted(from))?;
         let (to_mount, to_remote) = self.resolve(to).map_err(|_| not_mounted(to))?;
         if !Arc::ptr_eq(&from_mount.store, &to_mount.store) {
@@ -1036,7 +951,7 @@ fn remap_location(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datafusion::object_store::ObjectStoreExt;
+    use object_store::ObjectStoreExt;
 
     #[test]
     fn dynamic_domain_collision_does_not_publish_any_mount() {
@@ -1055,7 +970,7 @@ mod tests {
 
     #[test]
     fn legacy_domain_assignment_is_stable_and_idempotent() {
-        let source = "[[backend]]\nid='local-root'\ntype='local'\nroot='/tmp'\n[[backend]]\nid='shared'\ntype='ssh'\nalias='fixture'\nroot='/share'\n[[mount]]\npath='/'\nbackend='local-root'\nsource='/'\n[[mount]]\npath='/a'\nbackend='shared'\nsource='a'\n[[mount]]\npath='/b'\nbackend='shared'\nsource='b'\n";
+        let source = "[[backend]]\nid='local-root'\ntype='local'\nroot='/tmp'\n[[backend]]\nid='shared'\ntype='s3'\nbucket='fixture'\nregion='us-east-1'\naccess_key_id='dummy'\nsecret_access_key='dummy'\n[[mount]]\npath='/'\nbackend='local-root'\nsource='/'\n[[mount]]\npath='/a'\nbackend='shared'\nsource='a'\n[[mount]]\npath='/b'\nbackend='shared'\nsource='b'\n";
         let mut manifest = VfsManifest::from_toml(source).unwrap();
         let mut reversed = manifest.clone();
         reversed.mount.reverse();
@@ -1099,7 +1014,6 @@ mod tests {
                     backend: "default".into(),
                     source: root.to_string_lossy().to_string(),
                     read_only: false,
-                    permissions: MountPermissions::default(),
                 },
                 MountDefinition {
                     domain: None,
@@ -1107,7 +1021,6 @@ mod tests {
                     backend: "nested".into(),
                     source: nested.join("remote-prefix").to_string_lossy().to_string(),
                     read_only: true,
-                    permissions: MountPermissions::default(),
                 },
             ],
         }
@@ -1190,7 +1103,6 @@ mod tests {
                 backend: "local".into(),
                 source: outside.path().to_string_lossy().to_string(),
                 read_only: true,
-                permissions: MountPermissions::default(),
             }],
         };
         assert!(matches!(
@@ -1212,7 +1124,6 @@ mod tests {
             backend: "default".into(),
             source: "/".into(),
             read_only: false,
-            permissions: MountPermissions::default(),
         };
         let manifest = VfsManifest {
             backend: vec![backend],
@@ -1228,7 +1139,7 @@ mod tests {
 #[cfg(test)]
 mod single_file_tests {
     use super::*;
-    use datafusion::object_store::ObjectStoreExt;
+    use object_store::ObjectStoreExt;
 
     #[tokio::test]
     async fn single_local_file_can_be_mounted_at_virtual_path() {
@@ -1247,7 +1158,6 @@ mod single_file_tests {
                 backend: "local".into(),
                 source: source.to_string_lossy().to_string(),
                 read_only: true,
-                permissions: MountPermissions::default(),
             }],
         };
         let vfs = MountedObjectStore::from_manifest(&manifest).unwrap();
@@ -1268,142 +1178,48 @@ mod single_file_tests {
 }
 
 #[cfg(test)]
-mod datafusion_tests {
+mod unsupported_backend_tests {
     use super::*;
-    use datafusion::execution::object_store::ObjectStoreUrl;
-    use datafusion::prelude::{CsvReadOptions, SessionContext};
 
-    #[tokio::test]
-    async fn datafusion_reads_files_through_vfs_urls() {
-        let root = tempfile::tempdir().unwrap();
-        let manifest = VfsManifest::local_root(root.path().to_string_lossy().to_string());
-        let vfs = MountedObjectStore::from_manifest(&manifest).unwrap();
+    #[test]
+    fn retired_backend_types_parse_but_cannot_be_built_or_mounted() {
+        let parsed = VfsManifest::from_toml(
+            "[[backend]]\nid='old'\ntype='ssh'\nalias='fixture'\nroot='/share'\n",
+        )
+        .unwrap();
+        assert_eq!(parsed.backend[0].config, BackendConfig::Unsupported {});
+        assert!(parsed.backend[0].config.build().is_err());
 
-        let path = Path::parse("/table.csv").unwrap();
-        vfs.put(&path, b"id,value\n1,2\n".to_vec().into())
-            .await
-            .unwrap();
-
-        let ctx = SessionContext::new();
-        ctx.runtime_env().register_object_store(
-            ObjectStoreUrl::parse("vfs://").unwrap().as_ref(),
-            Arc::new(vfs),
-        );
-
-        let df = ctx
-            .read_csv("vfs:///table.csv", CsvReadOptions::default())
-            .await
-            .unwrap();
-        let batches = df.collect().await.unwrap();
-        assert_eq!(batches.iter().map(|b| b.num_rows()).sum::<usize>(), 1);
-    }
-}
-
-#[cfg(test)]
-mod principal_tests {
-    use super::*;
-    use crate::permission::{VfsMode, VfsOwnership, VfsPathRule};
-
-    #[tokio::test]
-    async fn direct_mounted_store_get_head_and_ranges_cannot_bypass_principal() {
-        let root = tempfile::tempdir().unwrap();
-        std::fs::write(root.path().join("input"), b"SYNTHETIC-PRIVATE").unwrap();
-        let mut manifest = VfsManifest::local_root(root.path().to_string_lossy());
-        manifest.mount[0].path = "/secure".into();
-        manifest.mount[0].permissions = MountPermissions::unix(
-            VfsOwnership { uid: 0, gid: 0 },
-            VfsMode::from_bits(0o700),
-            VfsMode::from_bits(0o600),
-            VfsMode::from_bits(0o700),
-        );
-        let operator = MountedObjectStore::from_manifest(&manifest).unwrap();
-        let principal = operator.with_principal(VfsPrincipal::new(12_345, 100));
-        let path = Path::from("secure/input");
-        assert!(operator.get(&path).await.is_ok());
-        assert!(principal.get(&path).await.is_err());
-        assert!(principal.head(&path).await.is_err());
-        assert!(principal.get_range(&path, 0..3).await.is_err());
-        assert!(principal.get_ranges(&path, &[0..3, 3..5]).await.is_err());
-        assert!(
-            principal
-                .list(Some(&Path::from("secure")))
-                .try_collect::<Vec<_>>()
-                .await
-                .is_err()
-        );
-        // A Result used directly as IntoIterator drops its Err. These streams
-        // must carry one error rather than masquerading as an empty listing.
-        for prefix in [None, Some(Path::from("unmounted"))] {
-            assert!(
-                operator
-                    .list(prefix.as_ref())
-                    .try_collect::<Vec<_>>()
-                    .await
-                    .is_err()
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn mounted_listing_filters_denied_entries_and_enforces_ancestor_traversal() {
-        let root = tempfile::tempdir().unwrap();
-        std::fs::create_dir(root.path().join("hidden")).unwrap();
-        std::fs::create_dir(root.path().join("blocked")).unwrap();
-        std::fs::write(root.path().join("public.txt"), b"public toy").unwrap();
-        std::fs::write(root.path().join("hidden/secret.txt"), b"private toy").unwrap();
-        std::fs::write(root.path().join("blocked/input.txt"), b"private toy").unwrap();
-        let mut manifest = VfsManifest::local_root(root.path().to_string_lossy());
-        manifest.mount[0].path = "/data".into();
-        manifest.mount[0].permissions.rules = vec![
-            VfsPathRule::Deny {
-                path: "hidden".into(),
-                access: vec![VfsAccess::Read],
-            },
-            VfsPathRule::Deny {
-                path: "hidden/**".into(),
-                access: vec![VfsAccess::Read],
-            },
-            VfsPathRule::Deny {
-                path: "blocked".into(),
-                access: vec![VfsAccess::Execute],
-            },
-        ];
-        let store = MountedObjectStore::from_manifest(&manifest)
-            .unwrap()
-            .with_principal(VfsPrincipal::new(12_345, 100));
-        let objects = store
-            .list(Some(&Path::from("data")))
-            .try_collect::<Vec<_>>()
-            .await
-            .unwrap();
+        // Listing the retired backend without mounting it keeps the manifest usable;
+        // only a mount that needs it is refused.
+        let mut local = VfsManifest::local_root("/tmp");
+        local.backend.push(BackendDefinition {
+            id: "old".into(),
+            config: BackendConfig::Unsupported {},
+        });
         assert_eq!(
-            objects
-                .iter()
-                .map(|entry| entry.location.to_string())
-                .collect::<Vec<_>>(),
-            vec!["data/public.txt"]
+            MountedObjectStore::from_manifest(&local)
+                .unwrap()
+                .mount_paths(),
+            vec!["/"]
         );
-        let listing = store
-            .list_with_delimiter(Some(&Path::from("data")))
-            .await
-            .unwrap();
-        assert!(
-            !listing
-                .common_prefixes
-                .iter()
-                .any(|path| path.as_ref().contains("hidden"))
-        );
-        assert!(
-            store
-                .get(&Path::from("data/blocked/input.txt"))
-                .await
-                .is_err()
-        );
-        assert!(
-            store
-                .get(&Path::from("data/hidden/secret.txt"))
-                .await
-                .is_err()
-        );
+
+        let mounted = VfsManifest {
+            backend: vec![BackendDefinition {
+                id: "old".into(),
+                config: BackendConfig::Unsupported {},
+            }],
+            mount: vec![MountDefinition {
+                domain: None,
+                path: "/old".into(),
+                backend: "old".into(),
+                source: "/".into(),
+                read_only: true,
+            }],
+        };
+        assert!(matches!(
+            MountedObjectStore::from_manifest(&mounted),
+            Err(MountError::BuildBackend { .. })
+        ));
     }
 }

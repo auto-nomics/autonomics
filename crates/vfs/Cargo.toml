@@ -10,14 +10,10 @@ agentik-core = { path = "../agentik-core" }
 agentik-proc = { path = "../agentik-proc" }
 agentik-sdk = { path = "../agentik-sdk" }
 apply-patch = { path = "../apply-patch" }
-datafusion = { workspace = true }
 async-trait = { workspace = true }
+local-fs = { path = "../local-fs" }
+object_store = "0.13.2"
 opendal.workspace = true
-aes-gcm.workspace = true
-argon2.workspace = true
-totp-rs.workspace = true
-rpassword.workspace = true
-zeroize.workspace = true
 futures = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 thiserror.workspace = true

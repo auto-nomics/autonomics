@@ -17,7 +17,7 @@ pub mod download;
 use std::sync::Arc;
 
 use agentik_core::tools::ToolRegistration;
-use vfs::OpendalFileStorage;
+use local_fs::LocalStore;
 
 pub(crate) use self::helpers::json_err;
 use crate::OpengwasClient;
@@ -45,11 +45,11 @@ mod helpers {
 /// Build [`ToolRegistration`]s for the remaining OpenGWAS tool.
 ///
 /// Pass a shared [`OpengwasClient`] so the tool reuses the same HTTP
-/// connection and SQLite cache, and a shared [`OpendalFileStorage`] for
+/// connection and SQLite cache, and a shared [`LocalStore`] for
 /// file download operations.
 pub fn opengwas_registrations(
     client: Arc<OpengwasClient>,
-    storage: Arc<OpendalFileStorage>,
+    storage: Arc<LocalStore>,
 ) -> Vec<ToolRegistration> {
     use agentik_core::tools::ToolRegistration as R;
     vec![R::from(download::DownloadFilesTool::new(client, storage))]
@@ -64,7 +64,7 @@ mod deregistration_tests {
     /// tool is the file download with no node equivalent.
     #[test]
     fn only_download_files_remains_registered() {
-        let storage = Arc::new(vfs::OpendalFileStorage::new_temp());
+        let storage = Arc::new(LocalStore::new_temp());
         // The registration surface does not depend on authentication.
         let client = Arc::new(crate::OpengwasClient::new_no_auth().unwrap());
         let names: Vec<_> = opengwas_registrations(client, storage)

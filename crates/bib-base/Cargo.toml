@@ -30,7 +30,6 @@ tracing.workspace = true
 uuid = { version = "1.12", features = ["v4"] }
 reqwest = { version = "0.13", features = ["json"] }
 zip = { workspace = true }  # workspace pins deflate-only features
-opendal.workspace = true
 
 # Europe PMC open-access full-text auto-fetch
 europepmc = { path = "../europepmc" }
@@ -49,7 +48,8 @@ sha2 = "0.10"
 quick-xml = { version = "0.38", features = ["serialize"] }
 regex = "1"
 base64 = "0.22"
-vfs = { path = "../vfs" }
+local-fs = { path = "../local-fs" }
+bytes = "1"
 
 # Local PubMed DuckDB mirror (feature `pubmed_local`). Links the **system**
 # DuckDB (Arch: `pacman -S duckdb`) — the bundled engine is 5–20× slower on
@@ -72,3 +72,4 @@ pubmed_local = ["dep:duckdb"]
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["net", "io-util"] }
+tempfile = "3"

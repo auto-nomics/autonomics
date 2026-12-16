@@ -1,4 +1,5 @@
 //! Copy a VFS file into an existing literature record's managed attachments.
+use local_fs::LocalFsError;
 use std::sync::Arc;
 
 use agentik_core::tools::{ToolError, ToolFunction};
@@ -94,7 +95,7 @@ impl LiteratureAttachTool {
                 "filename must be a non-empty basename".into(),
             ));
         }
-        let io_error = |error: vfs::opendal::Error| Error::Unknown(error.to_string());
+        let io_error = |error: LocalFsError| Error::Unknown(error.to_string());
         let length = storage
             .content_length(&input.file_path)
             .await
@@ -132,9 +133,11 @@ impl LiteratureAttachTool {
         }
         let key = uuid::Uuid::new_v4().simple().to_string()[..8].to_uppercase();
         let stored = crate::stored_attachment(&input.article_id, &key, &filename, &bytes)
-            .canonicalized(storage)
-            .map_err(io_error)?;
-        let path = crate::vfs_virtual_path(&stored.path)
+            .canonicalized()
+            .ok_or_else(|| {
+                Error::Unknown("stored file address is not a literature address".into())
+            })?;
+        let path = crate::literature_address(&stored.path)
             .ok_or_else(|| Error::Unknown("invalid managed storage URI".into()))?;
         let fulltext = FullText {
             article_id: input.article_id.clone(),
@@ -169,7 +172,7 @@ impl LiteratureAttachTool {
         match result {
             Ok(Some(_)) => {}
             other => {
-                let _ = storage.delete_object(&path).await;
+                let _ = storage.delete(&path).await;
                 other?;
                 return Err(Error::Unknown("attachment import did not commit".into()));
             }
@@ -190,10 +193,11 @@ impl LiteratureAttachTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::LiteratureFiles;
 
     async fn tool() -> LiteratureAttachTool {
         let mut shared = BibShared::open_in_memory().await.unwrap();
-        shared.file_storage = Some(Arc::new(vfs::OpendalFileStorage::new_temp()));
+        shared.file_storage = Some(Arc::new(LiteratureFiles::new_temp()));
         shared
             .bib
             .upsert_article(&bib_types::Article::new("paper", "Paper"))

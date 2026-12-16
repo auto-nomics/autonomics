@@ -38,7 +38,7 @@ import {
   signOutAcpMcpServer,
   startAcpMcpSignIn,
 } from "./acp-api";
-import { useAcpState } from "./acp-store";
+import { ensureAcpLoaded, useAcpState } from "./acp-store";
 import type {
   DiscoveredMcpServer,
   McpHostList,
@@ -56,9 +56,13 @@ const FILE_SYNC_AGENTS: { id: string; label: string }[] = [
 
 type SecretDraftRow = { key: string; value: string };
 
-export function AcpMcpPanel() {
+export function AcpMcpPanel({ embedded = false }: { embedded?: boolean } = {}) {
   const { t } = useTranslation("acp");
   const acp = useAcpState();
+
+  useEffect(() => {
+    ensureAcpLoaded();
+  }, []);
 
   const [hostList, setHostList] = useState<McpHostList>({
     servers: [],
@@ -300,8 +304,13 @@ export function AcpMcpPanel() {
   return (
     <div className="flex flex-col gap-5" data-testid="acp-mcp-panel">
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs text-muted-foreground">{t("mcp.subtitle")}</p>
+      <div
+        className={cn(
+          "flex flex-wrap items-center gap-2",
+          embedded ? "justify-end" : "justify-between",
+        )}
+      >
+        {!embedded && <p className="text-xs text-muted-foreground">{t("mcp.subtitle")}</p>}
         <div className="flex items-center gap-2">
           <Button
             type="button"

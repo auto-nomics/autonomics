@@ -133,7 +133,7 @@ const mock = http.createServer(async (req, res) => {
   res.end('{"error":"not mocked"}');
 });
 
-const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1428', '--strictPort'], {
+const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1428', '--strictPort', '--bypass-lock'], {
   stdio: ['ignore', 'pipe', 'pipe'],
   env: { ...process.env, AUTONOMICS_HTTP_API_ADDR: `127.0.0.1:${MOCK_PORT}` },
 });
@@ -216,7 +216,7 @@ try {
   await row.getByRole('button', { name: /Delete|删除/ }).click();
   // First click only arms the confirmation.
   await row.getByRole('button', { name: /Confirm|确认/ }).click();
-  await page.getByRole('alert').filter({ hasText: 'still selected by the global default model' }).waitFor({ state: 'visible' });
+  await page.locator('[data-sonner-toast]').filter({ hasText: 'still selected by the global default model' }).waitFor({ state: 'visible' });
   assert.equal(await row.count(), 1, 'a refused delete keeps the group');
   await row.getByRole('button', { name: /Delete|删除/ }).click();
   await row.getByRole('button', { name: /Confirm|确认/ }).click();

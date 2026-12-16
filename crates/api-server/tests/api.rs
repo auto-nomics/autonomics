@@ -1,15 +1,12 @@
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use bib_base::BibShared;
+use bib_base::LiteratureFiles;
 use http_body_util::BodyExt;
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tower::ServiceExt;
-use vfs::{
-    BackendConfig, BackendDefinition, MountDefinition, MountedObjectStore, OpendalFileStorage,
-    VfsManifest,
-};
 
 /// The `filename*=` encoding the server applies (RFC 8187: unreserved
 /// characters stay, every other byte becomes `%XX`).
@@ -195,31 +192,9 @@ async fn bib_article_crud_uses_nested_routes() {
 #[tokio::test]
 async fn bib_upload_preserves_and_serves_the_original_file() {
     let directory = tempfile::tempdir().unwrap();
-    let manifest = VfsManifest {
-        backend: vec![BackendDefinition {
-            id: "literature".to_owned(),
-            config: BackendConfig::local(
-                directory
-                    .path()
-                    .join("literature")
-                    .to_string_lossy()
-                    .to_string(),
-            ),
-        }],
-        mount: vec![MountDefinition {
-            domain: None,
-            path: "/literature".to_owned(),
-            backend: "literature".to_owned(),
-            source: "/".to_owned(),
-            read_only: false,
-            permissions: Default::default(),
-        }],
-    };
-    let vfs = Arc::new(MountedObjectStore::from_manifest(&manifest).unwrap());
-    let file_storage = Arc::new(OpendalFileStorage::with_mounts(
-        directory.path(),
-        vfs.clone(),
-    ));
+    let file_storage = Arc::new(
+        LiteratureFiles::new(directory.path().join("literature")).with_workspace(directory.path()),
+    );
     let shared = BibShared::open_in_memory()
         .await
         .unwrap()
@@ -377,7 +352,7 @@ async fn bib_upload_preserves_and_serves_the_original_file() {
 
 #[tokio::test]
 async fn bib_reextract_resets_and_rewrites_the_text() {
-    let (app, _shared, _directory) = build_app_with_vfs().await;
+    let (app, _shared, _directory) = build_app_with_files().await;
 
     let response = app
         .clone()
@@ -430,7 +405,7 @@ async fn bib_reextract_resets_and_rewrites_the_text() {
 
 #[tokio::test]
 async fn bib_serves_and_cleans_extracted_figures() {
-    let (app, shared, _directory) = build_app_with_vfs().await;
+    let (app, shared, _directory) = build_app_with_files().await;
 
     let response = app
         .clone()
@@ -482,14 +457,14 @@ async fn bib_serves_and_cleans_extracted_figures() {
         .await
         .unwrap();
     let storage = shared.file_storage.as_ref().unwrap();
-    let aaa = bib_base::vfs_virtual_path(&bib_base::attachment_figure_object_path(
+    let aaa = bib_base::literature_address(&bib_base::attachment_figure_object_path(
         article_id,
         &attachment_key,
         "aaa.jpg",
     ))
     .unwrap();
     storage.write_bytes(&aaa, vec![1, 2, 3]).await.unwrap();
-    let bbb = bib_base::vfs_virtual_path(&bib_base::attachment_figure_object_path(
+    let bbb = bib_base::literature_address(&bib_base::attachment_figure_object_path(
         article_id,
         &attachment_key,
         "bbb.png",
@@ -635,7 +610,7 @@ async fn bib_reextract_rejects_non_vfs_sources() {
 
 #[tokio::test]
 async fn bib_upload_stores_original_pdf_bytes_with_application_pdf_mime() {
-    let (app, _shared, _directory) = build_app_with_vfs().await;
+    let (app, _shared, _directory) = build_app_with_files().await;
 
     let response = app
         .clone()
@@ -1195,7 +1170,7 @@ async fn wait_for_extraction(app: &axum::Router, uri: &str) -> serde_json::Value
 
 #[tokio::test]
 async fn bib_upload_accepts_large_files_with_long_unicode_filenames() {
-    let (app, shared, _directory) = build_app_with_vfs().await;
+    let (app, shared, _directory) = build_app_with_files().await;
     let id = "long-filename-upload";
     shared
         .bib
@@ -1306,7 +1281,7 @@ async fn bib_upload_accepts_large_files_with_long_unicode_filenames() {
 
 #[tokio::test]
 async fn bib_supports_multiple_zotero_attachments() {
-    let (app, _shared, _directory) = build_app_with_vfs().await;
+    let (app, _shared, _directory) = build_app_with_files().await;
 
     let response = app
         .clone()
@@ -1573,7 +1548,7 @@ async fn bib_supports_multiple_zotero_attachments() {
 
 #[tokio::test]
 async fn bib_attachment_routes_resolve_a_citekey_like_the_article_route() {
-    let (app, _shared, _directory) = build_app_with_vfs().await;
+    let (app, _shared, _directory) = build_app_with_files().await;
     let create = app
         .clone()
         .oneshot(request(
@@ -1682,33 +1657,11 @@ async fn bib_attachment_routes_resolve_a_citekey_like_the_article_route() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
-async fn build_app_with_vfs() -> (axum::Router, BibShared, tempfile::TempDir) {
+async fn build_app_with_files() -> (axum::Router, BibShared, tempfile::TempDir) {
     let directory = tempfile::tempdir().unwrap();
-    let manifest = VfsManifest {
-        backend: vec![BackendDefinition {
-            id: "literature".to_owned(),
-            config: BackendConfig::local(
-                directory
-                    .path()
-                    .join("literature")
-                    .to_string_lossy()
-                    .to_string(),
-            ),
-        }],
-        mount: vec![MountDefinition {
-            domain: None,
-            path: "/literature".to_owned(),
-            backend: "literature".to_owned(),
-            source: "/".to_owned(),
-            read_only: false,
-            permissions: Default::default(),
-        }],
-    };
-    let vfs = Arc::new(MountedObjectStore::from_manifest(&manifest).unwrap());
-    let file_storage = Arc::new(OpendalFileStorage::with_mounts(
-        directory.path(),
-        vfs.clone(),
-    ));
+    let file_storage = Arc::new(
+        LiteratureFiles::new(directory.path().join("literature")).with_workspace(directory.path()),
+    );
     let shared = BibShared::open_in_memory()
         .await
         .unwrap()
@@ -1721,7 +1674,7 @@ async fn build_app_with_vfs() -> (axum::Router, BibShared, tempfile::TempDir) {
 async fn bib_structured_fulltext_cache_is_attachment_scoped_and_invalidated_on_reextract() {
     use bib_base::zotero_extract::store_structure;
     use bib_types::{Article, FileFormat, FullText, FullTextSource};
-    let (app, shared, _directory) = build_app_with_vfs().await;
+    let (app, shared, _directory) = build_app_with_files().await;
     let id = "doi:10.1000/reading-mode";
     shared
         .bib
@@ -1732,7 +1685,7 @@ async fn bib_structured_fulltext_cache_is_attachment_scoped_and_invalidated_on_r
     let storage = shared.file_storage.as_ref().unwrap();
     storage
         .write_bytes(
-            &bib_base::vfs_virtual_path(&stored.path).unwrap(),
+            &bib_base::literature_address(&stored.path).unwrap(),
             b"source PDF".to_vec(),
         )
         .await
@@ -1824,7 +1777,7 @@ async fn bib_structured_fulltext_cache_is_attachment_scoped_and_invalidated_on_r
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    let path = bib_base::vfs_virtual_path(&bib_base::stored_files::structured_object_path(
+    let path = bib_base::literature_address(&bib_base::stored_files::structured_object_path(
         id,
         Some(&attachment.key),
     ))
@@ -1841,7 +1794,7 @@ async fn bib_structured_fulltext_cache_is_attachment_scoped_and_invalidated_on_r
 #[ignore = "requires Node >=22 and npm ci in tools/zotero-extractor"]
 async fn bib_zotero_migrates_flattened_text_on_reading_mode_open() {
     use bib_types::{Article, FileFormat, FullText, FullTextSource};
-    let (app, shared, _directory) = build_app_with_vfs().await;
+    let (app, shared, _directory) = build_app_with_files().await;
     let id = "doi:10.1000/zotero-migration";
     let bytes =
         include_bytes!("../../../tools/zotero-extractor/test/fixtures/synthetic-list-links.pdf");
@@ -1854,7 +1807,7 @@ async fn bib_zotero_migrates_flattened_text_on_reading_mode_open() {
     let storage = shared.file_storage.as_ref().unwrap();
     storage
         .write_bytes(
-            &bib_base::vfs_virtual_path(&stored.path).unwrap(),
+            &bib_base::literature_address(&stored.path).unwrap(),
             bytes.to_vec(),
         )
         .await
@@ -1904,7 +1857,7 @@ async fn bib_zotero_migrates_flattened_text_on_reading_mode_open() {
             .contains("Synthetic reference links\n\nThe invented sources")
     );
     let key = shared.bib.zotero_attachment(id).await.unwrap().unwrap().key;
-    let path = bib_base::vfs_virtual_path(&bib_base::extracted_attachment_object_path(
+    let path = bib_base::literature_address(&bib_base::extracted_attachment_object_path(
         id,
         &key,
         bib_types::TextFormat::Plain,
@@ -2338,7 +2291,7 @@ async fn inline_pmc_text_is_repaired_for_raw_download_and_attachment_download() 
     let shared = BibShared::open_in_memory()
         .await
         .unwrap()
-        .with_file_storage(Arc::new(OpendalFileStorage::new_temp()));
+        .with_file_storage(Arc::new(LiteratureFiles::new_temp()));
     let db = shared.bib.clone();
     db.upsert_article(&Article::new("legacy-pmc", "PMC paper"))
         .await

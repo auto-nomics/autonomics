@@ -198,11 +198,6 @@
     "skillsGroup": "Skills",
     "commandsGroup": "Commands"
   },
-  "sectionTabs": {
-    "harnesses": "Harnesses",
-    "mcp": "MCP Servers",
-    "skills": "Skills"
-  },
   "mcp": {
     "subtitle": "Host-managed MCP servers shared across external ACP harnesses. Saved headers and OAuth tokens stay sealed in the local vault and are injected only through the loopback relay.",
     "addServer": "Add MCP server",

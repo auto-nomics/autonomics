@@ -14,7 +14,7 @@ autonomics-config = { path = "../config" }
 runtime = { path = "../runtime" }
 text-embedding = { path = "../text-embedding" }
 api-server = { path = "../api-server" }
-wiki = { path = "../wiki", features = ["vfs"] }
+wiki = { path = "../wiki" }
 acp = { path = "../acp", features = ["schema"] }
 bib-base = { path = "../bib-base" }
 bib-types = { path = "../bib-types" }

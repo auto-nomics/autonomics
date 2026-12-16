@@ -20,6 +20,9 @@
 //! `BibShared` is `Clone` and every field is `Arc`-backed, so handing a
 //! clone to each spawned agent is cheap.
 
+use crate::LiteratureFiles;
+use local_fs::LocalStore;
+use manuscript_core::ManuscriptStore;
 use std::sync::Arc;
 
 use tokio::sync::Semaphore;
@@ -96,11 +99,11 @@ pub struct BibShared {
     /// Storage handle for the bibliography library (articles, collections,
     /// fulltexts, annotations, …).
     pub bib: Arc<BibBase>,
-    /// Agent-visible VFS storage used for original full-text files.
+    /// Original full-text files and their derived files.
     ///
-    /// Production hosts attach the same mounted VFS used by agents, while
+    /// Production hosts attach the process-wide literature directory, while
     /// lightweight in-memory callers may omit it.
-    pub file_storage: Option<Arc<vfs::OpendalFileStorage>>,
+    pub file_storage: Option<Arc<LiteratureFiles>>,
     /// Multi-source literature search/fetch gateway.
     ///
     /// Built with the shared `eutils` / `arxiv` / `http` clients below so
@@ -177,18 +180,24 @@ impl BibShared {
         path: impl AsRef<std::path::Path>,
         http_opts: crate::BibHttpOptions,
     ) -> Result<Self> {
-        Self::open_with_vfs(path, http_opts, None).await
+        Self::open_with_storage(path, http_opts, None, None).await
     }
 
-    /// Open manuscript project directories on the shared VFS.
-    pub async fn open_with_vfs(
+    /// Open with explicit file stores.
+    ///
+    /// `workspace` is the directory holding each project's manuscripts (under
+    /// `manuscripts/`); without it they fall back to a `manuscripts-vfs`
+    /// directory next to the database. `files` serves the stored original
+    /// files addressed by `bib.db` rows (see [`LiteratureFiles`]).
+    pub async fn open_with_storage(
         path: impl AsRef<std::path::Path>,
         http_opts: crate::BibHttpOptions,
-        storage: Option<Arc<vfs::OpendalFileStorage>>,
+        workspace: Option<Arc<LocalStore>>,
+        files: Option<Arc<LiteratureFiles>>,
     ) -> Result<Self> {
         let bib = Arc::new(BibBase::open(path.as_ref().to_string_lossy().as_ref()).await?);
-        let manuscripts = Arc::new(if let Some(storage) = storage.as_ref() {
-            manuscript_core::ManuscriptStore::from_storage(storage.clone(), "/manuscripts")
+        let manuscripts = Arc::new(if let Some(storage) = workspace.as_ref() {
+            ManuscriptStore::from_storage(storage.clone(), "/manuscripts")
                 .map_err(|e| crate::Error::Unknown(e.to_string()))?
         } else if path.as_ref() == std::path::Path::new(":memory:") {
             manuscript_core::ManuscriptStore::open_in_memory()
@@ -246,7 +255,7 @@ impl BibShared {
             discovery_sessions: Default::default(),
             search_cancellations: Default::default(),
             bib,
-            file_storage: storage,
+            file_storage: files,
             gateway,
             eutils,
             arxiv,
@@ -336,10 +345,10 @@ impl BibShared {
             .cloned()
     }
 
-    /// Attach the mounted, agent-visible filesystem used to store original
-    /// full-text documents. The handle is normally the process-wide
-    /// [`vfs::OpendalFileStorage`] constructed by the runtime host.
-    pub fn with_file_storage(mut self, file_storage: Arc<vfs::OpendalFileStorage>) -> Self {
+    /// Attach the store for original full-text documents and their derived
+    /// files. The handle is normally the process-wide [`LiteratureFiles`]
+    /// constructed by the runtime host.
+    pub fn with_file_storage(mut self, file_storage: Arc<LiteratureFiles>) -> Self {
         self.file_storage = Some(file_storage);
         self
     }

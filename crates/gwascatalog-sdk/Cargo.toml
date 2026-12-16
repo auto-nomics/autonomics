@@ -11,7 +11,7 @@ agentik-core = { path = "../agentik-core" }
 agentik-proc = { path = "../agentik-proc" }
 agentik-sdk = { path = "../agentik-sdk" }
 async-trait.workspace = true
-vfs = { path = "../vfs" }
+local-fs = { path = "../local-fs" }
 futures = { workspace = true }
 reqwest = { version = "0.13", features = ["json"] }
 serde = { workspace = true }

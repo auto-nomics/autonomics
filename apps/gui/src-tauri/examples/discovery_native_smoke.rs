@@ -248,7 +248,7 @@ fn main() {
         let mut shared = BibShared::open_in_memory()
             .await
             .unwrap()
-            .with_file_storage(Arc::new(vfs::OpendalFileStorage::new_temp()));
+            .with_file_storage(Arc::new(bib_base::LiteratureFiles::new_temp()));
         shared
             .bib
             .upsert_article(&Article::new("native-existing", "Existing library paper"))

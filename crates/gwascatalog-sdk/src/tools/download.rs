@@ -25,8 +25,8 @@ use agentik_core::tools::{ProgressRecord, ToolContext, ToolError, ToolFunction};
 use agentik_proc::tool;
 use agentik_sdk::types::ToolResult as AgentToolResult;
 use async_trait::async_trait;
+use local_fs::LocalStore;
 use serde_json::Value;
-use vfs::OpendalFileStorage;
 
 use crate::client::GwasCatalogClient;
 
@@ -79,7 +79,7 @@ pub struct DownloadSummaryStatsInput {
 
 pub struct DownloadSummaryStatsTool {
     pub(crate) client: Arc<GwasCatalogClient>,
-    pub(crate) storage: Arc<OpendalFileStorage>,
+    pub(crate) storage: Arc<LocalStore>,
 }
 
 #[async_trait]

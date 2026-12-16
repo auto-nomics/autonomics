@@ -2,6 +2,7 @@
 //! resource opened once per process and reused by all agents, plus the
 //! per-agent spawn path and tool assembly.
 
+use local_fs::LocalStore;
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
@@ -23,7 +24,8 @@ use crate::config::RuntimeConfig;
 use crate::error::{Error, Result};
 
 use super::vfs_setup::{
-    BROWSER_DOWNLOAD_VFS_PATH, agent_vfs_principal, browser_download_root, build_vfs,
+    BROWSER_DOWNLOAD_VFS_PATH, browser_download_root, build_vfs, wiki_attachments_root,
+    workspace_root,
 };
 /// Cache of per-agent [`BrowserSession`]s.
 ///
@@ -60,9 +62,16 @@ impl BrowserPool {
 /// Cloning is cheap — every field is `Arc`-backed.
 #[derive(Clone)]
 pub struct SharedInfra {
+    /// Agent-facing mounted filesystem (`vfs` tool group and ACP context
+    /// packs). Bibliography files do not go through it; see
+    /// [`Self::literature_files`].
     pub file_storage: Arc<OpendalFileStorage>,
     /// Unix-style virtual filesystem mounted under `vfs://`.
     pub vfs: Arc<vfs::MountedObjectStore>,
+    /// The agent workspace as a plain directory: downloads and manuscripts.
+    pub workspace: Arc<LocalStore>,
+    /// The bibliography's stored original files and their derived files.
+    pub literature_files: Arc<bib_base::LiteratureFiles>,
     pub storage: Arc<dyn AgentStorage>,
     /// Process-wide RCSB PDB HTTP client shared by every enabled agent.
     pub rcsb: Arc<RcsbClient>,
@@ -142,12 +151,18 @@ impl SharedInfra {
             vfs.clone(),
         ));
 
+        let workspace = Arc::new(LocalStore::new(workspace_root(config)));
+        let literature_files = Arc::new(
+            bib_base::LiteratureFiles::new(config.state_dir.join("literature"))
+                .with_workspace(workspace_root(config)),
+        );
+
         let turso_store = open_agent_storage(config).await?;
         let storage: Arc<dyn AgentStorage> = turso_store.clone();
         let rcsb = Arc::new(RcsbClient::new());
         let memory = open_memory(config).await?;
-        let bib = open_bibliography(config, &file_storage).await?;
-        let wiki = open_wiki(config, &file_storage, storage.clone()).await?;
+        let bib = open_bibliography(config, &workspace, &literature_files).await?;
+        let wiki = open_wiki(config, storage.clone()).await?;
         spawn_wiki_agent_sync(&turso_store, &wiki);
 
         tracing::info!("SharedInfra::open: all infrastructure ready");
@@ -161,13 +176,15 @@ impl SharedInfra {
             .map_err(|error| Error::Other(format!("load resource downloader config: {error}")))?
             .unwrap_or_else(|| config.downloader.clone());
         let resource_downloader = Arc::new(
-            DownloadManager::new(downloader_config, file_storage.clone())
+            DownloadManager::new(downloader_config, workspace.clone())
                 .map_err(|error| Error::Other(format!("open resource downloader: {error}")))?,
         );
 
         Ok(Self {
             file_storage,
             vfs,
+            workspace,
+            literature_files,
             storage,
             rcsb,
             resource_downloader,
@@ -349,10 +366,7 @@ impl SharedInfra {
         use crate::tools::*;
         use agentik_core::tools::ToolRegistration;
 
-        let file_storage = Arc::new(
-            self.file_storage
-                .with_principal(agent_vfs_principal(agent_path.as_str())),
-        );
+        let file_storage = Arc::clone(&self.file_storage);
 
         let mut tools = vec![agentik_shell::tools::registration()];
         tools.extend(resource_downloader::tools::registrations(Arc::clone(
@@ -377,13 +391,13 @@ impl SharedInfra {
 
         tools.extend(vfs::vbash_registrations(file_storage.clone()));
 
-        match opengwas_tools_with_token(file_storage.clone(), None) {
+        match opengwas_tools_with_token(Arc::clone(&self.workspace), None) {
             Ok(t) => tools.extend(t),
             Err(e) => tracing::warn!(error = %e, "OpenGWAS tools disabled"),
         }
 
         tools.extend(opentargets_tools());
-        tools.extend(gwascatalog_tools(file_storage.clone()));
+        tools.extend(gwascatalog_tools(Arc::clone(&self.workspace)));
         tools.extend(chembl_tools());
         tools.extend(rcsb_tools_with_client(self.rcsb.clone()));
         tools.extend(string_tools());
@@ -396,7 +410,7 @@ impl SharedInfra {
             Some(_) => bib_shared,
             None => {
                 let mut shared = (*bib_shared).clone();
-                shared.file_storage = Some(file_storage.clone());
+                shared.file_storage = Some(Arc::clone(&self.literature_files));
                 Arc::new(shared)
             }
         };
@@ -494,7 +508,6 @@ async fn open_agent_storage(config: &RuntimeConfig) -> Result<Arc<TursoAgentStor
 /// agent gets the read tool group.
 async fn open_wiki(
     config: &RuntimeConfig,
-    file_storage: &Arc<OpendalFileStorage>,
     agent_storage: Arc<dyn AgentStorage>,
 ) -> Result<Arc<WikiHandle>> {
     let wiki_db = config.wiki_db_path.clone();
@@ -502,10 +515,7 @@ async fn open_wiki(
         path = %wiki_db.display(),
         "SharedInfra::open: opening wiki knowledge db"
     );
-    let blobs = wiki::storage::vfs_blob::VfsBlobStore::new(
-        file_storage.as_ref().clone(),
-        "wiki-attachments",
-    );
+    let blobs = wiki::storage::local_blob::LocalBlobStore::new(wiki_attachments_root(config));
     let storage =
         wiki::storage::turso_wiki_storage::TursoWikiStorage::open(&wiki_db.to_string_lossy())
             .await
@@ -617,7 +627,8 @@ impl bib_base::library_tools::CurrentPageSource for BrowserPageSource {
 /// that enables bibliography shares this handle and its connection pool.
 async fn open_bibliography(
     config: &RuntimeConfig,
-    file_storage: &Arc<OpendalFileStorage>,
+    workspace: &Arc<LocalStore>,
+    files: &Arc<bib_base::LiteratureFiles>,
 ) -> Result<Arc<bib_base::BibShared>> {
     let bib_db_path = config.bib_db_path.clone();
     tracing::info!(
@@ -625,13 +636,14 @@ async fn open_bibliography(
         bib_db_path.display()
     );
     let bib = Arc::new(
-        bib_base::BibShared::open_with_vfs(
+        bib_base::BibShared::open_with_storage(
             &bib_db_path,
             config.bib_http.clone(),
-            Some(file_storage.clone()),
+            Some(workspace.clone()),
+            Some(files.clone()),
         )
         .await?
-        .with_file_storage(file_storage.clone()),
+        .with_file_storage(files.clone()),
     );
     Ok(bib)
 }

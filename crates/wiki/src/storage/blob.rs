@@ -1,8 +1,8 @@
 //! 附件 blob 的抽象与内存实现。
 //!
 //! wiki 的附件 = sqlite 元数据行(见 [`crate::storage::types`])+ 本
-//! trait 指向的二进制 blob。生产后端是 vfs 挂载存储(feature `vfs`,
-//! 见 [`super::vfs_blob::VfsBlobStore`]);测试用 [`MemoryBlobStore`]。
+//! trait 指向的二进制 blob。生产后端是本地目录
+//! ([`super::local_blob::LocalBlobStore`]);测试用 [`MemoryBlobStore`]。
 
 use std::collections::HashMap;
 use std::sync::Arc;

@@ -9,9 +9,9 @@ pub use citations::{
 };
 pub use git_history::{GIT_DIR, GitChange, GitCommit, GitCommitDetail};
 mod persistence;
+use local_fs::{LocalFsError, LocalStore};
 use std::sync::Arc;
 use uuid::Uuid;
-use vfs::OpendalFileStorage;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -22,7 +22,7 @@ pub enum Error {
     #[error("revision conflict; reload before saving")]
     Conflict,
     #[error(transparent)]
-    Storage(#[from] opendal::Error),
+    Storage(#[from] LocalFsError),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
 }
@@ -97,7 +97,7 @@ pub struct ProjectPatch {
 }
 #[derive(Clone)]
 pub struct ManuscriptStore {
-    storage: Arc<OpendalFileStorage>,
+    storage: Arc<LocalStore>,
     root: String,
     lock: std::sync::Arc<tokio::sync::Mutex<()>>,
     /// (project, asset blob id) → git object, so unchanged assets are not

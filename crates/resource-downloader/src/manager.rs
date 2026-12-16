@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::StreamExt;
-use vfs::OpendalFileStorage;
+use local_fs::LocalStore;
 
 use crate::config::DownloaderConfig;
 use crate::error::{DownloadError, Result};
@@ -69,7 +69,7 @@ impl DownloadRequest {
 #[derive(Clone)]
 pub struct DownloadManager {
     config: DownloaderConfig,
-    storage: Arc<OpendalFileStorage>,
+    storage: Arc<LocalStore>,
     #[cfg(feature = "http")]
     client: reqwest::Client,
     #[cfg(test)]
@@ -78,7 +78,7 @@ pub struct DownloadManager {
 
 impl DownloadManager {
     #[cfg(feature = "http")]
-    pub fn new(config: DownloaderConfig, storage: Arc<OpendalFileStorage>) -> Result<Self> {
+    pub fn new(config: DownloaderConfig, storage: Arc<LocalStore>) -> Result<Self> {
         if config.concurrency == 0 {
             return Err(DownloadError::Denied {
                 resource: "downloader config".to_string(),
@@ -109,10 +109,7 @@ impl DownloadManager {
     /// This is unavailable outside `cargo test`, including test-only feature
     /// combinations used by dependent crates.
     #[cfg(all(test, feature = "http"))]
-    fn new_for_local_http_mock(
-        config: DownloaderConfig,
-        storage: Arc<OpendalFileStorage>,
-    ) -> Result<Self> {
+    fn new_for_local_http_mock(config: DownloaderConfig, storage: Arc<LocalStore>) -> Result<Self> {
         let timeout = Duration::from_secs(config.timeout_secs.max(1));
         let client = reqwest::Client::builder()
             .timeout(timeout)
@@ -135,7 +132,7 @@ impl DownloadManager {
     }
 
     #[cfg(not(feature = "http"))]
-    pub fn new(config: DownloaderConfig, storage: Arc<OpendalFileStorage>) -> Result<Self> {
+    pub fn new(config: DownloaderConfig, storage: Arc<LocalStore>) -> Result<Self> {
         if config.concurrency == 0 {
             return Err(DownloadError::Denied {
                 resource: "downloader config".to_string(),
@@ -310,12 +307,10 @@ impl DownloadManager {
             Ok(_) => Err(DownloadError::DestinationExists {
                 path: destination.to_string(),
             }),
-            Err(error) if error.kind() != opendal::ErrorKind::NotFound => {
-                Err(DownloadError::Write {
-                    path: destination.to_string(),
-                    message: error.to_string(),
-                })
-            }
+            Err(error) if !error.is_not_found() => Err(DownloadError::Write {
+                path: destination.to_string(),
+                message: error.to_string(),
+            }),
             Err(_) => Ok(()),
         }
     }
@@ -510,12 +505,12 @@ impl DownloadManager {
 mod tests {
     use super::*;
 
-    fn storage() -> Arc<OpendalFileStorage> {
-        Arc::new(OpendalFileStorage::new(tempfile::tempdir().unwrap().keep()))
+    fn storage() -> Arc<LocalStore> {
+        Arc::new(LocalStore::new_temp())
     }
 
     #[cfg(feature = "http")]
-    async fn write_file(storage: &OpendalFileStorage, path: &str, bytes: &[u8]) {
+    async fn write_file(storage: &LocalStore, path: &str, bytes: &[u8]) {
         storage.write_bytes(path, bytes.to_vec()).await.unwrap();
     }
 

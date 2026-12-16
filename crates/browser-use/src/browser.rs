@@ -19,6 +19,7 @@
 //! # Ok(()) }
 //! ```
 
+use local_fs::uri;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -53,13 +54,13 @@ const DEFAULT_DOWNLOAD_VFS_PATH: &str = "/browser-downloads";
 /// A download lives in the coordinator's local namespace. Escape only the
 /// filename; retain any escapes already supplied in a canonical prefix.
 fn download_uri(prefix: &str, filename: &str) -> String {
-    let prefix = if vfs::uri::domain(prefix).is_some() {
+    let prefix = if uri::domain(prefix).is_some() {
         prefix.to_owned()
     } else {
-        let path = vfs::uri::virtual_path(prefix).unwrap_or(prefix);
-        format!("local://{}", vfs::uri::encode_path(path.trim_matches('/')))
+        let path = uri::virtual_path(prefix).unwrap_or(prefix);
+        format!("local://{}", uri::encode_path(path.trim_matches('/')))
     };
-    vfs::uri::join_path(&prefix, filename)
+    uri::join_path(&prefix, filename)
 }
 
 static PROFILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);

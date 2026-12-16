@@ -1,17 +1,22 @@
-//! Shared naming helpers for full-text objects in the bibliography VFS.
+//! Shared naming helpers for the bibliography's stored files.
+//!
+//! Every helper builds the address persisted in `bib.db`. The bytes behind
+//! an address are read and written through [`crate::LiteratureFiles`].
 
+use local_fs::uri;
 use sha2::{Digest, Sha256};
 
-/// Canonical local-domain prefix of bibliography object paths.
+use crate::literature_files::LITERATURE_URI_PREFIX;
+
+pub use crate::literature_files::literature_address;
+
+/// Canonical prefix of bibliography file addresses.
 ///
-/// Rows persisted before the domain-address migration keep the legacy
+/// Rows persisted before addresses carried a domain keep the legacy
 /// `vfs://` spelling; every reader accepts both.
 pub const VFS_PREFIX: &str = "local://";
 
-/// Pre-migration spelling, still readable everywhere old rows persist it.
-const LEGACY_VFS_PREFIX: &str = "vfs://";
-
-/// A stable, content-addressed VFS location for an uploaded full text.
+/// A stable, content-addressed location for an uploaded full text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredFulltext {
     pub path: String,
@@ -19,28 +24,24 @@ pub struct StoredFulltext {
 }
 
 impl StoredFulltext {
-    /// Bind a newly named object to its configured filesystem domain before
-    /// persisting the address. This changes no object key or content hash.
-    pub fn canonicalized(
-        mut self,
-        storage: &vfs::OpendalFileStorage,
-    ) -> Result<Self, vfs::opendal::Error> {
-        self.path = storage.canonical_uri(&self.path)?;
-        Ok(self)
+    /// Check that the address can be stored and read back before it is
+    /// persisted. This changes no object key or content hash.
+    pub fn canonicalized(self) -> Option<Self> {
+        crate::literature_files::literature_address(&self.path).map(|_| self)
     }
 }
 
-/// Build a collision-resistant literature object path.
+/// Build a collision-resistant literature file address.
 ///
 /// Including the SHA-256 prefix means replacing a file with different content
 /// never overwrites the object still referenced by the old database row. The
 /// old object can therefore be deleted only after the database commit.
 pub fn stored_fulltext(article_id: &str, filename: &str, content: &[u8]) -> StoredFulltext {
     let file_hash = hex(&Sha256::digest(content));
-    let filename = vfs::uri::encode_path(&stored_filename(filename));
+    let filename = uri::encode_path(&stored_filename(filename));
     let path = format!(
         "{VFS_PREFIX}literature/{}/{file_hash}-{filename}",
-        vfs::uri::encode_path(&encode_component(article_id))
+        uri::encode_path(&encode_component(article_id))
     );
     StoredFulltext { path, file_hash }
 }
@@ -57,29 +58,16 @@ pub fn stored_attachment(
     content: &[u8],
 ) -> StoredFulltext {
     let file_hash = hex(&Sha256::digest(content));
-    let filename = vfs::uri::encode_path(&stored_filename(filename));
+    let filename = uri::encode_path(&stored_filename(filename));
     let path = format!(
         "{VFS_PREFIX}literature/{}/attachments/{}/{file_hash}-{filename}",
-        vfs::uri::encode_path(&encode_component(article_id)),
-        vfs::uri::encode_path(&encode_component(attachment_key)),
+        uri::encode_path(&encode_component(article_id)),
+        uri::encode_path(&encode_component(attachment_key)),
     );
     StoredFulltext { path, file_hash }
 }
 
-/// Convert a bibliography VFS URI back to the virtual path expected by
-/// [`vfs::OpendalFileStorage`].
-pub fn vfs_virtual_path(uri: &str) -> Option<String> {
-    if let Some(domain) = vfs::uri::domain(uri) {
-        if !vfs::uri::valid_domain_name(domain) || matches!(domain, "http" | "https") {
-            return None;
-        }
-        return Some(uri.to_string());
-    }
-    let path = uri.strip_prefix(LEGACY_VFS_PREFIX)?.trim_start_matches('/');
-    (!path.is_empty()).then(|| format!("/{path}"))
-}
-
-/// VFS location of a figure image extracted for `article_id`.
+/// Address of a figure image extracted for `article_id`.
 ///
 /// Unlike [`stored_fulltext`] there is no content-hash prefix: MinerU
 /// derives figure file names from the image content itself, so names are
@@ -87,22 +75,22 @@ pub fn vfs_virtual_path(uri: &str) -> Option<String> {
 pub fn figure_object_path(article_id: &str, name: &str) -> String {
     format!(
         "{VFS_PREFIX}literature/{}/images/{}",
-        vfs::uri::encode_path(&encode_component(article_id)),
-        vfs::uri::encode_path(&encode_component(name))
+        uri::encode_path(&encode_component(article_id)),
+        uri::encode_path(&encode_component(name))
     )
 }
 
-/// VFS location of a figure derived from one attachment item.
+/// Address of a figure derived from one attachment item.
 pub fn attachment_figure_object_path(article_id: &str, attachment_key: &str, name: &str) -> String {
     format!(
         "{VFS_PREFIX}literature/{}/attachments/{}/images/{}",
-        vfs::uri::encode_path(&encode_component(article_id)),
-        vfs::uri::encode_path(&encode_component(attachment_key)),
-        vfs::uri::encode_path(&encode_component(name)),
+        uri::encode_path(&encode_component(article_id)),
+        uri::encode_path(&encode_component(attachment_key)),
+        uri::encode_path(&encode_component(name)),
     )
 }
 
-/// Canonical VFS location for an article's **extracted text** — the
+/// Canonical address of for an article's **extracted text** — the
 /// markdown / plain-text product of the extraction chain, as opposed to
 /// the uploaded original addressed by [`stored_fulltext`].
 ///
@@ -119,7 +107,7 @@ pub fn extracted_object_path(article_id: &str, format: bib_types::TextFormat) ->
     };
     format!(
         "{VFS_PREFIX}literature/{}/extracted/fulltext.{extension}",
-        vfs::uri::encode_path(&encode_component(article_id))
+        uri::encode_path(&encode_component(article_id))
     )
 }
 
@@ -135,8 +123,8 @@ pub fn extracted_attachment_object_path(
     };
     format!(
         "{VFS_PREFIX}literature/{}/attachments/{}/extracted/fulltext.{extension}",
-        vfs::uri::encode_path(&encode_component(article_id)),
-        vfs::uri::encode_path(&encode_component(attachment_key)),
+        uri::encode_path(&encode_component(article_id)),
+        uri::encode_path(&encode_component(attachment_key)),
     )
 }
 
@@ -248,12 +236,12 @@ pub fn structured_object_path(article_id: &str, attachment_key: Option<&str>) ->
     match attachment_key {
         Some(key) => format!(
             "{VFS_PREFIX}literature/{}/attachments/{}/extracted/fulltext.sdt.json",
-            vfs::uri::encode_path(&encode_component(article_id)),
-            vfs::uri::encode_path(&encode_component(key)),
+            uri::encode_path(&encode_component(article_id)),
+            uri::encode_path(&encode_component(key)),
         ),
         None => format!(
             "{VFS_PREFIX}literature/{}/extracted/fulltext.sdt.json",
-            vfs::uri::encode_path(&encode_component(article_id)),
+            uri::encode_path(&encode_component(article_id)),
         ),
     }
 }
@@ -297,35 +285,11 @@ mod tests {
 
     #[test]
     fn canonical_stored_address_preserves_content_identity() {
-        let storage = vfs::OpendalFileStorage::new_temp();
         let original = stored_fulltext("article", "file.txt", b"content");
         let hash = original.file_hash.clone();
-        let original_key = storage.try_resolve_virtual(&original.path).unwrap();
-        let canonical = original.canonicalized(&storage).unwrap();
+        let canonical = original.canonicalized().unwrap();
         assert!(canonical.path.starts_with("local://literature/article/"));
         assert_eq!(canonical.file_hash, hash);
-        assert_eq!(
-            storage.try_resolve_virtual(&canonical.path).unwrap(),
-            original_key
-        );
-    }
-
-    #[test]
-    fn parses_virtual_path() {
-        assert_eq!(
-            vfs_virtual_path("vfs:///literature/a/file.txt"),
-            Some("/literature/a/file.txt".to_owned())
-        );
-        assert_eq!(vfs_virtual_path("europepmc:PMC1"), None);
-        assert_eq!(
-            vfs_virtual_path("ht://literature/a/file.txt"),
-            Some("ht://literature/a/file.txt".to_owned())
-        );
-        assert_eq!(vfs_virtual_path("https://example.org/paper.pdf"), None);
-        assert_eq!(
-            vfs_virtual_path("local://literature/a/file.txt"),
-            Some("local://literature/a/file.txt".to_owned())
-        );
     }
 
     #[test]

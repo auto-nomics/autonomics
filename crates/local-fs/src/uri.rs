@@ -1,13 +1,11 @@
-//! Shared parsing for filesystem-domain addresses and legacy VFS URIs.
+//! Parsing and escaping for filesystem addresses.
 //!
-//! Canonical addresses use `<domain>://path`, such as `local://work/x`
-//! or `ht://share/x`. The mount-aware storage resolver validates the domain,
-//! confines relative components, and chooses the backend. `vfs://` remains
-//! a compatibility spelling for the composite virtual namespace.
-//!
-//! Use `storage_path` to route byte I/O and `domain` to inspect an explicit
-//! placement. `virtual_path` and `is_uri` recognize only the legacy spelling.
-//! Construct canonical public addresses with `OpendalFileStorage::canonical_uri`.
+//! Two spellings appear in persisted records: `<domain>://path` addresses
+//! such as `local://literature/x`, and the older `vfs://` prefix. Both are
+//! identifiers only — the bytes live in a directory owned by the subsystem
+//! that wrote them. [`encode_path`] and [`decode_path`] are the one-layer
+//! percent coding used around such addresses; they refuse encoded
+//! separators so a segment cannot acquire a hidden boundary.
 
 /// The scheme name of the virtual namespace.
 pub const SCHEME: &str = "vfs";
@@ -62,20 +60,6 @@ pub fn join_path(prefix: &str, relative: &str) -> String {
         return format!("{}/{relative}", prefix.trim_end_matches('/'));
     }
     format!("{}/{}", prefix.trim_end_matches('/'), relative)
-}
-
-/// Adapt a VFS domain address to a URL library's path-only representation.
-/// Public domain addresses have no authority: every byte after `://` belongs
-/// to the path. DataFusion's standard URL parser requires a leading path slash
-/// to avoid interpreting the first path segment as a hostname. Escapes are kept
-/// intact, and legacy VFS / native filesystem URLs retain their spelling.
-pub fn datafusion_uri(address: &str) -> String {
-    match split_scheme(address) {
-        Some((domain, rest)) if valid_domain_name(domain) => {
-            format!("{domain}:///{}", rest.trim_start_matches('/'))
-        }
-        _ => address.to_owned(),
-    }
 }
 
 /// Decode a domain path once before traversal and mount checks. Encoded
@@ -209,30 +193,6 @@ mod scheme_tests {
         assert_eq!(join_path("ht://", "a b"), "ht://a%20b");
         assert_eq!(join_path("vfs:///", "a%20b"), "vfs:///a%20b");
         assert_eq!(join_path("/", "a b"), "/a b");
-    }
-
-    #[test]
-    fn double_slash_addresses_adapt_without_changing_keys() {
-        assert_eq!(
-            datafusion_uri("ht://Work%20Files/a%25.csv"),
-            "ht:///Work%20Files/a%25.csv"
-        );
-        assert_eq!(
-            datafusion_uri("ht:///Work%20Files/a%25.csv"),
-            "ht:///Work%20Files/a%25.csv"
-        );
-        assert_eq!(datafusion_uri("local://"), "local:///");
-        assert_eq!(datafusion_uri("vfs:///old.csv"), "vfs:///old.csv");
-        assert_eq!(datafusion_uri("file:///native.csv"), "file:///native.csv");
-        assert_eq!(
-            datafusion_uri("https://example.org/file"),
-            "https://example.org/file"
-        );
-        assert_eq!(join_path("ht:///", "a b"), "ht://a%20b");
-        assert_eq!(
-            join_path("ht:///work%20dir", "a b"),
-            "ht://work%20dir/a%20b"
-        );
     }
 
     #[test]

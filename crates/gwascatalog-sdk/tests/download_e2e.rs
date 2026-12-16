@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use gwascatalog_sdk::client::GwasCatalogClient;
-use vfs::OpendalFileStorage;
+use local_fs::LocalStore;
 
 #[tokio::test]
 #[ignore]
@@ -45,7 +45,7 @@ async fn list_harmonised_directory() {
 #[ignore]
 async fn download_harmonised_meta_yaml() {
     let client = GwasCatalogClient::new();
-    let storage = Arc::new(OpendalFileStorage::new_temp());
+    let storage = Arc::new(LocalStore::new_temp());
 
     // Download just the small meta.yaml file by using the raw client method
     // directly (avoids pulling the full multi-MB .tsv.gz in CI).

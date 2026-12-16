@@ -3,13 +3,13 @@
 use std::sync::Arc;
 
 use gwascatalog_sdk::{GwasCatalogClient, gwascatalog_registrations};
-use vfs::OpendalFileStorage;
+use local_fs::LocalStore;
 
 #[test]
 fn registrations_exclude_migrated_search() {
     let tools = gwascatalog_registrations(
         Arc::new(GwasCatalogClient::new()),
-        Arc::new(OpendalFileStorage::new_temp()),
+        Arc::new(LocalStore::new_temp()),
     );
     assert_eq!(tools.len(), 1, "only download should remain registered");
     assert_eq!(

@@ -44,7 +44,7 @@ const VFS_IMAGE_MAX_COUNT: usize = 4;
         until eof=true. It returns bounded UTF-8 text, not parsed HTML. \
         Use canonical domain://path addresses: local://work/file or ht://share/file; \
         domain:// is the domain root, and all text after :// is a path, not a hostname. \
-        Discover actual domains and permission submounts with mount_list; never infer a domain \
+        Discover actual domains and submounts with mount_list; never infer a domain \
         from the selected compute target. local means the coordinator namespace, not a worker disk. \
         Bare virtual paths and vfs:// are legacy inputs; reuse returned uri/path addresses. \
         Cross-domain cp/mv use explicit src and dst domains. Read-only \
@@ -385,9 +385,6 @@ pub fn vbash_registrations(storage: Arc<OpendalFileStorage>) -> Vec<ToolRegistra
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::permission::{
-        MountPermissions, VfsAccess, VfsMode, VfsOwnership, VfsPathRule, VfsPrincipal,
-    };
     use agentik_sdk::types::ToolResultContent;
 
     /// Helper: create a `VfsBashTool` backed by a temp directory.
@@ -421,79 +418,6 @@ mod tests {
             max_bytes: None,
             source_version: None,
         }
-    }
-
-    #[tokio::test]
-    async fn recursive_tools_hide_denied_paths() {
-        let root = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(root.path().join(".git")).unwrap();
-        std::fs::write(root.path().join(".git").join("HEAD"), "needle\n").unwrap();
-        std::fs::write(root.path().join("README.md"), "safe needle\n").unwrap();
-        let deny_all = |path: &str| VfsPathRule::Deny {
-            path: path.to_string(),
-            access: vec![VfsAccess::Read, VfsAccess::Write, VfsAccess::Execute],
-        };
-        let manifest = crate::VfsManifest {
-            backend: vec![crate::BackendDefinition {
-                id: "secure".into(),
-                config: crate::BackendConfig::local(root.path().to_string_lossy().into_owned()),
-            }],
-            mount: vec![crate::MountDefinition {
-                domain: None,
-                path: "/secure".into(),
-                backend: "secure".into(),
-                source: "/".into(),
-                read_only: false,
-                permissions: MountPermissions::unix(
-                    VfsOwnership { uid: 0, gid: 100 },
-                    VfsMode::from_bits(0o777),
-                    VfsMode::from_bits(0o666),
-                    VfsMode::from_bits(0o777),
-                )
-                .with_rules(vec![
-                    deny_all(".git"),
-                    deny_all(".git/**"),
-                    deny_all("**/.git"),
-                    deny_all("**/.git/**"),
-                ]),
-            }],
-        };
-        let mounts = Arc::new(crate::MountedObjectStore::from_manifest(&manifest).unwrap());
-        let storage = OpendalFileStorage::with_mounts(root.path(), mounts)
-            .with_principal(VfsPrincipal::plugin_developer(10_000));
-        let tool = VfsBashTool {
-            storage: Arc::new(storage),
-        };
-
-        let mut ls = input("ls");
-        ls.path = Some("/secure".into());
-        ls.recursive = Some(true);
-        let rendered = result_json(tool.run(ls).await.unwrap()).to_string();
-        assert!(
-            !rendered.contains(".git"),
-            "ls leaked denied path: {rendered}"
-        );
-
-        let mut grep = input("grep");
-        grep.path = Some("/secure".into());
-        grep.pattern = Some("needle".into());
-        let rendered = result_json(tool.run(grep).await.unwrap()).to_string();
-        assert!(
-            rendered.contains("README.md"),
-            "expected safe match: {rendered}"
-        );
-        assert!(
-            !rendered.contains(".git"),
-            "grep leaked denied path: {rendered}"
-        );
-
-        let mut tree = input("tree");
-        tree.path = Some("/secure".into());
-        let rendered = result_json(tool.run(tree).await.unwrap()).to_string();
-        assert!(
-            !rendered.contains(".git"),
-            "tree leaked denied path: {rendered}"
-        );
     }
 
     #[tokio::test]
@@ -1877,7 +1801,6 @@ mod tests {
                 backend: "local".into(),
                 source: source_link.to_string_lossy().to_string(),
                 read_only: true,
-                permissions: MountPermissions::default(),
             }],
         };
         let mounts = Arc::new(crate::MountedObjectStore::from_manifest(&manifest).unwrap());
@@ -2035,7 +1958,6 @@ mod tests {
                 backend: "default".into(),
                 source: source_dir.to_string_lossy().to_string(),
                 read_only: false,
-                permissions: MountPermissions::default(),
             }],
         };
         let vfs = Arc::new(crate::MountedObjectStore::from_manifest(&manifest).unwrap());
@@ -2070,7 +1992,6 @@ mod tests {
                     backend: "default".into(),
                     source: "/".into(),
                     read_only: false,
-                    permissions: MountPermissions::default(),
                 },
                 MountDefinition {
                     domain: None,
@@ -2078,7 +1999,6 @@ mod tests {
                     backend: "default".into(),
                     source: "source".into(),
                     read_only: true,
-                    permissions: MountPermissions::default(),
                 },
             ],
         };

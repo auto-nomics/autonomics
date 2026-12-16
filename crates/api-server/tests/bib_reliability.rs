@@ -158,7 +158,7 @@ async fn manual_records_support_no_identifier_and_reject_invalid_or_duplicate_in
 
 #[tokio::test]
 async fn attachment_bytes_survive_trash_and_restore_then_are_removed_on_purge() {
-    let storage = std::sync::Arc::new(vfs::OpendalFileStorage::new_temp());
+    let storage = std::sync::Arc::new(bib_base::LiteratureFiles::new_temp());
     let shared = BibShared::open_in_memory()
         .await
         .unwrap()
@@ -216,7 +216,7 @@ async fn attachment_bytes_survive_trash_and_restore_then_are_removed_on_purge() 
             StatusCode::NOT_FOUND
         );
         assert_eq!(
-            bib_base::read_full(&storage, &bib_base::vfs_virtual_path(path).unwrap())
+            bib_base::read_full(&storage, &bib_base::literature_address(path).unwrap())
                 .await
                 .unwrap(),
             contents.as_bytes()
@@ -312,7 +312,7 @@ async fn attachment_bytes_survive_trash_and_restore_then_are_removed_on_purge() 
     );
     for (_, path, _) in stored {
         assert!(
-            bib_base::read_full(&storage, &bib_base::vfs_virtual_path(&path).unwrap())
+            bib_base::read_full(&storage, &bib_base::literature_address(&path).unwrap())
                 .await
                 .is_err()
         );

@@ -240,7 +240,7 @@ fn child_mount_points(storage: &OpendalFileStorage, base: &str) -> Vec<String> {
 
 /// The mount covering `vpath`, if the mount table has one.
 fn covering_handle(storage: &OpendalFileStorage, vpath: &str) -> Option<crate::mount::MountHandle> {
-    use datafusion::object_store::path::Path as DsPath;
+    use object_store::path::Path as DsPath;
     let mounts = storage.mounts.as_ref()?;
     let ds = DsPath::parse(vpath).ok()?;
     mounts.handle_for(&ds)
@@ -329,7 +329,7 @@ pub async fn list(
         if !truncated {
             for mp in &child_mounts {
                 if let Some(mounts) = &storage.mounts {
-                    use datafusion::object_store::path::Path as DsPath;
+                    use object_store::path::Path as DsPath;
                     if let Ok(ds) = DsPath::parse(mp) {
                         if let Some(h) = mounts.handle_for(&ds) {
                             let child_op = (*h.backend_op).clone();
@@ -735,7 +735,6 @@ mod tests {
                     backend: "default".into(),
                     source: "/".into(),
                     read_only: false,
-                    permissions: Default::default(),
                 },
                 crate::MountDefinition {
                     domain: None,
@@ -743,7 +742,6 @@ mod tests {
                     backend: "default".into(),
                     source: "source".into(),
                     read_only: read_only_mount,
-                    permissions: Default::default(),
                 },
             ],
         };

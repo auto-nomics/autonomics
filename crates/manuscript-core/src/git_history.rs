@@ -368,11 +368,12 @@ fn tree_for(
 }
 
 impl ManuscriptStore {
-    /// Where the repository lives on disk; `None` when the VFS is not a local
-    /// directory, in which case the project keeps its per-file history only.
+    /// Where the repository lives on disk; `None` when the path leaves the
+    /// store's root, in which case the project keeps its per-file history only.
     pub(super) fn git_path(&self, project_dir: &str) -> Option<PathBuf> {
         self.storage
-            .local_host_path(&format!("{project_dir}/{GIT_DIR}"))
+            .local_path(&format!("{project_dir}/{GIT_DIR}"))
+            .ok()
     }
 
     fn open_repo(&self, project_dir: &str) -> Result<Repository> {
@@ -793,11 +794,9 @@ mod send_check {
     #[test]
     fn store_futures_are_send() {
         assert_send(|| {
-            let store = ManuscriptStore::from_storage(
-                Arc::new(OpendalFileStorage::new_temp()),
-                "/manuscripts",
-            )
-            .unwrap();
+            let store =
+                ManuscriptStore::from_storage(Arc::new(LocalStore::new_temp()), "/manuscripts")
+                    .unwrap();
             async move {
                 let _ = store.git_restore("p", "c", "s").await;
                 let _ = store.git_log("p", 1).await;

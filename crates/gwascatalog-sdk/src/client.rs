@@ -5,6 +5,7 @@
 //! [`summary_stats`], [`rest`], and [`search`] modules.
 
 use crate::error::{GwasCatalogError, Result};
+use local_fs::LocalStore;
 
 fn env_endpoint(env: &str, fallback: &str) -> String {
     std::env::var(env).unwrap_or_else(|_| fallback.to_string())
@@ -228,14 +229,14 @@ impl GwasCatalogClient {
         Ok(parse_html_links(&html))
     }
 
-    /// Stream-download a file to [`OpendalFileStorage`], calling `on_progress`
+    /// Stream-download a file to [`LocalStore`], calling `on_progress`
     /// with `(bytes_downloaded, total_bytes)` on every chunk.
     ///
     /// Peak memory ≈ chunk size (≈64 KiB), not the full file.
     pub async fn download_stream_to_storage<F>(
         &self,
         url: &str,
-        storage: &vfs::OpendalFileStorage,
+        storage: &LocalStore,
         path: &str,
         mut on_progress: F,
     ) -> Result<u64>

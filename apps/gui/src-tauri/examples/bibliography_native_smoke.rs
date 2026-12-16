@@ -37,7 +37,7 @@ fn main() {
         let shared = bib_base::BibShared::open_in_memory()
             .await
             .unwrap()
-            .with_file_storage(Arc::new(vfs::OpendalFileStorage::new_temp()));
+            .with_file_storage(Arc::new(bib_base::LiteratureFiles::new_temp()));
         let mut article = bib_types::Article::new("native-a", "Native literature evidence");
         article.year = Some(2022);
         article.abstract_text = Some(

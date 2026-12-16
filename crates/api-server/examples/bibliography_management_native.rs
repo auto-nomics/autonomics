@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let storage = Arc::new(vfs::OpendalFileStorage::new_temp());
+    let storage = Arc::new(bib_base::LiteratureFiles::new_temp());
     let shared = BibShared::open_in_memory()
         .await?
         .with_file_storage(storage);

@@ -1,5 +1,7 @@
 //! File-first, attachment-owned imports and lossless repair of legacy inline OA text.
-use crate::stored_files::{extracted_attachment_object_path, stored_attachment, vfs_virtual_path};
+use crate::stored_files::{
+    extracted_attachment_object_path, literature_address, stored_attachment,
+};
 use crate::zotero_model::{self, LINK_MODE_IMPORTED_FILE, NewAttachment};
 use crate::{BibBase, BibShared, Result, actor::BibCommand, bib_base::BibCore, error::Error};
 use bib_types::{ExtractStatus, FileFormat, FullText, FullTextSource, TextFormat};
@@ -164,11 +166,11 @@ pub async fn materialize_legacy(shared: &BibShared, mut ft: FullText) -> Result<
         .map(|s| format!("{s}.txt"))
         .unwrap_or_else(|| "fulltext.txt".into());
     let stored = stored_attachment(&ft.article_id, &key, &filename, text.as_bytes())
-        .canonicalized(storage)
-        .map_err(|e| Error::Unknown(e.to_string()))?;
+        .canonicalized()
+        .ok_or_else(|| Error::Unknown("stored file address is not a literature address".into()))?;
     storage
         .write_bytes(
-            &vfs_virtual_path(&stored.path).unwrap(),
+            &literature_address(&stored.path).unwrap(),
             text.as_bytes().to_vec(),
         )
         .await
@@ -176,7 +178,7 @@ pub async fn materialize_legacy(shared: &BibShared, mut ft: FullText) -> Result<
     let extracted = extracted_attachment_object_path(&ft.article_id, &key, TextFormat::Plain);
     storage
         .write_bytes(
-            &vfs_virtual_path(&extracted).unwrap(),
+            &literature_address(&extracted).unwrap(),
             text.as_bytes().to_vec(),
         )
         .await
@@ -238,11 +240,11 @@ pub async fn store_pdf(
     let key = uuid::Uuid::new_v4().simple().to_string()[..8].to_uppercase();
     let filename = pdf.filename();
     let stored = stored_attachment(article_id, &key, &filename, &pdf.bytes)
-        .canonicalized(storage)
-        .map_err(|e| Error::Unknown(e.to_string()))?;
+        .canonicalized()
+        .ok_or_else(|| Error::Unknown("stored file address is not a literature address".into()))?;
     let size = pdf.bytes.len() as i64;
     storage
-        .write_bytes(&vfs_virtual_path(&stored.path).unwrap(), pdf.bytes)
+        .write_bytes(&literature_address(&stored.path).unwrap(), pdf.bytes)
         .await
         .map_err(|e| Error::Unknown(e.to_string()))?;
     let ft = FullText {

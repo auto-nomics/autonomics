@@ -3,6 +3,7 @@
 //! Storage methods are on [`BibCore`] (the actor-owned implementation)
 //! and reach callers through the [`BibBase`] handle delegators below.
 
+use crate::LiteratureFiles;
 use chrono::Utc;
 use turso::{
     Connection, Value,
@@ -430,7 +431,7 @@ struct AnnotationDraft<'a> {
 /// Input for [`BibCore::add_anchored_annotation`].
 pub struct AnchoredNoteInput {
     /// Storage required to validate PDF source geometry before inserting.
-    pub pdf_storage: Option<std::sync::Arc<vfs::OpendalFileStorage>>,
+    pub pdf_storage: Option<std::sync::Arc<LiteratureFiles>>,
     pub article_id: String,
     /// Verbatim passage from the canonical text the note anchors to.
     pub quote: String,
@@ -841,7 +842,7 @@ mod tests {
                 .is_empty()
         );
         let mut input = anchored_input("A real quote", "note");
-        input.pdf_storage = Some(std::sync::Arc::new(vfs::OpendalFileStorage::new_temp()));
+        input.pdf_storage = Some(std::sync::Arc::new(LiteratureFiles::new_temp()));
         let error = core.add_anchored_annotation(input).await.unwrap_err();
         assert!(
             error.to_string().contains("source map unavailable"),
@@ -861,7 +862,7 @@ mod tests {
         let mut ft = core.get_fulltext("test").await.unwrap().unwrap();
         ft.file_format = FileFormat::Pdf;
         core.upsert_fulltext(&ft).await.unwrap();
-        let storage = std::sync::Arc::new(vfs::OpendalFileStorage::new_temp());
+        let storage = std::sync::Arc::new(LiteratureFiles::new_temp());
         let structure = serde_json::json!({
             "schemaVersion": "1.2.0",
             "metadata": {"processor": {"type": "pdf", "version": 15}, "source": {"hash": "pdf-hash"}},
@@ -875,7 +876,7 @@ mod tests {
             structure,
         };
         let object = crate::stored_files::structured_object_path("test", None);
-        let path = crate::stored_files::vfs_virtual_path(&object).unwrap();
+        let path = crate::stored_files::literature_address(&object).unwrap();
         storage
             .write_bytes(&path, serde_json::to_vec(&cache).unwrap())
             .await

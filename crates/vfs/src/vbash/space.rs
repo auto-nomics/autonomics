@@ -358,7 +358,6 @@ mod tests {
     }
 
     fn mounted(root: &Path, read_only: bool) -> OpendalFileStorage {
-        use crate::permission::{MountPermissions, VfsAccess, VfsPathRule, VfsPrincipal};
         let manifest = crate::VfsManifest {
             backend: vec![crate::BackendDefinition {
                 id: "local".into(),
@@ -370,26 +369,15 @@ mod tests {
                 backend: "local".into(),
                 source: "/".into(),
                 read_only,
-                permissions: MountPermissions::default().with_rules(vec![
-                    VfsPathRule::Deny {
-                        path: "denied".into(),
-                        access: vec![VfsAccess::Read, VfsAccess::Execute],
-                    },
-                    VfsPathRule::Deny {
-                        path: "denied/**".into(),
-                        access: vec![VfsAccess::Read, VfsAccess::Execute],
-                    },
-                ]),
             }],
         };
         let mounts = Arc::new(crate::MountedObjectStore::from_manifest(&manifest).unwrap());
         OpendalFileStorage::with_mounts(root, mounts)
-            .with_principal(VfsPrincipal::plugin_developer(10000))
     }
 
     #[tokio::test]
     #[cfg(target_os = "linux")]
-    async fn df_read_only_mount_is_observable_and_denied_paths_stay_denied() {
+    async fn df_read_only_mount_is_observable_and_root_escape_is_refused() {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir(root.path().join("denied")).unwrap();
         let storage = mounted(root.path(), true);
@@ -397,13 +385,6 @@ mod tests {
         assert_eq!(
             value(op_df(&storage, Some("/mounted")).await.unwrap())["status"],
             "AVAILABLE"
-        );
-        assert_eq!(
-            op_df(&storage, Some("/mounted/denied/child"))
-                .await
-                .unwrap()
-                .is_error,
-            Some(true)
         );
         assert_eq!(
             op_df(&storage, Some("/mounted/../outside"))
@@ -416,18 +397,14 @@ mod tests {
 
     #[tokio::test]
     #[cfg(target_os = "linux")]
-    async fn df_symlink_escape_and_in_mount_denied_alias_are_refused() {
+    async fn df_symlink_escape_is_refused() {
         let root = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
         std::fs::create_dir(root.path().join("denied")).unwrap();
         std::os::unix::fs::symlink(outside.path(), root.path().join("escape")).unwrap();
         std::os::unix::fs::symlink(root.path().join("denied"), root.path().join("alias")).unwrap();
         let storage = mounted(root.path(), false);
-        for path in [
-            "/mounted/escape",
-            "/mounted/escape/new/child",
-            "/mounted/alias",
-        ] {
+        for path in ["/mounted/escape", "/mounted/escape/new/child"] {
             assert_eq!(
                 op_df(&storage, Some(path)).await.unwrap().is_error,
                 Some(true),
@@ -469,7 +446,6 @@ mod tests {
                     backend: "outer".into(),
                     source: "/".into(),
                     read_only: true,
-                    permissions: Default::default(),
                 },
                 crate::MountDefinition {
                     domain: None,
@@ -477,7 +453,6 @@ mod tests {
                     backend: "inner".into(),
                     source: "/".into(),
                     read_only: true,
-                    permissions: Default::default(),
                 },
             ],
         };

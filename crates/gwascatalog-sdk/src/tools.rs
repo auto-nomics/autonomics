@@ -17,7 +17,7 @@ pub mod download;
 use std::sync::Arc;
 
 use agentik_core::tools::ToolRegistration;
-use vfs::OpendalFileStorage;
+use local_fs::LocalStore;
 
 pub(crate) use self::helpers::json_err;
 use crate::client::GwasCatalogClient;
@@ -45,11 +45,11 @@ mod helpers {
 /// Build [`ToolRegistration`]s for the remaining GWAS Catalog tool.
 ///
 /// Pass a shared [`GwasCatalogClient`] so the tool reuses the same HTTP
-/// connection pool, and a shared [`OpendalFileStorage`] for the
+/// connection pool, and a shared [`LocalStore`] for the
 /// summary-statistics file download.
 pub fn gwascatalog_registrations(
     client: Arc<GwasCatalogClient>,
-    storage: Arc<OpendalFileStorage>,
+    storage: Arc<LocalStore>,
 ) -> Vec<ToolRegistration> {
     use agentik_core::tools::ToolRegistration as R;
     vec![R::from(download::DownloadSummaryStatsTool {

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Copy, ExternalLink } from "lucide-react";
+import { toast } from "sonner";
 import { gatewayRequest } from "@/gateway";
 import type { GeminiAuthUrlResponse, GeminiOAuthCapabilities } from "@/types";
 import { Badge } from "@/components/ui/badge";
@@ -55,13 +56,11 @@ export function GeminiOAuthPanel({
   initialProjectId = "",
   onCompleted,
   onCancel,
-  setStatus,
 }: {
   initialOAuthType?: string | null;
   initialProjectId?: string | null;
   onCompleted: () => Promise<void>;
   onCancel: () => void;
-  setStatus: (status: { kind: "ok" | "error"; text: string } | null) => void;
 }) {
   const { t } = useTranslation("system");
   const normalizedInitial: GeminiOAuthType =
@@ -111,9 +110,9 @@ export function GeminiOAuthPanel({
         tier_id: tierId,
       })) as GeminiAuthUrlResponse;
       setAuthSession(response);
-      setStatus({ kind: "ok", text: t("config.gemini.urlGenerated") });
+      toast.info(t("config.gemini.urlGenerated"));
     } catch (cause) {
-      setStatus({ kind: "error", text: String(cause) });
+      toast.error(String(cause));
     } finally {
       setGenerating(false);
     }
@@ -126,7 +125,7 @@ export function GeminiOAuthPanel({
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     } catch {
-      setStatus({ kind: "error", text: t("config.gemini.copyFailed") });
+      toast.error(t("config.gemini.copyFailed"));
     }
   };
 
@@ -134,7 +133,7 @@ export function GeminiOAuthPanel({
     if (!authSession) return;
     const { code, state } = parseCallbackInput(callbackInput);
     if (!code) {
-      setStatus({ kind: "error", text: t("config.gemini.codeRequired") });
+      toast.error(t("config.gemini.codeRequired"));
       return;
     }
     setExchanging(true);
@@ -148,9 +147,9 @@ export function GeminiOAuthPanel({
         project_id: oauthType === "code_assist" && projectId.trim() ? projectId.trim() : null,
       });
       await onCompleted();
-      setStatus({ kind: "ok", text: t("config.gemini.loginSucceeded") });
+      toast.success(t("config.gemini.loginSucceeded"));
     } catch (cause) {
-      setStatus({ kind: "error", text: String(cause) });
+      toast.error(String(cause));
     } finally {
       setExchanging(false);
     }

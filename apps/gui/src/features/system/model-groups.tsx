@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowDown, ArrowUp, Layers, Plus, X } from "lucide-react";
+import { toast } from "sonner";
 import type { ModelGroup, ModelRow, ProviderRow } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,8 +10,6 @@ import { gatewayRequest } from "@/gateway";
 import { cn } from "@/lib/utils";
 import { groupSpec } from "./selection";
 import { SettingsCard, SettingsCardFooter, SettingsEmptyRow, SettingsSection } from "./settings-layout";
-
-export type GroupStatus = { kind: "ok" | "error"; text: string } | null;
 
 /** A group being created or edited. */
 export type GroupDraft = {
@@ -53,7 +52,6 @@ export function ModelGroupsEditor({
   onDraftChange,
   onSaved,
   onSetActive,
-  setStatus,
 }: {
   providers: ProviderRow[];
   models: ModelRow[];
@@ -64,7 +62,6 @@ export function ModelGroupsEditor({
   /** Reloads the catalogue after a create, replace or delete. */
   onSaved: () => Promise<unknown>;
   onSetActive: (spec: string) => Promise<void>;
-  setStatus: (status: GroupStatus) => void;
 }) {
   const { t } = useTranslation("system");
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
@@ -80,9 +77,9 @@ export function ModelGroupsEditor({
       await gatewayRequest(draft.id ? "PUT" : "POST", `/model-config/groups${draft.id ? `/${encodeURIComponent(draft.id)}` : ""}`, body);
       await onSaved();
       onDraftChange(null);
-      setStatus({ kind: "ok", text: draft.id ? t("config.groupSaved", { name: body.name }) : t("config.groupCreated", { name: body.name }) });
+      toast.success(draft.id ? t("config.groupSaved", { name: body.name }) : t("config.groupCreated", { name: body.name }));
     } catch (cause) {
-      setStatus({ kind: "error", text: String(cause) });
+      toast.error(String(cause));
     } finally {
       setSaving(false);
     }
@@ -94,12 +91,12 @@ export function ModelGroupsEditor({
       await gatewayRequest("DELETE", `/model-config/groups/${encodeURIComponent(group.id)}`);
       await onSaved();
       setConfirmDelete(null);
-      setStatus({ kind: "ok", text: t("config.groupDeleted", { name: group.name }) });
+      toast.success(t("config.groupDeleted", { name: group.name }));
     } catch (cause) {
       // A group still selected somewhere is refused; the daemon's message
       // names the references.
       setConfirmDelete(null);
-      setStatus({ kind: "error", text: String(cause) });
+      toast.error(String(cause));
     }
   };
 

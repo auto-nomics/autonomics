@@ -6,10 +6,10 @@ use crate::cli::{
     BibAction, BibArgs, ExportArgs, InfoArgs, ListArgs, ReextractArgs, RequestsArgs, UploadArgs,
 };
 use autonomics_tui::widgets::bibliography::{BibliographyState, BibliographyWidget};
-use bib_base::{stored_fulltext, vfs_virtual_path};
+use bib_base::LiteratureFiles;
+use bib_base::{literature_address, stored_fulltext};
 use crossterm::event::{Event, KeyCode, KeyModifiers};
 use ratatui::prelude::StatefulWidget as _;
-use vfs::OpendalFileStorage;
 
 pub async fn run_bib(bib: BibArgs) -> color_eyre::Result<()> {
     let db_path = bib
@@ -43,7 +43,7 @@ pub async fn run_bib(bib: BibArgs) -> color_eyre::Result<()> {
 
 async fn run_bib_upload(
     db: &bib_base::BibBase,
-    file_storage: &OpendalFileStorage,
+    file_storage: &LiteratureFiles,
     args: UploadArgs,
 ) -> color_eyre::Result<()> {
     // 1. Verify article exists.
@@ -91,15 +91,16 @@ async fn run_bib_upload(
         .as_ref()
         .map_or(0, |text| text.text.chars().count());
 
-    // 5. Store the original in the same VFS used by the runtime and HTTP API.
+    // 5. Store the original in the same literature directory used by the runtime and HTTP API.
     let filename = args
         .pdf
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("upload.txt");
     let stored = stored_fulltext(&args.article_id, filename, &content);
-    let virtual_path = vfs_virtual_path(&stored.path)
-        .ok_or_else(|| color_eyre::eyre::eyre!("stored full-text path is not a VFS path"))?;
+    let virtual_path = literature_address(&stored.path).ok_or_else(|| {
+        color_eyre::eyre::eyre!("stored full-text address is not a literature address")
+    })?;
     file_storage
         .write_bytes(&virtual_path, content.clone())
         .await?;
@@ -127,14 +128,14 @@ async fn run_bib_upload(
     let previous = db.get_fulltext(&args.article_id).await?;
     if let Err(error) = db.upsert_fulltext(&ft).await {
         if previous.as_ref().map(|old| old.file_path.clone()) != Some(ft.file_path.clone()) {
-            let _ = file_storage.delete_object(&virtual_path).await;
+            let _ = file_storage.delete(&virtual_path).await;
         }
         return Err(error.into());
     }
     if let Some(previous) = previous {
         if previous.file_path != ft.file_path {
-            if let Some(old_path) = vfs_virtual_path(&previous.file_path) {
-                let _ = file_storage.delete_object(&old_path).await;
+            if let Some(old_path) = literature_address(&previous.file_path) {
+                let _ = file_storage.delete(&old_path).await;
             }
         }
     }
@@ -174,7 +175,7 @@ async fn run_bib_upload(
 
 async fn run_bib_reextract(
     db: &bib_base::BibBase,
-    file_storage: &OpendalFileStorage,
+    file_storage: &LiteratureFiles,
     args: ReextractArgs,
 ) -> color_eyre::Result<()> {
     let extractor = bib_base::default_extractor(bib_base::BibHttpOptions::default().build_client());

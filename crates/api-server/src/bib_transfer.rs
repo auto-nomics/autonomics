@@ -6,7 +6,9 @@ use axum::{
     routing::{get, post},
 };
 use bib_base::BibShared;
+use bib_base::LiteratureFiles;
 use bib_types::{Article, ExportFormat};
+use local_fs::LocalFsError;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -385,17 +387,19 @@ async fn preserve_merge_assets(
     Ok(())
 }
 async fn copy_optional_asset(
-    storage: &vfs::OpendalFileStorage,
+    storage: &LiteratureFiles,
     from: &str,
     to: &str,
 ) -> Result<Option<Vec<u8>>, (StatusCode, Json<Value>)> {
-    let from = bib_base::vfs_virtual_path(from).ok_or_else(|| bad("Invalid source asset path"))?;
-    let to = bib_base::vfs_virtual_path(to).ok_or_else(|| bad("Invalid destination asset path"))?;
+    let from =
+        bib_base::literature_address(from).ok_or_else(|| bad("Invalid source asset path"))?;
+    let to =
+        bib_base::literature_address(to).ok_or_else(|| bad("Invalid destination asset path"))?;
     match bib_base::read_full(storage, &from).await {
         Ok(bytes) => {
             match storage.write_bytes_if_absent(&to, bytes.clone()).await {
                 Ok(()) => {}
-                Err(error) if error.kind() == opendal::ErrorKind::AlreadyExists => {
+                Err(LocalFsError::AlreadyExists(_)) => {
                     let existing = bib_base::read_full(storage, &to).await.map_err(internal)?;
                     if existing != bytes {
                         return Err((
@@ -410,7 +414,7 @@ async fn copy_optional_asset(
             }
             Ok(Some(bytes))
         }
-        Err(error) if error.kind() == opendal::ErrorKind::NotFound => Ok(None),
+        Err(error) if error.is_not_found() => Ok(None),
         Err(error) => Err(internal(error)),
     }
 }
@@ -420,7 +424,7 @@ mod tests {
     use super::*;
     #[tokio::test]
     async fn merge_copies_derived_assets_and_keeps_original_attachment_bytes() {
-        let storage = Arc::new(vfs::OpendalFileStorage::new_temp());
+        let storage = Arc::new(LiteratureFiles::new_temp());
         let shared = Arc::new(
             BibShared::open_in_memory()
                 .await
@@ -437,7 +441,7 @@ mod tests {
         let raw = "local://literature/source/original.txt";
         storage
             .write_bytes(
-                &bib_base::vfs_virtual_path(raw).unwrap(),
+                &bib_base::literature_address(raw).unwrap(),
                 b"original bytes".to_vec(),
             )
             .await
@@ -469,7 +473,7 @@ mod tests {
         );
         storage
             .write_bytes(
-                &bib_base::vfs_virtual_path(&text_path).unwrap(),
+                &bib_base::literature_address(&text_path).unwrap(),
                 b"![figure](images/plot.png)".to_vec(),
             )
             .await
@@ -489,7 +493,7 @@ mod tests {
             bib_base::attachment_figure_object_path(&source.id, &attachment.key, "plot.png");
         storage
             .write_bytes(
-                &bib_base::vfs_virtual_path(&figure).unwrap(),
+                &bib_base::literature_address(&figure).unwrap(),
                 b"image bytes".to_vec(),
             )
             .await
@@ -524,7 +528,7 @@ mod tests {
             .remove(0);
         assert_eq!(attachment.vfs_path.as_deref(), Some(raw));
         assert_eq!(
-            bib_base::read_full(&storage, &bib_base::vfs_virtual_path(raw).unwrap())
+            bib_base::read_full(&storage, &bib_base::literature_address(raw).unwrap())
                 .await
                 .unwrap(),
             b"original bytes"
@@ -532,7 +536,7 @@ mod tests {
         let moved =
             bib_base::attachment_figure_object_path(&target.id, &attachment.key, "plot.png");
         assert_eq!(
-            bib_base::read_full(&storage, &bib_base::vfs_virtual_path(&moved).unwrap())
+            bib_base::read_full(&storage, &bib_base::literature_address(&moved).unwrap())
                 .await
                 .unwrap(),
             b"image bytes"
@@ -541,7 +545,7 @@ mod tests {
     }
     #[tokio::test]
     async fn merge_asset_collision_never_overwrites_existing_destination() {
-        let storage = vfs::OpendalFileStorage::new_temp();
+        let storage = LiteratureFiles::new_temp();
         storage
             .write_bytes("/literature/source/asset.txt", b"source".to_vec())
             .await

@@ -8,10 +8,12 @@
 use std::sync::Arc;
 
 use agentik_core::tools::ToolRegistration;
+use bib_base::LiteratureFiles;
 use bib_base::{BibBase, LiteratureGateway};
 use chembl::ChEMBLClient;
 use gwascatalog_sdk::GwasCatalogClient;
 use kegg::KeggClient;
+use local_fs::LocalStore;
 use opengwas::OpengwasClient;
 use opentargets::OpenTargetsClient;
 use rcsb::RcsbClient;
@@ -25,18 +27,19 @@ use crate::error::Result;
 ///
 /// Returns [`crate::Error::Opengwas`] if the OpenGWAS client cannot be constructed
 /// (typically because `OPENGWAS_TOKEN` is unset).
-pub fn opengwas_tools(file_storage: Arc<OpendalFileStorage>) -> Result<Vec<ToolRegistration>> {
-    opengwas_tools_with_token(file_storage, None)
+pub fn opengwas_tools(workspace: Arc<LocalStore>) -> Result<Vec<ToolRegistration>> {
+    opengwas_tools_with_token(workspace, None)
 }
 
 /// OpenGWAS tools with an explicit API token. Pass `None` to read from
 /// the `OPENGWAS_TOKEN` env var (same as [`opengwas_tools`]).
+/// Downloaded files land in the `workspace` directory.
 pub fn opengwas_tools_with_token(
-    file_storage: Arc<OpendalFileStorage>,
+    workspace: Arc<LocalStore>,
     token: Option<&str>,
 ) -> Result<Vec<ToolRegistration>> {
     let opengwas = Arc::new(OpengwasClient::new(token)?);
-    Ok(opengwas::opengwas_registrations(opengwas, file_storage))
+    Ok(opengwas::opengwas_registrations(opengwas, workspace))
 }
 
 /// Open Targets Platform tools (target/disease/drug associations, search).
@@ -85,9 +88,10 @@ pub fn kegg_tools() -> Vec<ToolRegistration> {
 /// GWAS Catalog tools (curated studies, associations, EFO traits, SNPs,
 /// unpublished submissions, summary statistics, full summary-stats file
 /// download, and Solr full-text search).
-pub fn gwascatalog_tools(storage: Arc<OpendalFileStorage>) -> Vec<ToolRegistration> {
+/// Downloaded files land in the `workspace` directory.
+pub fn gwascatalog_tools(workspace: Arc<LocalStore>) -> Vec<ToolRegistration> {
     let client = Arc::new(GwasCatalogClient::new());
-    gwascatalog_sdk::gwascatalog_registrations(client, storage)
+    gwascatalog_sdk::gwascatalog_registrations(client, workspace)
 }
 
 /// Default on-disk location for the bibliography database, mirroring the
@@ -111,14 +115,18 @@ pub const DEFAULT_BIB_DB: &str = "bib.db";
 /// `EutilsClient`, `ArxivClient`, `reqwest::Client` and
 /// `EuropePmcClient`, which is fine for one agent but wasteful for
 /// many.
+/// `files` stores the library's original files; `workspace` holds its
+/// manuscript projects.
 pub async fn bib_tools(
     db_path: &str,
-    file_storage: Arc<OpendalFileStorage>,
+    files: Arc<LiteratureFiles>,
+    workspace: Arc<LocalStore>,
 ) -> Result<Vec<ToolRegistration>> {
-    let shared = bib_base::BibShared::open_with_vfs(
+    let shared = bib_base::BibShared::open_with_storage(
         db_path,
-        bib_base::BibHttpOptions::default(),
-        Some(file_storage),
+        Default::default(),
+        Some(workspace),
+        Some(files),
     )
     .await?;
     Ok(bib_base::bib_all_registrations(Arc::new(shared)))
@@ -139,14 +147,15 @@ pub async fn writing_tools(bib_db_path: &str) -> Result<Vec<ToolRegistration>> {
         "/root",
     ))
 }
-async fn writing_tools_with_vfs(
+async fn writing_tools_with_storage(
     bib_db_path: &str,
-    storage: Arc<OpendalFileStorage>,
+    workspace: Arc<LocalStore>,
 ) -> Result<Vec<ToolRegistration>> {
-    let shared = bib_base::BibShared::open_with_vfs(
+    let shared = bib_base::BibShared::open_with_storage(
         bib_db_path,
-        bib_base::BibHttpOptions::default(),
-        Some(storage),
+        Default::default(),
+        Some(workspace),
+        None,
     )
     .await?;
     Ok(crate::manuscript_tools::registrations(
@@ -161,13 +170,15 @@ async fn writing_tools_with_vfs(
 /// config's token overrides.
 pub async fn tool_set_from_config(
     file_storage: Arc<OpendalFileStorage>,
+    workspace: Arc<LocalStore>,
+    files: Arc<LiteratureFiles>,
     config: &RuntimeConfig,
 ) -> Result<Vec<ToolRegistration>> {
     // Filesystem / shell tools — always enabled.
     let mut tools = vfs::vbash_registrations(file_storage.clone());
 
     if config.enable_opengwas {
-        match opengwas_tools_with_token(file_storage.clone(), config.opengwas_token.as_deref()) {
+        match opengwas_tools_with_token(workspace.clone(), config.opengwas_token.as_deref()) {
             Ok(opengwas) => tools.extend(opengwas),
             Err(e) => {
                 eprintln!("[runtime] WARNING: OpenGWAS tools disabled (token error): {e}");
@@ -184,7 +195,7 @@ pub async fn tool_set_from_config(
     }
 
     if config.enable_gwascatalog {
-        tools.extend(gwascatalog_tools(file_storage.clone()));
+        tools.extend(gwascatalog_tools(workspace.clone()));
     }
     if config.enable_string {
         tools.extend(string_tools());
@@ -199,7 +210,13 @@ pub async fn tool_set_from_config(
     }
 
     if config.enable_bibliography {
-        match bib_tools(&config.bib_db_path.to_string_lossy(), file_storage.clone()).await {
+        match bib_tools(
+            &config.bib_db_path.to_string_lossy(),
+            files.clone(),
+            workspace.clone(),
+        )
+        .await
+        {
             Ok(bib) => tools.extend(bib),
             Err(e) => {
                 eprintln!("[runtime] WARNING: bibliography tools disabled: {e}");
@@ -208,7 +225,7 @@ pub async fn tool_set_from_config(
     }
 
     if config.enable_writing {
-        match writing_tools_with_vfs(&config.bib_db_path.to_string_lossy(), file_storage.clone())
+        match writing_tools_with_storage(&config.bib_db_path.to_string_lossy(), workspace.clone())
             .await
         {
             Ok(wt) => tools.extend(wt),

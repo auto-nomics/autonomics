@@ -41,6 +41,7 @@ mod hybrid_search;
 mod legacy_index;
 pub mod library_tools;
 pub mod literature_exploration;
+pub mod literature_files;
 mod local_index;
 pub mod managed_fulltext;
 pub mod manuscript_citations;
@@ -84,6 +85,7 @@ pub use fulltext::{FullTextPage, PendingAttachmentExtraction, PendingExtraction}
 pub use http_options::BibHttpOptions;
 pub use hybrid_search::topic_expression as topic_search_expression;
 pub use library_tools::{bib_all_registrations, bib_read_registrations};
+pub use literature_files::{LiteratureFiles, literature_address};
 pub use mineru::{
     DEFAULT_API_URL as MINERU_DEFAULT_API_URL, MineruExtractor, MineruZipOutput, markdown_from_zip,
 };
@@ -96,7 +98,7 @@ pub use shared::BibShared;
 pub use stored_files::{
     StoredFulltext, VFS_PREFIX, attachment_figure_object_path, extracted_attachment_object_path,
     extracted_object_path, figure_object_path, sanitize_figure_name, scan_image_refs,
-    stored_attachment, stored_extracted_text, stored_fulltext, vfs_virtual_path,
+    stored_attachment, stored_extracted_text, stored_fulltext,
 };
 pub use unified_search::{unified_import, unified_search};
 pub use unified_tools::unified_registrations;

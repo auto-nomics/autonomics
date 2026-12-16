@@ -198,11 +198,6 @@
     "skillsGroup": "技能 (Skills)",
     "commandsGroup": "斜杠命令"
   },
-  "sectionTabs": {
-    "harnesses": "外部 Harness",
-    "mcp": "MCP 服务",
-    "skills": "Skills 技能"
-  },
   "mcp": {
     "subtitle": "宿主机统一托管的 MCP 服务列表，自动分发给各外部 ACP Harness。敏感请求头与 OAuth 令牌加密密封于本地 Vault，仅通过本机回环中继按会话授予最小权限令牌注入。",
     "addServer": "添加 MCP 服务",

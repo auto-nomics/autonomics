@@ -8,10 +8,12 @@ import {
   Database,
   Palette,
   RefreshCw,
+  Server,
   SlidersHorizontal,
+  Sparkles,
   Terminal,
-  X,
 } from "lucide-react";
+import { toast } from "sonner";
 import type {
   AgentRuntimeConfigView,
   AgentRuntimeOverrides,
@@ -32,7 +34,7 @@ import { setThemeMode, type ThemeMode } from "@/lib/theme";
 import { setLanguage } from "@/i18n";
 import { languages } from "@/i18n/languages";
 import { openPalette } from "@/app/workbench/command-registry";
-import { AcpHarnessesView } from "@/features/acp";
+import { AcpHarnessesView, AcpMcpPanel, AcpSkillsPanel } from "@/features/acp";
 import { GeminiOAuthPanel } from "./gemini-oauth-panel";
 import { GroupDraft, ModelGroupsEditor } from "./model-groups";
 import { selectedGroup } from "./selection";
@@ -50,7 +52,6 @@ import {
 
 type Catalog = StateSnapshot["model_catalog"];
 type DisplaySettings = StateSnapshot["display_settings"];
-type Status = { kind: "ok" | "error"; text: string } | null;
 
 type SettingsTabId =
   | "general"
@@ -58,7 +59,9 @@ type SettingsTabId =
   | "models"
   | "agent"
   | "embedding"
-  | "acp";
+  | "acp"
+  | "acp-mcp"
+  | "acp-skills";
 
 function normalizeSettingsTab(tab?: string): SettingsTabId {
   switch (tab) {
@@ -68,7 +71,13 @@ function normalizeSettingsTab(tab?: string): SettingsTabId {
     case "agent":
     case "embedding":
     case "acp":
+    case "acp-mcp":
+    case "acp-skills":
       return tab;
+    case "mcp":
+      return "acp-mcp";
+    case "skills":
+      return "acp-skills";
     case "settings":
       return "appearance";
     default:
@@ -182,7 +191,6 @@ export function ConfigView({
   const [modelForm, setModelForm] = useState<CustomModelDraft | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [catalogBusy, setCatalogBusy] = useState<string | null>(null);
-  const [status, setStatus] = useState<Status>(null);
   const [runtimeSaving, setRuntimeSaving] = useState(false);
   const [embeddingSaving, setEmbeddingSaving] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -263,7 +271,7 @@ export function ConfigView({
   const saveProvider = async (providerName: string) => {
     const provider = catalog.providers.find((item) => item.name === providerName);
     if (!provider) return;
-    setStatus({ kind: "ok", text: t("config.savingCredentials") });
+    const toastId = toast.loading(t("config.savingCredentials"));
     try {
       await gatewayRequest("PUT", "/model-config/provider", {
         name: providerName,
@@ -273,9 +281,9 @@ export function ConfigView({
       });
       await refreshCatalog();
       setCredentialProvider("");
-      setStatus({ kind: "ok", text: t("config.savedCredentials", { provider: providerName }) });
+      toast.success(t("config.savedCredentials", { provider: providerName }), { id: toastId });
     } catch (cause) {
-      setStatus({ kind: "error", text: String(cause) });
+      toast.error(String(cause), { id: toastId });
     }
   };
 
@@ -286,17 +294,23 @@ export function ConfigView({
     const maxOutput = Number(modelForm.max_output_tokens);
     const inputPrice = Number(modelForm.input_token_price);
     const outputPrice = Number(modelForm.output_token_price);
-    if (!modelName) return setStatus({ kind: "error", text: t("config.modelNameRequired") });
+    if (!modelName) {
+      toast.error(t("config.modelNameRequired"));
+      return;
+    }
     if (!Number.isSafeInteger(contextLength) || contextLength <= 0) {
-      return setStatus({ kind: "error", text: t("config.contextLengthPositive") });
+      toast.error(t("config.contextLengthPositive"));
+      return;
     }
     if (!Number.isSafeInteger(maxOutput) || maxOutput <= 0) {
-      return setStatus({ kind: "error", text: t("config.maxOutputPositive") });
+      toast.error(t("config.maxOutputPositive"));
+      return;
     }
     if (![inputPrice, outputPrice].every((value) => Number.isFinite(value) && value >= 0)) {
-      return setStatus({ kind: "error", text: t("config.pricesNonNegative") });
+      toast.error(t("config.pricesNonNegative"));
+      return;
     }
-    setStatus({ kind: "ok", text: t("config.savingModel") });
+    const toastId = toast.loading(t("config.savingModel"));
     try {
       await gatewayRequest("PUT", "/model-config/model", {
         provider_name: modelForm.provider_name,
@@ -314,14 +328,14 @@ export function ConfigView({
       });
       await refreshCatalog();
       setModelForm(null);
-      setStatus({
-        kind: "ok",
-        text: modelForm.original_model_name
+      toast.success(
+        modelForm.original_model_name
           ? t("config.modelUpdated", { provider: modelForm.provider_name, model: modelName })
           : t("config.modelAdded", { provider: modelForm.provider_name, model: modelName }),
-      });
+        { id: toastId },
+      );
     } catch (cause) {
-      setStatus({ kind: "error", text: String(cause) });
+      toast.error(String(cause), { id: toastId });
     }
   };
 
@@ -335,9 +349,9 @@ export function ConfigView({
       );
       await refreshCatalog();
       setConfirmDelete(null);
-      setStatus({ kind: "ok", text: t("config.deletedModel", { spec }) });
+      toast.success(t("config.deletedModel", { spec }));
     } catch (cause) {
-      setStatus({ kind: "error", text: String(cause) });
+      toast.error(String(cause));
     }
   };
 
@@ -347,25 +361,24 @@ export function ConfigView({
       await gatewayRequest("PUT", "/model-config/active-model", { spec });
       await refreshCatalog();
     } catch (cause) {
-      setStatus({ kind: "error", text: String(cause) });
+      toast.error(String(cause));
     }
   };
 
   const fetchCatalog = async (provider: ProviderRow) => {
     setCatalogBusy(provider.name);
-    setStatus({ kind: "ok", text: t("config.fetchingCatalog", { provider: provider.name }) });
+    const toastId = toast.loading(t("config.fetchingCatalog", { provider: provider.name }));
     try {
       await gatewayRequest(
         "POST",
         `/model-config/providers/${encodeURIComponent(provider.name)}/catalog`,
         { base_url: provider.base_url },
       );
-      setStatus({
-        kind: "ok",
-        text: t("config.fetchingCatalogDaemon", { provider: provider.name }),
+      toast.success(t("config.fetchingCatalogDaemon", { provider: provider.name }), {
+        id: toastId,
       });
     } catch (cause) {
-      setStatus({ kind: "error", text: String(cause) });
+      toast.error(String(cause), { id: toastId });
     } finally {
       setCatalogBusy(null);
     }
@@ -380,9 +393,9 @@ export function ConfigView({
       })) as AgentRuntimeConfigView;
       setRuntime(response.runtime);
       setEffective(response.effective);
-      setStatus({ kind: "ok", text: t("config.agentRuntimeSaved") });
+      toast.success(t("config.agentRuntimeSaved"));
     } catch (cause) {
-      setStatus({ kind: "error", text: String(cause) });
+      toast.error(String(cause));
     } finally {
       setRuntimeSaving(false);
     }
@@ -395,7 +408,7 @@ export function ConfigView({
       await gatewayRequest("PUT", "/settings", { key, value: value ? "1" : "0" });
     } catch (cause) {
       setDisplay((current) => ({ ...current, [key]: previous }));
-      setStatus({ kind: "error", text: String(cause) });
+      toast.error(String(cause));
     }
   };
 
@@ -404,9 +417,9 @@ export function ConfigView({
     try {
       const response = await gatewayRequest("PUT", "/embedding-config", { config: embedding });
       setEmbedding(response.config ?? embedding);
-      setStatus({ kind: "ok", text: t("config.embeddingSaved") });
+      toast.success(t("config.embeddingSaved"));
     } catch (cause) {
-      setStatus({ kind: "error", text: String(cause) });
+      toast.error(String(cause));
     } finally {
       setEmbeddingSaving(false);
     }
@@ -415,10 +428,10 @@ export function ConfigView({
   const chatgptLogin = async () => {
     try {
       const response = await gatewayRequest("POST", "/model-config/chatgpt/login");
-      setStatus({ kind: "ok", text: t("config.authorizeInBrowser", { url: response.url }) });
+      toast.info(t("config.authorizeInBrowser", { url: response.url }));
       window.open(response.url, "_blank", "noopener");
     } catch (cause) {
-      setStatus({ kind: "error", text: String(cause) });
+      toast.error(String(cause));
     }
   };
 
@@ -426,12 +439,10 @@ export function ConfigView({
     try {
       const response = await gatewayRequest("POST", "/model-config/chatgpt/refresh");
       await refreshCatalog();
-      setStatus({
-        kind: response.refreshed ? "ok" : "error",
-        text: response.refreshed ? t("config.tokenRefreshed") : t("config.tokenRefreshNotNeeded"),
-      });
+      if (response.refreshed) toast.success(t("config.tokenRefreshed"));
+      else toast.info(t("config.tokenRefreshNotNeeded"));
     } catch (cause) {
-      setStatus({ kind: "error", text: String(cause) });
+      toast.error(String(cause));
     }
   };
 
@@ -439,12 +450,10 @@ export function ConfigView({
     try {
       const response = await gatewayRequest("POST", "/model-config/gemini/refresh");
       await refreshCatalog();
-      setStatus({
-        kind: response.refreshed ? "ok" : "error",
-        text: response.refreshed ? t("config.tokenRefreshed") : t("config.tokenRefreshNotNeeded"),
-      });
+      if (response.refreshed) toast.success(t("config.tokenRefreshed"));
+      else toast.info(t("config.tokenRefreshNotNeeded"));
     } catch (cause) {
-      setStatus({ kind: "error", text: String(cause) });
+      toast.error(String(cause));
     }
   };
 
@@ -599,7 +608,25 @@ export function ConfigView({
         sectionLabel: t("config.tabs.acpHarnesses"),
         title: t("config.tabs.acpHarnesses"),
         description: t("config.acpHint"),
-        keywords: "acp harness external agent claude codex registry probe mcp 外部 agent",
+        keywords: "acp harness external agent claude codex registry probe 外部 agent",
+      },
+      {
+        id: "acp.mcp",
+        tab: "acp-mcp",
+        tabLabel: t("config.tabs.acpMcp"),
+        sectionLabel: t("config.tabs.acpMcp"),
+        title: t("config.tabs.acpMcp"),
+        description: t("config.acpMcpHint"),
+        keywords: "acp mcp server stdio http sse oauth vault relay 服务 工具",
+      },
+      {
+        id: "acp.skills",
+        tab: "acp-skills",
+        tabLabel: t("config.tabs.acpSkills"),
+        sectionLabel: t("config.tabs.acpSkills"),
+        title: t("config.tabs.acpSkills"),
+        description: t("config.acpSkillsHint"),
+        keywords: "acp skill skills github install harness 技能 安装",
       },
     ];
 
@@ -705,6 +732,18 @@ export function ConfigView({
             icon: <Terminal />,
             keywords: tabKeywords("acp", "acp harness external claude codex registry 外部"),
           },
+          {
+            id: "acp-mcp",
+            label: t("config.tabs.acpMcp"),
+            icon: <Server />,
+            keywords: tabKeywords("acp-mcp", "acp mcp servers stdio http sse oauth relay 服务"),
+          },
+          {
+            id: "acp-skills",
+            label: t("config.tabs.acpSkills"),
+            icon: <Sparkles />,
+            keywords: tabKeywords("acp-skills", "acp skills skill github install 技能"),
+          },
         ],
       },
     ];
@@ -760,29 +799,9 @@ export function ConfigView({
   };
 
   const searching = searchQuery.trim().length > 0;
-  const isWideTab = !searching && activeTab === "acp";
-
-  const statusBanner = status ? (
-    <div
-      role={status.kind === "error" ? "alert" : "status"}
-      className={cn(
-        "flex items-start justify-between gap-3 rounded-xl border bg-card px-4 py-3 text-sm",
-        status.kind === "ok"
-          ? "border-primary/40 text-foreground"
-          : "border-destructive/40 text-destructive",
-      )}
-    >
-      <span className="min-w-0 break-words">{status.text}</span>
-      <button
-        type="button"
-        aria-label={t("config.dismissNotification")}
-        className="shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground"
-        onClick={() => setStatus(null)}
-      >
-        <X className="size-4" />
-      </button>
-    </div>
-  ) : null;
+  const isWideTab =
+    !searching &&
+    (activeTab === "acp" || activeTab === "acp-mcp" || activeTab === "acp-skills");
 
   return (
     <SettingsShell
@@ -798,7 +817,6 @@ export function ConfigView({
       viewportLabel={t("config.title")}
       viewportRef={viewportRef}
       wide={isWideTab}
-      headerSlot={statusBanner}
     >
       {loading && (
         <SettingsCard>
@@ -864,9 +882,7 @@ export function ConfigView({
                 variant="secondary"
                 className="border border-border/60"
                 onClick={() =>
-                  void loadAll(activeAgent).then(() =>
-                    setStatus({ kind: "ok", text: t("config.configReloaded") }),
-                  )
+                  void loadAll(activeAgent).then(() => toast.success(t("config.configReloaded")))
                 }
               >
                 <RefreshCw /> {t("config.reload")}
@@ -995,8 +1011,8 @@ export function ConfigView({
                 className="border border-border/60"
                 onClick={() =>
                   void refreshCatalog()
-                    .then(() => setStatus({ kind: "ok", text: t("config.catalogRefreshed") }))
-                    .catch((cause) => setStatus({ kind: "error", text: String(cause) }))
+                    .then(() => toast.success(t("config.catalogRefreshed")))
+                    .catch((cause) => toast.error(String(cause)))
                 }
               >
                 <RefreshCw /> {t("config.refreshCatalog")}
@@ -1013,7 +1029,6 @@ export function ConfigView({
             onDraftChange={setGroupDraft}
             onSaved={refreshCatalog}
             onSetActive={setActiveModel}
-            setStatus={setStatus}
           />
 
           <SettingsSection
@@ -1267,7 +1282,6 @@ export function ConfigView({
                                     setGeminiOAuthOpen(false);
                                   }}
                                   onCancel={() => setGeminiOAuthOpen(false)}
-                                  setStatus={setStatus}
                                 />
                               )}
                             </div>
@@ -1633,6 +1647,28 @@ export function ConfigView({
             description={t("config.acpHint")}
           >
             <AcpHarnessesView embedded />
+          </SettingsSection>
+        </div>
+      )}
+
+      {!loading && !error && !searching && activeTab === "acp-mcp" && (
+        <div data-settings-block="acp-mcp">
+          <SettingsSection
+            heading={t("config.tabs.acpMcp")}
+            description={t("config.acpMcpHint")}
+          >
+            <AcpMcpPanel embedded />
+          </SettingsSection>
+        </div>
+      )}
+
+      {!loading && !error && !searching && activeTab === "acp-skills" && (
+        <div data-settings-block="acp-skills">
+          <SettingsSection
+            heading={t("config.tabs.acpSkills")}
+            description={t("config.acpSkillsHint")}
+          >
+            <AcpSkillsPanel />
           </SettingsSection>
         </div>
       )}

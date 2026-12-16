@@ -27,6 +27,7 @@
 //! | `bib_read_figure`           | Read a figure image out of stored full text.             |
 //! | `bib_export`                | Render citation formats and write them to the agent VFS. |
 
+use crate::LiteratureFiles;
 use std::sync::Arc;
 
 use crate::shared::BibShared;
@@ -1307,7 +1308,7 @@ pub struct BibAddNoteInput {
 
 pub struct BibAddNoteTool {
     pub bib: Arc<BibBase>,
-    pub storage: Option<Arc<vfs::OpendalFileStorage>>,
+    pub storage: Option<Arc<LiteratureFiles>>,
 }
 
 #[async_trait]
@@ -1638,7 +1639,7 @@ pub struct BibExportInput {
 
 pub struct BibExportTool {
     pub bib: Arc<BibBase>,
-    pub storage: Arc<vfs::OpendalFileStorage>,
+    pub storage: Arc<LiteratureFiles>,
 }
 
 #[async_trait]
@@ -1728,7 +1729,7 @@ pub struct BibReadFigureInput {
 /// still register the tool set; calling it there reports a clear error.
 pub struct BibReadFigureTool {
     pub bib: Arc<BibBase>,
-    pub storage: Option<Arc<vfs::OpendalFileStorage>>,
+    pub storage: Option<Arc<LiteratureFiles>>,
 }
 
 #[async_trait]
@@ -1790,13 +1791,13 @@ impl ToolFunction for BibReadFigureTool {
             }
             None => crate::stored_files::figure_object_path(&fulltext.article_id, &name),
         };
-        let path = crate::stored_files::vfs_virtual_path(&object).ok_or_else(|| {
+        let path = crate::stored_files::literature_address(&object).ok_or_else(|| {
             ToolError::ExecutionFailed {
                 source: "figure object path is not VFS-addressable".into(),
             }
         })?;
         let length = storage.content_length(&path).await.map_err(|error| {
-            if error.kind() == opendal::ErrorKind::NotFound {
+            if error.is_not_found() {
                 ToolError::ExecutionFailed {
                     source: format!(
                         "figure '{name}' not found — copy the exact name from the markdown's \
@@ -1856,7 +1857,7 @@ impl ToolFunction for BibReadFigureTool {
 /// / `bib_export` / etc.) remain tools; the agent invokes them as before.
 pub fn bib_library_registrations(
     bib: Arc<BibBase>,
-    file_storage: Arc<vfs::OpendalFileStorage>,
+    file_storage: Arc<LiteratureFiles>,
 ) -> Vec<ToolRegistration> {
     use agentik_core::tools::ToolRegistration as R;
     vec![
@@ -1897,10 +1898,10 @@ pub fn bib_library_registrations(
 ///
 /// ```no_run
 /// # use std::sync::Arc;
-/// # use bib_base::{BibShared, bib_all_registrations};
+/// # use bib_base::{BibShared, LiteratureFiles, bib_all_registrations};
 /// # async fn example() {
 /// let shared = BibShared::open_in_memory().await.unwrap()
-///     .with_file_storage(Arc::new(vfs::OpendalFileStorage::new_temp()));
+///     .with_file_storage(Arc::new(LiteratureFiles::new_temp()));
 /// let tools = bib_all_registrations(Arc::new(shared));
 /// # }
 /// ```
@@ -1933,7 +1934,7 @@ pub fn bib_all_registrations(shared: Arc<BibShared>) -> Vec<ToolRegistration> {
     let file_storage = shared.file_storage.clone().unwrap_or_else(|| {
         // A host that never attached storage still gets the read-only tools;
         // only export/figure writes would target an ephemeral VFS.
-        Arc::new(vfs::OpendalFileStorage::new_temp())
+        Arc::new(LiteratureFiles::new_temp())
     });
     // Literature *retrieval* now flows through the DAG evidence channel
     // (source_literature / source_literature_fetch / citation-graph nodes);
@@ -2319,9 +2320,9 @@ async fn archive_page_attachment(
     }
     let key = uuid::Uuid::new_v4().simple().to_string()[..8].to_uppercase();
     let stored = crate::stored_attachment(article_id, &key, &filename, &bytes)
-        .canonicalized(storage)
-        .map_err(|e| Error::Unknown(e.to_string()))?;
-    let path = crate::vfs_virtual_path(&stored.path)
+        .canonicalized()
+        .ok_or_else(|| Error::Unknown("stored file address is not a literature address".into()))?;
+    let path = crate::literature_address(&stored.path)
         .ok_or_else(|| Error::Unknown("invalid managed storage URI".into()))?;
     let fulltext = FullText {
         article_id: article_id.to_owned(),
@@ -2365,7 +2366,7 @@ async fn archive_page_attachment(
     match result {
         Ok(Some(_)) => {}
         other => {
-            let _ = storage.delete_object(&path).await;
+            let _ = storage.delete(&path).await;
             other?;
             return Err(Error::Unknown("attachment import did not commit".into()));
         }
@@ -2486,7 +2487,7 @@ mod tests {
     #[tokio::test]
     async fn test_export_writes_bibtex_to_vfs() {
         let (bib, _) = seed_one_article().await;
-        let storage = Arc::new(vfs::OpendalFileStorage::new_temp());
+        let storage = Arc::new(LiteratureFiles::new_temp());
         let tool = BibExportTool {
             bib,
             storage: storage.clone(),
@@ -2527,7 +2528,7 @@ mod tests {
         let bib = Arc::new(BibBase::open_in_memory().await.unwrap());
         let tool = BibExportTool {
             bib,
-            storage: Arc::new(vfs::OpendalFileStorage::new_temp()),
+            storage: Arc::new(LiteratureFiles::new_temp()),
         };
 
         let input = BibExportInput {
@@ -2940,13 +2941,10 @@ mod tests {
 
     // ── bib_read_figure ──────────────────────────────────────────────────
 
-    async fn figure_tool_with_seeded_storage() -> (
-        BibReadFigureTool,
-        Arc<BibBase>,
-        Arc<vfs::OpendalFileStorage>,
-    ) {
+    async fn figure_tool_with_seeded_storage()
+    -> (BibReadFigureTool, Arc<BibBase>, Arc<LiteratureFiles>) {
         let bib = Arc::new(BibBase::open_in_memory().await.unwrap());
-        let storage = Arc::new(vfs::OpendalFileStorage::new_temp());
+        let storage = Arc::new(LiteratureFiles::new_temp());
         let article = bib_types::Article::new("doi:10.1/figure-tool", "Figure tool test");
         bib.upsert_article(&article).await.unwrap();
         // A full-text row must exist before its extraction outcome can be
@@ -2983,7 +2981,7 @@ mod tests {
             .unwrap()
             .attachment_key
             .unwrap();
-        let path = crate::stored_files::vfs_virtual_path(
+        let path = crate::stored_files::literature_address(
             &crate::stored_files::attachment_figure_object_path(
                 &article.id,
                 &attachment_key,

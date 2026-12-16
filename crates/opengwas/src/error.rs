@@ -1,3 +1,4 @@
+use local_fs::LocalFsError;
 use thiserror::Error;
 
 /// Errors produced by the OpenGWAS client.
@@ -31,7 +32,7 @@ pub enum OpengwasError {
     Io(#[from] std::io::Error),
 
     #[error("storage error: {0}")]
-    Storage(#[from] vfs::opendal::Error),
+    Storage(#[from] LocalFsError),
 }
 
 /// Result alias for OpenGWAS operations.

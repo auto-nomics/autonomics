@@ -266,12 +266,12 @@ impl Api {
                 &filename,
                 body(i, slot).as_bytes(),
             );
-            if let Some(path) = bib_base::stored_files::vfs_virtual_path(&raw.path) {
+            if let Some(path) = bib_base::stored_files::literature_address(&raw.path) {
                 self.shared
                     .file_storage
                     .as_ref()
                     .ok_or("fixture VFS missing")?
-                    .delete_object(&path)
+                    .delete(&path)
                     .await?;
             }
             self.recreated.fetch_add(1, Ordering::Relaxed);
@@ -391,7 +391,7 @@ async fn main() -> Result<()> {
     } else {
         std::fs::create_dir(root)?;
     }
-    let storage = Arc::new(vfs::OpendalFileStorage::new(root.join("vfs")));
+    let storage = Arc::new(bib_base::LiteratureFiles::new(root.join("vfs")));
     let shared = BibShared::open(root.join("library.db"))
         .await?
         .with_file_storage(storage);

@@ -139,6 +139,19 @@ try {
     if (path === "/storage/agents") return route.fulfill({ json: [] });
     if (path === "/gateway/status") return route.fulfill({ json: { running: true } });
     if (path === "/acp/overview") return route.fulfill({ json: { harnesses: [], presets: [], sessions: [] } });
+    if (path === "/acp/presets" || path === "/acp/harnesses" || path === "/acp/sessions") {
+      return route.fulfill({ json: [] });
+    }
+    if (path === "/acp/mcp/servers") {
+      return route.fulfill({ json: { servers: [], agent_files: {}, agent_problems: {} } });
+    }
+    if (path === "/acp/mcp/servers/discovered") return route.fulfill({ json: [] });
+    if (path === "/acp/skills") {
+      return route.fulfill({ json: { skills: [], sources: [], scanned_at: 0 } });
+    }
+    if (path === "/acp/skills/providers" || path === "/acp/skills/installed") {
+      return route.fulfill({ json: [] });
+    }
     return route.fulfill({ status: 404, json: { error: `not mocked: ${path}` } });
   });
 
@@ -155,6 +168,11 @@ try {
   }
   assert.equal(await shell.getByRole("tab", { name: "Models" }).getAttribute("aria-selected"), "true");
   await shell.getByRole("heading", { name: "Providers" }).waitFor();
+
+  // Refresh catalog uses the unified Sonner toast instead of an inline banner inside SettingsShell.
+  await shell.getByRole("button", { name: "Refresh catalog" }).click();
+  await page.locator("[data-sonner-toast]").filter({ hasText: "Catalog refreshed" }).waitFor();
+  assert.equal(await shell.getByRole("status").count(), 0);
 
   const viewport = page.getByLabel("Configuration", { exact: true });
   const dims = await viewport.evaluate((el) => ({ client: el.clientHeight, scroll: el.scrollHeight }));
@@ -192,9 +210,20 @@ try {
   await shell.getByLabel("Language").selectOption("zh");
   await shell.getByText("选项", { exact: true }).waitFor();
 
-  // 5. ACP Harnesses page mounts inside Settings cleanly.
+  // 5. ACP Harnesses, MCP Servers, and Skills mount as independent sidebar tabs inside Settings.
   await shell.getByRole("tab", { name: "ACP Harness" }).click();
-  await shell.locator('[data-settings-block="acp"]').waitFor();
+  const acpBlock = shell.locator('[data-settings-block="acp"]');
+  await acpBlock.waitFor();
+  assert.equal(await acpBlock.getByRole("button", { name: "MCP 服务", exact: true }).count(), 0);
+  assert.equal(await acpBlock.getByRole("button", { name: "Skills 技能", exact: true }).count(), 0);
+
+  await shell.getByRole("tab", { name: "MCP 服务" }).click();
+  await shell.locator('[data-settings-block="acp-mcp"]').waitFor();
+  await shell.getByTestId("acp-mcp-panel").waitFor();
+
+  await shell.getByRole("tab", { name: "Skills 技能" }).click();
+  await shell.locator('[data-settings-block="acp-skills"]').waitFor();
+  await shell.getByTestId("acp-skills-panel").waitFor();
 
   // 6. Narrow viewport has no horizontal overflow.
   await page.setViewportSize({ width: 390, height: 844 });

@@ -1,0 +1,21 @@
+[package]
+name = "local-fs"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+description = "Sandboxed local-directory file primitives for domain asset stores."
+license.workspace = true
+
+[dependencies]
+tokio = { workspace = true, features = ["fs", "io-util"] }
+thiserror.workspace = true
+tempfile = "3.27.0"
+bytes = "1"
+futures.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["time"] }
+
+[lints]
+workspace = true

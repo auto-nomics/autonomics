@@ -28,16 +28,27 @@ pub(super) fn wiki_attachments_root(config: &RuntimeConfig) -> std::path::PathBu
     config.state_dir.join("wiki-attachments")
 }
 
-/// Build the bibliography VFS without opening agent or writing-system storage.
+/// The agent workspace directory: where downloads, manuscripts and other
+/// working files live.
 ///
-/// CLI commands use this to ensure they follow exactly the same
-/// `state_dir/vfs.toml` mount rules as `SharedInfra`.
-pub fn bibliography_file_storage(config: &RuntimeConfig) -> Result<Arc<vfs::OpendalFileStorage>> {
-    let vfs = Arc::new(build_vfs(config)?);
-    Ok(Arc::new(vfs::OpendalFileStorage::with_mounts(
-        &config.data_dir,
-        vfs.clone(),
-    )))
+/// A `storage-layout-v1` marker in the state directory moves the workspace
+/// to `state_dir/data`; without it the configured `data_dir` is used as is.
+pub fn workspace_root(config: &RuntimeConfig) -> std::path::PathBuf {
+    if config.state_dir.join("storage-layout-v1").is_file() {
+        config.state_dir.join("data")
+    } else {
+        config.data_dir.clone()
+    }
+}
+
+/// Open the bibliography's stored files without opening agent or
+/// writing-system storage. CLI commands use this, so they see exactly the
+/// same files as [`crate::host::SharedInfra`].
+pub fn bibliography_file_storage(config: &RuntimeConfig) -> Result<Arc<bib_base::LiteratureFiles>> {
+    Ok(Arc::new(
+        bib_base::LiteratureFiles::new(config.state_dir.join("literature"))
+            .with_workspace(workspace_root(config)),
+    ))
 }
 pub(super) fn build_vfs(config: &RuntimeConfig) -> Result<MountedObjectStore> {
     let state = load_or_create_vfs_manifest(config)?;
@@ -45,19 +56,6 @@ pub(super) fn build_vfs(config: &RuntimeConfig) -> Result<MountedObjectStore> {
     MountedObjectStore::from_manifest(&manifest).map_err(|e| Error::Other(e.to_string()))
 }
 
-/// Map an agent path to a stable, non-root Unix identity.
-///
-/// All agents initially receive the plugin-developer group; kind-specific
-/// group membership can replace this deterministic mapping later.
-pub(super) fn agent_vfs_principal(agent_path: &str) -> vfs::permission::VfsPrincipal {
-    let mut hash = 0xcbf29ce484222325_u64;
-    for byte in agent_path.as_bytes() {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x100000001b3);
-    }
-    let uid = 10_000_u32 + u32::try_from(hash % 55_536).unwrap_or_default();
-    vfs::permission::VfsPrincipal::plugin_developer(uid)
-}
 struct VfsManifestState {
     manifest: VfsManifest,
 }
@@ -215,13 +213,8 @@ fn default_vfs_manifest(config: &RuntimeConfig) -> VfsManifest {
         domain: Some("local".into()),
         path: "/".into(),
         backend: "default".into(),
-        source: if config.state_dir.join("storage-layout-v1").is_file() {
-            config.state_dir.join("data").display().to_string()
-        } else {
-            config.data_dir.display().to_string()
-        },
+        source: workspace_root(config).display().to_string(),
         read_only: false,
-        permissions: Default::default(),
     }];
     let literature_root = config.state_dir.join("literature");
     backend.push(BackendDefinition {
@@ -234,7 +227,6 @@ fn default_vfs_manifest(config: &RuntimeConfig) -> VfsManifest {
         backend: "literature".into(),
         source: "/".into(),
         read_only: false,
-        permissions: Default::default(),
     });
     let browser_download_root = browser_download_root(config);
     backend.push(BackendDefinition {
@@ -247,7 +239,6 @@ fn default_vfs_manifest(config: &RuntimeConfig) -> VfsManifest {
         backend: "browser-downloads".into(),
         source: "/".into(),
         read_only: false,
-        permissions: Default::default(),
     });
     backend.push(BackendDefinition {
         id: "wiki-attachments".into(),
@@ -261,29 +252,7 @@ fn default_vfs_manifest(config: &RuntimeConfig) -> VfsManifest {
         backend: "wiki-attachments".into(),
         source: "/".into(),
         read_only: false,
-        permissions: Default::default(),
     });
-
-    if let (Ok(bucket), Ok(ak), Ok(sk)) = (
-        std::env::var("OSS_BUCKET"),
-        std::env::var("OSS_ACCESS_KEY_ID"),
-        std::env::var("OSS_SECRET_ACCESS_KEY"),
-    ) {
-        let endpoint =
-            std::env::var("OSS_ENDPOINT").unwrap_or_else(|_| "oss-cn-beijing.aliyuncs.com".into());
-        backend.push(BackendDefinition {
-            id: "oss-prod".into(),
-            config: vfs::BackendConfig::oss(bucket, endpoint, ak, sk),
-        });
-        mount.push(MountDefinition {
-            domain: Some("oss".into()),
-            path: "/data/oss".into(),
-            backend: "oss-prod".into(),
-            source: "/".into(),
-            read_only: true,
-            permissions: Default::default(),
-        });
-    }
 
     VfsManifest { backend, mount }
 }
@@ -323,7 +292,6 @@ fn ensure_literature_mount(manifest: &mut VfsManifest, config: &RuntimeConfig) -
         backend: backend_id,
         source: "/".into(),
         read_only: false,
-        permissions: Default::default(),
     });
     true
 }
@@ -356,7 +324,6 @@ fn ensure_local_dir_mount(
             backend: backend_id,
             source: "/".into(),
             read_only: false,
-            permissions: Default::default(),
         });
         return Ok(true);
     };
@@ -454,7 +421,7 @@ mod vfs_tests {
         config.state_dir = dir.path().to_path_buf();
         config.data_dir = dir.path().join("data");
         let path = dir.path().join("vfs.toml");
-        let source = "[operator]\nlabel='preserved'\n[[backend]]\nid='shared'\ntype='ssh'\nalias='fixture'\nroot='/share'\ncustom='backend-extension'\n[[mount]]\npath='/cluster'\nbackend='shared'\nsource='/'\nread_only=true\ncustom='mount-extension'\n[catalog]\nrepository='owner/index'\n";
+        let source = "[operator]\nlabel='preserved'\n[[backend]]\nid='shared'\ntype='s3'\nbucket='fixture'\nregion='us-east-1'\naccess_key_id='dummy'\nsecret_access_key='dummy'\ncustom='backend-extension'\n[[mount]]\npath='/cluster'\nbackend='shared'\nsource='/'\nread_only=true\ncustom='mount-extension'\n[catalog]\nrepository='owner/index'\n";
         std::fs::write(&path, source).unwrap();
         let first = load_or_create_vfs_manifest(&config).unwrap();
         assert_eq!(
@@ -572,7 +539,6 @@ mod literature_mount_tests {
                 backend: "default".into(),
                 source: "/".into(),
                 read_only: false,
-                permissions: Default::default(),
             }],
         }
     }
@@ -650,19 +616,15 @@ mod literature_mount_tests {
     }
 
     #[tokio::test]
-    async fn wiki_blob_prefix_resolves_onto_dedicated_mount() {
-        // 端到端:VfsBlobStore 的 `wiki-attachments/<key>` 前缀经挂载表
-        // 落到 state_dir 独立目录,不进根挂载工作区。
+    async fn wiki_blobs_land_in_their_own_state_dir_directory() {
+        // 端到端:LocalBlobStore 直写 state_dir/wiki-attachments,
+        // 不经过根挂载工作区,工作区清理动不到附件。
         let state = tempfile::tempdir().unwrap();
         let mut config = RuntimeConfig::default();
         config.state_dir = state.path().to_path_buf();
         config.data_dir = state.path().join("data");
 
-        let mut manifest = default_vfs_manifest(&config);
-        ensure_wiki_attachments_mount(&mut manifest, &config).unwrap();
-        let mounts = Arc::new(MountedObjectStore::from_manifest(&manifest).unwrap());
-        let storage = vfs::OpendalFileStorage::with_mounts(&config.data_dir, mounts);
-        let blobs = wiki::storage::vfs_blob::VfsBlobStore::new(storage, "wiki-attachments");
+        let blobs = wiki::storage::local_blob::LocalBlobStore::new(wiki_attachments_root(&config));
         use wiki::storage::blob::BlobStore as _;
 
         blobs

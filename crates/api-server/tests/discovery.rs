@@ -387,7 +387,7 @@ async fn fulltext_jobs_reuse_durable_attachments_and_survive_session_deletion() 
     let mut shared = BibShared::open_in_memory()
         .await
         .unwrap()
-        .with_file_storage(Arc::new(vfs::OpendalFileStorage::new_temp()));
+        .with_file_storage(Arc::new(bib_base::LiteratureFiles::new_temp()));
     let mut article = Article::new("existing-pdf", "Existing PDF");
     article.identifiers.push(Identifier::doi("10.1000/one"));
     shared.bib.upsert_article(&article).await.unwrap();
@@ -524,7 +524,7 @@ async fn fulltext_preflight_rejects_missing_storage_and_full_queue_before_metada
     );
     assert_eq!(bib.article_count().await.unwrap(), 0);
     let app = api_server::api_router_with_auth(
-        shared.with_file_storage(Arc::new(vfs::OpendalFileStorage::new_temp())),
+        shared.with_file_storage(Arc::new(bib_base::LiteratureFiles::new_temp())),
         wiki_handle().await,
         Some("fixture-token".into()),
     );

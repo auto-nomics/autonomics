@@ -49,7 +49,6 @@ export function SettingsShell({
   viewportLabel,
   viewportRef,
   wide = false,
-  headerSlot,
   children,
 }: {
   groups: SettingsNavGroup[];
@@ -64,7 +63,6 @@ export function SettingsShell({
   viewportLabel: string;
   viewportRef?: React.RefObject<HTMLDivElement | null>;
   wide?: boolean;
-  headerSlot?: ReactNode;
   children: ReactNode;
 }) {
   const [containerWidth, setContainerWidth] = useState<number>(() =>
@@ -295,7 +293,6 @@ export function SettingsShell({
             wide ? "max-w-[960px]" : "max-w-[780px]",
           )}
         >
-          {headerSlot}
           {children}
         </div>
       </ScrollArea>

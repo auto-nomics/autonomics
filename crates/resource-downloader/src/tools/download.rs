@@ -177,18 +177,12 @@ mod tests {
     use super::*;
     use crate::config::DownloaderConfig;
     use crate::policy::DownloadPolicy;
-    use vfs::OpendalFileStorage;
+    use local_fs::LocalStore;
 
     fn manager() -> Arc<DownloadManager> {
         let mut config = DownloaderConfig::default();
         config.policy = DownloadPolicy::allow_https("example.com", "/");
-        Arc::new(
-            DownloadManager::new(
-                config,
-                Arc::new(OpendalFileStorage::new(tempfile::tempdir().unwrap().keep())),
-            )
-            .unwrap(),
-        )
+        Arc::new(DownloadManager::new(config, Arc::new(LocalStore::new_temp())).unwrap())
     }
 
     #[test]

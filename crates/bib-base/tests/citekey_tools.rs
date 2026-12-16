@@ -113,7 +113,7 @@ async fn literature_import_manual_dedupes_and_assigns_citekey() {
     use bib_base::library_tools::{LiteratureImportManualInput, LiteratureImportManualTool};
 
     let mut shared = bib_base::BibShared::open_in_memory().await.unwrap();
-    shared.file_storage = Some(std::sync::Arc::new(vfs::OpendalFileStorage::new_temp()));
+    shared.file_storage = Some(std::sync::Arc::new(bib_base::LiteratureFiles::new_temp()));
     let tool = LiteratureImportManualTool {
         shared: std::sync::Arc::new(shared),
         page: None,
@@ -207,7 +207,7 @@ async fn manual_import_archives_current_page_html_as_attachment() {
     use bib_base::library_tools::LiteratureImportManualInput;
 
     let mut shared = bib_base::BibShared::open_in_memory().await.unwrap();
-    shared.file_storage = Some(std::sync::Arc::new(vfs::OpendalFileStorage::new_temp()));
+    shared.file_storage = Some(std::sync::Arc::new(bib_base::LiteratureFiles::new_temp()));
     let tool = bib_base::library_tools::LiteratureImportManualTool {
         shared: std::sync::Arc::new(shared.clone()),
         page: Some(std::sync::Arc::new(FakePage)),

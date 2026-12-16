@@ -7,30 +7,24 @@ use std::time::SystemTime;
 
 use bytes::Bytes;
 use chrono::{TimeZone, Utc};
-use datafusion::execution::object_store::ObjectStoreUrl;
-use datafusion::object_store::Error as ObjectStoreError;
-use datafusion::object_store::{
+use futures::stream::BoxStream;
+use futures::{Stream, StreamExt, TryStreamExt};
+use object_store::Error as ObjectStoreError;
+use object_store::{
     Attributes, CopyMode, CopyOptions, GetOptions, GetRange, GetResult, GetResultPayload,
     ListResult, MultipartUpload, ObjectMeta, ObjectStore, PutMultipartOptions, PutOptions,
     PutPayload, PutResult, UploadPart, path::Path,
 };
-use datafusion::prelude::SessionContext;
-use futures::stream::BoxStream;
-use futures::{Stream, StreamExt, TryStreamExt};
 use opendal::Operator;
 use opendal::services::Fs;
 use tempfile::TempDir;
 
-use crate::authorized::{AuthorizedMountPolicy, AuthorizedOperatorConfig, authorize_operator};
-use crate::permission::{VfsAccess, VfsPrincipal};
 use crate::{MountHandle, MountedObjectStore};
 
 #[derive(Clone)]
 pub struct OpendalFileStorage {
     op: Operator,
     pub mounts: Option<Arc<MountedObjectStore>>,
-    principal: VfsPrincipal,
-    domain_scope: Option<(String, String)>,
     path_locks: Arc<PathLocks>,
     /// Keeps the temp directory alive until this storage is dropped.
     _temp_guard: Arc<Option<TempDir>>,
@@ -70,23 +64,6 @@ impl OpendalFileStorage {
         }
     }
 
-    /// Identity authorizing this storage view, including operator-only mounts.
-    pub fn principal(&self) -> &VfsPrincipal {
-        &self.principal
-    }
-
-    /// Return a credential-carrying view sharing operators, mounts, and locks.
-    pub fn with_principal(&self, principal: VfsPrincipal) -> Self {
-        Self {
-            op: self.op.clone(),
-            mounts: self.mounts.clone(),
-            principal,
-            domain_scope: self.domain_scope.clone(),
-            path_locks: Arc::clone(&self.path_locks),
-            _temp_guard: Arc::clone(&self._temp_guard),
-        }
-    }
-
     /// Build a storage whose default backend is the local FS at
     /// `data_dir`, with a mount table layered on top. Paths under a
     /// mount are routed to that mount's backend operator (see
@@ -99,8 +76,6 @@ impl OpendalFileStorage {
         Self {
             op,
             mounts: Some(mounts),
-            principal: VfsPrincipal::root(),
-            domain_scope: None,
             path_locks: Arc::new(PathLocks::default()),
             _temp_guard: Arc::new(None),
         }
@@ -112,8 +87,6 @@ impl OpendalFileStorage {
         Self {
             op,
             mounts: None,
-            principal: VfsPrincipal::root(),
-            domain_scope: None,
             path_locks: Arc::new(PathLocks::default()),
             _temp_guard: Arc::new(None),
         }
@@ -128,8 +101,6 @@ impl OpendalFileStorage {
         Self {
             op,
             mounts: None,
-            principal: VfsPrincipal::root(),
-            domain_scope: None,
             path_locks: Arc::new(PathLocks::default()),
             _temp_guard: Arc::new(None),
         }
@@ -146,8 +117,6 @@ impl OpendalFileStorage {
         Self {
             op,
             mounts: None,
-            principal: VfsPrincipal::root(),
-            domain_scope: None,
             path_locks: Arc::new(PathLocks::default()),
             _temp_guard: Arc::new(Some(tmp)),
         }
@@ -187,40 +156,21 @@ impl OpendalFileStorage {
     /// Resolve a virtual path to the concrete backend operator that
     /// owns it. Internal helper; public callers should use the `&str`
     /// wrapper [`Self::resolve`].
+    ///
+    /// The operator is raw: callers that mutate through it must run
     fn dispatch_op(&self, path: &Path) -> Operator {
         let mounted = self
             .mounts
             .as_ref()
             .and_then(|mounts| mounts.handle_for(path));
-        let (operator, backend) = match &mounted {
-            Some(handle) => ((*handle.backend_op).clone(), handle.backend_op.clone()),
-            None => {
-                let backend = Arc::new(self.op.clone());
-                (self.op.clone(), backend)
-            }
-        };
-        let mut config = AuthorizedOperatorConfig::default_backend(self.principal.clone());
-        if let Some(mounts) = &self.mounts {
-            config.policies = mounts
-                .mount_paths()
-                .into_iter()
-                .filter_map(|virtual_path| {
-                    let ds_path = Path::parse(&virtual_path).ok()?;
-                    mounts.handle_for(&ds_path)
-                })
-                .filter(|handle| Arc::ptr_eq(&handle.backend_op, &backend))
-                .map(|handle| AuthorizedMountPolicy {
-                    virtual_prefix: handle.definition.path,
-                    source_prefix: handle.source_prefix.as_ref().trim_matches('/').to_string(),
-                    permissions: handle.permissions,
-                    read_only: handle.read_only,
-                })
-                .collect();
-            if config.policies.is_empty() {
-                config = AuthorizedOperatorConfig::default_backend(self.principal.clone());
-            }
+        match &mounted {
+            Some(handle) if handle.read_only => crate::guard::guard_operator(
+                (*handle.backend_op).clone(),
+                crate::guard::Guard::ReadOnly,
+            ),
+            Some(handle) => (*handle.backend_op).clone(),
+            None => self.op.clone(),
         }
-        authorize_operator(operator, config)
     }
 
     /// Translate a virtual path to the key used on the resolved backend
@@ -262,85 +212,42 @@ impl OpendalFileStorage {
         Path::parse(&joined).unwrap_or(Path::ROOT)
     }
 
+    /// Enforce the only surviving access rule: read-only mounts reject
+    /// writes. Every mount is otherwise open to the daemon's single user.
     fn authorize_access_path(
         &self,
         path: &Path,
-        access: VfsAccess,
-        is_directory: bool,
+        write: bool,
+        _is_directory: bool,
     ) -> Result<(), ObjectStoreError> {
-        if let Some((domain, prefix)) = &self.domain_scope {
-            let normalized = Self::normalize_path(path.as_ref());
-            let relative = normalized
-                .strip_prefix(prefix.trim_end_matches('/'))
-                .filter(|rest| rest.is_empty() || rest.starts_with('/'))
-                .ok_or_else(|| permission_object_error("path outside domain store".into()))?;
-            let address = format!(
-                "{domain}://{rest}",
-                rest = crate::uri::encode_path(relative.trim_start_matches('/'))
-            );
-            let resolved = self
-                .try_resolve_virtual(&address)
-                .map_err(|e| permission_object_error(e.to_string()))?;
-            if resolved != normalized {
-                return Err(permission_object_error(
-                    "domain store address mismatch".into(),
-                ));
-            }
+        if write
+            && let Some(handle) = self.mounts.as_ref().and_then(|m| m.handle_for(path))
+            && handle.read_only
+        {
+            return Err(ObjectStoreError::NotSupported {
+                source: format!("mount '{}' is read-only", handle.definition.path).into(),
+            });
         }
-        if let Some(mounts) = &self.mounts {
-            if let Some(handle) = mounts.handle_for(path) {
-                if handle.read_only && access == VfsAccess::Write {
-                    return Err(ObjectStoreError::NotSupported {
-                        source: format!("mount '{}' is read-only", handle.definition.path).into(),
-                    });
-                }
-            }
-        }
-
-        let handle = self
-            .mounts
-            .as_ref()
-            .and_then(|mounts| mounts.handle_for(path));
-        let permissions = handle
-            .clone()
-            .map(|handle| handle.permissions)
-            .unwrap_or_default();
-        let relative = handle
-            .clone()
-            .map(|handle| handle.relative_path(path))
-            .unwrap_or_else(|| path.as_ref().trim_matches('/').to_string());
-        let segments: Vec<&str> = relative
-            .split('/')
-            .filter(|part| !part.is_empty())
-            .collect();
-        for index in 0..segments.len().saturating_sub(1) {
-            let prefix = segments[..=index].join("/");
-            permissions
-                .authorize(&self.principal, &prefix, true, VfsAccess::Execute)
-                .map_err(|error| permission_object_error(error.to_string()))?;
-        }
-        permissions
-            .authorize(&self.principal, &relative, is_directory, access)
-            .map_err(|error| permission_object_error(error.to_string()))
+        Ok(())
     }
 
     fn is_readable_path(&self, path: &Path, is_directory: bool) -> bool {
-        self.authorize_access_path(path, VfsAccess::Read, is_directory)
+        self.authorize_access_path(path, false, is_directory)
             .is_ok()
     }
 
     /// Reject writes through read-only mounts. Internal helper; public
     /// callers should use the `&str` wrapper [`Self::check_writable`].
     fn check_writable_path(&self, path: &Path) -> Result<(), ObjectStoreError> {
-        self.authorize_access_path(path, VfsAccess::Write, false)
+        self.authorize_access_path(path, true, false)
     }
 
-    /// Resolve a virtual path to a backend operator carrying the current
-    /// VFS principal and mount policy.
+    /// Resolve a virtual path to its backend operator.
     ///
-    /// The returned operator remains permission-scoped: changing its backend
-    /// key does not bypass VFS authorization. Paths are normalized before the
-    /// mount lookup runs.
+    /// Reads through a read-only mount succeed but mutations are refused, and
+    /// an address that cannot be resolved yields an operator that refuses
+    /// everything instead of reaching the default backend. Paths are
+    /// normalized before the mount lookup runs.
     pub fn resolve(&self, path: &str) -> Operator {
         match self
             .try_resolve_virtual(path)
@@ -348,13 +255,7 @@ impl OpendalFileStorage {
             .and_then(|v| Path::parse(&v).ok())
         {
             Some(path) => self.dispatch_op(&path),
-            None => authorize_operator(
-                self.op.clone(),
-                AuthorizedOperatorConfig {
-                    principal: self.principal.clone(),
-                    policies: Vec::new(),
-                },
-            ),
+            None => crate::guard::guard_operator(self.op.clone(), crate::guard::Guard::Unreachable),
         }
     }
 
@@ -402,7 +303,7 @@ impl OpendalFileStorage {
         let covering = self.mounts.as_ref().and_then(|m| m.handle_for(&parsed));
         if let Some(handle) = covering {
             let actual = handle.definition.domain.as_deref();
-            // A child mount can refine permissions without changing file
+            // A child mount can refine access without changing file
             // identity. Inherit the domain only when backend and object key
             // agree with the domain's primary projection.
             let transparent_child = actual.is_none()
@@ -462,7 +363,7 @@ impl OpendalFileStorage {
             .map_err(|e| opendal::Error::new(opendal::ErrorKind::ConfigInvalid, e.to_string()))?;
         let handle = self.mounts.as_ref().and_then(|m| m.handle_for(&parsed));
         // Prefer a named ancestor whose address preserves the selected
-        // backend/key, including transparent retained permission submounts.
+        // backend/key, including transparent retained submounts.
         let mut named = self
             .mount_definitions()
             .into_iter()
@@ -532,8 +433,7 @@ impl OpendalFileStorage {
     /// If `path` (virtual, with or without a `vfs://` scheme) resolves to an
     /// object on a local-filesystem backend, return its host path.
     ///
-    /// Uses the raw mount operator, never the permission-scoped view from
-    /// [`Self::resolve`], so callers can locate the physical file for
+    /// Uses the mount operator directly callers can locate the physical file for
     /// zero-copy staging. Returns `None` for remote backends (the caller
     /// should transfer the bytes instead) and for unparseable paths.
     pub fn local_host_path(&self, path: &str) -> Option<std::path::PathBuf> {
@@ -592,65 +492,32 @@ impl OpendalFileStorage {
         }
     }
 
-    /// Resolve an SSH input without copying it onto the coordinator.
-    /// Checks the attached principal before releasing a physical reference.
-    /// A same-host worker must independently open the path without following
-    /// symlinks and enforce its own admitted input roots.
-    pub fn ssh_location(&self, path: &str) -> Result<Option<crate::SshLocation>, opendal::Error> {
-        let normalized = self.try_resolve_virtual(path)?;
-        self.check_readable(&normalized)?;
-        let parsed = Path::parse(&normalized).map_err(|_| {
-            opendal::Error::new(opendal::ErrorKind::ConfigInvalid, "invalid SSH VFS path")
-        })?;
-        let Some(handle) = self
-            .mounts
-            .as_ref()
-            .and_then(|mounts| mounts.handle_for(&parsed))
-        else {
-            return Ok(None);
-        };
-        let Some((alias, root, endpoint)) = &handle.ssh_backend else {
-            return Ok(None);
-        };
-        let key = mount_key(&handle, &parsed);
-        Ok(Some(crate::SshLocation {
-            endpoint: endpoint.clone(),
-            alias: alias.clone(),
-            root: root.clone(),
-            path: if key.is_empty() {
-                root.clone()
-            } else {
-                format!("{root}/{key}")
-            },
-        }))
-    }
-
-    /// Authorize a read for the storage's attached principal.
+    /// Authorize a read.
     pub fn check_readable(&self, path: &str) -> Result<(), opendal::Error> {
-        self.check_access(path, VfsAccess::Read, false)
+        self.check_access(path, false, false)
     }
 
-    /// Authorize a directory listing for the storage's attached principal.
+    /// Authorize a directory listing.
     pub fn check_listable(&self, path: &str) -> Result<(), opendal::Error> {
-        self.check_access(path, VfsAccess::Read, true)
+        self.check_access(path, false, true)
     }
 
     /// Reject writes through read-only mounts. Callers should run this
     /// BEFORE dispatching a write/delete/rename/copy-target to a
     /// backend operator. Public `&str` wrapper.
     pub fn check_writable(&self, path: &str) -> Result<(), opendal::Error> {
-        self.check_access(path, VfsAccess::Write, false)
+        self.check_access(path, true, false)
     }
 
     fn check_access(
         &self,
         path: &str,
-        access: VfsAccess,
+        write: bool,
         is_directory: bool,
     ) -> Result<(), opendal::Error> {
         let v = self.try_resolve_virtual(path)?;
         if let Ok(p) = Path::parse(&v) {
-            if let Err(e) = self.authorize_access_path(&p, access, is_directory) {
+            if let Err(e) = self.authorize_access_path(&p, write, is_directory) {
                 return Err(opendal::Error::new(
                     opendal::ErrorKind::PermissionDenied,
                     format!("{e}"),
@@ -1003,7 +870,7 @@ impl OpendalFileStorage {
             return false;
         };
         if let Some(mounts) = &self.mounts {
-            use datafusion::object_store::path::Path as DsPath;
+            use object_store::path::Path as DsPath;
             let ha = DsPath::parse(&va).ok().and_then(|p| mounts.handle_for(&p));
             let hb = DsPath::parse(&vb).ok().and_then(|p| mounts.handle_for(&p));
             match (ha, hb) {
@@ -1017,56 +884,6 @@ impl OpendalFileStorage {
         } else {
             true
         }
-    }
-
-    /// Register domain schemes with a scoped store and mount-relative keys.
-    /// PrefixStore remaps returned object metadata as well as request paths.
-    pub fn register_domain_stores(
-        &self,
-        runtime: &datafusion::execution::runtime_env::RuntimeEnv,
-    ) -> Result<(), opendal::Error> {
-        let mut domains = std::collections::BTreeMap::new();
-        domains.insert("local".to_string(), "/".to_string());
-        for mount in self.mount_definitions() {
-            if let Some(domain) = mount.domain {
-                domains.insert(domain, mount.path);
-            }
-        }
-        // Validate every URL before mutating the registry.
-        let entries = domains
-            .into_iter()
-            .map(|(domain, prefix)| {
-                let url = ObjectStoreUrl::parse(format!("{domain}://")).map_err(|e| {
-                    opendal::Error::new(opendal::ErrorKind::ConfigInvalid, e.to_string())
-                })?;
-                let path = Path::parse(&prefix).map_err(|e| {
-                    opendal::Error::new(opendal::ErrorKind::ConfigInvalid, e.to_string())
-                })?;
-                let mut scoped = self.clone();
-                scoped.domain_scope = Some((domain, Self::normalize_path(&prefix)));
-                let store =
-                    datafusion::object_store::prefix::PrefixStore::new(Arc::new(scoped), path);
-                Ok((url, store))
-            })
-            .collect::<Result<Vec<_>, opendal::Error>>()?;
-        for (url, store) in entries {
-            runtime.register_object_store(
-                url.as_ref(),
-                Arc::new(crate::domain_store::DomainStore(store)),
-            );
-        }
-        Ok(())
-    }
-
-    pub fn register_to_ctx(self) -> (SessionContext, Arc<OpendalFileStorage>) {
-        let ctx = SessionContext::new();
-        let object_store = Arc::new(self);
-
-        ctx.register_object_store(
-            ObjectStoreUrl::parse("file://").unwrap().as_ref(),
-            object_store.clone(),
-        );
-        (ctx, object_store)
     }
 
     /// Translate a backend-local entry path (as returned by a resolved
@@ -1121,12 +938,6 @@ fn lock_object(path_locks: &PathLocks, path: &str) -> Arc<tokio::sync::RwLock<()
         .entry(path.to_string())
         .or_insert_with(|| Arc::new(tokio::sync::RwLock::new(())))
         .clone()
-}
-
-fn permission_object_error(message: String) -> ObjectStoreError {
-    ObjectStoreError::NotSupported {
-        source: message.into(),
-    }
 }
 
 impl Debug for OpendalFileStorage {
@@ -1270,7 +1081,7 @@ impl ObjectStore for OpendalFileStorage {
         'life1: 'async_trait,
         Self: 'async_trait,
     {
-        if let Err(e) = self.authorize_access_path(location, VfsAccess::Read, false) {
+        if let Err(e) = self.authorize_access_path(location, false, false) {
             return Box::pin(async move { Err(e) });
         }
         // ObjectStore::get_opts resolves one virtual object to a byte stream.
@@ -1336,7 +1147,7 @@ impl ObjectStore for OpendalFileStorage {
         prefix: Option<&Path>,
     ) -> BoxStream<'static, Result<ObjectMeta, ObjectStoreError>> {
         let effective = prefix.cloned().unwrap_or(Path::ROOT);
-        if let Err(error) = self.authorize_access_path(&effective, VfsAccess::Read, true) {
+        if let Err(error) = self.authorize_access_path(&effective, false, true) {
             return futures::stream::iter(Err(error)).boxed();
         }
 
@@ -1513,7 +1324,7 @@ impl ObjectStore for OpendalFileStorage {
         Self: 'async_trait,
     {
         let effective = prefix.cloned().unwrap_or(Path::ROOT);
-        if let Err(error) = self.authorize_access_path(&effective, VfsAccess::Read, true) {
+        if let Err(error) = self.authorize_access_path(&effective, false, true) {
             return Box::pin(async move { Err(error) });
         }
 
@@ -1771,7 +1582,7 @@ impl ObjectStore for OpendalFileStorage {
         if let Err(e) = self.check_writable_path(to) {
             return Box::pin(async move { Err(e) });
         }
-        if let Err(e) = self.authorize_access_path(from, VfsAccess::Read, false) {
+        if let Err(e) = self.authorize_access_path(from, false, false) {
             return Box::pin(async move { Err(e) });
         }
         let from_op = self.dispatch_op(from);
@@ -2154,7 +1965,6 @@ fn hex_lower(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::OpendalFileStorage;
-    use crate::permission::MountPermissions;
 
     #[tokio::test]
     async fn mount_namespace_rejects_objects_without_directory_markers() {
@@ -2270,10 +2080,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_multipart_upload_roundtrip() {
-        use datafusion::object_store::{ObjectStoreExt, PutPayload};
+        use object_store::{ObjectStoreExt, PutPayload};
 
         let storage = OpendalFileStorage::new_temp();
-        let path = datafusion::object_store::path::Path::from("big_file.bin");
+        let path = object_store::path::Path::from("big_file.bin");
 
         // Write 6 MiB — larger than the 5 MiB default chunk size, forcing
         // multiple `put_part` calls if used via WriteMultipart.
@@ -2289,11 +2099,11 @@ mod tests {
 
     #[tokio::test]
     async fn get_returns_a_chunked_stream() {
-        use datafusion::object_store::{ObjectStoreExt, PutPayload};
         use futures::TryStreamExt;
+        use object_store::{ObjectStoreExt, PutPayload};
 
         let storage = OpendalFileStorage::new_temp();
-        let path = datafusion::object_store::path::Path::from("chunked_read.bin");
+        let path = object_store::path::Path::from("chunked_read.bin");
         let len = 6 * 1024 * 1024;
         storage
             .put(&path, PutPayload::from_bytes(vec![0xCDu8; len].into()))
@@ -2315,10 +2125,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_multipart_upload_multiple_parts() {
-        use datafusion::object_store::{ObjectStoreExt, WriteMultipart};
+        use object_store::{ObjectStoreExt, WriteMultipart};
 
         let storage = OpendalFileStorage::new_temp();
-        let path = datafusion::object_store::path::Path::from("multipart_test.bin");
+        let path = object_store::path::Path::from("multipart_test.bin");
 
         // Use WriteMultipart exactly like DataFusion's single-file sink does.
         let upload = storage.put_multipart(&path).await.unwrap();
@@ -2335,10 +2145,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_multipart_upload_large_object_roundtrip() {
-        use datafusion::object_store::{ObjectStoreExt, WriteMultipart};
+        use object_store::{ObjectStoreExt, WriteMultipart};
 
         let storage = OpendalFileStorage::new_temp();
-        let path = datafusion::object_store::path::Path::from("large_multipart.bin");
+        let path = object_store::path::Path::from("large_multipart.bin");
         let upload = storage.put_multipart(&path).await.unwrap();
         let mut writer = WriteMultipart::new_with_chunk_size(upload, 8 * 1024 * 1024);
 
@@ -2367,11 +2177,11 @@ mod tests {
 
     #[tokio::test]
     async fn concurrent_multipart_replacement_never_exposes_partial_reads() {
-        use datafusion::object_store::{ObjectStoreExt, PutPayload, WriteMultipart};
+        use object_store::{ObjectStoreExt, PutPayload, WriteMultipart};
         use std::sync::Arc;
 
         let storage = Arc::new(OpendalFileStorage::new_temp());
-        let path = datafusion::object_store::path::Path::from("shared.csv");
+        let path = object_store::path::Path::from("shared.csv");
         let initial = vec![0u8; 64 * 1024];
         storage
             .put(&path, PutPayload::from_bytes(initial.into()))
@@ -2425,10 +2235,10 @@ mod tests {
 
     #[tokio::test]
     async fn multipart_reorders_concurrently_polled_parts_into_api_order() {
-        use datafusion::object_store::{MultipartUpload, ObjectStoreExt};
+        use object_store::{MultipartUpload, ObjectStoreExt};
 
         let storage = OpendalFileStorage::new_temp();
-        let path = datafusion::object_store::path::Path::from("ordered.bin");
+        let path = object_store::path::Path::from("ordered.bin");
         let mut upload = storage.put_multipart(&path).await.unwrap();
 
         let part1 = upload.put_part(vec![1u8; 1024].into());
@@ -2449,7 +2259,7 @@ mod tests {
     // ── VFS mount routing ──────────────────────────────────────────
 
     use crate::{BackendConfig, BackendDefinition, MountDefinition, VfsManifest};
-    use datafusion::object_store::ObjectStore;
+    use object_store::ObjectStore;
     use std::sync::Arc;
 
     /// Helper: build a storage backed by a temp data_dir + a manifest
@@ -2489,7 +2299,6 @@ mod tests {
                     backend: "default".into(),
                     source: "/".into(),
                     read_only: false,
-                    permissions: MountPermissions::default(),
                 },
                 MountDefinition {
                     domain: None,
@@ -2497,7 +2306,6 @@ mod tests {
                     backend: "source".into(),
                     source: "/".into(),
                     read_only: true,
-                    permissions: MountPermissions::default(),
                 },
             ],
         };
@@ -2603,7 +2411,7 @@ mod tests {
         // the mount's synthetic entry.
         std::fs::write(data_dir.path().join("scratch.txt"), b"hi").unwrap();
         let result = (*storage)
-            .list_with_delimiter(Some(&datafusion::object_store::path::Path::ROOT))
+            .list_with_delimiter(Some(&object_store::path::Path::ROOT))
             .await
             .unwrap();
         // /data should be present as a common_prefix (synthetic mount).
@@ -2630,132 +2438,6 @@ mod tests {
         let on_disk = std::fs::read(data_dir.path().join("scratch.txt")).unwrap();
         assert_eq!(on_disk, b"downloads");
         assert!(std::fs::read_dir(src).unwrap().next().is_none());
-    }
-
-    #[tokio::test]
-    async fn resolved_operator_remains_permission_scoped() {
-        let root = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(root.path().join(".git")).unwrap();
-        std::fs::write(root.path().join(".git/HEAD"), "secret\n").unwrap();
-        let deny_all = |path: &str| crate::permission::VfsPathRule::Deny {
-            path: path.to_string(),
-            access: vec![
-                crate::permission::VfsAccess::Read,
-                crate::permission::VfsAccess::Write,
-                crate::permission::VfsAccess::Execute,
-            ],
-        };
-        let manifest = crate::VfsManifest {
-            backend: vec![crate::BackendDefinition {
-                id: "secure".into(),
-                config: crate::BackendConfig::local(root.path().to_string_lossy().into_owned()),
-            }],
-            mount: vec![crate::MountDefinition {
-                domain: None,
-                path: "/secure".into(),
-                backend: "secure".into(),
-                source: "/".into(),
-                read_only: false,
-                permissions: crate::permission::MountPermissions::unix(
-                    crate::permission::VfsOwnership { uid: 0, gid: 100 },
-                    crate::permission::VfsMode::from_bits(0o775),
-                    crate::permission::VfsMode::from_bits(0o664),
-                    crate::permission::VfsMode::from_bits(0o775),
-                )
-                .with_rules(vec![
-                    deny_all(".git"),
-                    deny_all(".git/**"),
-                    deny_all("**/.git"),
-                    deny_all("**/.git/**"),
-                ]),
-            }],
-        };
-        let mounts = Arc::new(crate::MountedObjectStore::from_manifest(&manifest).unwrap());
-        let storage = OpendalFileStorage::with_mounts(root.path(), mounts)
-            .with_principal(crate::permission::VfsPrincipal::plugin_developer(10_000));
-        let operator = storage.resolve("/secure/README.md");
-
-        operator.write("README.md", b"safe".to_vec()).await.unwrap();
-        assert!(
-            operator.read(".git/HEAD").await.is_err(),
-            "resolved operator leaked denied read path"
-        );
-        assert!(
-            operator
-                .write(".git/HEAD", b"changed".to_vec())
-                .await
-                .is_err(),
-            "resolved operator leaked denied write path"
-        );
-
-        let entries = operator.list("/").await.unwrap();
-        let paths: Vec<String> = entries
-            .iter()
-            .map(|entry| entry.path().to_string())
-            .collect();
-        assert!(
-            !paths.iter().any(|path| path.contains(".git")),
-            "resolved operator leaked denied list paths: {paths:?}"
-        );
-    }
-
-    #[tokio::test]
-    async fn resolved_operator_honors_nested_mount_policy() {
-        let root = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(root.path().join("secret/.git")).unwrap();
-        std::fs::write(root.path().join("secret/.git/HEAD"), "secret\n").unwrap();
-        let deny_all = |path: &str| crate::permission::VfsPathRule::Deny {
-            path: path.to_string(),
-            access: vec![
-                crate::permission::VfsAccess::Read,
-                crate::permission::VfsAccess::Write,
-                crate::permission::VfsAccess::Execute,
-            ],
-        };
-        let manifest = crate::VfsManifest {
-            backend: vec![crate::BackendDefinition {
-                id: "shared".into(),
-                config: crate::BackendConfig::local(root.path().to_string_lossy().into_owned()),
-            }],
-            mount: vec![
-                crate::MountDefinition {
-                    domain: None,
-                    path: "/".into(),
-                    backend: "shared".into(),
-                    source: "/".into(),
-                    read_only: false,
-                    permissions: crate::permission::MountPermissions::default(),
-                },
-                crate::MountDefinition {
-                    domain: None,
-                    path: "/secret".into(),
-                    backend: "shared".into(),
-                    source: "secret".into(),
-                    read_only: false,
-                    permissions: crate::permission::MountPermissions::unix(
-                        crate::permission::VfsOwnership { uid: 0, gid: 100 },
-                        crate::permission::VfsMode::from_bits(0o775),
-                        crate::permission::VfsMode::from_bits(0o664),
-                        crate::permission::VfsMode::from_bits(0o775),
-                    )
-                    .with_rules(vec![
-                        deny_all(".git"),
-                        deny_all(".git/**"),
-                        deny_all("**/.git"),
-                        deny_all("**/.git/**"),
-                    ]),
-                },
-            ],
-        };
-        let mounts = Arc::new(crate::MountedObjectStore::from_manifest(&manifest).unwrap());
-        let storage = OpendalFileStorage::with_mounts(root.path(), mounts)
-            .with_principal(crate::permission::VfsPrincipal::plugin_developer(10_000));
-
-        let operator = storage.resolve("/outside/README.md");
-        assert!(
-            operator.read("secret/.git/HEAD").await.is_err(),
-            "broad-mount operator bypassed nested mount policy"
-        );
     }
 
     // ── mount with a non-empty `source` (mirrors real vfs.toml) ──
@@ -2785,7 +2467,6 @@ mod tests {
                 backend: "default".into(),
                 source: source_dir.to_string_lossy().to_string(),
                 read_only: false,
-                permissions: MountPermissions::default(),
             }],
         };
         let vfs = Arc::new(crate::MountedObjectStore::from_manifest(&manifest).unwrap());
@@ -3072,7 +2753,7 @@ mod tests {
         std::fs::write(source_dir.join("hello.txt"), b"mounted").unwrap();
 
         let result = (*storage)
-            .list_with_delimiter(Some(&datafusion::object_store::path::Path::ROOT))
+            .list_with_delimiter(Some(&object_store::path::Path::ROOT))
             .await
             .unwrap();
         let objects: Vec<&str> = result.objects.iter().map(|m| m.location.as_ref()).collect();
@@ -3094,9 +2775,7 @@ mod tests {
             source_dir: _s,
         } = make_mounted_storage(&[("panel.parquet", b"ldsc-data")]);
         let result = (*storage)
-            .list_with_delimiter(Some(
-                &datafusion::object_store::path::Path::parse("/data").unwrap(),
-            ))
+            .list_with_delimiter(Some(&object_store::path::Path::parse("/data").unwrap()))
             .await
             .unwrap();
         let objects: Vec<&str> = result.objects.iter().map(|m| m.location.as_ref()).collect();
@@ -3128,7 +2807,6 @@ mod domain_address_tests {
                 backend: "root".into(),
                 source: "/".into(),
                 read_only: true,
-                permissions: Default::default(),
             }],
         };
         let mounts = crate::MountedObjectStore::from_manifest(&manifest).unwrap();
@@ -3194,7 +2872,7 @@ mod domain_address_tests {
     fn coordinator_local_submount_below_remote_root_keeps_local_identity() {
         let directory = tempfile::tempdir().unwrap();
         let manifest = VfsManifest::from_toml(&format!(
-            "[[backend]]\nid='cluster'\ntype='ssh'\nalias='fixture'\nroot='/share'\n[[backend]]\nid='literature'\ntype='local'\nroot={}\n[[mount]]\npath='/'\nbackend='cluster'\nsource='/'\ndomain='ht'\n[[mount]]\npath='/literature'\nbackend='literature'\nsource='/'\n",
+            "[[backend]]\nid='cluster'\ntype='s3'\nbucket='fixture'\nregion='us-east-1'\naccess_key_id='dummy'\nsecret_access_key='dummy'\n[[backend]]\nid='literature'\ntype='local'\nroot={}\n[[mount]]\npath='/'\nbackend='cluster'\nsource='/'\ndomain='ht'\n[[mount]]\npath='/literature'\nbackend='literature'\nsource='/'\n",
             serde_json::to_string(&directory.path().to_string_lossy()).unwrap())).unwrap();
         let storage = OpendalFileStorage::with_mounts(
             directory.path(),
@@ -3223,7 +2901,7 @@ mod domain_address_tests {
     }
 
     #[test]
-    fn permission_submount_inherits_domain_only_for_identical_objects() {
+    fn unnamed_submount_inherits_domain_only_for_identical_objects() {
         let directory = tempfile::tempdir().unwrap();
         let mut manifest = VfsManifest {
             backend: vec![BackendDefinition {
@@ -3237,7 +2915,6 @@ mod domain_address_tests {
                     backend: "shared".into(),
                     source: "/".into(),
                     read_only: true,
-                    permissions: Default::default(),
                 },
                 MountDefinition {
                     path: "/cluster/retained".into(),
@@ -3249,7 +2926,6 @@ mod domain_address_tests {
                         .to_string_lossy()
                         .into_owned(),
                     read_only: true,
-                    permissions: Default::default(),
                 },
             ],
         };
@@ -3288,67 +2964,6 @@ mod domain_address_tests {
                 .try_resolve_virtual("ht://retained/output.tsv")
                 .is_err()
         );
-    }
-
-    #[tokio::test]
-    async fn datafusion_domain_stores_read_and_enforce_boundaries() {
-        use datafusion::prelude::CsvReadOptions;
-        let storage = domain_storage(Some("hpc-b"));
-        let probe = storage.local_host_path("hpc-b://probe.bin").unwrap();
-        std::fs::write(probe.with_file_name("table.csv"), b"value\n7\n").unwrap();
-        std::fs::write(probe.with_file_name("table %part.csv"), b"value\n9\n").unwrap();
-        let ctx = SessionContext::new();
-        storage.register_domain_stores(&ctx.runtime_env()).unwrap();
-        let escaped = storage
-            .canonical_uri("/data/hpc-b/table %part.csv")
-            .unwrap();
-        assert_eq!(escaped, "hpc-b://table%20%25part.csv");
-        let escaped_batches = ctx
-            .read_csv(
-                crate::uri::datafusion_uri(&escaped),
-                CsvReadOptions::default(),
-            )
-            .await
-            .unwrap()
-            .collect()
-            .await
-            .unwrap();
-        assert_eq!(
-            escaped_batches.iter().map(|b| b.num_rows()).sum::<usize>(),
-            1
-        );
-        let batches = ctx
-            .read_csv(
-                crate::uri::datafusion_uri("hpc-b://table.csv"),
-                CsvReadOptions::default(),
-            )
-            .await
-            .unwrap()
-            .collect()
-            .await
-            .unwrap();
-        assert_eq!(batches.iter().map(|b| b.num_rows()).sum::<usize>(), 1);
-        assert!(
-            ctx.read_csv(
-                crate::uri::datafusion_uri("local://data/hpc-b/table.csv"),
-                CsvReadOptions::default()
-            )
-            .await
-            .is_err()
-        );
-        // The default filesystem shares the fixture directory, outside its
-        // mounted projection, and remains accessible through the local scheme.
-        let batches = ctx
-            .read_csv(
-                crate::uri::datafusion_uri("local://table.csv"),
-                CsvReadOptions::default(),
-            )
-            .await
-            .unwrap()
-            .collect()
-            .await
-            .unwrap();
-        assert_eq!(batches.iter().map(|b| b.num_rows()).sum::<usize>(), 1);
     }
 
     #[test]
@@ -3462,7 +3077,6 @@ mod domain_address_tests {
                     backend: "root".into(),
                     source: "/".into(),
                     read_only: true,
-                    permissions: Default::default(),
                 },
                 MountDefinition {
                     domain: Some("hpc-b".into()),
@@ -3470,7 +3084,6 @@ mod domain_address_tests {
                     backend: "root".into(),
                     source: "/".into(),
                     read_only: true,
-                    permissions: Default::default(),
                 },
             ],
         };
