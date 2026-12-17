@@ -84,8 +84,8 @@ fn s2_client_from_env(http: reqwest::Client) -> Arc<semantic_scholar::S2Client> 
     Arc::new(client)
 }
 
-/// Live-updatable credentials for all external literature & PDF extraction
-/// clients held by [`BibShared`].
+/// Live-updatable credentials for all external literature clients held by
+/// [`BibShared`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ExternalResourceCredentials {
     pub pubmed_api_key: Option<String>,
@@ -95,8 +95,6 @@ pub struct ExternalResourceCredentials {
     pub crossref_mailto: Option<String>,
     pub crossref_plus_api_token: Option<String>,
     pub semantic_scholar_api_key: Option<String>,
-    pub mineru_api_key: Option<String>,
-    pub mineru_api_url: Option<String>,
 }
 
 /// Aggregated, process-level bibliography handle. Cheap to clone
@@ -159,16 +157,12 @@ pub struct BibShared {
     /// rate limit).
     pub s2: Arc<semantic_scholar::S2Client>,
 
-    /// Shared MinerU extractor handle used as the cloud fallback inside
-    /// `extractor`, retained here so credentials can be updated live.
-    pub mineru: Arc<crate::mineru::MineruExtractor>,
-    /// Full-text extraction chain (PDF: Zotero SDT → MinerU; HTML/TXT: built-in).
+    /// Full-text extraction (PDF: Zotero SDT; HTML/TXT: built-in).
     ///
     /// Shared so every upload, re-extract, and sweep in the process uses
-    /// one MinerU client (one `MINERU_API_KEY` warning, one connection
-    /// pool). See [`crate::extraction`].
+    /// the same extractor. See [`crate::extraction`].
     pub extractor: Arc<dyn TextExtractor>,
-    /// Caps concurrent background extractions (cloud quota + CPU).
+    /// Caps concurrent background extractions (CPU).
     pub extraction_permits: Arc<Semaphore>,
 }
 
@@ -264,10 +258,7 @@ impl BibShared {
             gateway.prepend_source(Arc::new(crate::pubmed_local::LocalPubmedSource::new(db)));
         }
         let gateway = Arc::new(gateway);
-        let mineru = Arc::new(crate::mineru::MineruExtractor::from_env(
-            http.as_ref().clone(),
-        ));
-        let extractor = crate::extraction::default_extractor_with_mineru(mineru.clone());
+        let extractor = crate::extraction::default_extractor();
         Ok(Self {
             manuscripts,
             rss,
@@ -285,7 +276,6 @@ impl BibShared {
             openalex,
             crossref,
             s2,
-            mineru,
             extractor,
             extraction_permits: Arc::new(Semaphore::new(
                 crate::extraction::MAX_CONCURRENT_EXTRACTIONS,
@@ -333,10 +323,7 @@ impl BibShared {
             crossref.clone(),
             s2.clone(),
         ));
-        let mineru = Arc::new(crate::mineru::MineruExtractor::from_env(
-            http.as_ref().clone(),
-        ));
-        let extractor = crate::extraction::default_extractor_with_mineru(mineru.clone());
+        let extractor = crate::extraction::default_extractor();
         Ok(Self {
             manuscripts,
             rss,
@@ -354,7 +341,6 @@ impl BibShared {
             openalex,
             crossref,
             s2,
-            mineru,
             extractor,
             extraction_permits: Arc::new(Semaphore::new(
                 crate::extraction::MAX_CONCURRENT_EXTRACTIONS,
@@ -363,7 +349,7 @@ impl BibShared {
     }
 
     /// Update external API keys and polite-pool contacts across every shared
-    /// literature client and the MinerU PDF extractor live without restart.
+    /// literature client live without restart.
     pub fn apply_external_credentials(&self, creds: &ExternalResourceCredentials) {
         self.eutils.update_credentials(
             creds.pubmed_tool.as_deref(),
@@ -377,10 +363,6 @@ impl BibShared {
         );
         self.s2
             .set_api_key(creds.semantic_scholar_api_key.as_deref());
-        self.mineru.update_credentials(
-            creds.mineru_api_url.as_deref(),
-            creds.mineru_api_key.as_deref(),
-        );
     }
 
     /// Start one host-owned RSS scheduler. Clones share its handle; closing a

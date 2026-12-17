@@ -164,7 +164,6 @@ cargo run -p autonomics -- run "总结最近关于 BMI 的 GWAS meta 分析。" 
 - `PROTOCOLS_IO_ACCESS_TOKEN`
 - `EMBASE_API_KEY`、`EMBASE_INSTTOKEN` 及相关 Embase token
 - `UMLS_API_KEY`
-- `MINERU_API_KEY`（PDF 全文抽取）
 
 默认状态存于 `~/.autonomics`，下载文件存于 `~/.autonomics/data`，VFS 挂载从 `$AUTONOMICS_STATE_DIR/vfs.toml` 读取。用 `AUTONOMICS_STATE_DIR`、`AUTONOMICS_DATA_DIR`、`AUTONOMICS_BIB_DB` 重定位状态。
 

@@ -19,11 +19,19 @@ import {
   Check,
   ChevronDown,
   Cpu,
+  Shield,
   Square,
   Layers,
 } from "lucide-react";
 import type { AgentModelInfo, ModelGroup, ModelRow } from "@/types";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   Command,
   CommandGroup,
@@ -85,6 +93,13 @@ export type EffortOption = {
   hint?: string;
 };
 
+/** One row of the permission-policy switcher. */
+export type PermissionOption = {
+  value: string;
+  label: string;
+  description?: string;
+};
+
 export type AgentComposerProps = {
   activeAgent: string;
   contextControl?: ReactNode;
@@ -136,6 +151,11 @@ export type AgentComposerProps = {
   /** Accept pasted images as context attachments. Off for backends whose
    *  prompt is plain text — the attachment markup would be sent verbatim. */
   imagePaste?: boolean;
+  /** Permission policy of the active backend (e.g. ACP `permission_mode`).
+   *  Omit to hide the pill. */
+  permission?: { value: string; label: string; title?: string };
+  permissionOptions?: PermissionOption[];
+  onChangePermission?: (path: string, value: string) => Promise<void>;
 };
 
 /** 回合操作中心:消息输入 + 发送/终止键 + 模型/推理力度切换 + 压缩/DAG。
@@ -181,6 +201,7 @@ export function AgentComposer(props: AgentComposerProps) {
   const currentGroup = props.modelGroups.find(group => group.name === props.modelInfo?.group) ?? null;
   const currentModelShort = modelPillLabel(props.currentModelSpec, currentGroup?.name);
   const switchReason = currentGroup ? props.modelInfo?.switch_reason ?? null : null;
+  const showPermission = Boolean(props.permission && props.permissionOptions?.length && props.onChangePermission);
   const effortItems: EffortOption[] = props.effortOptions
     ?? EFFORT_OPTIONS.map((option) => ({ value: option.value, label: t(option.labelKey), hint: option.hint }));
   const currentEffortLabel = props.effortOptions
@@ -703,6 +724,42 @@ export function AgentComposer(props: AgentComposerProps) {
             <span className="truncate" data-testid="composer-effort-label">{currentEffortLabel}</span>
             <ChevronDown className={cn("size-3 shrink-0 transition-transform", effortPickerOpen && "rotate-180")} />
           </button>}
+          {showPermission && <DropdownMenu>
+            <DropdownMenuTrigger
+              type="button"
+              data-composer-popover=""
+              aria-label={t("composer.permissionLabel")}
+              title={props.permission?.title ?? t("composer.permissionTitle", { policy: props.permission!.label })}
+              className={cn(
+                "flex min-h-8 shrink-0 items-center gap-1 rounded-md border border-transparent px-2 py-1 transition hover:border-border hover:bg-background md:min-h-0 md:px-1.5 md:py-0.5",
+                "data-[state=open]:border-border data-[state=open]:bg-background",
+              )}
+            >
+              <Shield className="size-3 shrink-0" />
+              <span className="truncate" data-testid="composer-permission-label">{props.permission!.label}</span>
+              <ChevronDown className="size-3 shrink-0" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-64" data-permission-option-menu="">
+              <DropdownMenuGroup>
+                {props.permissionOptions!.map((option) => (
+                  <DropdownMenuItem
+                    key={option.value}
+                    data-permission-option={option.value}
+                    data-checked={option.value === props.permission!.value ? "true" : undefined}
+                    onClick={() => {
+                      if (option.value !== props.permission!.value) void props.onChangePermission!(activeAgent, option.value);
+                    }}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm">{option.label}</div>
+                      {option.description && <div className="text-xs text-muted-foreground">{option.description}</div>}
+                    </div>
+                    {option.value === props.permission!.value && <Check className="size-3.5 shrink-0" />}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>}
           <div className="ml-auto flex shrink-0 items-center gap-0.5">
             {props.contextControl}
             {showCompact && <Button

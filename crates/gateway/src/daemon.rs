@@ -261,8 +261,8 @@ pub async fn run_daemon(
     );
 
     // Resume unfinished full-text extractions (rows left pending/running
-    // by a previous session) — MinerU sweep, previously kicked off by the
-    // TUI's HTTP server startup. Fire-and-forget: the semaphore inside
+    // by a previous session), previously kicked off by the TUI's HTTP
+    // server startup. Fire-and-forget: the semaphore inside
     // BibShared caps the concurrency.
     agentik_core::supervise::spawn_safe(
         &tokio::runtime::Handle::current(),

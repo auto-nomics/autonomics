@@ -1,7 +1,7 @@
 //! Pluggable text extraction from document content.
 //!
 //! [`TextExtractor`] abstracts over extraction backends. PDF extraction uses
-//! Zotero SDT with MinerU as its fallback; [`SimpleExtractor`] handles only
+//! Zotero SDT; [`SimpleExtractor`] handles only
 //! HTML (tag stripping) and TXT (UTF-8 passthrough).
 //!
 //! ## Adding a backend
@@ -50,8 +50,7 @@ pub const MAX_IMAGE_BYTES: usize = 15 * 1024 * 1024;
 /// A figure image extracted alongside the markdown text.
 ///
 /// `name` is the bare file name referenced from the markdown
-/// (`![](images/<name>.jpg)`); MinerU derives it from the image content,
-/// so it is stable across re-extractions of the same PDF.
+/// (`![](images/<name>.jpg)`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExtractedImage {
     pub name: String,
@@ -68,9 +67,8 @@ pub struct ExtractedText {
     pub format: TextFormat,
     /// Which extractor produced this text (for provenance columns).
     pub extractor: &'static str,
-    /// Figure images carried by layout-aware extractors (MinerU markdown
-    /// figures; Zotero's rendered image blocks). Empty for the plain-text
-    /// extractor.
+    /// Figure images carried by layout-aware extractors (Zotero's rendered
+    /// image blocks). Empty for the plain-text extractor.
     pub images: Vec<ExtractedImage>,
     /// Zotero SDT document, including semantic blocks and source anchors.
     /// Kept separately from the fulltext projection so paragraph boundaries,
@@ -85,17 +83,6 @@ impl ExtractedText {
             text: text.into(),
             format: TextFormat::Plain,
             extractor: "simple",
-            images: Vec::new(),
-            structure: None,
-        }
-    }
-
-    /// Markdown result from a layout-aware extractor (MinerU).
-    pub fn markdown(text: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            format: TextFormat::Markdown,
-            extractor: "mineru",
             images: Vec::new(),
             structure: None,
         }
@@ -125,7 +112,7 @@ pub trait TextExtractor: Send + Sync {
 // ---------------------------------------------------------------------------
 
 /// Built-in extractor for HTML (tag stripping) and TXT (UTF-8 passthrough).
-/// PDF input is rejected; use the Zotero SDT / MinerU extraction chain.
+/// PDF input is rejected; use the Zotero SDT extractor.
 pub struct SimpleExtractor;
 
 impl SimpleExtractor {
@@ -148,9 +135,7 @@ impl TextExtractor for SimpleExtractor {
 
     async fn extract(&self, content: &[u8], format: FileFormat) -> Result<ExtractedText> {
         match format {
-            FileFormat::Pdf => Err(Error::Unknown(
-                "PDF extraction requires Zotero SDT or MinerU".into(),
-            )),
+            FileFormat::Pdf => Err(Error::Unknown("PDF extraction requires Zotero SDT".into())),
             FileFormat::Html => {
                 let raw = String::from_utf8_lossy(content);
                 Ok(ExtractedText::new(normalize_whitespace(&strip_html_tags(
@@ -249,7 +234,7 @@ mod tests {
             .extract(b"%PDF-1.7", FileFormat::Pdf)
             .await
             .unwrap_err();
-        assert!(error.to_string().contains("Zotero SDT or MinerU"));
+        assert!(error.to_string().contains("requires Zotero SDT"));
     }
 
     #[test]

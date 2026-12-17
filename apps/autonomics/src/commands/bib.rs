@@ -71,10 +71,10 @@ async fn run_bib_upload(
         .unwrap_or("txt");
     let format = bib_base::FileFormat::from_extension(ext);
 
-    // 4. Extract text with the full chain (MinerU cloud → local). The CLI
+    // 4. Extract text with the default extractor. The CLI
     // waits inline, so the stored row is already final when this returns.
     use bib_base::TextExtractor;
-    let extractor = bib_base::default_extractor(bib_base::BibHttpOptions::default().build_client());
+    let extractor = bib_base::default_extractor();
     let extraction = extractor.extract(&content, format).await;
     let (extracted, extract_error) = match &extraction {
         Ok(extracted) => (Some(extracted), None),
@@ -178,7 +178,7 @@ async fn run_bib_reextract(
     file_storage: &LiteratureFiles,
     args: ReextractArgs,
 ) -> color_eyre::Result<()> {
-    let extractor = bib_base::default_extractor(bib_base::BibHttpOptions::default().build_client());
+    let extractor = bib_base::default_extractor();
 
     let targets: Vec<String> = if let Some(article_id) = args.article_id.as_deref() {
         db.get_fulltext(article_id).await?.ok_or_else(|| {

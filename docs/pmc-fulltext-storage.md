@@ -37,7 +37,7 @@ Automatic acquisition now downloads a PDF, with no XML-to-TXT fallback:
    previously selected user upload remains preferred. Upgrading automatic OA
    text creates a new PDF attachment and preserves the old text attachment and
    its annotations.
-7. Start the existing attachment-scoped Zotero SDT → MinerU extraction chain.
+7. Start the existing attachment-scoped Zotero SDT extraction chain.
    The PDF remains readable even if text extraction fails; extracted text and
    semantic sidecars remain derived objects under the attachment key.
 

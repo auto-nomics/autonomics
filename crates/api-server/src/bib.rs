@@ -3522,8 +3522,8 @@ async fn delete_stored_file(
 ///
 /// Called wherever the markdown that justifies those objects goes away:
 /// upload-replace, delete, and re-extract (a fresh run rewrites the
-/// figure set it needs; MinerU's content-derived names make that an
-/// overwrite, so clearing first never loses anything a successful re-run
+/// figure set it needs; extractor figure names are stable, so that is an
+/// overwrite and clearing first never loses anything a successful re-run
 /// would reuse). Entirely advisory — a failed delete only leaves an
 /// orphan behind.
 async fn delete_article_figures(shared: &BibShared, fulltext: &FullText) {
@@ -3553,8 +3553,9 @@ async fn delete_article_figures(shared: &BibShared, fulltext: &FullText) {
         }
     }
 
-    // Figures are discoverable from two sources: markdown references (MinerU
-    // rows) and the SDT sidecar's imageRef nodes (Zotero rows). The sidecar
+    // Figures are discoverable from two sources: markdown references
+    // (legacy markdown rows) and the SDT sidecar's imageRef nodes (Zotero
+    // rows). The sidecar
     // is gone by now, so its refs were collected above.
     let mut names = structure_refs;
     if fulltext.text_format == Some(TextFormat::Markdown) {
@@ -3589,8 +3590,8 @@ async fn delete_article_figures(shared: &BibShared, fulltext: &FullText) {
 }
 
 /// Collect the figure names an SDT sidecar references, before it is deleted.
-/// MinerU's markdown keeps naming its figures after the sidecar is gone; the
-/// Zotero structure is the only place `z-*.png` objects are named from.
+/// Legacy markdown rows keep naming their figures after the sidecar is gone;
+/// the Zotero structure is the only place `z-*.png` objects are named from.
 async fn read_structure_figure_refs(
     storage: &LiteratureFiles,
     structure_object: &str,

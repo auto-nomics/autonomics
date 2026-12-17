@@ -661,16 +661,6 @@ export function ConfigView({
         targetId: "ext-semantic-scholar",
       },
       {
-        id: "external.mineru",
-        tab: "external-resources",
-        tabLabel: t("config.tabs.externalResources"),
-        sectionLabel: t("config.externalResources.title"),
-        title: t("config.externalResources.groups.mineru.title"),
-        description: t("config.externalResources.groups.mineru.description"),
-        keywords: "mineru pdf ocr extraction api key url 提取 密钥 外部资源",
-        targetId: "ext-mineru",
-      },
-      {
         id: "external.opengwas",
         tab: "external-resources",
         tabLabel: t("config.tabs.externalResources"),
@@ -815,7 +805,7 @@ export function ConfigView({
             icon: <KeyRound />,
             keywords: tabKeywords(
               "external-resources",
-              "external resources pubmed ncbi eutils openalex crossref semantic scholar s2 mineru opengwas api key token 外部资源 文献 数据源 密钥",
+              "external resources pubmed ncbi eutils openalex crossref semantic scholar s2 opengwas api key token 外部资源 文献 数据源 密钥",
             ),
           },
           {

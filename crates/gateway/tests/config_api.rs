@@ -309,8 +309,6 @@ async fn external_resources_reload_live_without_restart() {
             "crossref_mailto": "polite@example.org",
             "crossref_plus_api_token": "cr-plus-key",
             "semantic_scholar_api_key": "s2-live-key",
-            "mineru_api_key": "mineru-live-key",
-            "mineru_api_url": "https://mineru.example.org",
             "opengwas_token": "opengwas-live-jwt",
         })),
     )
@@ -321,7 +319,6 @@ async fn external_resources_reload_live_without_restart() {
     assert_eq!(result["applied"]["openalex_api_key"], "<redacted>");
     assert_eq!(result["applied"]["crossref_plus_api_token"], "<redacted>");
     assert_eq!(result["applied"]["semantic_scholar_api_key"], "<redacted>");
-    assert_eq!(result["applied"]["mineru_api_key"], "<redacted>");
     assert_eq!(result["applied"]["opengwas_token"], "<redacted>");
     assert!(!result.to_string().contains("ncbi-live-key"));
 
@@ -329,7 +326,6 @@ async fn external_resources_reload_live_without_restart() {
     assert!(daemon.infra.bib.openalex.has_api_key());
     assert!(daemon.infra.bib.crossref.has_api_token());
     assert!(daemon.infra.bib.s2.has_api_key());
-    assert!(daemon.infra.bib.mineru.has_api_key());
     assert!(daemon.infra.opengwas.has_token());
 
     let (status, section) = call(

@@ -3,18 +3,17 @@
 //! Uploads only store the original file and mark the row `pending`; this
 //! module owns everything that happens afterwards:
 //!
-//! - [`FallbackChainExtractor`] — Zotero SDT first, then MinerU cloud.
-//!   Zotero preserves semantic paragraphs and source maps, and exports the
-//!   image blocks it recognizes as rendered PNG figures; MinerU carries
-//!   markdown plus its own figure images. HTML/TXT use the built-in non-PDF
-//!   extractor.
+//! - [`DefaultExtractor`] — PDF goes to Zotero SDT, which preserves
+//!   semantic paragraphs and source maps and exports the image blocks it
+//!   recognizes as rendered PNG figures. HTML/TXT use the built-in
+//!   [`SimpleExtractor`].
 //! - [`run_extraction_parts`] / [`run_extraction`] — claim a pending row
 //!   (`pending → running` CAS), read the file back from the VFS, extract,
 //!   and record success/failure. Usable synchronously (CLI backfill,
 //!   tests).
 //! - [`spawn_extraction`] — the background variant: a detached task that
-//!   first acquires a slot from the shared [`Semaphore`], keeping cloud
-//!   quota and local CPU in check.
+//!   first acquires a slot from the shared [`Semaphore`], keeping local
+//!   CPU in check.
 //! - [`sweep_pending`] — startup recovery: reset orphaned `running` rows
 //!   and re-spawn everything still unfinished.
 
@@ -27,7 +26,6 @@ use tokio::sync::Semaphore;
 use crate::bib_base::BibBase;
 use crate::error::{Error, Result};
 use crate::extract::{ExtractedText, SimpleExtractor, TextExtractor};
-use crate::mineru::MineruExtractor;
 use crate::shared::BibShared;
 use crate::stored_files::{
     extracted_attachment_object_path, extracted_object_path, figure_object_path, literature_address,
@@ -37,85 +35,44 @@ use bib_types::FileFormat;
 
 /// How many extractions may run concurrently.
 ///
-/// Uploads are human-frequency, so this exists to protect the MinerU free
-/// quota (~2000 pages/day) and local CPU from burst sweeps, not to manage
-/// sustained load.
+/// Uploads are human-frequency, so this exists to protect local CPU from
+/// burst sweeps, not to manage sustained load.
 pub(crate) const MAX_CONCURRENT_EXTRACTIONS: usize = 2;
 
 // ---------------------------------------------------------------------------
-// Fallback chain
+// Default routing
 // ---------------------------------------------------------------------------
 
-/// Try `primary`, and when it errors or yields no text, try `fallback`.
-///
-/// Non-PDF input uses [`SimpleExtractor`]; neither PDF backend is called.
-/// When both PDF stages fail, extraction fails with the fallback error.
-pub struct FallbackChainExtractor {
-    primary: Arc<dyn TextExtractor>,
-    fallback: Arc<dyn TextExtractor>,
+/// The default routing used by the full-text pipeline: PDF input goes to
+/// the configured PDF backend, every other format to [`SimpleExtractor`].
+pub struct DefaultExtractor {
+    pdf: Arc<dyn TextExtractor>,
 }
 
-impl FallbackChainExtractor {
-    pub fn new(primary: Arc<dyn TextExtractor>, fallback: Arc<dyn TextExtractor>) -> Self {
-        Self { primary, fallback }
+impl DefaultExtractor {
+    pub fn new(pdf: Arc<dyn TextExtractor>) -> Self {
+        Self { pdf }
     }
 }
 
 #[async_trait::async_trait]
-impl TextExtractor for FallbackChainExtractor {
+impl TextExtractor for DefaultExtractor {
     fn name(&self) -> &'static str {
-        "chain"
+        "default"
     }
 
     async fn extract(&self, content: &[u8], format: FileFormat) -> Result<ExtractedText> {
-        if format != FileFormat::Pdf {
-            return SimpleExtractor::new().extract(content, format).await;
-        }
-
-        match self.primary.extract(content, format).await {
-            Ok(text) if !text.text.trim().is_empty() => Ok(text),
-            primary_outcome => {
-                match &primary_outcome {
-                    Err(error) => tracing::warn!(
-                        extractor = self.primary.name(),
-                        error = %error,
-                        "primary extractor failed; trying fallback"
-                    ),
-                    Ok(_) => tracing::warn!(
-                        extractor = self.primary.name(),
-                        "primary extractor produced no text; trying fallback"
-                    ),
-                }
-                match self.fallback.extract(content, format).await {
-                    Ok(text) if !text.text.trim().is_empty() => Ok(text),
-                    fallback_outcome => {
-                        let detail = match fallback_outcome {
-                            Err(error) => error.to_string(),
-                            Ok(_) => "extractors produced no text".to_owned(),
-                        };
-                        Err(Error::Unknown(format!("extraction failed: {detail}")))
-                    }
-                }
-            }
+        match format {
+            FileFormat::Pdf => self.pdf.extract(content, format).await,
+            _ => SimpleExtractor::new().extract(content, format).await,
         }
     }
 }
 
-/// The process-wide PDF extraction chain: Zotero SDT → MinerU cloud.
-///
-/// Uses the bundled Zotero document-worker first. Reads `MINERU_API_URL` / `MINERU_API_KEY` from the environment; without
-/// a key, PDFs require a successful Zotero SDT extraction.
-pub fn default_extractor(http: reqwest::Client) -> Arc<dyn TextExtractor> {
-    default_extractor_with_mineru(Arc::new(MineruExtractor::from_env(http)))
-}
-
-/// Build the default Zotero SDT → MinerU extraction chain over a caller-held
-/// [`MineruExtractor`] handle so credentials can be refreshed live.
-pub fn default_extractor_with_mineru(mineru: Arc<MineruExtractor>) -> Arc<dyn TextExtractor> {
-    Arc::new(FallbackChainExtractor::new(
-        Arc::new(ZoteroExtractor),
-        mineru,
-    ))
+/// The process-wide extractor: Zotero SDT for PDF (via the bundled
+/// document-worker), built-in extraction for HTML/TXT.
+pub fn default_extractor() -> Arc<dyn TextExtractor> {
+    Arc::new(DefaultExtractor::new(Arc::new(ZoteroExtractor)))
 }
 
 // ---------------------------------------------------------------------------
@@ -481,7 +438,7 @@ pub async fn run_extraction(
 ///
 /// The task waits for a semaphore slot first (see
 /// [`MAX_CONCURRENT_EXTRACTIONS`]), so a burst of uploads or a large
-/// startup sweep queues instead of hammering the cloud API. The returned
+/// startup sweep queues instead of contending for CPU. The returned
 /// handle may be dropped.
 pub fn spawn_extraction(shared: BibShared, article_id: String) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
@@ -767,9 +724,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn end_to_end_txt_extraction_without_mineru_key() {
-        // No MINERU_API_KEY in the test environment (or it is ignored —
-        // the chain must finish locally either way for non-PDF input).
+    async fn end_to_end_txt_extraction() {
+        // Non-PDF input never touches the PDF backend.
         let shared = shared_with_temp_storage().await;
         let article_id = "doi:10.1/txt-e2e";
         upload_pending(&shared, article_id, b"hello extraction", "notes.txt").await;
@@ -841,7 +797,7 @@ mod tests {
                 uploaded_at: None,
                 extract_status: Some(ExtractStatus::Done),
                 text_format: Some(BibTextFormat::Markdown),
-                extracted_by: Some("mineru".into()),
+                extracted_by: Some("legacy-layout".into()),
                 extract_error: None,
             })
             .await
@@ -875,81 +831,40 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn pdf_chain_preserves_primary_structure_and_only_uses_fallback_when_needed() {
+    async fn pdf_routing_hands_pdf_to_the_backend_and_keeps_its_structure() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         struct Backend {
-            name: &'static str,
-            text: Option<&'static str>,
             calls: AtomicUsize,
         }
         #[async_trait::async_trait]
         impl TextExtractor for Backend {
             fn name(&self) -> &'static str {
-                self.name
+                "zotero-sdt"
             }
             async fn extract(&self, _: &[u8], format: FileFormat) -> Result<ExtractedText> {
                 assert_eq!(format, FileFormat::Pdf);
                 self.calls.fetch_add(1, Ordering::SeqCst);
-                let text = self
-                    .text
-                    .ok_or_else(|| Error::Unknown("unavailable".into()))?;
                 Ok(ExtractedText {
-                    text: text.into(),
-                    extractor: self.name,
+                    text: "First paragraph\n\nSecond paragraph".into(),
+                    extractor: "zotero-sdt",
                     format: bib_types::TextFormat::Plain,
                     images: vec![],
-                    structure: Some(serde_json::json!({"backend": self.name})),
+                    structure: Some(serde_json::json!({"backend": "zotero-sdt"})),
                 })
             }
         }
-        for primary_text in [
-            Some("First paragraph\n\nSecond paragraph"),
-            Some(" \n"),
-            None,
-        ] {
-            let primary = Arc::new(Backend {
-                name: "zotero-sdt",
-                text: primary_text,
-                calls: AtomicUsize::new(0),
-            });
-            let fallback = Arc::new(Backend {
-                name: "mineru",
-                text: Some("MinerU body"),
-                calls: AtomicUsize::new(0),
-            });
-            let chain = FallbackChainExtractor::new(primary.clone(), fallback.clone());
-            let result = chain.extract(b"%PDF", FileFormat::Pdf).await.unwrap();
-            let usable = primary_text.is_some_and(|text| !text.trim().is_empty());
-            let expected = if usable { "zotero-sdt" } else { "mineru" };
-            assert_eq!(result.extractor, expected);
-            assert_eq!(
-                result.structure,
-                Some(serde_json::json!({"backend": expected}))
-            );
-            assert_eq!(
-                result.text,
-                if usable {
-                    primary_text.unwrap()
-                } else {
-                    "MinerU body"
-                }
-            );
-            assert_eq!(primary.calls.load(Ordering::SeqCst), 1);
-            assert_eq!(fallback.calls.load(Ordering::SeqCst), usize::from(!usable));
-        }
-        let empty = || {
-            Arc::new(Backend {
-                name: "empty",
-                text: Some(" "),
-                calls: AtomicUsize::new(0),
-            })
-        };
-        assert!(
-            FallbackChainExtractor::new(empty(), empty())
-                .extract(b"%PDF", FileFormat::Pdf)
-                .await
-                .is_err()
+        let backend = Arc::new(Backend {
+            calls: AtomicUsize::new(0),
+        });
+        let extractor = DefaultExtractor::new(backend.clone());
+        let result = extractor.extract(b"%PDF", FileFormat::Pdf).await.unwrap();
+        assert_eq!(result.extractor, "zotero-sdt");
+        assert_eq!(
+            result.structure,
+            Some(serde_json::json!({"backend": "zotero-sdt"}))
         );
+        assert_eq!(result.text, "First paragraph\n\nSecond paragraph");
+        assert_eq!(backend.calls.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]
@@ -968,7 +883,7 @@ mod tests {
                 Err(Error::Unknown("PDF backend unavailable".into()))
             }
         }
-        let extractor = FallbackChainExtractor::new(Arc::new(Unavailable), Arc::new(Unavailable));
+        let extractor = DefaultExtractor::new(Arc::new(Unavailable));
         let error = run_extraction_parts(
             &shared.bib,
             shared.file_storage.as_ref().unwrap(),
@@ -989,7 +904,7 @@ mod tests {
                 .unwrap(),
             b"%PDF-1.7"
         );
-        // Non-PDF formats bypass both failing PDF backends.
+        // Non-PDF formats bypass the failing PDF backend.
         assert_eq!(
             extractor
                 .extract(b"paragraph one\n\nparagraph two", FileFormat::Txt)
@@ -1176,7 +1091,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(extracted.images.len(), 1);
-        // The figure MinerU re-derived is overwritten in place.
+        // The re-derived figure is overwritten in place.
         assert_eq!(storage.content_length(&figure("aaa.jpg")).await.unwrap(), 3);
     }
 

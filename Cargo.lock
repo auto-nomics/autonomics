@@ -1108,7 +1108,6 @@ dependencies = [
  "turso",
  "utoipa",
  "uuid",
- "zip 9.9.0",
 ]
 
 [[package]]

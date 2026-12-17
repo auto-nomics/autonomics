@@ -256,8 +256,8 @@ autonomics bib upload \
 
 Reads the file, detects the format from the extension (`pdf` / `html` / `txt`),
 stores the original bytes in the runtime bibliography VFS using a SHA-256
-content-addressed path, and schedules text extraction. PDFs use Zotero SDT,
-with MinerU as fallback; HTML/TXT use `SimpleExtractor`. Extraction failure does not reject the upload; the original
+content-addressed path, and schedules text extraction. PDFs use Zotero SDT;
+HTML/TXT use `SimpleExtractor`. Extraction failure does not reject the upload; the original
 remains downloadable and the text column is left empty. If `--collection-id` is given, the article's
 `fetch_status` in that collection is updated to `fulltext_available`.
 

@@ -27,8 +27,7 @@ pub enum BibAction {
     Upload(UploadArgs),
 
     /// Re-run text extraction for stored full texts (single article or
-    /// everything still pending/failed). Uses the MinerU cloud extractor
-    /// with local fallback.
+    /// everything still pending/failed). PDFs use Zotero SDT.
     Reextract(ReextractArgs),
 
     /// List articles that have been marked as needing full-text upload

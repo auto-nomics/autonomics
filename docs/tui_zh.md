@@ -222,7 +222,7 @@ autonomics bib upload \
 
 读取文件，根据扩展名（`pdf` / `html` / `txt`）检测格式，
 将原始文件按 SHA-256 内容寻址保存到 runtime 文献 VFS，并安排文本抽取。
-PDF 优先使用 Zotero SDT，失败时回退至 MinerU；HTML/TXT 使用 `SimpleExtractor`。
+PDF 使用 Zotero SDT；HTML/TXT 使用 `SimpleExtractor`。
 抽取失败不会拒绝上传，原始文件仍可下载并支持重试。
 若提供 `--collection-id`，该集合内文章的 `fetch_status`
 将更新为 `fulltext_available`。

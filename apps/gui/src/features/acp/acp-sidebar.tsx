@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  Bot,
   List,
   Plus,
   Radar,
@@ -53,6 +54,14 @@ import { AcpAgentIcon, resolveHarnessIconProps } from "./acp-agent-icon";
 import { AcpInspector, reportAcpError, reportAcpSessionError } from "./acp-inspector";
 import { acpAgentStatus } from "./acp-transcript";
 import type { PermissionMode, SessionDetail } from "./acp-types";
+
+type SidebarView = "list" | "harnesses" | "overview";
+
+const SIDEBAR_TABS = [
+  { id: "list", labelKey: "sidebar.tabs.list", icon: List },
+  { id: "harnesses", labelKey: "sidebar.tabs.harnesses", icon: Bot },
+  { id: "overview", labelKey: "sidebar.tabs.overview", icon: SlidersHorizontal },
+] as const;
 
 const selectClass =
   "h-9 md:h-8 w-full rounded-md border border-input bg-background px-2 text-sm";
@@ -313,7 +322,7 @@ export function AcpSidebar(props: { headerEnd?: ReactNode; sessionId?: string | 
   const acp = useAcpState();
   const { editor } = useActiveEditorContext();
   const { closeIfDrawer } = useContainerSidebar();
-  const [view, setView] = useState<"list" | "overview">("list");
+  const [view, setView] = useState<SidebarView>("list");
   const [newOpen, setNewOpen] = useState(false);
   // Harness preselected for the next new-session dialog; cleared for the generic "+" flow.
   const [newHarnessId, setNewHarnessId] = useState<string | undefined>(undefined);
@@ -368,10 +377,9 @@ export function AcpSidebar(props: { headerEnd?: ReactNode; sessionId?: string | 
       {/* Same tab strip as the agent sidebar: session list / session inspector. */}
       <div className="flex h-9 shrink-0 items-center gap-0.5 border-b px-2">
         <div role="tablist" aria-label={t("sidebar.tabsAria")} className="flex items-center gap-0.5">
-          {([
-            { id: "list", label: t("sidebar.tabs.list"), icon: List },
-            { id: "overview", label: t("sidebar.tabs.overview"), icon: SlidersHorizontal },
-          ] as const).map(tab => (
+          {SIDEBAR_TABS.map(tab => {
+            const label = t(tab.labelKey);
+            return (
             <button
               key={tab.id}
               type="button"
@@ -379,23 +387,27 @@ export function AcpSidebar(props: { headerEnd?: ReactNode; sessionId?: string | 
               aria-selected={view === tab.id}
               aria-controls={`acp-sidebar-${tab.id}`}
               tabIndex={view === tab.id ? 0 : -1}
-              aria-label={tab.label}
-              title={tab.label}
+              aria-label={label}
+              title={label}
+              data-acp-sidebar-tab={tab.id}
               className={cn("grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground", view === tab.id && "bg-secondary text-secondary-foreground")}
               onClick={() => setView(tab.id)}
               onKeyDown={(event) => {
                 if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
                 event.preventDefault();
-                const next = tab.id === "list" ? "overview" : "list";
-                setView(next);
+                const step = event.key === "ArrowRight" ? 1 : SIDEBAR_TABS.length - 1;
+                const index = (SIDEBAR_TABS.findIndex((item) => item.id === tab.id) + step) % SIDEBAR_TABS.length;
+                const next = SIDEBAR_TABS[index];
+                setView(next.id);
                 event.currentTarget.parentElement
-                  ?.querySelector<HTMLButtonElement>(`[aria-controls="acp-sidebar-${next}"]`)
+                  ?.querySelector<HTMLButtonElement>(`[aria-controls="acp-sidebar-${next.id}"]`)
                   ?.focus();
               }}
             >
               <tab.icon className="size-4" />
             </button>
-          ))}
+            );
+          })}
         </div>
         <span className="flex-1" />
         <Button
@@ -521,7 +533,20 @@ export function AcpSidebar(props: { headerEnd?: ReactNode; sessionId?: string | 
                 </div>
               )}
             </div>
+          </div>
+        </ScrollArea>
+      </div>
 
+      {/* Configured harnesses get their own tab so the session list stays short. */}
+      <div
+        id="acp-sidebar-harnesses"
+        role="tabpanel"
+        aria-label={t("sidebar.tabs.harnesses")}
+        hidden={view !== "harnesses"}
+        className={cn("min-h-0 flex-1 flex-col", view === "harnesses" ? "flex" : "hidden")}
+      >
+        <ScrollArea className="min-h-0 flex-1">
+            <div className="flex flex-col gap-3 p-2">
             <div>
               <div className="mb-1 flex items-center justify-between px-1">
                 <span className="text-[11px] font-medium text-muted-foreground uppercase">
@@ -607,7 +632,7 @@ export function AcpSidebar(props: { headerEnd?: ReactNode; sessionId?: string | 
                 </div>
               )}
             </div>
-          </div>
+            </div>
         </ScrollArea>
       </div>
 

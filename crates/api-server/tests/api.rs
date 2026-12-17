@@ -435,7 +435,7 @@ async fn bib_serves_and_cleans_extracted_figures() {
     let uri = "/api/v1/bib/articles/doi%3A10.1000%2Ffigure-test/fulltext";
     wait_for_extraction(&app, uri).await;
 
-    // Simulate a MinerU run: rewrite the row as markdown referencing two
+    // Simulate a legacy markdown run: rewrite the row as markdown referencing two
     // figures and store their bytes exactly as extraction would.
     let article_id = "doi:10.1000/figure-test";
     let attachment_key = shared

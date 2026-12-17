@@ -844,7 +844,7 @@ pub enum TextFormat {
     /// Single-line normalized plain text (legacy extractors).
     #[default]
     Plain,
-    /// Markdown produced by layout-aware extractors (e.g. MinerU);
+    /// Markdown produced by layout-aware extractors;
     /// whitespace is preserved as-is.
     Markdown,
 }
@@ -944,7 +944,7 @@ pub struct FullText {
     #[serde(default)]
     pub text_format: Option<TextFormat>,
 
-    /// Which extractor produced [`FullText::text_content` (e.g. `mineru`).
+    /// Which extractor produced [`FullText::text_content` (e.g. `zotero-sdt`).
     #[serde(default)]
     pub extracted_by: Option<String>,
 

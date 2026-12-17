@@ -1299,14 +1299,14 @@ mod tests {
             article_id,
             "quantum tunneling measurement notes",
             TextFormat::Markdown,
-            "mineru",
+            "legacy-layout",
         )
         .await
         .unwrap();
         let done = base.get_fulltext(article_id).await.unwrap().unwrap();
         assert_eq!(done.extract_status, Some(ExtractStatus::Done));
         assert_eq!(done.text_format, Some(TextFormat::Markdown));
-        assert_eq!(done.extracted_by.as_deref(), Some("mineru"));
+        assert_eq!(done.extracted_by.as_deref(), Some("legacy-layout"));
         assert_eq!(done.extract_error, None);
         assert_eq!(
             done.text_content.as_deref(),
@@ -1324,7 +1324,7 @@ mod tests {
         // Restart clears text back to pending; failure records the error.
         assert!(base.restart_extraction(article_id).await.unwrap());
         assert!(!base.restart_extraction("doi:10.1/missing").await.unwrap());
-        base.record_extraction_failure(article_id, "mineru quota exhausted")
+        base.record_extraction_failure(article_id, "extractor quota exhausted")
             .await
             .unwrap();
         let failed = base.get_fulltext(article_id).await.unwrap().unwrap();
@@ -1332,7 +1332,7 @@ mod tests {
         assert!(failed.text_content.is_none());
         assert_eq!(
             failed.extract_error.as_deref(),
-            Some("mineru quota exhausted")
+            Some("extractor quota exhausted")
         );
         let pending = base.list_articles_needing_extraction().await.unwrap();
         assert_eq!(pending.len(), 1);

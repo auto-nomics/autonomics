@@ -69,9 +69,8 @@ pub fn stored_attachment(
 
 /// Address of a figure image extracted for `article_id`.
 ///
-/// Unlike [`stored_fulltext`] there is no content-hash prefix: MinerU
-/// derives figure file names from the image content itself, so names are
-/// already stable and re-extraction overwrites in place.
+/// Unlike [`stored_fulltext`] there is no content-hash prefix: extractor
+/// figure names are already stable and re-extraction overwrites in place.
 pub fn figure_object_path(article_id: &str, name: &str) -> String {
     format!(
         "{VFS_PREFIX}literature/{}/images/{}",

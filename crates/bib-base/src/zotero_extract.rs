@@ -6,7 +6,7 @@
 //! Besides the plain-text projection and the SDT structure, the host exports
 //! every non-excluded image block as a PNG (named `z-<content hash>.png` and
 //! linked from the node via `imageRef`) so figures live in the VFS next to
-//! the MinerU ones and are served by the same route.
+//! the extracted text and are served by the same route.
 use crate::LiteratureFiles;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -312,7 +312,7 @@ impl TextExtractor for ZoteroExtractor {
 /// Collect the `imageRef` names a Zotero SDT structure carries, deduplicated,
 /// in document order. These are the figure objects an extraction wrote next
 /// to the sidecar; the entry-point cleanup paths use this as the Zotero-row
-/// counterpart of `scan_image_refs` on MinerU markdown.
+/// counterpart of `scan_image_refs` on extracted markdown.
 pub fn scan_structure_image_refs(structure: &Value) -> Vec<String> {
     let mut refs: Vec<String> = Vec::new();
     collect_image_refs(structure, &mut refs);

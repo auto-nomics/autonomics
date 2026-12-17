@@ -12,6 +12,7 @@ import {
   setAcpModel,
   startAcpSession,
   stopAcpSession,
+  updateAcpSession,
 } from "./acp-api";
 import { AcpAgentIcon, resolveHarnessIconProps } from "./acp-agent-icon";
 import { acpEffortSource, acpModelSource, reportAcpSessionError } from "./acp-inspector";
@@ -24,11 +25,19 @@ import {
   submitAcpPrompt,
   useAcpState,
 } from "./acp-store";
-import type { AvailableCommand, SessionDetail } from "./acp-types";
+import type { AvailableCommand, PermissionMode, SessionDetail } from "./acp-types";
 
 /** Namespace prefix for the composer's model pill (`provider:model`). */
 const ACP_MODEL_SPEC = "acp";
 const NOOP = () => {};
+
+/** Session permission policies, most to least restrictive. */
+const PERMISSION_MODES: readonly PermissionMode[] = ["ask", "auto_allow_workspace", "auto_allow_all"];
+const PERMISSION_DESCRIPTION_KEYS = {
+  ask: "permissions.askDesc",
+  auto_allow_workspace: "permissions.autoAllowWorkspaceDesc",
+  auto_allow_all: "permissions.autoAllowAllDesc",
+} as const;
 
 function toModelRow(name: string) {
   return {
@@ -244,6 +253,21 @@ export function AcpSessionBody({
         );
       }}
       showEffort={Boolean(effort)}
+      permission={{ value: detail.permission_mode, label: t(`permissions.${detail.permission_mode}`) }}
+      permissionOptions={PERMISSION_MODES.map((mode) => ({
+        value: mode,
+        label: t(`permissions.${mode}`),
+        description: t(PERMISSION_DESCRIPTION_KEYS[mode]),
+      }))}
+      onChangePermission={async (id, value) => {
+        try {
+          await updateAcpSession(id, { permission_mode: value as PermissionMode });
+          // PATCH returns only the summary; re-read so the pill tracks the stored policy.
+          await loadAcpSessionDetail(id);
+        } catch (cause) {
+          reportAcpSessionError(id, cause);
+        }
+      }}
       showCompact={detail.available_commands.some((command) => command.name === "compact")}
       // The ACP prompt wire is plain text; attachment markup would be sent verbatim.
       imagePaste={false}

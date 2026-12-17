@@ -189,7 +189,7 @@ impl SharedInfra {
     }
 
     /// Apply updated `external.resources` credentials live across every shared
-    /// literature client, the MinerU PDF extractor, and the OpenGWAS client.
+    /// literature client, and the OpenGWAS client.
     pub fn apply_external_resources(&self, ext: &autonomics_config::ExternalResourcesConfig) {
         self.bib
             .apply_external_credentials(&bib_external_credentials(ext));
@@ -644,8 +644,6 @@ fn bib_external_credentials(
         crossref_mailto: ext.crossref_mailto.clone(),
         crossref_plus_api_token: ext.crossref_plus_api_token.clone(),
         semantic_scholar_api_key: ext.semantic_scholar_api_key.clone(),
-        mineru_api_key: ext.mineru_api_key.clone(),
-        mineru_api_url: ext.mineru_api_url.clone(),
     }
 }
 

@@ -136,7 +136,9 @@
     "compact": "Compact conversation",
     "compactTitle": "Compact conversation (Compact)",
     "runningDefault": "running",
-    "inputPlaceholder": "{{prompt}} Ctrl+Enter to send · Ctrl+R to search prompt history"
+    "inputPlaceholder": "{{prompt}} Ctrl+Enter to send · Ctrl+R to search prompt history",
+    "permissionLabel": "Permissions",
+    "permissionTitle": "Permission policy: {{policy}}"
   },
   "image": {
     "reading": "Reading image…",

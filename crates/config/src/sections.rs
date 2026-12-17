@@ -432,7 +432,7 @@ impl Section for RuntimeOAuthConfig {
 }
 
 /// `external.resources` — API keys and polite-pool credentials for external
-/// scientific databases and PDF extraction services. Secrets are sealed at
+/// scientific databases and tools. Secrets are sealed at
 /// rest and every field reloads live when saved.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
@@ -444,8 +444,6 @@ pub struct ExternalResourcesConfig {
     pub crossref_mailto: Option<String>,
     pub crossref_plus_api_token: Option<String>,
     pub semantic_scholar_api_key: Option<String>,
-    pub mineru_api_key: Option<String>,
-    pub mineru_api_url: Option<String>,
     pub opengwas_token: Option<String>,
     pub opengwas_cache_dir: Option<String>,
 }
@@ -462,8 +460,6 @@ impl Section for ExternalResourcesConfig {
             field("crossref_mailto", Some("CROSSREF_MAILTO"), Kind::Str),
             secret("crossref_plus_api_token", Some("CROSSREF_PLUS_API_TOKEN")),
             secret("semantic_scholar_api_key", Some("S2_API_KEY")),
-            secret("mineru_api_key", Some("MINERU_API_KEY")),
-            field("mineru_api_url", Some("MINERU_API_URL"), Kind::Str),
             secret("opengwas_token", Some("OPENGWAS_TOKEN")),
             field("opengwas_cache_dir", Some("OPENGWAS_CACHE_DIR"), Kind::Path),
         ],
@@ -477,17 +473,6 @@ impl Section for ExternalResourcesConfig {
             return Err(ConfigError::Invalid(format!(
                 "pubmed_tool must not contain whitespace, found {tool:?}"
             )));
-        }
-        if let Some(url) = self.mineru_api_url.as_deref() {
-            let trimmed = url.trim();
-            if !trimmed.is_empty()
-                && !trimmed.starts_with("http://")
-                && !trimmed.starts_with("https://")
-            {
-                return Err(ConfigError::Invalid(format!(
-                    "mineru_api_url must start with http:// or https://, found {url:?}"
-                )));
-            }
         }
         Ok(())
     }
@@ -933,13 +918,9 @@ mod tests {
         let _guard = env_lock();
         let bad_tool = db(&[("pubmed_tool", Value::String("has space".into()))]);
         assert!(validate::<ExternalResourcesConfig>(&bad_tool).is_err());
-        let bad_url = db(&[("mineru_api_url", Value::String("ftp://bad".into()))]);
-        assert!(validate::<ExternalResourcesConfig>(&bad_url).is_err());
-
         let stored = db(&[
             ("pubmed_api_key", Value::String("ncbi-secret".into())),
             ("pubmed_email", Value::String("lab@example.org".into())),
-            ("mineru_api_url", Value::String("https://mineru.net".into())),
         ]);
         assert!(validate::<ExternalResourcesConfig>(&stored).is_ok());
         let r = resolve::<ExternalResourcesConfig>(Some(&stored), None);

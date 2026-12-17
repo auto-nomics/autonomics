@@ -4,6 +4,7 @@
     "tabsAria": "External ACP views",
     "tabs": {
       "list": "Sessions",
+      "harnesses": "Harnesses",
       "overview": "Session settings"
     },
     "openSession": "Open session {{title}} ({{status}})",

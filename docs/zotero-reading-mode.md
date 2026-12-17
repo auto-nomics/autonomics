@@ -39,7 +39,7 @@ instructions are documented in [the extractor package](../tools/zotero-extractor
 
 ## Storage and migration
 
-New PDF uploads and re-extraction try Zotero SDT first, then MinerU.
+New PDF uploads and re-extraction use Zotero SDT.
 The old local PDF text extractor and Tesseract OCR have been removed.
 If both PDF backends fail or yield no text, extraction is marked failed and the
 original file remains available for retry. HTML/TXT keep their built-in extraction. The complete SDT is stored separately from the searchable
@@ -90,8 +90,7 @@ copyable but cannot be highlighted through this API. Legacy highlights saved
 only in display coordinates are still displayed in the PDF; they are not
 invented as semantic Reading Mode positions.
 
-This port does not add a local OCR engine. Image-only PDFs can use the MinerU
-fallback; missing structured text is reported rather than silently presenting
+This port does not add a local OCR engine; missing structured text is reported rather than silently presenting
 flattened OCR output as Zotero SDT. Layout/model edge cases retain
 Zotero's own per-page degradation behavior. The full Zotero desktop note editor,
 EPUB/snapshot readers, read-aloud UI and split views are outside this PDF port.

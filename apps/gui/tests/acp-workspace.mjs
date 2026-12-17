@@ -365,6 +365,15 @@ try {
     if (path === '/acp/sessions/sess-1' && method === 'GET') {
       return route.fulfill({ json: details['sess-1'] });
     }
+    if (path === '/acp/sessions/sess-1' && method === 'PATCH') {
+      const body = req.postDataJSON();
+      calls.push({ method, path, body });
+      if (body.permission_mode) {
+        details['sess-1'].permission_mode = body.permission_mode;
+        sessions = [{ ...sessions[0], permission_mode: body.permission_mode }];
+      }
+      return route.fulfill({ json: details['sess-1'] });
+    }
     if (path === '/acp/sessions/sess-1/permissions/perm-1' && method === 'POST') {
       calls.push({ method, path, body: req.postDataJSON() });
       details['sess-1'].pending_permissions = [];
@@ -409,6 +418,7 @@ try {
 
   // 2. External ACP sidebar -> Configure ACP harnesses routes into the same unified Settings -> ACP section.
   await rail.getByRole('button', { name: 'External ACP', exact: true }).click();
+  await page.locator('[data-acp-sidebar-tab="harnesses"]').click();
   await page.getByRole('button', { name: 'Configure ACP harnesses' }).click();
   const acpBlock = page.locator('[data-settings-block="acp"]');
   await acpBlock.getByRole('heading', { name: 'ACP Harnesses' }).waitFor();
@@ -460,7 +470,8 @@ try {
   //    decision gate, work container with the tool diff, composer model pill,
   //    and the sidebar inspector tab (overview, shared AgentPlan, settings, view toggles).
   const sessionView = page.locator('[data-acp-session="sess-1"]');
-  await sessionView.getByText('Permission approval required').waitFor();
+  // The gate's heading is the request's own title; `Permission approval required` is only its aria-label.
+  await sessionView.locator('[data-acp-permission-gate="perm-1"]').waitFor();
   await sessionView.getByText('Run Rscript analysis.R').waitFor();
   assert.equal(await sessionView.getByTestId('composer-model-label').textContent(), 'Claude Sonnet');
   assert.equal(await sessionView.getByLabel('Model', { exact: true }).count(), 0, 'model lives in the composer pill, not a header select');
@@ -471,6 +482,27 @@ try {
   // Open the session's own collapsible sidebar, then switch to Session settings to mount AcpInspector.
   await sessionView.getByRole('button', { name: 'Toggle side bar' }).click();
   const visibleSidebar = page.locator('aside[data-container-sidebar]:visible').first();
+  // Configured harnesses live on their own sidebar tab, not under the session list.
+  const harnessRows = visibleSidebar.locator('#acp-sidebar-harnesses [role="list"][aria-label="Configured harnesses"] [role="listitem"]');
+  assert.equal(
+    await visibleSidebar.locator('#acp-sidebar-list [role="list"][aria-label="Configured harnesses"]').count(),
+    0,
+    'harness list is not rendered in the sessions tab',
+  );
+  await visibleSidebar.locator('[data-acp-sidebar-tab="harnesses"]').click();
+  await harnessRows.first().waitFor();
+  const harnessNames = await harnessRows.allTextContents();
+  assert.ok(harnessNames.some((name) => name.includes('Claude Code')), 'Claude Code harness listed');
+  assert.ok(harnessNames.length >= 2, 'all configured harnesses listed');
+  // An enabled harness row starts a session with that harness preselected.
+  await harnessRows.filter({ hasText: 'Claude Code' }).click();
+  await page.locator('[role="dialog"] select').first().waitFor();
+  assert.ok(
+    (await page.locator('[role="dialog"] select').first().locator('option:checked').textContent()).includes('Claude Code'),
+    'new-session dialog preselects the clicked harness',
+  );
+  await page.locator('[role="dialog"]').getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.locator('[role="dialog"]').waitFor({ state: 'detached' });
   await visibleSidebar.getByRole('tab', { name: 'Session settings' }).click();
   const inspector = visibleSidebar.locator('#acp-sidebar-overview');
   await inspector.getByText('0 / 1 completed').waitFor();
@@ -491,6 +523,19 @@ try {
   assert.deepEqual(
     calls.find((c) => c.path === '/acp/sessions/sess-1/config' && c.body?.config_id === 'effort')?.body,
     { config_id: 'effort', value: 'high' },
+  );
+
+  // Composer permission pill switches the session's permission policy in place.
+  const permissionPill = sessionView.getByRole('button', { name: 'Permissions', exact: true });
+  assert.equal(await permissionPill.getByTestId('composer-permission-label').textContent(), 'Ask every time');
+  await permissionPill.click();
+  await page.locator('[data-permission-option="auto_allow_workspace"]').click();
+  assert.deepEqual(
+    calls.find((c) => c.method === 'PATCH' && c.path === '/acp/sessions/sess-1')?.body,
+    { permission_mode: 'auto_allow_workspace' },
+  );
+  await page.waitForFunction(
+    () => document.querySelector('[data-acp-session="sess-1"] [data-testid="composer-permission-label"]')?.textContent === 'Auto-allow workspace',
   );
 
   await sessionView.getByRole('button', { name: 'Allow once' }).click();

@@ -1,6 +1,6 @@
 # Zotero structured PDF extraction
 
-The PDF extraction order is **Zotero SDT → MinerU**.
+The PDF extraction path is **Zotero SDT**.
 Reading Mode requires SDT and reports conversion failures instead of showing
 flattened fallback text as structured content.
 
@@ -14,7 +14,7 @@ npm ci --prefix tools/zotero-extractor
 
 The ONNX models, PDF.js sources, CMaps, font files and decoders are vendored.
 Conversion runs locally on the CPU and does not download models or send PDF
-content to Zotero. The fallback chain can still use MinerU when configured.
+content to Zotero.
 
 Run the adapter directly:
 
@@ -36,7 +36,7 @@ scale 4 (clamped to 16 megapixels) and encoded as PNG via `@napi-rs/canvas`.
 Figures are named `z-<sha256[:16]>.png` — content-addressed, so re-extraction
 of the same PDF overwrites in place — and each rendered block carries the
 resulting file name as a host-extension `imageRef` field on its structure
-node. The Rust host persists them next to MinerU's markdown figures and serves
+node. The Rust host persists them alongside extracted markdown figures and serves
 them through the same route; golden-structure tests strip `imageRef` before
 comparing. Payloads are base64 in `images: [{ name, data }]`, capped at 64
 figures, 15 MiB each and 32 MiB total (the JSON stays well under the host's

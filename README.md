@@ -164,7 +164,6 @@ Scientific API credentials must be present in the process environment. Export th
 - `PROTOCOLS_IO_ACCESS_TOKEN`
 - `EMBASE_API_KEY`, `EMBASE_INSTTOKEN`, and related Embase tokens
 - `UMLS_API_KEY`
-- `MINERU_API_KEY` for PDF full-text extraction
 
 By default, state is stored under `~/.autonomics`, downloaded files under `~/.autonomics/data`, and VFS mounts are read from `$AUTONOMICS_STATE_DIR/vfs.toml`. Use `AUTONOMICS_STATE_DIR`, `AUTONOMICS_DATA_DIR`, and `AUTONOMICS_BIB_DB` to relocate state.
 

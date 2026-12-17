@@ -134,28 +134,6 @@ const RESOURCE_GROUPS: ResourceGroupDef[] = [
     ],
   },
   {
-    id: "mineru",
-    targetId: "ext-mineru",
-    titleKey: "config.externalResources.groups.mineru.title",
-    descriptionKey: "config.externalResources.groups.mineru.description",
-    fields: [
-      {
-        key: "mineru_api_key",
-        labelKey: "config.externalResources.fields.mineruApiKey",
-        hintKey: "config.externalResources.fields.mineruApiKeyHint",
-        secret: true,
-        envVar: "MINERU_API_KEY",
-      },
-      {
-        key: "mineru_api_url",
-        labelKey: "config.externalResources.fields.mineruApiUrl",
-        hintKey: "config.externalResources.fields.mineruApiUrlHint",
-        placeholder: "https://mineru.net",
-        envVar: "MINERU_API_URL",
-      },
-    ],
-  },
-  {
     id: "opengwas",
     targetId: "ext-opengwas",
     titleKey: "config.externalResources.groups.opengwas.title",

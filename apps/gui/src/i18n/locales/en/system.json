@@ -271,10 +271,6 @@
           "title": "Semantic Scholar",
           "description": "Dedicated API key for higher Semantic Scholar Graph and Recommendations throughput."
         },
-        "mineru": {
-          "title": "MinerU",
-          "description": "Cloud PDF-to-Markdown fallback used when local extraction cannot parse scanned or complex papers."
-        },
         "opengwas": {
           "title": "OpenGWAS",
           "description": "Bearer JWT token and optional local metadata cache directory for IEU OpenGWAS tools."
@@ -295,10 +291,6 @@
         "crossrefPlusTokenHint": "Optional Bearer token for Crossref Plus. Encrypted at rest. Environment override: {{env}}.",
         "s2ApiKey": "Semantic Scholar API key",
         "s2ApiKeyHint": "Sent as x-api-key. Encrypted at rest. Environment override: {{env}}.",
-        "mineruApiKey": "MinerU API key",
-        "mineruApiKeyHint": "Encrypted at rest. Environment override: {{env}}.",
-        "mineruApiUrl": "MinerU API URL",
-        "mineruApiUrlHint": "Base endpoint URL (default https://mineru.net). Environment override: {{env}}.",
         "opengwasToken": "OpenGWAS JWT token",
         "opengwasTokenHint": "Sent as Authorization: Bearer. Encrypted at rest. Environment override: {{env}}.",
         "opengwasCacheDir": "Metadata cache directory",

@@ -45,7 +45,6 @@ pub mod literature_files;
 mod local_index;
 pub mod managed_fulltext;
 pub mod manuscript_citations;
-pub mod mineru;
 pub mod oa_fetch;
 pub mod pmc_pdf;
 #[cfg(feature = "pubmed_local")]
@@ -77,7 +76,7 @@ pub use export::{
 };
 pub use extract::{ExtractedImage, ExtractedText, SimpleExtractor, TextExtractor};
 pub use extraction::{
-    FallbackChainExtractor, backfill_extracted_objects, default_extractor, read_full,
+    DefaultExtractor, backfill_extracted_objects, default_extractor, read_full,
     run_attachment_extraction, run_attachment_extraction_parts, run_extraction,
     run_extraction_parts, spawn_attachment_extraction, spawn_extraction, sweep_pending,
 };
@@ -86,9 +85,6 @@ pub use http_options::BibHttpOptions;
 pub use hybrid_search::topic_expression as topic_search_expression;
 pub use library_tools::{bib_all_registrations, bib_read_registrations};
 pub use literature_files::{LiteratureFiles, literature_address};
-pub use mineru::{
-    DEFAULT_API_URL as MINERU_DEFAULT_API_URL, MineruExtractor, MineruZipOutput, markdown_from_zip,
-};
 pub use oa_fetch::fetch_fulltext_stored;
 pub use query::{
     ArxivSource, BiorxivSource, CrossrefSource, LiteratureGateway, LiteratureSource,

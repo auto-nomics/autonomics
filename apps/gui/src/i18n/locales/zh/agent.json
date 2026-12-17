@@ -124,7 +124,9 @@
     "compact": "压缩对话",
     "compactTitle": "压缩对话（Compact）",
     "runningDefault": "运行中",
-    "inputPlaceholder": "{{prompt}} Ctrl+Enter 发送 · Ctrl+R 搜索 prompt 历史"
+    "inputPlaceholder": "{{prompt}} Ctrl+Enter 发送 · Ctrl+R 搜索 prompt 历史",
+    "permissionLabel": "权限",
+    "permissionTitle": "权限策略：{{policy}}"
   },
   "image": {
     "reading": "正在读取图片…",

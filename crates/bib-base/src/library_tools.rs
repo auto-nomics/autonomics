@@ -1709,7 +1709,7 @@ const MAX_TOOL_FIGURE_BYTES: usize = 10 * 1024 * 1024;
                   pass either the bare name or the `images/`-prefixed \
                   form copied verbatim from the markdown. \
                   \
-                  Only markdown extractions (MinerU layout-aware) carry figures; \
+                  Only markdown extractions (layout-aware) carry figures; \
                   plain-text extractions have none. \
                   \
                   **Examples**: \
@@ -1753,7 +1753,7 @@ impl ToolFunction for BibReadFigureTool {
         if fulltext.text_format != Some(TextFormat::Markdown) {
             return Err(ToolError::ExecutionFailed {
                 source: "this article's full text was not extracted as markdown, so it has no \
-                         figures (only MinerU layout-aware extractions carry them)"
+                         figures (only layout-aware markdown extractions carry them)"
                     .into(),
             });
         }
