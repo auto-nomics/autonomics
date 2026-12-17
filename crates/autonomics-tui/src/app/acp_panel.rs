@@ -189,6 +189,7 @@ impl App {
                 let tx = self.app_event_tx.clone();
                 self.spawn_client_task("acp_create_session", move || async move {
                     let req = acp::CreateSessionRequest {
+                        workspace_id: None,
                         harness_id,
                         title: None,
                         cwd: None,

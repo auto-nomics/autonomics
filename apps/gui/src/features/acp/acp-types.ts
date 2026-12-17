@@ -222,6 +222,23 @@ export type UsageInfo = {
   raw?: unknown;
 };
 
+export type SessionForkKind = "native" | "portable";
+
+export type SessionForkedFrom = {
+  session_id: string;
+  through_seq: number;
+  kind: SessionForkKind;
+  source_name?: string | null;
+  source_forked?: boolean;
+  source_missing?: boolean;
+};
+
+export type ForkSessionRequest = {
+  through_seq?: number | null;
+  through_turn_id?: string | null;
+  title?: string | null;
+};
+
 export type SessionSummary = {
   id: string;
   harness_id: string;
@@ -241,6 +258,7 @@ export type SessionSummary = {
   linked_skill_roots?: string[];
   standing_instructions?: string | null;
   tools_off?: string | null;
+  forked_from?: SessionForkedFrom | null;
   created_at: number;
   updated_at: number;
 };

@@ -35,7 +35,7 @@ type MessageMap = Record<string, ChatItem[]>;
 type RawMessageMap = Record<string, BackendMessage[]>;
 type PromptHistoryMap = Record<string, string[]>;
 type PlanMap = Record<string, { revision: number; update: any }>;
-type UsageMap = Record<string, { input: number; output: number; cache: number }>;
+type UsageMap = Record<string, { input: number; output: number; cache: number; cacheCreation: number }>;
 
 /** One row of the workbench panel's 事件流: a gateway frame summary.
  *  Text/Thinking deltas are elided (they are per-token noise; the
@@ -678,6 +678,7 @@ export function useAgentRuntime() {
             input: event.UsageUpdate.input_tokens ?? 0,
             output: event.UsageUpdate.output_tokens ?? 0,
             cache: event.UsageUpdate.cache_read_input_tokens ?? 0,
+            cacheCreation: event.UsageUpdate.cache_creation_input_tokens ?? 0,
           };
           // Same immutability rule as appendStreamDelta: the streamed item's
           // reference must change so memoized rows see the usage update.

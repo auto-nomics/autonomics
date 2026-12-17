@@ -45,6 +45,8 @@ import {
 } from "./agent";
 import { ToolPayloadPreview, ToolPayloadView, parseMaybeJson } from "./agent-json";
 import { CompactionRow } from "./compaction-row";
+import { buildRailItems, useRailItems, MESSAGE_ATTR, type RailItems } from "./rail/rail-items";
+import { TranscriptRail } from "./rail/message-rail";
 import { WorkContainer, isAgentWorkingStatus, parseToolCall, parseToolResult } from "./work-container";
 
 /** Sliding-window transcript rendering: only the tail of the message list
@@ -128,15 +130,21 @@ type MessageItemProps = {
   onCopy: (text: string) => void;
   /** Start a branch of the conversation at the message above it. */
   onBranch?: (role: "user" | "assistant", text: string) => void;
+  /** Fork a new chat from this assistant response. */
+  onFork?: (message: ChatItem) => void;
+  /** Open the source chat a "Forked from" divider names. */
+  onOpenForkSource?: (sessionId: string) => void;
 };
 
-/** The row under a message: copy it, or start a branch of the conversation
+/** The row under a message: copy it, or start a branch/fork of the conversation
  *  from it. It stays out of sight until the message is hovered. */
-function MessageActions({ copyLabel, onCopy, onBranch }: {
+function MessageActions({ copyLabel, onCopy, onBranch, onFork }: {
   copyLabel: string;
   onCopy: () => void;
   /** Absent while the message is still being written: there is nothing to branch from yet. */
   onBranch?: () => void;
+  /** Absent while the response is running, or when the harness cannot fork. */
+  onFork?: () => void;
 }) {
   const { t } = useTranslation("agent");
   const action = "flex min-h-8 items-center gap-1 rounded px-1.5 py-1 text-xs text-muted-foreground hover:text-foreground md:min-h-0 md:px-0 md:py-0 md:text-[11px]";
@@ -148,6 +156,10 @@ function MessageActions({ copyLabel, onCopy, onBranch }: {
     {onBranch && <button type="button" className={action} title={t("message.createBranch")} aria-label={t("message.createBranch")} onClick={onBranch}>
       <GitFork className="size-3" />
       {t("message.createBranch")}
+    </button>}
+    {onFork && <button type="button" className={action} title={t("message.forkFromResponse")} aria-label={t("message.forkFromResponse")} onClick={onFork}>
+      <GitFork className="size-3" />
+      {t("message.forkFromResponse")}
     </button>}
   </div>;
 }
@@ -210,16 +222,45 @@ function ThinkingTrace({
  *  identity (see appendStreamDelta's immutability note), so every other row
  *  bails here instead of re-running markdown/tool rendering per token. All
  *  props must keep stable identities across renders for this to hold. */
-export const MessageItem = memo(function MessageItem({ message, streamingId, display, expanded, onToggle, onCopy, onBranch }: MessageItemProps) {
+export const MessageItem = memo(function MessageItem({ message, streamingId, display, expanded, onToggle, onCopy, onBranch, onFork, onOpenForkSource }: MessageItemProps) {
   const { t } = useTranslation("agent");
   const isStreaming = message.id === streamingId;
 
   if (message.compaction) return <CompactionRow compaction={message.compaction} />;
 
+  if (message.forkedFrom) {
+    const sourceMissing = Boolean(message.forkedFrom.sourceMissing);
+    const sourceName = message.forkedFrom.sourceName?.trim() ?? "";
+    const label = sourceMissing ? t("message.forkedFromUnknown") : t("message.forkedFrom");
+    const content = sourceMissing ? (
+      <span>{label}</span>
+    ) : (
+      <button
+        type="button"
+        disabled={!onOpenForkSource}
+        onClick={() => onOpenForkSource?.(message.forkedFrom!.sessionId)}
+        className="inline-flex min-w-0 max-w-[80%] items-center gap-1.5 rounded-full border border-border bg-foreground/5 px-2.5 py-1 text-xs hover:bg-foreground/10 disabled:hover:bg-foreground/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <GitFork aria-hidden className="size-3.5 shrink-0" />
+        <span className="shrink-0">{label}</span>
+        {sourceName && <bdi className="min-w-0 truncate font-semibold text-foreground">{sourceName}</bdi>}
+        {message.forkedFrom.sourceForked && <GitFork aria-hidden className="size-3 shrink-0 text-muted-foreground" />}
+        {onOpenForkSource && <span aria-hidden className="inline-block shrink-0 rtl:rotate-180">›</span>}
+      </button>
+    );
+    return (
+      <div data-forked-from={message.forkedFrom.sessionId} className="flex items-center gap-3 py-2 text-xs text-muted-foreground">
+        <span aria-hidden className="h-px min-w-6 flex-1 bg-border" />
+        {content}
+        <span aria-hidden className="h-px min-w-6 flex-1 bg-border" />
+      </div>
+    );
+  }
+
   if (message.role === "user") {
     const attached = parseContextMessage(message.text);
     return (
-      <div className="group flex flex-col items-end">
+      <div {...{ [MESSAGE_ATTR]: message.id }} className="group flex flex-col items-end">
         <div className="max-w-[88%] rounded-2xl rounded-br-md border border-primary/25 bg-primary/10 px-3.5 py-2.5 text-sm whitespace-pre-wrap break-words sm:max-w-[75%]">
           {attached?.text ?? message.text}
           {attached && <details className="mt-2 whitespace-normal border-t pt-2 text-xs">
@@ -241,7 +282,7 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, dis
 
   if (message.role === "assistant") {
     return (
-      <div className="group min-w-0">
+      <div {...{ [MESSAGE_ATTR]: message.id }} className="group min-w-0">
         <div className="mb-0.5 flex items-center gap-2 text-[11px] text-muted-foreground">
           <span className="font-medium">{isStreaming ? t("message.generating") : t("message.assistant")}</span>
           {isStreaming && <span className="size-1.5 animate-pulse rounded-full bg-sky-400" />}
@@ -250,7 +291,8 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, dis
         </div>
         <IntelligentResponse text={message.text} streaming={isStreaming} fallback={<AssistantMarkdown text={message.text} streaming={isStreaming} />} />
         {message.text.trim() && <MessageActions copyLabel={t("message.copyReply")} onCopy={() => onCopy(message.text)}
-          onBranch={isStreaming || !onBranch ? undefined : () => onBranch("assistant", message.text)} />}
+          onBranch={isStreaming || !onBranch ? undefined : () => onBranch("assistant", message.text)}
+          onFork={isStreaming || !onFork || !message.forkable ? undefined : () => onFork(message)} />}
       </div>
     );
   }
@@ -401,12 +443,17 @@ export type TranscriptAreaProps = {
   onToggleWork: (id: number, open: boolean) => void;
   onCopy: (text: string) => void;
   onBranch?: (role: "user" | "assistant", text: string) => void;
+  onFork?: (message: ChatItem) => void;
+  onOpenForkSource?: (sessionId: string) => void;
   empty: boolean;
   emptyMessage?: ReactNode;
   loadEarlier: () => void;
   atBottom: boolean;
   onScrollToBottom: () => void;
   setViewport: (node: HTMLDivElement | null) => void;
+  /** Every prompt in the conversation; defaults to what the window mounts. */
+  rail?: RailItems;
+  onReveal?: (id: number) => void;
   autoHeight?: boolean;
   className?: string;
   viewportClassName?: string;
@@ -432,12 +479,16 @@ export function TranscriptArea({
   onToggleWork,
   onCopy,
   onBranch,
+  onFork,
+  onOpenForkSource,
   empty,
   emptyMessage,
   loadEarlier,
   atBottom,
   onScrollToBottom,
   setViewport,
+  rail: railProp,
+  onReveal,
   autoHeight,
   className,
   viewportClassName,
@@ -445,8 +496,18 @@ export function TranscriptArea({
   workingLabel,
   trailing,
 }: TranscriptAreaProps) {
+  const [railViewport, setRailViewport] = useState<HTMLDivElement | null>(null);
+  const setRailViewportRef = useCallback((node: HTMLDivElement | null) => {
+    setViewport(node);
+    setRailViewport(node);
+  }, [setViewport]);
   const { t } = useTranslation("agent");
   const lastBlock = blocks[blocks.length - 1];
+  const mountedRail = useMemo<RailItems>(
+    () => buildRailItems(blocks.flatMap((block) => ("trace" in block ? block.trace : [block.message]))),
+    [blocks],
+  );
+  const rail = railProp ?? mountedRail;
   const tailOwnsActivity = (() => {
     if (!lastBlock) return false;
     if (!("trace" in lastBlock)) {
@@ -482,6 +543,8 @@ export function TranscriptArea({
             onToggle={onToggle}
             onCopy={onCopy}
             onBranch={onBranch}
+            onFork={onFork}
+            onOpenForkSource={onOpenForkSource}
           />
         );
         if (!("trace" in block)) return renderItem(block.message);
@@ -538,9 +601,10 @@ export function TranscriptArea({
   }
 
   return <div className={cn("relative flex min-h-0 flex-1", className)}>
-    <ScrollArea viewportRef={setViewport} className="min-h-0 flex-1" viewportClassName={viewportClassName} contentClassName={cn("space-y-3 p-3 sm:p-4", contentClassName)}>
+    <ScrollArea viewportRef={setRailViewportRef} className="min-h-0 flex-1" viewportClassName={viewportClassName} contentClassName={cn("space-y-3 p-3 sm:p-4", contentClassName)}>
       {body}
     </ScrollArea>
+    {!historyLoading && <TranscriptRail rail={rail} viewport={railViewport} mountedKey={blocks} onReveal={onReveal} />}
     {!atBottom && (
       <button
         type="button"
@@ -566,6 +630,8 @@ export function AgentTranscript({
   status,
   display,
   onBranch,
+  onFork,
+  onOpenForkSource,
   emptyMessage,
   autoHeight,
   className,
@@ -580,6 +646,8 @@ export function AgentTranscript({
   status?: string;
   display: DisplaySettings;
   onBranch?: (role: "user" | "assistant", text: string) => void;
+  onFork?: (message: ChatItem) => void;
+  onOpenForkSource?: (sessionId: string) => void;
   emptyMessage?: ReactNode;
   autoHeight?: boolean;
   className?: string;
@@ -726,6 +794,14 @@ export function AgentTranscript({
     [messages, clampedStart],
   );
   const blocks = useMemo(() => groupTraceSteps(visibleMessages), [visibleMessages]);
+  const rail = useRailItems(messages);
+  /** Mounts a message the window left out, with a little context above it. */
+  const revealMessage = useCallback((id: number) => {
+    const index = messages.findIndex((message) => message.id === id);
+    if (index < 0) return;
+    if (index >= windowStartRef.current && index < windowStartRef.current + MAX_WINDOW) return;
+    applyWindowStart(Math.max(0, index - 10));
+  }, [applyWindowStart, messages]);
   const running = statusLabel(status);
 
   return (
@@ -744,12 +820,16 @@ export function AgentTranscript({
         onToggleWork={toggleWork}
         onCopy={copyMessage}
         onBranch={onBranch}
+        onFork={onFork}
+        onOpenForkSource={onOpenForkSource}
         empty={!messages.length && !streaming}
         emptyMessage={emptyMessage}
         loadEarlier={loadEarlier}
         atBottom={atBottom}
         onScrollToBottom={scrollToBottom}
         setViewport={setTranscriptViewport}
+        rail={autoHeight ? undefined : rail}
+        onReveal={autoHeight ? undefined : revealMessage}
         autoHeight={autoHeight}
         viewportClassName={viewportClassName}
         contentClassName={contentClassName}

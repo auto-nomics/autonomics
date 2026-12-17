@@ -16,6 +16,8 @@ mod dispatch;
 mod get_session;
 mod list_harnesses;
 mod list_sessions;
+mod list_workspaces;
+mod manage_workspace;
 
 pub use context_pack::{AcpContextSources, DispatchContextRefs};
 
@@ -24,6 +26,8 @@ use dispatch::AcpDispatchTool;
 use get_session::AcpGetSessionTool;
 use list_harnesses::AcpListHarnessesTool;
 use list_sessions::AcpListSessionsTool;
+use list_workspaces::AcpListWorkspacesTool;
+use manage_workspace::AcpManageWorkspaceTool;
 
 /// Assemble the ACP orchestration toolset for an agent when an [`acp::AcpManager`]
 /// is installed on [`crate::SharedInfra`].
@@ -54,8 +58,13 @@ pub fn acp_tools_with_context(
         }),
         ToolRegistration::from(AcpDispatchTool {
             acp: acp.clone(),
-            caller_path: caller,
+            caller_path: caller.clone(),
             sources,
+        }),
+        ToolRegistration::from(AcpListWorkspacesTool { acp: acp.clone() }),
+        ToolRegistration::from(AcpManageWorkspaceTool {
+            acp: acp.clone(),
+            caller_path: caller.clone(),
         }),
         ToolRegistration::from(AcpGetSessionTool { acp: acp.clone() }),
         ToolRegistration::from(AcpControlSessionTool { acp }),

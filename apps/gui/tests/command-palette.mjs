@@ -46,6 +46,59 @@ const WIKI_ENTRIES = [
   },
 ];
 
+// Local library records behind `POST /bib/search/v2`. Like the real index, a
+// term matches whole tokens only, so `gut microb` finds nothing while the last
+// word is still being typed.
+const ARTICLES = [
+  {
+    id: "art-1",
+    title: "Gut Microbiome Signatures in Cardiovascular Disease",
+    authors: [{ fore_name: "Wei", last_name: "Zhang" }, { fore_name: "Ana", last_name: "Silva" }],
+    year: 2024,
+    journal: "Nature Medicine",
+    keywords: ["microbiota"],
+    fulltext: "metabolites derived from the gut microbiota",
+    snippet: "…interplay between gut microbiota and metabolites…",
+  },
+  {
+    id: "art-2",
+    title: "Gut Barrier Dysfunction and Inflammation",
+    authors: [{ fore_name: "Min", last_name: "Lee" }],
+    year: 2021,
+    journal: "Gut",
+    keywords: [],
+    fulltext: "",
+    snippet: "",
+  },
+  {
+    id: "art-3",
+    title: "Stress-sensitive neural circuits shape the gut microbiome",
+    authors: [{ fore_name: "Soo", last_name: "Kim" }],
+    year: 2026,
+    journal: "Cell",
+    keywords: [],
+    fulltext: "",
+    snippet: "",
+  },
+  {
+    id: "art-4",
+    title: "Organoid Passaging Protocols",
+    authors: [{ fore_name: "Iris", last_name: "Park" }],
+    year: 2023,
+    journal: "Nature Protocols",
+    keywords: ["organoid"],
+    fulltext: "",
+    snippet: "",
+  },
+];
+const wordsOf = (text) => new Set(text.toLowerCase().split(/[^a-z0-9]+/));
+const queryTerms = (expression) => {
+  if (!expression) return [];
+  if (expression.op === "term" || expression.op === "phrase") return [expression.value.toLowerCase()];
+  return expression.clauses.flatMap(queryTerms);
+};
+const bibSearchRequests = [];
+
 try {
   for (let n = 0; !output.includes(origin); n++) {
     if (server.exitCode !== null || n > 1200) throw new Error(output);
@@ -161,6 +214,44 @@ try {
       const entry = WIKI_ENTRIES.find((e) => e.id === id);
       if (entry) return route.fulfill({ json: entry });
     }
+    if (path === "/bib/search/v2" && route.request().method() === "POST") {
+      const body = route.request().postDataJSON();
+      bibSearchRequests.push(body);
+      const terms = queryTerms(body.expression);
+      // An empty default_fields list means every field, attachment text included.
+      const fulltext = (body.default_fields ?? []).length === 0;
+      const metadata = (a) => [a.title, ...a.authors.map((x) => x.last_name), a.journal, ...a.keywords].join(" ");
+      const found = ARTICLES.filter((a) =>
+        terms.every((term) => wordsOf(metadata(a)).has(term) || (fulltext && a.fulltext.includes(term)))
+      );
+      const sorted = body.sort === "newest" ? [...found].sort((a, b) => b.year - a.year) : found;
+      const hits = sorted.map((a) => {
+        const titleTerms = terms.filter((term) => wordsOf(a.title).has(term));
+        const fromTitle = terms.length === 0 || titleTerms.length === terms.length;
+        const snippet = fromTitle ? a.title : a.snippet;
+        const term = fromTitle ? titleTerms[0] : terms.find((t) => snippet.toLowerCase().includes(t));
+        const start = term ? snippet.toLowerCase().indexOf(term) : -1;
+        return {
+          article_id: a.id,
+          title: a.title,
+          score: 1,
+          snippet,
+          matched_field: fromTitle ? "title" : "abstract",
+          highlight_ranges: start >= 0 ? [{ start, end: start + term.length }] : [],
+        };
+      });
+      return route.fulfill({
+        json: {
+          hits,
+          articles: sorted.map(({ fulltext: _fulltext, snippet: _snippet, ...article }) => article),
+          total: hits.length,
+          index_generation: "g1",
+          attachment_summaries: Object.fromEntries(
+            sorted.map((a) => [a.id, { pdf: a.id === "art-1", count: 1 }])
+          ),
+        },
+      });
+    }
     const defaults = {
       "/bib/collections": { collections: [] },
       "/bib/articles": { articles: [], total: 0 },
@@ -168,6 +259,11 @@ try {
       "/bib/search/status": { engine: "legacy" },
       "/acp/sessions": [],
       "/acp/harnesses": [],
+      // The status bar reads usage preferences; `{}` crashes it before Ctrl+K.
+      "/acp/usage": {
+        preferences: { status_bar_mode: "compact", pinned_providers: [], enabled_providers: {} },
+        providers: {},
+      },
     };
     if (path in defaults) return route.fulfill({ json: defaults[path] });
     return route.fulfill({ json: {} });
@@ -247,6 +343,129 @@ try {
   await page.keyboard.press("Control+k");
   await dialog.waitFor();
 
+  // 4c. The local library is a fifth source (`POST /bib/search/v2`). With no
+  // query the section lists the newest publications, capped with "see more".
+  const litRow = (title) => dialog.getByRole("option", { name: new RegExp(title) });
+  await dialog.getByText("最新文献").waitFor();
+  const newest = litRow("Stress-sensitive neural circuits");
+  await newest.waitFor();
+  assert.ok(
+    await newest.evaluate(
+      (el, older) => Boolean(el.compareDocumentPosition(older) & Node.DOCUMENT_POSITION_FOLLOWING),
+      await litRow("Gut Microbiome Signatures").elementHandle(),
+    ),
+    "newest literature should list 2026 before 2024",
+  );
+  assert.equal(await litRow("Gut Barrier Dysfunction").count(), 0, "all scope caps newest literature at 3");
+  await dialog.getByText("还有 1 篇文献").waitFor();
+  {
+    const last = bibSearchRequests.at(-1);
+    assert.equal(last.expression, null, "empty query sends no expression");
+    assert.equal(last.sort, "newest");
+    assert.equal(last.mode, "lexical");
+    assert.ok(last.default_fields.includes("title"), `expected metadata fields, got ${last.default_fields}`);
+  }
+
+  // 4d. Typing '/' switches to the Literature scope chip; Backspace restores All.
+  await input.fill("/");
+  await dialog.getByRole("button", { name: /文献.*显示全部/ }).waitFor();
+  assert.equal(
+    await dialog.locator('[data-slot="palette-section-header"]').filter({ hasText: "知识库" }).count(),
+    0,
+    "literature scope should hide wiki section",
+  );
+  await page.keyboard.press("Backspace");
+  await dialog.getByRole("button", { name: /文献.*显示全部/ }).waitFor({ state: "detached" });
+
+  // 4e. A typed query ranks library records by relevance. A match outside the
+  // title shows the server snippet; a record with a PDF gets a badge.
+  // Results from the previous query stay visible during the debounce, so wait
+  // for the request itself rather than for a row that may already be on screen.
+  const nextBibSearch = () =>
+    page.waitForResponse(
+      (response) => response.url().includes("/bib/search/v2") && response.request().method() === "POST",
+    );
+  await input.fill("/");
+  const gutSearched = nextBibSearch();
+  await input.fill("gut");
+  await gutSearched;
+  await page.waitForTimeout(50);
+  const microbiome = litRow("Gut Microbiome Signatures");
+  await microbiome.waitFor();
+  await litRow("Gut Barrier Dysfunction").waitFor();
+  assert.equal(await litRow("Organoid Passaging").count(), 0, "non-matching article should be filtered out");
+  await microbiome.getByText("PDF", { exact: true }).waitFor();
+  await microbiome.getByText(/Zhang et al\./).waitFor();
+  assert.equal(
+    await litRow("Gut Barrier Dysfunction").getByText("PDF", { exact: true }).count(),
+    0,
+    "article without PDF should have no badge",
+  );
+  {
+    const last = bibSearchRequests.at(-1);
+    assert.deepEqual(last.expression, { op: "term", value: "gut", field: null });
+    assert.equal(last.sort, "relevance");
+    assert.equal(last.include_facets, false);
+  }
+
+  // 4f. Tokens are sent as bare terms, never parsed as query syntax.
+  await input.fill('gut (year:2021');
+  await dialog.getByText("没有匹配的文献").waitFor();
+  assert.deepEqual(
+    bibSearchRequests.filter((r) => queryTerms(r.expression).includes("(year:2021")).at(-1).expression,
+    { op: "and", clauses: [
+      { op: "term", value: "gut", field: null },
+      { op: "term", value: "(year:2021", field: null },
+    ] },
+    "parens and field prefixes should be searched literally",
+  );
+
+  // 4g. A word still being typed matches nothing as a whole token, so
+  // `gut microb` reruns without the last token and filters it as a substring.
+  await input.fill("gut");
+  await litRow("Gut Barrier Dysfunction").waitFor();
+  const requestsBefore = bibSearchRequests.length;
+  await input.fill("gut microb");
+  await litRow("Gut Barrier Dysfunction").waitFor({ state: "detached" });
+  await page.waitForTimeout(400);
+  assert.equal(await microbiome.count(), 1, "fallback should keep titles containing the partial word");
+  assert.equal(await litRow("Stress-sensitive neural circuits").count(), 1);
+  assert.equal(bibSearchRequests.length - requestsBefore, 2, "fallback should issue exactly one extra request");
+  assert.deepEqual(queryTerms(bibSearchRequests.at(-2).expression), ["gut", "microb"]);
+  assert.deepEqual(queryTerms(bibSearchRequests.at(-1).expression), ["gut"]);
+
+  // 4h. The Filter popover widens the literature search to attachment text.
+  await page.keyboard.press("Tab");
+  const fulltextSwitch = page.getByRole("switch", { name: "文献：全文与批注" });
+  await fulltextSwitch.waitFor();
+  await fulltextSwitch.click();
+  await page.keyboard.press("Escape");
+  const metabolitesSearched = nextBibSearch();
+  await input.fill("metabolites");
+  await metabolitesSearched;
+  {
+    const last = bibSearchRequests.at(-1);
+    assert.deepEqual(last.default_fields, [], "full-text switch should drop the metadata field restriction");
+  }
+  // The snippet carries the server's highlight around the matched word.
+  const snippet = microbiome.getByText("…interplay between gut microbiota and metabolites…").first();
+  await snippet.waitFor();
+  assert.ok(
+    await snippet.locator("span").filter({ hasText: /^metabolites$/ }).count() > 0,
+    "matched word in the snippet should be wrapped in a highlight span",
+  );
+  await page.keyboard.press("Tab");
+  await fulltextSwitch.click();
+  await page.keyboard.press("Escape");
+  await input.fill("");
+  await newest.waitFor();
+  // Step 5 expects a fresh palette in the All scope.
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  await page.keyboard.press("Control+k");
+  await dialog.waitFor();
+
+
   // 5. Clear query, press Tab to open Filter popover, toggle 'crispr' tag -> shows filter chip + filtered wiki.
   await input.fill("");
   await page.keyboard.press("Tab");
@@ -264,6 +483,11 @@ try {
     await dialog.getByText("DESeq2 Dispersion Shrinkage Notes").count(),
     0,
     "tag filter should exclude entries without 'crispr'",
+  );
+  assert.equal(
+    await dialog.locator('[data-slot="palette-section-header"]').filter({ hasText: "文献" }).count(),
+    0,
+    "wiki tag filter should hide the literature section in all scope",
   );
 
   // 6. Click wiki result -> opens wiki-entry editor tab and closes palette.
@@ -334,6 +558,17 @@ try {
   // 9. Ctrl+1 quick-jumps to the first open tab.
   await page.keyboard.press("Control+1");
   await dialog.waitFor({ state: "detached" });
+
+  // 10. Selecting a library record opens (or focuses) the library tab on it and
+  // closes the palette. Last, because the library moves focus to the record
+  // once it loads, which would dismiss the Filter popover of an earlier step.
+  await page.keyboard.press("Control+k");
+  await dialog.waitFor();
+  await input.fill("/");
+  await input.fill("Gut Microbiome Signatures");
+  await dialog.getByRole("option", { name: /Gut Microbiome Signatures/ }).press("Enter");
+  await dialog.waitFor({ state: "detached" });
+  await page.getByRole("tab", { name: /文献与证据/ }).waitFor();
 
   assert.deepEqual(errors, [], `unexpected page errors: ${errors.join("; ")}`);
   console.log("PASS: unified Ctrl+K Orca-style command palette verified");

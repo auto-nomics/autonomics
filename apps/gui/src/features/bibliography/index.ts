@@ -6,3 +6,4 @@ export { AdvancedSearchBuilder } from "./advanced-search-builder";
 export { SearchDialog } from "./search-dialog";
 export { VirtualArticleList } from "./virtual-article-list";
 export * from "./bib-search-model";
+export { searchLibraryForPalette, snippetRanges, type PaletteLiteratureResult } from "./bib-palette-search";

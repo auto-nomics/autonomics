@@ -32,6 +32,7 @@ function registerShellCommands(): void {
     { id: "workbench.open-command-palette", title: i18n.t("workbench:commands.openCommandPalette"), category: "view", keywords: "命令面板 commands action", shortcut: "Ctrl + Shift + P", run: () => openPalette("commands") },
     { id: "workbench.wiki-search", title: i18n.t("workbench:commands.wikiSearch"), category: "go", keywords: "search find fulltext wiki tags 检索 搜索 全文 知识库", run: () => openPalette("wiki") },
     { id: "workbench.agent-search", title: i18n.t("workbench:commands.agentSearch"), category: "go", keywords: "search find agent resume chat identity 检索 搜索 智能体 对话", run: () => openPalette("agents") },
+    { id: "workbench.literature-search", title: i18n.t("workbench:commands.literatureSearch"), category: "go", keywords: "search find literature library articles papers citekey 检索 搜索 文献 文献库 论文", run: () => openPalette("literature") },
     { id: "workbench.toggle-sidebar", title: i18n.t("workbench:commands.toggleSidebar"), category: "view", keywords: "ctrl b sidebar visibility", shortcut: "Ctrl + B", run: () => { toggleActiveEditorSidebar(); } },
     { id: "workbench.toggle-panel", title: i18n.t("workbench:commands.togglePanel"), category: "view", keywords: "ctrl j output events notices", shortcut: "Ctrl + J", run: togglePanel },
     { id: "workbench.panel-events", title: i18n.t("workbench:commands.panelEvents"), category: "view", keywords: "events log frames", run: () => { setPanelTab("events"); } },

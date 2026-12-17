@@ -1,4 +1,11 @@
-export type TokenUsage = { input: number; output: number; cache: number };
+export type TokenUsage = {
+  input: number;
+  output: number;
+  /** Cache reads. */
+  cache: number;
+  /** Cache writes (Anthropic prompt caching); absent where unreported. */
+  cacheCreation?: number;
+};
 
 /** Formats token quantities consistently as compact decimal thousands. */
 export function formatTokenCount(value: number): string {

@@ -57,12 +57,23 @@
     "createBranch": "创建分支",
     "branchNoConversation": "这个会话还没有可分支的消息",
     "branchMessageGone": "这条消息不在会话记录里，请重新打开会话后再试",
-    "copyMessage": "复制消息"
+    "copyMessage": "复制消息",
+    "forkFromResponse": "从此回复创建分支",
+    "forkedFrom": "分支来源",
+    "forkedFromUnknown": "分支来源：另一个聊天"
   },
   "transcript": {
     "loadEarlier": "加载更早的消息（{{count}}）",
     "empty": "此会话还没有消息",
     "scrollToBottom": "滚动到底部",
+    "railLabel": "你的消息",
+    "railEmptyMessage": "消息",
+    "railImageMessage": "图片附件",
+    "railYesterday": "昨天 {{time}}",
+    "railFilterPlaceholder": "筛选你的消息",
+    "railMatchCount": "{{count}} / {{total}}",
+    "railNoMatches": "没有匹配的消息",
+    "railTickLabel": "第 {{index}}/{{count}} 条消息：{{text}}",
     "copiedCode": "已复制！",
     "copyCode": "复制"
   },
@@ -132,6 +143,7 @@
     "currentModelTitle": "当前模型 {{spec}}，点击切换",
     "chooseModel": "选择模型",
     "effortLabel": "推理力度",
+    "iconTitle": "{{label}}：{{value}}",
     "effortTitle": "推理力度：{{effort}}，点击切换",
     "noThinking": "当前模型不支持思考",
     "compact": "压缩对话",
@@ -234,6 +246,17 @@
     "noCapture": "暂无截图",
     "openTabsAria": "打开的标签页",
     "tabN": "标签页 {{n}}"
+  },
+  "contextUsage": {
+    "title": "上下文",
+    "label": "上下文已用 {{used}} / {{window}} tokens,{{percent}}%",
+    "percentLabel": "上下文已用 {{percent}}%",
+    "estimated": "按上一次响应估算。",
+    "deferredNote": "按需加载,不计入已用总量。",
+    "rowInput": "新增输入",
+    "rowCache": "缓存读取",
+    "rowCacheCreation": "缓存写入",
+    "rowOutput": "输出"
   },
   "usage": {
     "input": "输入 {{value}}",

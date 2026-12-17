@@ -30,6 +30,7 @@ pub(super) fn routes() -> Router<GatewayState> {
                 .delete(delete_session),
         )
         .route("/acp/sessions/{id}/start", post(start_session))
+        .route("/acp/sessions/{id}/fork", post(fork_session))
         .route("/acp/sessions/{id}/prompt", post(send_prompt))
         .route("/acp/sessions/{id}/cancel", post(cancel_turn))
         .route("/acp/sessions/{id}/stop", post(stop_session))
@@ -42,6 +43,7 @@ pub(super) fn routes() -> Router<GatewayState> {
         .route("/acp/sessions/{id}/model", put(set_model))
         .merge(super::acp_mcp_skills::routes())
         .merge(super::acp_usage::routes())
+        .merge(super::acp_workspaces::routes())
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -317,6 +319,23 @@ pub(crate) async fn start_session(
     Path(id): Path<String>,
 ) -> GatewayResult<Json<acp::SessionDetail>> {
     let detail = state.acp.start_session(&id).await.map_err(map_err)?;
+    Ok(Json(detail))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/sessions/{id}/fork",
+    tag = "acp",
+    params(("id" = String, Path, description = "Source ACP Session ID")),
+    request_body = acp::ForkSessionRequest,
+    responses((status = 200, body = acp::SessionDetail))
+)]
+pub(crate) async fn fork_session(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+    Json(req): Json<acp::ForkSessionRequest>,
+) -> GatewayResult<Json<acp::SessionDetail>> {
+    let detail = state.acp.fork_session(&id, req).await.map_err(map_err)?;
     Ok(Json(detail))
 }
 

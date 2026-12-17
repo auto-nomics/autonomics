@@ -10,10 +10,13 @@ import {
 import { toast } from "sonner";
 import i18next from "@/i18n";
 import { ContextBasket, serializeContext, useContextBasket } from "@/features/context";
+import { summarizeTokenUsage } from "./context-usage";
+import type { TokenUsage } from "@/lib/token-format";
 import { TokenUsageBadge } from "./token-usage";
 import { QueuedMessages } from "./queued-messages";
 import { openResourceLink } from "./resource-links";
 import { attachCitationHoverCards } from "@/features/wiki/citation-hover-card";
+import { useRailItems } from "./rail/rail-items";
 import type { AgentInfo, AgentModelInfo, ChatItem, ModelGroup, ModelRow, QueuedMessage, StoredAgent } from "@/types";
 import { Button } from "@/components/ui/button";
 import {
@@ -73,7 +76,7 @@ export type AgentWorkspaceProps = {
    *  renders chat-shaped skeleton placeholders instead of the transcript. */
   historyLoading: boolean;
   streaming: ChatItem | null;
-  usage: { input: number; output: number; cache: number } | null;
+  usage: TokenUsage | null;
   display: DisplaySettings;
   draft: string;
   busy: string | null;
@@ -241,6 +244,17 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
   windowStartRef.current = windowStart;
 
   const activeInfo = agents.find((agent) => agent.path === activeAgent);
+  // The composer's context ring: the active agent's last response against
+  // its model's context length (the agent row carries the resolved member's).
+  const contextUsage = useMemo(
+    () => summarizeTokenUsage(usage ?? { input: 0, output: 0, cache: 0 }, activeInfo?.context_length, {
+      input: t("contextUsage.rowInput"),
+      output: t("contextUsage.rowOutput"),
+      cache: t("contextUsage.rowCache"),
+      cacheCreation: t("contextUsage.rowCacheCreation"),
+    }),
+    [usage, activeInfo?.context_length, t],
+  );
   const running = statusLabel(statuses[activeAgent]);
 
   const toggleExpand = useCallback((id: number, open: boolean) => {
@@ -375,6 +389,14 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
   // Trace grouping walks every visible row; without the memo it re-ran per
   // token even though the window (and its rows) had not changed.
   const traceBlocks = useMemo(() => groupTraceSteps(visibleMessages), [visibleMessages]);
+  const rail = useRailItems(messages);
+  /** Mounts a message the window left out, with a little context above it. */
+  const revealMessage = useCallback((id: number) => {
+    const index = messages.findIndex((message) => message.id === id);
+    if (index < 0) return;
+    if (index >= windowStartRef.current && index < windowStartRef.current + MAX_WINDOW) return;
+    applyWindowStart(Math.max(0, index - 10));
+  }, [applyWindowStart, messages]);
 
   // Freeze gate: while this workspace's editor tab is occluded (keep-alive
   // hidden), hand React the same transcript element it already committed —
@@ -401,6 +423,8 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
     atBottom,
     onScrollToBottom: scrollToBottom,
     setViewport: setTranscriptViewport,
+    rail,
+    onReveal: revealMessage,
   };
   const frozenTranscriptRef = useRef<TranscriptAreaProps | null>(null);
   if (active) frozenTranscriptRef.current = null;
@@ -552,7 +576,8 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
 
           <QueuedMessages messages={props.queuedMessages ?? []} />
           <AgentComposer
-            contextControl={props.contextControl}
+              contextUsage={contextUsage}
+    contextControl={props.contextControl}
             contextAttachments={composerAttachments}
             activeAgent={activeAgent}
             draft={draft}

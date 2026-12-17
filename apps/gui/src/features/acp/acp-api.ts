@@ -31,6 +31,7 @@ import type {
   SkillInstallOutcome,
   SkillInstallSource,
   SkillProviderView,
+  ForkSessionRequest,
   UpdateSessionRequest,
   AccountUsageState,
   SaveUsageCredentialFields,
@@ -96,6 +97,13 @@ export function deleteAcpSession(id: string): Promise<void> {
 
 export function startAcpSession(id: string): Promise<SessionDetail> {
   return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(id)}/start`);
+}
+
+export function forkAcpSession(
+  id: string,
+  req: ForkSessionRequest = {},
+): Promise<SessionDetail> {
+  return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(id)}/fork`, req);
 }
 
 export function sendAcpPrompt(

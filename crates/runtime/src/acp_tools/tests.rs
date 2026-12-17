@@ -60,6 +60,8 @@ async fn acp_tools_registers_expected_surface_only_when_manager_installed() {
             "acp_list_harnesses",
             "acp_list_sessions",
             "acp_dispatch",
+            "acp_list_workspaces",
+            "acp_manage_workspace",
             "acp_get_session",
             "acp_control_session",
         ]
@@ -383,6 +385,7 @@ async fn acp_dispatch_abort_cancels_inflight_external_turn() {
 
     let session = manager
         .create_session(acp::CreateSessionRequest {
+            workspace_id: None,
             harness_id: harness.id,
             title: Some("Cancel test".into()),
             cwd: Some(dir.path().display().to_string()),
@@ -453,4 +456,422 @@ async fn acp_dispatch_abort_cancels_inflight_external_turn() {
     assert_eq!(stop_reason, "cancelled");
 
     manager.stop_session(&sid).await.unwrap();
+}
+
+/// Configure a repository enough for commits and worktrees.
+fn init_repo(repo: &std::path::Path) {
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(["-C", &repo.display().to_string()])
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {:?}", out.stderr);
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["config", "user.email", "test@example.invalid"]);
+    git(&["config", "user.name", "Test"]);
+    git(&["config", "commit.gpgsign", "false"]);
+    std::fs::write(repo.join("README.md"), "hello\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "init"]);
+}
+
+#[tokio::test]
+async fn workspace_tools_create_list_and_change_workspaces() {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = acp::AcpStorage::open_in_memory().await.unwrap();
+    let manager = acp::AcpManager::new(storage, dir.path().to_path_buf(), None)
+        .await
+        .unwrap();
+    let caller = agentik_types::AgentPath::try_from("/root/researcher").unwrap();
+    let tools = acp_tools(Some(manager.clone()), &caller);
+    let list = find_tool(&tools, "acp_list_workspaces");
+    let manage = find_tool(&tools, "acp_manage_workspace");
+
+    let error_of = |input: Value| {
+        let manage = manage;
+        async move {
+            let result = manage.implementation.execute(input).await.unwrap();
+            assert!(
+                result.is_error.unwrap_or(false),
+                "expected an error, got: {}",
+                result.text_content()
+            );
+            result.text_content()
+        }
+    };
+
+    let created = parse_tool_json(
+        &manage
+            .implementation
+            .execute(json!({ "action": "create_managed", "name": "QC report" }))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(created["created"], true);
+    let id = created["workspace"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(created["workspace"]["kind"], "managed");
+    assert_eq!(
+        created["workspace"]["created_by_agent"],
+        "/root/researcher"
+    );
+
+    // A second call of the same name makes another workspace, never a merge.
+    let second = parse_tool_json(
+        &manage
+            .implementation
+            .execute(json!({ "action": "create_managed", "name": "QC report" }))
+            .await
+            .unwrap(),
+    );
+    assert_ne!(second["workspace"]["id"], id.as_str());
+
+    let raw = tempfile::tempdir().unwrap();
+    std::fs::write(raw.path().join("raw.tsv"), "a\tb\n").unwrap();
+    let mounted = parse_tool_json(
+        &manage
+            .implementation
+            .execute(json!({
+                "action": "add_mount",
+                "workspace": id,
+                "mount": {
+                    "path": raw.path().display().to_string(),
+                    "link_skills": true,
+                    "description": "Raw counts"
+                }
+            }))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(mounted["workspace"]["mounts"][0]["access"], "read_only");
+    assert_eq!(
+        mounted["workspace"]["mounts"][0]["path"],
+        raw.path().canonicalize().unwrap().display().to_string()
+    );
+    assert_eq!(
+        mounted["workspace"]["mounts"][0]["link_skills"],
+        true
+    );
+    // A mount of a directory that is not there is refused.
+    assert!(
+        error_of(json!({
+            "action": "add_mount",
+            "workspace": id,
+            "mount": { "path": raw.path().join("missing").display().to_string() }
+        }))
+        .await
+        .contains("not a directory")
+    );
+
+    let listed = parse_tool_json(
+        &list
+            .implementation
+            .execute(json!({ "kind": "managed" }))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(listed["total_matched"], 2);
+    let row = listed["workspaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|ws| ws["id"] == id)
+        .cloned()
+        .unwrap();
+    assert_eq!(row["session_count"], 0);
+    assert_eq!(
+        row["outputs_dir"],
+        format!("{}/outputs", row["root_path"].as_str().unwrap())
+    );
+    assert_eq!(
+        parse_tool_json(
+            &list
+                .implementation
+                .execute(json!({ "kind": "worktree" }))
+                .await
+                .unwrap()
+        )["total_matched"],
+        0
+    );
+
+    // `outputs/` is reported after a deliverable lands in it; `work/` is cleared alone.
+    let root = std::path::PathBuf::from(row["root_path"].as_str().unwrap());
+    std::fs::write(root.join("outputs").join("plot.tsv"), "x\ty\n").unwrap();
+    std::fs::write(root.join("work").join("cache.bin"), "c").unwrap();
+    let outputs = parse_tool_json(
+        &manage
+            .implementation
+            .execute(json!({ "action": "inspect_outputs", "workspace": id }))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(outputs["outputs"]["entries"][0]["rel_path"], "outputs/plot.tsv");
+    assert_eq!(outputs["outputs"]["entries"][0]["sha256"], "2c2d61aa4b1b2e46cebc5507010bd5ca482763e103de850c8930b91ab4725788");
+    parse_tool_json(
+        &manage
+            .implementation
+            .execute(json!({ "action": "clean_work", "workspace": id }))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(std::fs::read_dir(root.join("work")).unwrap().count(), 0);
+    assert!(root.join("outputs").join("plot.tsv").is_file());
+
+    let removed = parse_tool_json(
+        &manage
+            .implementation
+            .execute(json!({
+                "action": "remove_mount",
+                "workspace": id,
+                "mount_alias_or_path": raw.path().canonicalize().unwrap().display().to_string()
+            }))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(removed["workspace"]["mounts"], json!([]));
+    assert!(
+        error_of(json!({ "action": "remove_mount", "workspace": id, "mount_alias_or_path": "raw" }))
+            .await
+            .contains("no mount")
+    );
+
+    let archived = parse_tool_json(
+        &manage
+            .implementation
+            .execute(json!({ "action": "archive", "workspace": id }))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(archived["workspace"]["archived"], true);
+    let active = parse_tool_json(&list.implementation.execute(json!({})).await.unwrap());
+    assert_eq!(active["total_matched"], 1);
+    let all = parse_tool_json(
+        &list
+            .implementation
+            .execute(json!({ "include_archived": true }))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(all["total_matched"], 2);
+
+    // Unknown actions and a missing workspace are reported, not ignored.
+    assert!(
+        error_of(json!({ "action": "explode" }))
+            .await
+            .contains("Unknown `action`")
+    );
+    assert!(
+        error_of(json!({ "action": "clean_work", "workspace": "missing" }))
+            .await
+            .contains("not found")
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn acp_dispatch_in_a_managed_workspace_reports_its_layout_and_outputs() {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = acp::AcpStorage::open_in_memory().await.unwrap();
+    let manager = acp::AcpManager::new(storage, dir.path().to_path_buf(), None)
+        .await
+        .unwrap();
+
+    // The harness answers the handshake, writes a deliverable into `outputs/`
+    // and a scratch file into `work/`, then ends its turn.
+    let script = r#"
+        IFS= read -r init_line
+        printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"bio-mock","title":"Bio Mock","version":"1.0"},"agentCapabilities":{"sessionCapabilities":{"close":{}}},"authMethods":[]}}'
+        IFS= read -r new_line
+        printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"ext-ws-1"}}'
+        IFS= read -r prompt_1
+        printf 'gene\tlog2fc\n' > outputs/de.csv
+        printf 'scratch\n' > work/tmp.txt
+        printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-ws-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Done."}}}}'
+        printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+    "#;
+    let harness = manager
+        .create_harness(&acp::HarnessInput {
+            name: "Bio Runner".into(),
+            preset: Some("codex".into()),
+            command: "sh".into(),
+            args: vec!["-c".into(), script.into()],
+            env: BTreeMap::new(),
+            env_remove: vec![],
+            default_cwd: None,
+            auth_method: None,
+            permission_mode: acp::PermissionMode::AutoAllowWorkspace,
+            description: None,
+            tags: vec![],
+            attach_mcp: false,
+            mcp_access: acp::McpAccessMode::ReadOnly,
+            enabled: true,
+        })
+        .await
+        .unwrap();
+
+    let caller = agentik_types::AgentPath::try_from("/root/researcher").unwrap();
+    let tools = acp_tools(Some(manager.clone()), &caller);
+    let dispatch = find_tool(&tools, "acp_dispatch");
+    let manage = find_tool(&tools, "acp_manage_workspace");
+    let list = find_tool(&tools, "acp_list_workspaces");
+    let raw = tempfile::tempdir().unwrap();
+
+    // 1. `workspace_name` creates the managed workspace and mounts are added to it.
+    let workspace = manager
+        .workspaces()
+        .ensure_managed("Cohort B", "Cohort-B", None)
+        .await
+        .unwrap()
+        .0;
+    manage
+        .implementation
+        .execute(json!({
+            "action": "add_mount",
+            "workspace": workspace.id,
+            "mount": {
+                "path": raw.path().display().to_string(),
+                "alias": "raw",
+                "description": "Raw counts"
+            }
+        }))
+        .await
+        .unwrap();
+
+    // 2. Dispatch by `workspace_id`: the session runs in its directory, is
+    //    told the layout, and may read the mount but not change it unasked.
+    let turn = parse_tool_json(
+        &dispatch
+            .implementation
+            .execute(json!({
+                "harness": "Bio Runner",
+                "workspace_id": workspace.id,
+                "task": "Differential expression."
+            }))
+            .await
+            .unwrap(),
+    );
+    let session_id = turn["session_id"].as_str().unwrap().to_owned();
+    assert_eq!(turn["workspace_id"], workspace.id.as_str());
+    assert_eq!(turn["cwd"], workspace.root_path);
+    assert_eq!(turn["produced_outputs"]["entries"][0]["rel_path"], "outputs/de.csv");
+    assert_eq!(turn["produced_outputs"]["entries"][0]["size"], 12);
+    assert!(turn["produced_outputs"]["entries"][0]["sha256"]
+        .as_str()
+        .is_some_and(|d| d.len() == 64));
+
+    let session = manager.get_session(&session_id).await.unwrap().summary;
+    let raw = raw.path().canonicalize().unwrap().display().to_string();
+    assert_eq!(session.additional_dirs, [raw.as_str()]);
+    assert_eq!(
+        session.read_only_dirs,
+        [format!("{}/inputs", workspace.root_path), raw.clone()]
+    );
+    assert_eq!(session.linked_skill_roots, Vec::<String>::new());
+
+    // 3. `workspace_name` reuses the workspace of that name.
+    let reused = parse_tool_json(
+        &dispatch
+            .implementation
+            .execute(json!({
+                "harness": harness.name,
+                "workspace_name": "Cohort B",
+                "task": "Continue."
+            }))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(reused["workspace_id"], workspace.id.as_str());
+    let listed = parse_tool_json(&list.implementation.execute(json!({})).await.unwrap());
+    assert_eq!(listed["total_matched"], 1, "one workspace serves both sessions");
+    assert_eq!(listed["workspaces"][0]["session_count"], 2);
+
+    // 4. Two places to run in at once is not a choice the tool makes.
+    let refused = dispatch
+        .implementation
+        .execute(json!({
+            "harness": "Bio Runner",
+            "workspace_id": workspace.id,
+            "cwd": "/tmp",
+            "task": "Ambiguous."
+        }))
+        .await
+        .unwrap();
+    assert!(refused.is_error.unwrap_or(false), "{}", refused.text_content());
+
+    manager.shutdown_all().await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn acp_manage_workspace_registers_a_repository_and_derives_a_worktree() {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = acp::AcpStorage::open_in_memory().await.unwrap();
+    let manager = acp::AcpManager::new(storage, dir.path().to_path_buf(), None)
+        .await
+        .unwrap();
+    let caller = agentik_types::AgentPath::try_from("/root/researcher").unwrap();
+    let tools = acp_tools(Some(manager.clone()), &caller);
+    let manage = find_tool(&tools, "acp_manage_workspace");
+
+    let repo = tempfile::tempdir().unwrap();
+    init_repo(repo.path());
+
+    let local = parse_tool_json(
+        &manage
+            .implementation
+            .execute(json!({
+                "action": "register_local",
+                "root_path": repo.path().display().to_string()
+            }))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(local["workspace"]["kind"], "local");
+    assert_eq!(local["workspace"]["name"], repo.path().file_name().unwrap().to_str().unwrap());
+    // Registering the same directory twice is refused.
+    let again = manage
+        .implementation
+        .execute(json!({
+            "action": "register_local",
+            "root_path": repo.path().display().to_string()
+        }))
+        .await
+        .unwrap();
+    assert!(again.is_error.unwrap_or(false), "{}", again.text_content());
+
+    // A workspace may be named by its root path instead of its id.
+    let tree = parse_tool_json(
+        &manage
+            .implementation
+            .execute(json!({
+                "action": "create_worktree",
+                "workspace": repo.path().display().to_string(),
+                "branch": "feature/one"
+            }))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(tree["workspace"]["kind"], "worktree");
+    assert_eq!(tree["workspace"]["git_branch"], "feature/one");
+    assert_eq!(
+        tree["workspace"]["parent_workspace_id"],
+        local["workspace"]["id"]
+    );
+    assert!(std::path::Path::new(tree["workspace"]["root_path"].as_str().unwrap())
+        .join("README.md")
+        .is_file());
+
+    // Outputs are a managed workspace's; asking elsewhere is an error.
+    let refused = manage
+        .implementation
+        .execute(json!({
+            "action": "inspect_outputs",
+            "workspace": local["workspace"]["id"]
+        }))
+        .await
+        .unwrap();
+    assert!(refused.is_error.unwrap_or(false), "{}", refused.text_content());
 }

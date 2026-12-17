@@ -77,7 +77,7 @@ export function useAllCommands(): WorkbenchCommand[] {
 // title-bar command center)
 // ---------------------------------------------------------------------------
 
-export type PaletteMode = "all" | "commands" | "wiki" | "tabs" | "agents";
+export type PaletteMode = "all" | "commands" | "wiki" | "tabs" | "agents" | "literature";
 
 let palette: { open: boolean; mode: PaletteMode } = { open: false, mode: "all" };
 const paletteListeners = new Set<() => void>();

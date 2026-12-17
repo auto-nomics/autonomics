@@ -1,0 +1,656 @@
+//! ACP workspace REST API (`/api/v1/acp/workspaces/*`).
+//!
+//! A workspace is the directory a harness session runs in. These routes
+//! list and change workspaces, and give a file panel what it needs inside
+//! one: listings, previews, downloads, and the light writes the workspace
+//! allows. Every path goes through the workspace's sandbox: nothing outside
+//! its directory is reachable, and its protected paths refuse changes.
+
+use axum::Json;
+use axum::Router;
+use axum::body::Body;
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::response::Response;
+use axum::routing::{get, post};
+use futures::{StreamExt, TryStreamExt};
+use local_fs::LocalFsError;
+use serde::{Deserialize, Serialize};
+
+use super::acp::map_err as acp_err;
+use super::error::{GatewayError, GatewayResult};
+use super::state::GatewayState;
+
+/// The cap on one uploaded file. The workspace enforces it too; this only
+/// lets the body past axum's default limit so the caller gets the typed error.
+const MAX_UPLOAD_BYTES: usize = 256 * 1024 * 1024;
+
+pub(super) fn routes() -> Router<GatewayState> {
+    Router::new()
+        .route(
+            "/acp/workspaces",
+            get(list_workspaces).post(create_workspace),
+        )
+        .route(
+            "/acp/workspaces/{id}",
+            get(get_workspace)
+                .patch(update_workspace)
+                .delete(delete_workspace),
+        )
+        .route("/acp/workspaces/{id}/worktrees", post(create_worktree))
+        .route("/acp/workspaces/{id}/clean", post(clean_work))
+        .route("/acp/workspaces/{id}/outputs", get(list_outputs))
+        .route("/acp/workspaces/{id}/git", get(get_git))
+        .route("/acp/workspaces/{id}/git/diff", get(get_git_diff))
+        .route(
+            "/acp/workspaces/{id}/files",
+            get(list_files).delete(delete_file),
+        )
+        .route(
+            "/acp/workspaces/{id}/files/upload",
+            post(upload_file).layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES)),
+        )
+        .route("/acp/workspaces/{id}/files/rename", post(rename_file))
+        .route("/acp/workspaces/{id}/dirs", post(create_dir))
+        .route("/acp/workspaces/{id}/file", get(get_file))
+}
+
+/// A workspace with how many sessions were opened in it.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub(crate) struct WorkspaceView {
+    #[serde(flatten)]
+    pub workspace: acp::Workspace,
+    pub session_count: usize,
+}
+
+/// One entry of a workspace directory listing.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub(crate) struct WorkspaceFileEntry {
+    /// Path relative to the workspace root, without a leading slash.
+    pub path: String,
+    pub is_dir: bool,
+    /// `0` for a directory.
+    pub len: u64,
+    /// Modification time in milliseconds since the Unix epoch.
+    pub modified_at: Option<i64>,
+    /// Whether the file panel may rename, delete or write through this entry.
+    /// A protected path is listed but not writable.
+    pub writable: bool,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct ListWorkspacesQuery {
+    #[serde(default)]
+    pub include_archived: bool,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct PathQuery {
+    /// Path relative to the workspace root; the root when left out.
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct DeleteFileQuery {
+    #[serde(default)]
+    pub path: Option<String>,
+    /// Remove a directory that still has entries.
+    #[serde(default)]
+    pub recursive: bool,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct UploadQuery {
+    /// The file to write. Missing parent directories are created.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// Replace the file when one is there.
+    #[serde(default)]
+    pub overwrite: bool,
+}
+
+#[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
+pub(crate) struct RenameFileRequest {
+    pub from: String,
+    pub to: String,
+    /// Replace the file at `to`, or remove an empty directory there.
+    #[serde(default)]
+    pub overwrite: bool,
+}
+
+#[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
+pub(crate) struct CreateDirRequest {
+    pub path: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct DeleteWorkspaceQuery {
+    /// Remove a managed workspace's directory. A local workspace's directory
+    /// is never removed.
+    #[serde(default)]
+    pub delete_files: bool,
+    /// Remove a worktree although it has uncommitted changes.
+    #[serde(default)]
+    pub force: bool,
+    /// Also delete a worktree's branch.
+    #[serde(default)]
+    pub delete_branch: bool,
+}
+
+/// A workspace file operation's failure, with the status a client acts on.
+fn fs_err(error: LocalFsError) -> GatewayError {
+    let (status, code) = match &error {
+        LocalFsError::Protected(_) => (StatusCode::FORBIDDEN, "protected_path"),
+        LocalFsError::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
+        LocalFsError::AlreadyExists(_) => (StatusCode::CONFLICT, "already_exists"),
+        LocalFsError::NotEmpty(_) => (StatusCode::CONFLICT, "not_empty"),
+        LocalFsError::IsDirectory(_) | LocalFsError::NotDirectory(_) => {
+            (StatusCode::CONFLICT, "wrong_kind")
+        }
+        LocalFsError::TooLarge { .. } => (StatusCode::PAYLOAD_TOO_LARGE, "too_large"),
+        LocalFsError::InvalidPath(..) => (StatusCode::BAD_REQUEST, "invalid_path"),
+        LocalFsError::PermissionDenied(_) => (StatusCode::FORBIDDEN, "permission_denied"),
+        LocalFsError::Upload(..) | LocalFsError::Io(_) => {
+            (StatusCode::INTERNAL_SERVER_ERROR, "io_error")
+        }
+    };
+    GatewayError::Coded(status, code, error.to_string())
+}
+
+fn path_of(query: &Option<String>) -> String {
+    query
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn to_millis(time: Option<std::time::SystemTime>) -> Option<i64> {
+    time?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_millis() as i64)
+}
+
+/// The content type of a file by its extension; `application/octet-stream`
+/// for anything unknown.
+fn content_type_of(path: &str) -> &'static str {
+    match path
+        .rsplit('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "txt" | "log" | "md" | "csv" | "tsv" | "json" | "yaml" | "yml" | "toml" | "rs" | "py"
+        | "r" | "sh" | "js" | "ts" | "tsx" | "html" | "xml" | "svg" => "text/plain; charset=utf-8",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "pdf" => "application/pdf",
+        _ => "application/octet-stream",
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/acp/workspaces",
+    tag = "acp",
+    params(("include_archived" = Option<bool>, Query, description = "Also return archived workspaces")),
+    responses((status = 200, body = Vec<WorkspaceView>))
+)]
+pub(crate) async fn list_workspaces(
+    State(state): State<GatewayState>,
+    Query(query): Query<ListWorkspacesQuery>,
+) -> GatewayResult<Json<Vec<WorkspaceView>>> {
+    let service = state.acp.workspaces();
+    let (workspaces, counts) = tokio::try_join!(
+        service.list(query.include_archived),
+        service.session_counts()
+    )
+    .map_err(acp_err)?;
+    Ok(Json(
+        workspaces
+            .into_iter()
+            .map(|workspace| WorkspaceView {
+                session_count: counts.get(&workspace.id).copied().unwrap_or(0),
+                workspace,
+            })
+            .collect(),
+    ))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/workspaces",
+    tag = "acp",
+    request_body = acp::CreateWorkspaceInput,
+    responses((status = 201, body = acp::Workspace))
+)]
+pub(crate) async fn create_workspace(
+    State(state): State<GatewayState>,
+    Json(req): Json<acp::CreateWorkspaceInput>,
+) -> GatewayResult<(StatusCode, Json<acp::Workspace>)> {
+    let workspace = state.acp.workspaces().create(&req).await.map_err(acp_err)?;
+    Ok((StatusCode::CREATED, Json(workspace)))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/acp/workspaces/{id}",
+    tag = "acp",
+    params(("id" = String, Path, description = "Workspace ID")),
+    responses((status = 200, body = acp::Workspace))
+)]
+pub(crate) async fn get_workspace(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+) -> GatewayResult<Json<acp::Workspace>> {
+    Ok(Json(
+        state.acp.workspaces().get(&id).await.map_err(acp_err)?,
+    ))
+}
+
+#[utoipa::path(
+    patch,
+    path = "/api/v1/acp/workspaces/{id}",
+    tag = "acp",
+    params(("id" = String, Path, description = "Workspace ID")),
+    request_body = acp::UpdateWorkspaceInput,
+    responses((status = 200, body = acp::Workspace))
+)]
+pub(crate) async fn update_workspace(
+    Path(id): Path<String>,
+    State(state): State<GatewayState>,
+    Json(req): Json<acp::UpdateWorkspaceInput>,
+) -> GatewayResult<Json<acp::Workspace>> {
+    Ok(Json(
+        state
+            .acp
+            .workspaces()
+            .update(&id, &req)
+            .await
+            .map_err(acp_err)?,
+    ))
+}
+
+#[utoipa::path(
+    delete,
+    path = "/api/v1/acp/workspaces/{id}",
+    tag = "acp",
+    params(
+        ("id" = String, Path, description = "Workspace ID"),
+        ("delete_files" = Option<bool>, Query, description = "Remove a managed workspace's directory"),
+        ("force" = Option<bool>, Query, description = "Discard uncommitted changes in a worktree"),
+        ("delete_branch" = Option<bool>, Query, description = "Also delete a worktree's branch"),
+    ),
+    responses((status = 204, description = "Workspace deleted"))
+)]
+pub(crate) async fn delete_workspace(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+    Query(query): Query<DeleteWorkspaceQuery>,
+) -> GatewayResult<StatusCode> {
+    state
+        .acp
+        .delete_workspace(
+            &id,
+            &acp::DeleteWorkspaceOptions {
+                delete_files: query.delete_files,
+                force: query.force,
+                delete_branch: query.delete_branch,
+            },
+        )
+        .await
+        .map_err(acp_err)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/workspaces/{id}/worktrees",
+    tag = "acp",
+    params(("id" = String, Path, description = "The workspace in a Git repository")),
+    request_body = acp::CreateWorktreeInput,
+    responses((status = 201, body = acp::Workspace))
+)]
+pub(crate) async fn create_worktree(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+    Json(req): Json<acp::CreateWorktreeInput>,
+) -> GatewayResult<(StatusCode, Json<acp::Workspace>)> {
+    let workspace = state
+        .acp
+        .workspaces()
+        .create_worktree(&id, &req)
+        .await
+        .map_err(acp_err)?;
+    Ok((StatusCode::CREATED, Json(workspace)))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/workspaces/{id}/clean",
+    tag = "acp",
+    params(("id" = String, Path, description = "Managed workspace ID")),
+    responses((status = 204, description = "The work directory is empty"))
+)]
+pub(crate) async fn clean_work(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+) -> GatewayResult<StatusCode> {
+    state
+        .acp
+        .workspaces()
+        .clean_work(&id)
+        .await
+        .map_err(acp_err)?;
+    state
+        .acp
+        .workspaces()
+        .announce_files_changed(&state.acp.workspaces().get(&id).await.map_err(acp_err)?);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/acp/workspaces/{id}/outputs",
+    tag = "acp",
+    params(("id" = String, Path, description = "Managed workspace ID")),
+    responses((status = 200, body = acp::WorkspaceOutput))
+)]
+pub(crate) async fn list_outputs(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+) -> GatewayResult<Json<acp::WorkspaceOutput>> {
+    Ok(Json(
+        state.acp.workspaces().outputs(&id).await.map_err(acp_err)?,
+    ))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/acp/workspaces/{id}/git",
+    tag = "acp",
+    params(("id" = String, Path, description = "Workspace ID")),
+    responses((status = 200, body = Option<acp::GitInfo>))
+)]
+pub(crate) async fn get_git(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+) -> GatewayResult<Json<Option<acp::GitInfo>>> {
+    Ok(Json(
+        state
+            .acp
+            .workspaces()
+            .git_info(&id)
+            .await
+            .map_err(acp_err)?,
+    ))
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct DiffQuery {
+    /// One file's diff instead of the list of changed files.
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
+/// The changed files of a working tree, or one file's unified diff.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub(crate) struct GitDiffResponse {
+    #[serde(flatten)]
+    pub summary: acp::GitDiffSummary,
+    /// The unified diff of `path` when one was asked for and the file is tracked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diff: Option<String>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/acp/workspaces/{id}/git/diff",
+    tag = "acp",
+    params(
+        ("id" = String, Path, description = "Workspace ID"),
+        ("path" = Option<String>, Query, description = "One file's unified diff"),
+    ),
+    responses((status = 200, body = Option<GitDiffResponse>))
+)]
+pub(crate) async fn get_git_diff(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+    Query(query): Query<DiffQuery>,
+) -> GatewayResult<Json<Option<GitDiffResponse>>> {
+    let workspace = state.acp.workspaces().get(&id).await.map_err(acp_err)?;
+    let root = std::path::Path::new(&workspace.root_path);
+    let summary = match acp::workspace::git::git_diff_summary(root)
+        .await
+        .map_err(acp_err)?
+    {
+        Some(summary) => summary,
+        None => return Ok(Json(None)),
+    };
+    let diff = match path_of(&query.path) {
+        path if path.is_empty() => None,
+        path => acp::workspace::git::git_file_diff(root, &path)
+            .await
+            .map_err(acp_err)?,
+    };
+    Ok(Json(Some(GitDiffResponse { summary, diff })))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/acp/workspaces/{id}/files",
+    tag = "acp",
+    params(
+        ("id" = String, Path, description = "Workspace ID"),
+        ("path" = Option<String>, Query, description = "Directory relative to the workspace root"),
+    ),
+    responses((status = 200, body = Vec<WorkspaceFileEntry>))
+)]
+pub(crate) async fn list_files(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+    Query(query): Query<PathQuery>,
+) -> GatewayResult<Json<Vec<WorkspaceFileEntry>>> {
+    let workspace = state.acp.workspaces().get(&id).await.map_err(acp_err)?;
+    let files = state.acp.workspaces().files(&workspace).map_err(acp_err)?;
+    let entries = files.list(&path_of(&query.path)).await.map_err(fs_err)?;
+    let mut out = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let writable = files.check_writable(&entry.path).is_ok();
+        out.push(WorkspaceFileEntry {
+            writable,
+            path: entry.path,
+            is_dir: entry.is_dir,
+            len: entry.len,
+            modified_at: to_millis(entry.modified),
+        });
+    }
+    Ok(Json(out))
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct FileQuery {
+    /// The file to read, relative to the workspace root.
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/acp/workspaces/{id}/file",
+    tag = "acp",
+    params(
+        ("id" = String, Path, description = "Workspace ID"),
+        ("path" = String, Query, description = "File relative to the workspace root"),
+    ),
+    responses((status = 200, description = "The file's bytes"))
+)]
+pub(crate) async fn get_file(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+    Query(query): Query<FileQuery>,
+) -> GatewayResult<Response> {
+    let workspace = state.acp.workspaces().get(&id).await.map_err(acp_err)?;
+    let files = state.acp.workspaces().files(&workspace).map_err(acp_err)?;
+    let path = path_of(&query.path);
+    let (len, stream) = files
+        .store()
+        .read_full_stream(&path)
+        .await
+        .map_err(fs_err)?;
+    let mut response = Response::builder()
+        .header(header::CONTENT_TYPE, content_type_of(&path))
+        .header(header::CONTENT_LENGTH, len);
+    // A name outside ASCII cannot go in this header without encoding; the
+    // client already has the path.
+    if let Some(name) = path.rsplit('/').next()
+        && name.is_ascii()
+    {
+        response = response.header(
+            header::CONTENT_DISPOSITION,
+            format!("attachment; filename=\"{}\"", name.replace('"', "")),
+        );
+    }
+    let body = Body::from_stream(stream.map_err(|error| std::io::Error::other(error.to_string())));
+    response
+        .body(body)
+        .map_err(|error| GatewayError::Message(format!("build response: {error}")))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/workspaces/{id}/files/upload",
+    tag = "acp",
+    params(
+        ("id" = String, Path, description = "Workspace ID"),
+        ("path" = String, Query, description = "The file to write; missing parents are created"),
+        ("overwrite" = Option<bool>, Query, description = "Replace an existing file"),
+    ),
+    request_body(content = Vec<u8>, description = "The file's bytes"),
+    responses((status = 201, body = WorkspaceFileEntry))
+)]
+pub(crate) async fn upload_file(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+    Query(query): Query<UploadQuery>,
+    body: Body,
+) -> GatewayResult<(StatusCode, Json<WorkspaceFileEntry>)> {
+    let workspace = state.acp.workspaces().get(&id).await.map_err(acp_err)?;
+    let files = state.acp.workspaces().files(&workspace).map_err(acp_err)?;
+    let path = path_of(&query.path);
+    if path.is_empty() {
+        return Err(GatewayError::Coded(
+            StatusCode::BAD_REQUEST,
+            "invalid_path",
+            "`path` names the file to write".to_owned(),
+        ));
+    }
+    let entry = files
+        .upload(&path, body.into_data_stream(), query.overwrite)
+        .await
+        .map_err(fs_err)?;
+    state.acp.workspaces().announce_files_changed(&workspace);
+    Ok((
+        StatusCode::CREATED,
+        Json(WorkspaceFileEntry {
+            writable: true,
+            path: entry.path,
+            is_dir: entry.is_dir,
+            len: entry.len,
+            modified_at: to_millis(entry.modified),
+        }),
+    ))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/workspaces/{id}/files/rename",
+    tag = "acp",
+    params(("id" = String, Path, description = "Workspace ID")),
+    request_body = RenameFileRequest,
+    responses((status = 204, description = "The entry was moved"))
+)]
+pub(crate) async fn rename_file(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+    Json(req): Json<RenameFileRequest>,
+) -> GatewayResult<StatusCode> {
+    let workspace = state.acp.workspaces().get(&id).await.map_err(acp_err)?;
+    let files = state.acp.workspaces().files(&workspace).map_err(acp_err)?;
+    // The rename is a directory operation on the blocking pool, off the
+    // async workers.
+    tokio::task::spawn_blocking(move || {
+        files.rename(req.from.trim(), req.to.trim(), req.overwrite)
+    })
+    .await
+    .map_err(|error| GatewayError::Message(format!("rename task: {error}")))?
+    .map_err(fs_err)?;
+    state.acp.workspaces().announce_files_changed(&workspace);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    delete,
+    path = "/api/v1/acp/workspaces/{id}/files",
+    tag = "acp",
+    params(
+        ("id" = String, Path, description = "Workspace ID"),
+        ("path" = String, Query, description = "The file or directory to remove"),
+        ("recursive" = Option<bool>, Query, description = "Remove a directory that still has entries"),
+    ),
+    responses((status = 204, description = "The entry was removed, or was not there"))
+)]
+pub(crate) async fn delete_file(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+    Query(query): Query<DeleteFileQuery>,
+) -> GatewayResult<StatusCode> {
+    let workspace = state.acp.workspaces().get(&id).await.map_err(acp_err)?;
+    let files = state.acp.workspaces().files(&workspace).map_err(acp_err)?;
+    let path = path_of(&query.path);
+    if path.is_empty() {
+        return Err(GatewayError::Coded(
+            StatusCode::BAD_REQUEST,
+            "invalid_path",
+            "`path` names the entry to remove".to_owned(),
+        ));
+    }
+    files.delete(&path, query.recursive).await.map_err(fs_err)?;
+    state.acp.workspaces().announce_files_changed(&workspace);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/workspaces/{id}/dirs",
+    tag = "acp",
+    params(("id" = String, Path, description = "Workspace ID")),
+    request_body = CreateDirRequest,
+    responses((status = 204, description = "The directory exists"))
+)]
+pub(crate) async fn create_dir(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+    Json(req): Json<CreateDirRequest>,
+) -> GatewayResult<StatusCode> {
+    let workspace = state.acp.workspaces().get(&id).await.map_err(acp_err)?;
+    let files = state.acp.workspaces().files(&workspace).map_err(acp_err)?;
+    let path = req.path.trim().to_owned();
+    if path.is_empty() {
+        return Err(GatewayError::Status(
+            StatusCode::BAD_REQUEST,
+            "`path` names the directory to create".to_owned(),
+        ));
+    }
+    tokio::task::spawn_blocking(move || files.create_dir(&path))
+        .await
+        .map_err(|error| GatewayError::Message(format!("mkdir task: {error}")))?
+        .map_err(fs_err)?;
+    state.acp.workspaces().announce_files_changed(&workspace);
+    Ok(StatusCode::NO_CONTENT)
+}

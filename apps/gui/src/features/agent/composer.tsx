@@ -38,6 +38,8 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { agentStatusTone, statusLabel } from "./agent";
 import { ComposerEditor, type ComposerEditorHandle } from "./composer-editor";
+import { ContextUsageRing } from "./context-usage-ring";
+import type { ContextUsageSummary } from "./context-usage";
 import { ModelPicker } from "./model-picker";
 import {
   filterAndGroupSlashCommands,
@@ -108,6 +110,9 @@ export type PermissionOption = {
 export type AgentComposerProps = {
   activeAgent: string;
   contextControl?: ReactNode;
+  /** Context-window usage for the ring beside the model pill. Omit or pass
+   *  null to hide it (no response yet, or no known window). */
+  contextUsage?: ContextUsageSummary | null;
   contextAttachments?: ReactNode;
   draft: string;
   /** In-flight POST marker (`"send"` covers the window before the first
@@ -172,7 +177,9 @@ export type AgentComposerProps = {
   onSlashOpen?: () => void;
 };
 
-/** 回合操作中心:消息输入 + 发送/终止键 + 模型/推理力度切换 + 压缩/DAG。
+/** 回合操作中心:消息输入 + 发送/终止键 + 模型/推理力度切换 + 压缩。
+ *  工具条照 Orca:无边框的裸控件——模型 pill 带文字,推理力度和权限
+ *  只留图标(名称在 title 和 aria-label 里),上下文用量是环形指示图。
  *  回合进行中发送键变终止键,外圈虚线环旋转,颜色随生命周期状态。 */
 export function AgentComposer(props: AgentComposerProps) {
   const { t } = useTranslation("agent");
@@ -917,11 +924,11 @@ export function AgentComposer(props: AgentComposerProps) {
               ? t("modelGroup.groupTitle", { group: currentGroup.name, model: props.currentModelSpec ?? "?", reason: switchReason ? t("modelGroup.switched", { reason: switchReason }) : "" })
               : props.currentModelSpec ? t("composer.currentModelTitle", { spec: props.currentModelSpec }) : t("composer.chooseModel")}
             className={cn(
-              "flex min-h-8 max-w-[55%] shrink-0 items-center gap-1 rounded-md border border-transparent px-2 py-1 transition hover:border-border hover:bg-background sm:max-w-[45%] md:min-h-0 md:px-1.5 md:py-0.5",
-              modelPickerOpen && "border-border bg-background",
+              "flex min-h-8 max-w-[55%] shrink-0 items-center gap-1 rounded-md px-2 py-1 text-foreground transition hover:bg-accent hover:text-accent-foreground sm:max-w-[45%] md:min-h-0 md:px-1.5 md:py-0.5",
+              modelPickerOpen && "bg-accent",
             )}
           >
-            <Cpu className="size-3 shrink-0" />
+            <Cpu className="size-3 shrink-0 text-muted-foreground" />
             <span className="truncate" data-testid="composer-model-label">{currentModelShort ?? t("composer.chooseModel")}</span>
             <ChevronDown className={cn("size-3 shrink-0 transition-transform", modelPickerOpen && "rotate-180")} />
           </button>
@@ -939,30 +946,28 @@ export function AgentComposer(props: AgentComposerProps) {
             aria-expanded={effortPickerOpen}
             aria-label={t("composer.effortLabel")}
             disabled={props.agentEffort === null}
-            title={props.agentEffort === null ? t("composer.noThinking") : t("composer.effortTitle", { effort: currentEffortLabel })}
+            title={props.agentEffort === null ? t("composer.noThinking") : t("composer.iconTitle", { label: t("composer.effortLabel"), value: currentEffortLabel })}
             className={cn(
-              "flex min-h-8 shrink-0 items-center gap-1 rounded-md border border-transparent px-2 py-1 transition hover:border-border hover:bg-background disabled:pointer-events-none disabled:opacity-50 md:min-h-0 md:px-1.5 md:py-0.5",
-              effortPickerOpen && "border-border bg-background",
+              "flex size-7 shrink-0 items-center justify-center rounded-md transition hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-50 pointer-coarse:size-11",
+              effortPickerOpen && "bg-accent",
             )}
           >
-            <Brain className="size-3 shrink-0" />
-            <span className="truncate" data-testid="composer-effort-label">{currentEffortLabel}</span>
-            <ChevronDown className={cn("size-3 shrink-0 transition-transform", effortPickerOpen && "rotate-180")} />
+            <Brain className="size-3.5" />
+            {/* The name lives in the tooltip; kept in the DOM for the accessible label and tests. */}
+            <span className="sr-only" data-testid="composer-effort-label">{currentEffortLabel}</span>
           </button>}
           {showPermission && <DropdownMenu>
             <DropdownMenuTrigger
               type="button"
               data-composer-popover=""
               aria-label={t("composer.permissionLabel")}
-              title={props.permission?.title ?? t("composer.permissionTitle", { policy: props.permission!.label })}
+              title={props.permission?.title ?? t("composer.iconTitle", { label: t("composer.permissionLabel"), value: props.permission!.label })}
               className={cn(
-                "flex min-h-8 shrink-0 items-center gap-1 rounded-md border border-transparent px-2 py-1 transition hover:border-border hover:bg-background md:min-h-0 md:px-1.5 md:py-0.5",
-                "data-[state=open]:border-border data-[state=open]:bg-background",
+                "flex size-7 shrink-0 items-center justify-center rounded-md transition hover:bg-accent hover:text-accent-foreground data-[state=open]:bg-accent pointer-coarse:size-11",
               )}
             >
-              <Shield className="size-3 shrink-0" />
-              <span className="truncate" data-testid="composer-permission-label">{props.permission!.label}</span>
-              <ChevronDown className="size-3 shrink-0" />
+              <Shield className="size-3.5" />
+              <span className="sr-only" data-testid="composer-permission-label">{props.permission!.label}</span>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-64" data-permission-option-menu="">
               <DropdownMenuGroup>
@@ -986,6 +991,7 @@ export function AgentComposer(props: AgentComposerProps) {
             </DropdownMenuContent>
           </DropdownMenu>}
           <div className="ml-auto flex shrink-0 items-center gap-0.5">
+            {props.contextUsage && <ContextUsageRing usage={props.contextUsage} />}
             {props.contextControl}
             {(allSlashCommands.length > 0 || props.onSlashOpen) && (
               <Button

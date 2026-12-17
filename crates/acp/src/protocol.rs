@@ -769,12 +769,20 @@ pub fn format_permission_result(decision: &PermissionDecision) -> Value {
 }
 
 /// Evaluate whether a permission request can be auto-approved under `mode`.
-/// Returns `Some(PermissionDecision::Selected { .. })` if auto-approved, or
-/// `None` if it should pause for interactive human approval.
+///
+/// `additional_dirs` are the directories a session may change alongside its
+/// working directory; `read_only_dirs` the ones it may only read, such as a
+/// managed workspace's `inputs/` or a read-only mount.
+///
+/// Every location is checked as the path it leads to, with symlinks
+/// followed. A request that would change something under a read-only
+/// directory is never auto-approved, whatever the mode: it returns `None`
+/// and waits for a person.
 pub fn evaluate_auto_permission(
     mode: PermissionMode,
     cwd: &str,
     additional_dirs: &[String],
+    read_only_dirs: &[String],
     permission: &PendingPermission,
 ) -> Option<PermissionDecision> {
     let pick_allow = || {
@@ -792,21 +800,30 @@ pub fn evaluate_auto_permission(
                 option_id: opt.option_id.clone(),
             })
     };
+    let touches_read_only = permission
+        .locations
+        .iter()
+        .any(|loc| path_within_any(read_only_dirs, cwd, &loc.path));
 
     match mode {
         PermissionMode::Ask => None,
-        PermissionMode::AutoAllowAll => pick_allow(),
+        PermissionMode::AutoAllowAll => {
+            if touches_read_only {
+                None
+            } else {
+                pick_allow()
+            }
+        }
         PermissionMode::AutoAllowWorkspace => {
             let kind = permission.kind.as_deref().unwrap_or("other");
             match kind {
                 "read" | "search" | "think" => pick_allow(),
                 "edit" | "move"
                     if !permission.locations.is_empty()
+                        && !touches_read_only
                         && permission.locations.iter().all(|loc| {
                             path_within_workspace(cwd, &loc.path)
-                                || additional_dirs
-                                    .iter()
-                                    .any(|dir| path_within_workspace(dir, &loc.path))
+                                || path_within_any(additional_dirs, cwd, &loc.path)
                         }) =>
                 {
                     pick_allow()
@@ -817,18 +834,35 @@ pub fn evaluate_auto_permission(
     }
 }
 
-/// Check that `target` stays inside `workspace` after lexical normalization.
-pub fn path_within_workspace(workspace: &str, target: &str) -> bool {
-    let ws = normalize_path(Path::new(workspace));
-    let target_path = Path::new(target);
-    let resolved = if target_path.is_absolute() {
-        normalize_path(target_path)
-    } else {
-        normalize_path(&ws.join(target_path))
-    };
-    resolved.starts_with(&ws)
+/// Whether `target`, taken from a request made in `cwd`, lies inside one of
+/// `roots`.
+fn path_within_any(roots: &[String], cwd: &str, target: &str) -> bool {
+    let absolute = target_relative_to(cwd, target);
+    roots.iter().any(|root| path_within_workspace(root, &absolute))
 }
 
+/// `target` as an absolute path: a relative one is taken from `base`, the
+/// directory the request was made in.
+fn target_relative_to(cwd: &str, target: &str) -> String {
+    let path = Path::new(target);
+    if path.is_absolute() {
+        target.to_owned()
+    } else {
+        normalize_path(&Path::new(cwd).join(path))
+            .display()
+            .to_string()
+    }
+}
+
+/// Check that `target`, as a request made in `workspace` names it, stays
+/// inside `workspace` once `..` is folded and symlinks are followed.
+pub fn path_within_workspace(workspace: &str, target: &str) -> bool {
+    let ws = resolve_symlinks(&normalize_path(Path::new(workspace)));
+    let resolved = normalize_path(Path::new(&target_relative_to(workspace, target)));
+    resolve_symlinks(&resolved).starts_with(&ws)
+}
+
+/// Fold `.` and `..` out of `path` lexically, without touching the filesystem.
 fn normalize_path(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for component in path.components() {
@@ -841,6 +875,44 @@ fn normalize_path(path: &Path) -> PathBuf {
         }
     }
     out
+}
+
+/// `path` once symlinks are followed. The part of it nearest the root that
+/// exists is canonicalized; a dangling link is followed by reading its
+/// target, so a link into a protected directory is still seen to lead there.
+fn resolve_symlinks(path: &Path) -> PathBuf {
+    let mut followed = path.to_path_buf();
+    for _ in 0..40 {
+        if std::fs::canonicalize(&followed).is_ok() || !followed.is_symlink() {
+            break;
+        }
+        match (std::fs::read_link(&followed), followed.parent()) {
+            (Ok(target), Some(parent)) => {
+                followed = if target.is_absolute() {
+                    target
+                } else {
+                    parent.join(target)
+                }
+            }
+            _ => break,
+        }
+    }
+    let mut existing = followed.as_path();
+    let mut tail = Vec::new();
+    while std::fs::symlink_metadata(existing).is_err() {
+        match (existing.parent(), existing.file_name()) {
+            (Some(parent), Some(name)) => {
+                tail.push(name.to_os_string());
+                existing = parent;
+            }
+            _ => break,
+        }
+    }
+    let mut resolved = std::fs::canonicalize(existing).unwrap_or_else(|_| existing.to_path_buf());
+    for name in tail.into_iter().rev() {
+        resolved.push(name);
+    }
+    resolved
 }
 
 #[cfg(test)]
@@ -953,6 +1025,7 @@ mod tests {
                 PermissionMode::AutoAllowWorkspace,
                 "/work/project",
                 &[],
+                &[],
                 &edit_inside
             )
             .is_none()
@@ -962,11 +1035,178 @@ mod tests {
                 PermissionMode::AutoAllowWorkspace,
                 "/work/project",
                 &["/extra/data".into()],
+                &[],
                 &edit_inside
             ),
             Some(PermissionDecision::Selected {
                 option_id: "allow-1".into()
             })
+        );
+    }
+
+    #[test]
+    fn read_only_roots_are_never_auto_approved_even_under_allow_all() {
+        let opts = vec![PermissionOption {
+            option_id: "allow-1".into(),
+            name: "Allow once".into(),
+            kind: "allow_once".into(),
+        }];
+        let edit = |paths: &[&str]| PendingPermission {
+            request_id: "r".into(),
+            session_id: "s".into(),
+            tool_call_id: None,
+            title: "Edit".into(),
+            kind: Some("edit".into()),
+            locations: paths
+                .iter()
+                .map(|path| ToolCallLocation {
+                    path: (*path).into(),
+                    line: None,
+                })
+                .collect(),
+            raw_input: None,
+            options: opts.clone(),
+            created_at: 0,
+        };
+        let extra = ["/extra/data".into()];
+        let read_only = ["/extra/readonly".into()];
+        let allowed = || Some(PermissionDecision::Selected {
+            option_id: "allow-1".into(),
+        });
+
+        // A read-only mount is refused before the writable directories are
+        // consulted, even when the same directory is listed as writable.
+        for dirs in [&read_only[..], &extra[..]] {
+            assert_eq!(
+                evaluate_auto_permission(
+                    PermissionMode::AutoAllowWorkspace,
+                    "/work/project",
+                    dirs,
+                    &read_only,
+                    &edit(&["/extra/readonly/raw.tsv", "notes.md"])
+                ),
+                None
+            );
+            assert_eq!(
+                evaluate_auto_permission(
+                    PermissionMode::AutoAllowAll,
+                    "/work/project",
+                    dirs,
+                    &read_only,
+                    &edit(&["/extra/readonly/raw.tsv"])
+                ),
+                None
+            );
+        }
+        assert_eq!(
+            evaluate_auto_permission(
+                PermissionMode::AutoAllowWorkspace,
+                "/work/project",
+                &extra,
+                &read_only,
+                &edit(&["/work/project/notes.md", "scripts/run.sh", "/extra/data/x.tsv"])
+            ),
+            allowed()
+        );
+        // A sibling inside the working directory whose name merely starts
+        // like a read-only root is not in it.
+        let own_read_only = ["/work/project/inputs".to_owned()];
+        assert_eq!(
+            evaluate_auto_permission(
+                PermissionMode::AutoAllowWorkspace,
+                "/work/project",
+                &[],
+                &own_read_only,
+                &edit(&["/work/project/inputs-2/x.tsv", "inputs/x.tsv"])
+            ),
+            None
+        );
+        assert_eq!(
+            evaluate_auto_permission(
+                PermissionMode::AutoAllowWorkspace,
+                "/work/project",
+                &[],
+                &own_read_only,
+                &edit(&["/work/project/inputs-2/x.tsv"])
+            ),
+            allowed()
+        );
+        // Reads are not edits.
+        let mut read = edit(&["/extra/readonly/raw.tsv"]);
+        read.kind = Some("read".into());
+        assert_eq!(
+            evaluate_auto_permission(
+                PermissionMode::AutoAllowWorkspace,
+                "/work/project",
+                &[],
+                &read_only,
+                &read
+            ),
+            allowed()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_into_a_read_only_directory_is_caught_by_its_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("project");
+        std::fs::create_dir_all(project.join("inputs")).unwrap();
+        let raw = dir.path().join("raw");
+        std::fs::create_dir_all(&raw).unwrap();
+        std::fs::write(raw.join("raw.tsv"), "x\n").unwrap();
+        std::os::unix::fs::symlink(&raw, project.join("inputs/raw")).unwrap();
+        // A link whose target does not exist yet still leads into the area.
+        std::os::unix::fs::symlink("../raw/later.tsv", project.join("later.tsv")).unwrap();
+        let project = project.canonicalize().unwrap().display().to_string();
+        let raw = raw.canonicalize().unwrap().display().to_string();
+        let edit = |path: &str| PendingPermission {
+            request_id: "r".into(),
+            session_id: "s".into(),
+            tool_call_id: None,
+            title: "Edit".into(),
+            kind: Some("edit".into()),
+            locations: vec![ToolCallLocation {
+                path: path.into(),
+                line: None,
+            }],
+            raw_input: None,
+            options: vec![PermissionOption {
+                option_id: "allow-1".into(),
+                name: "Allow once".into(),
+                kind: "allow_once".into(),
+            }],
+            created_at: 0,
+        };
+        let allowed = || Some(PermissionDecision::Selected {
+            option_id: "allow-1".into(),
+        });
+        for path in [
+            format!("{project}/inputs/raw/raw.tsv"),
+            "inputs/raw/raw.tsv".to_owned(),
+            format!("{project}/later.tsv"),
+        ] {
+            assert_eq!(
+                evaluate_auto_permission(
+                    PermissionMode::AutoAllowWorkspace,
+                    &project,
+                    &[],
+                    std::slice::from_ref(&raw),
+                    &edit(&path)
+                ),
+                None,
+                "{path}"
+            );
+        }
+        assert_eq!(
+            evaluate_auto_permission(
+                PermissionMode::AutoAllowWorkspace,
+                &project,
+                &[],
+                std::slice::from_ref(&raw),
+                &edit("outputs/result.tsv")
+            ),
+            allowed()
         );
     }
 

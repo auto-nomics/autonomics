@@ -37,6 +37,8 @@ flate2 = "1"
 tar = "0.4"
 walkdir = "2"
 zip.workspace = true
+# Workspace file operations on a harness session's directory.
+local-fs = { path = "../local-fs" }
 
 [features]
 default = []

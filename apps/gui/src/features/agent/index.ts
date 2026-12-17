@@ -22,6 +22,8 @@ export { AgentWorkspace, type AgentWorkspaceMode } from "./agent-workspace";
 export { AgentTranscript } from "./agent-transcript";
 export { ToolPayloadView } from "./agent-json";
 export { QueuedMessages } from "./queued-messages";
+export { ContextUsageRing } from "./context-usage-ring";
+export { summarizeReportedUsage, summarizeTokenUsage, type ContextUsageSummary } from "./context-usage";
 export { TokenUsageBadge } from "./token-usage";
 export { AgentComposer, EFFORT_OPTIONS, effortLabel, modelPillLabel, modelShortLabel } from "./composer";
 export type { SlashCommandItem, SlashCommandKind } from "./slash-commands";

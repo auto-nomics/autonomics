@@ -4,7 +4,7 @@
 // grouping and work containers as internal agents.
 import i18next from "i18next";
 import type { ChatItem, CompactionView } from "@/types";
-import type { SessionDetail, StoredSessionEvent } from "./acp-types";
+import type { SessionDetail, SessionForkedFrom, StoredSessionEvent } from "./acp-types";
 
 /** ACP `toolCall.kind` → the agent-side tool name. The name drives the work
  *  container's summary ("read 2 files, ran 1 command"); the human title
@@ -23,6 +23,7 @@ const TOOL_NAME_BY_KIND: Record<string, string> = {
 const LAST_ERROR_ID = -3;
 const STREAM_THOUGHT_ID = -2;
 const STREAM_TEXT_ID = -1;
+const FORKED_FROM_ID = -4;
 
 /** Merge successive `tool_call` update events sharing a `toolCallId` and
  *  successive `compaction` lifecycle events sharing a `compaction_id` into
@@ -244,15 +245,42 @@ export function acpMessages(
     sessionStatus?: SessionDetail["status"];
     lastError?: string | null;
     localErrors?: readonly { id: number; message: string; time: number; afterSeq: number }[];
+    forkedFrom?: SessionForkedFrom | null;
   },
 ): { messages: ChatItem[]; streaming: ChatItem | null } {
   const messages: ChatItem[] = [];
   const localErrors = options?.localErrors ?? [];
+  const forkedFrom = options?.forkedFrom;
   const settledTurns = new Set<string>();
+  const lastAssistantSeqByTurn = new Map<string, number>();
   for (const ev of events) {
     if ((ev.kind === "turn_end" || ev.kind === "error") && ev.turn_id) {
       settledTurns.add(ev.turn_id);
     }
+    if (ev.kind === "assistant_message" && ev.turn_id) {
+      lastAssistantSeqByTurn.set(ev.turn_id, ev.seq);
+    }
+  }
+  let forkedFromPushed = false;
+  const pushForkedFrom = () => {
+    if (forkedFromPushed || !forkedFrom) return;
+    forkedFromPushed = true;
+    messages.push({
+      id: FORKED_FROM_ID,
+      role: "system",
+      text: forkedFrom.source_name ?? "",
+      time: 0,
+      fromHistory: true,
+      forkedFrom: {
+        sessionId: forkedFrom.session_id,
+        sourceName: forkedFrom.source_name,
+        sourceForked: forkedFrom.source_forked,
+        sourceMissing: forkedFrom.source_missing,
+      },
+    });
+  };
+  if (forkedFrom && (!forkedFrom.through_seq || forkedFrom.through_seq <= 0)) {
+    pushForkedFrom();
   }
   const sessionTerminal =
     options?.sessionStatus === "idle" ||
@@ -274,14 +302,32 @@ export function acpMessages(
   }
 
   for (const ev of compactTimeline(events)) {
+    if (forkedFrom && forkedFrom.through_seq > 0 && ev.seq > forkedFrom.through_seq) {
+      pushForkedFrom();
+    }
     const payload = (ev.payload ?? {}) as Record<string, unknown>;
-    const base = { time: ev.created_at, fromHistory: true };
+    const base = {
+      time: ev.created_at,
+      fromHistory: true,
+      sourceSeq: ev.seq,
+      ...(ev.turn_id ? { turnId: ev.turn_id } : {}),
+    };
     switch (ev.kind) {
       case "user_prompt":
         messages.push({ ...base, id: ev.seq * 4, role: "user", text: String(payload.text ?? "") });
         break;
       case "assistant_message":
-        messages.push({ ...base, id: ev.seq * 4, role: "assistant", text: String(payload.text ?? "") });
+        messages.push({
+          ...base,
+          id: ev.seq * 4,
+          role: "assistant",
+          text: String(payload.text ?? ""),
+          forkable: Boolean(
+            ev.turn_id &&
+              settledTurns.has(ev.turn_id) &&
+              lastAssistantSeqByTurn.get(ev.turn_id) === ev.seq,
+          ),
+        });
         break;
       case "thought":
         messages.push({ ...base, id: ev.seq * 4, role: "thinking", text: String(payload.text ?? "") });
@@ -337,6 +383,10 @@ export function acpMessages(
   while (localIdx < localErrors.length) {
     pushLocalError(localErrors[localIdx]);
     localIdx += 1;
+  }
+
+  if (forkedFrom && forkedFrom.through_seq > 0) {
+    pushForkedFrom();
   }
 
   const lastError = options?.lastError?.trim() ?? "";

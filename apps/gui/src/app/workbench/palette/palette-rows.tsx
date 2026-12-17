@@ -13,6 +13,7 @@ import {
   FilePlus2,
   FileText,
   LayoutGrid,
+  Library,
   NotebookText,
   Settings,
   Sparkles,
@@ -21,6 +22,7 @@ import {
 } from "lucide-react";
 import { CommandItem } from "@/components/ui/command";
 import { cn } from "@/lib/utils";
+import type { PaletteLiteratureResult } from "@/features/bibliography";
 import type { EntrySummary } from "@/features/wiki/wiki-types";
 import type { StoredAgent } from "@/types";
 import type { WorkbenchCommand } from "../command-registry";
@@ -456,6 +458,78 @@ export function PaletteAgentRow({
         <span className="shrink-0 text-[11px] font-medium tabular-nums text-muted-foreground/70">
           {t("palette.badges.agent")}
         </span>
+      </div>
+    </CommandItem>
+  );
+}
+
+export type PaletteLiteratureItem = {
+  id: string;
+  result: PaletteLiteratureResult;
+  titleRanges: MatchRange[];
+  snippetRanges: MatchRange[];
+  /** False for the no-query list, where there is no match to explain. */
+  showSnippet: boolean;
+};
+
+/** Author · year · journal, skipping whatever the record is missing. */
+export function literatureSubtitle(result: PaletteLiteratureResult): string {
+  const authors = result.article?.authors ?? [];
+  const first = authors[0];
+  const name = first?.last_name || first?.name || first?.fore_name;
+  const parts = [
+    name ? (authors.length > 1 ? `${name} et al.` : name) : "",
+    result.article?.year ? String(result.article.year) : "",
+    result.article?.journal ?? "",
+  ];
+  return parts.filter(Boolean).join(" · ");
+}
+
+/** One local library record. The snippet line only appears when the match came
+ *  from somewhere other than the title, which is already shown. */
+export function PaletteLiteratureRow({
+  item,
+  onSelect,
+}: {
+  item: PaletteLiteratureItem;
+  onSelect: () => void;
+}) {
+  const { t } = useTranslation("workbench");
+  const { hit } = item.result;
+  const subtitle = literatureSubtitle(item.result);
+  const showSnippet =
+    item.showSnippet && Boolean(hit.matched_field) && hit.matched_field !== "title" && hit.snippet;
+
+  return (
+    <CommandItem value={item.id} shape="palette-row" onSelect={onSelect}>
+      <div className="flex h-5 w-4 shrink-0 items-center justify-center text-muted-foreground/85">
+        <Library className="size-3.5" aria-hidden="true" />
+      </div>
+      <div className="flex min-w-0 flex-1 items-center justify-between gap-2.5 overflow-hidden">
+        <div className="min-w-0 flex-1 overflow-hidden">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="truncate text-[13.5px] font-semibold tracking-[-0.01em] text-foreground">
+              <HighlightedText text={hit.title} matchRanges={item.titleRanges} />
+            </span>
+            {item.result.hasPdf ? (
+              <span className="shrink-0 rounded-[6px] border border-border/60 bg-background/55 px-1.5 py-px text-[9.5px] font-medium leading-normal text-muted-foreground/90">
+                {t("palette.badges.pdf")}
+              </span>
+            ) : null}
+          </div>
+          <div className="mt-0.5 truncate text-[12px] text-muted-foreground/85">
+            {showSnippet ? (
+              <>
+                {subtitle ? <span className="mr-2">{subtitle}</span> : null}
+                <span className="text-muted-foreground/70">
+                  <HighlightedText text={hit.snippet} matchRanges={item.snippetRanges} />
+                </span>
+              </>
+            ) : (
+              subtitle
+            )}
+          </div>
+        </div>
       </div>
     </CommandItem>
   );

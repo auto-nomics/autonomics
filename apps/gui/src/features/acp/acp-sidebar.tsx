@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Bot,
+  GitFork,
   List,
   Plus,
   Radar,
@@ -527,6 +528,9 @@ export function AcpSidebar(props: { headerEnd?: ReactNode; sessionId?: string | 
                           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                             <span className="flex min-w-0 items-center gap-1.5">
                               <AcpAgentIcon {...harnessIcon} variant="inline" size={13} />
+                              {session.forked_from && (
+                                <GitFork aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+                              )}
                               <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground/90 md:text-xs md:text-inherit">{session.title}</span>
                               {session.pending_permissions_count > 0 && (
                                 <Badge variant="destructive" className="h-4 shrink-0 px-1 text-[10px]">

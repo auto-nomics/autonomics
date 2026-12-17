@@ -46,8 +46,15 @@ pub(super) struct AcpDispatchInput {
     /// Optional explicit host working directory when creating a new session.
     #[serde(default)]
     cwd: Option<String>,
-    /// Optional managed workspace folder name created under `<data_dir>/workspaces/<name>`
-    /// when `cwd` is omitted, giving both the built-in `fs` tool and the external harness shared access.
+    /// ID of an existing workspace (see `acp_list_workspaces`) to create the
+    /// new session in. The workspace's directory, mounts and standing
+    /// instructions apply.
+    #[serde(default)]
+    workspace_id: Option<String>,
+    /// Managed workspace to create the new session in, by name, created under
+    /// `<data_dir>/workspaces/<name>` when it does not exist. It has read-only
+    /// `inputs/`, scratch `work/`, and `outputs/` for deliverables, which the
+    /// built-in `fs` tool can read directly.
     #[serde(default)]
     workspace_name: Option<String>,
     /// Optional additional host directories exposed to the harness (when supported).
@@ -101,6 +108,69 @@ pub(super) struct AcpDispatchTool {
 
 /// Cancels the in-flight ACP turn if the background task is aborted by the user
 /// or parent agent before completion.
+/// The lines a harness needs to use a managed workspace: where deliverables
+/// go, and which directories it may read but not change without asking.
+async fn workspace_layout_header(
+    service: &acp::workspace::WorkspaceService,
+    workspace_id: Option<&str>,
+    cwd: &str,
+) -> Option<String> {
+    let workspace = match workspace_id {
+        Some(id) => service.get(id).await.ok()?,
+        None => acp::Workspace {
+            name: String::new(),
+            root_path: cwd.to_owned(),
+            kind: acp::WorkspaceKind::Local,
+            mounts: Vec::new(),
+            ..Default::default()
+        },
+    };
+    if workspace.mounts.is_empty() && workspace.kind != acp::WorkspaceKind::Managed {
+        return None;
+    }
+    // The manifest is what another reader of the directory sees; keep it current.
+    if workspace.kind == acp::WorkspaceKind::Managed {
+        service.refresh_manifest(&workspace.id).await.ok();
+    }
+    let mut lines = Vec::new();
+    if workspace.kind == acp::WorkspaceKind::Managed {
+        lines.push(format!(
+            "Workspace `{}` at `{}`: put final deliverables in `outputs/`, scratch files in              `work/`, and leave `inputs/` unchanged.",
+            workspace.name, workspace.root_path
+        ));
+    }
+    for mount in &workspace.mounts {
+        let access = match mount.access {
+            acp::MountAccess::ReadOnly => "read-only",
+            acp::MountAccess::ReadWrite => "read-write",
+        };
+        let at = mount
+            .alias
+            .as_deref()
+            .filter(|_| workspace.kind == acp::WorkspaceKind::Managed)
+            .map(|alias| format!(", also at `inputs/{alias}`"))
+            .unwrap_or_default();
+        let note = mount
+            .description
+            .as_deref()
+            .map(|d| format!(" — {d}"))
+            .unwrap_or_default();
+        lines.push(format!(
+            "Mounted {access} directory `{}`{at}{note}.",
+            mount.path
+        ));
+    }
+    Some(format!(
+        "<workspace>
+{}
+</workspace>
+
+",
+        lines.join("
+")
+    ))
+}
+
 struct TurnCancelGuard {
     acp: Arc<acp::AcpManager>,
     session_id: String,
@@ -312,38 +382,68 @@ impl AcpDispatchTool {
             let effective_mode = requested_mode.clamp_to_max(harness.permission_mode);
             let clamped = effective_mode != requested_mode;
 
-            let resolved_cwd = match (
+            // A session runs in one directory: an explicit `cwd`, an existing
+            // workspace, or a managed workspace named for this dispatch.
+            let named = input
+                .workspace_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let by_id = input
+                .workspace_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let (resolved_cwd, workspace_id) = match (
                 input
                     .cwd
                     .as_deref()
                     .map(str::trim)
                     .filter(|s| !s.is_empty()),
-                input
-                    .workspace_name
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty()),
+                by_id,
+                named,
             ) {
-                (Some(explicit), _) => Some(explicit.to_string()),
-                (None, Some(ws_raw)) => {
-                    let Some(slug) = sanitize_workspace_name(ws_raw) else {
-                        return Ok(ToolResult::error(format!(
-                            "Invalid `workspace_name` `{ws_raw}`."
-                        )));
+                // The harness's own default directory decides.
+                (None, None, None) => (None, None),
+                (Some(explicit), None, None) => (Some(explicit.to_string()), None),
+                (None, Some(_), None) | (None, None, Some(_)) => {
+                    let workspace = match by_id {
+                        Some(id) => self.acp.workspaces().get(id).await,
+                        None => {
+                            // A directory left by an earlier run of the same
+                            // name is reused rather than duplicated.
+                            let service = self.acp.workspaces();
+                            let legacy = sanitize_workspace_name(named.unwrap_or_default())
+                                .map(|slug| service.workspaces_dir().join(slug))
+                                .filter(|dir| dir.exists())
+                                .and_then(|dir| {
+                                    dir.file_name().map(|n| n.to_string_lossy().into_owned())
+                                })
+                                .unwrap_or_else(|| acp::workspace::slugify(named.unwrap_or_default()));
+                            service
+                                .ensure_managed(named.unwrap_or_default(), &legacy, Some(&self.caller_path))
+                                .await
+                                .map(|(workspace, _)| workspace)
+                        }
                     };
-                    let dir = self.acp.default_cwd().join("workspaces").join(slug);
-                    if let Err(err) = std::fs::create_dir_all(&dir) {
-                        return Ok(ToolResult::error(format!(
-                            "Failed to create managed workspace `{}`: {err}",
-                            dir.display()
-                        )));
+                    match workspace {
+                        Ok(workspace) => (None, Some(workspace.id)),
+                        Err(err) => {
+                            return Ok(ToolResult::error(format!(
+                                "Failed to open the workspace for this dispatch: {err}"
+                            )));
+                        }
                     }
-                    Some(dir.display().to_string())
                 }
-                (None, None) => None,
+                _ => {
+                    return Ok(ToolResult::error(
+                        "Pass only one of `cwd`, `workspace_id` or `workspace_name`.".to_owned(),
+                    ));
+                }
             };
 
             let create_req = acp::CreateSessionRequest {
+                workspace_id,
                 harness_id: harness.id.clone(),
                 title: input.title,
                 cwd: resolved_cwd,
@@ -404,7 +504,8 @@ impl AcpDispatchTool {
             }
         }
 
-        // 1c. Package structured Research Context header (Wiki, Bib, VFS, MCP hint).
+        // 1c. Package structured Research Context header (Wiki, Bib, VFS, MCP hint),
+        //     behind the layout of the managed workspace the session runs in.
         let (context_header, packed_context) = build_research_context_header(
             &self.sources,
             self.acp.default_cwd(),
@@ -413,9 +514,16 @@ impl AcpDispatchTool {
             session_summary.attach_mcp,
         )
         .await;
-        let final_prompt = match context_header {
-            Some(header) => format!("{header}{task}"),
-            None => task,
+        let layout_header = workspace_layout_header(
+            self.acp.workspaces(),
+            session_summary.workspace_id.as_deref(),
+            &session_summary.cwd,
+        )
+        .await;
+        let final_prompt = match (layout_header, context_header) {
+            (Some(layout), Some(header)) => format!("{layout}{header}{task}"),
+            (Some(layout), None) | (None, Some(layout)) => format!("{layout}{task}"),
+            (None, None) => task,
         };
 
         // 2. Dispatch the tracked turn.
@@ -447,6 +555,7 @@ impl AcpDispatchTool {
             "wiki_entry_id": session_summary.wiki_entry_id,
             "wiki_cell_id": wiki_attach.as_ref().map(|a| a.cell_id.as_str()),
             "permission_mode": session_summary.permission_mode,
+            "workspace_id": session_summary.workspace_id,
         }));
         ctx.emit(
             ProgressRecord::new("status")
@@ -550,6 +659,12 @@ impl AcpDispatchTool {
             .map(|d| d.summary)
             .unwrap_or(session_summary);
 
+        // What the harness left in a managed workspace's `outputs/`.
+        let produced_outputs = match refreshed_summary.workspace_id.as_deref() {
+            Some(id) => self.acp.workspaces().outputs(id).await.ok(),
+            None => None,
+        };
+
         let payload = json!({
             "session_id": session_id,
             "turn_id": turn_id,
@@ -563,6 +678,8 @@ impl AcpDispatchTool {
             "wiki_entry_id": refreshed_summary.wiki_entry_id,
             "wiki_attach": wiki_attach,
             "wiki_attach_warning": wiki_attach_warning,
+            "workspace_id": refreshed_summary.workspace_id,
+            "produced_outputs": produced_outputs,
             "context_packed": packed_context_to_json(&packed_context),
             "status": refreshed_summary.status,
             "stop_reason": turn_outcome.stop_reason,

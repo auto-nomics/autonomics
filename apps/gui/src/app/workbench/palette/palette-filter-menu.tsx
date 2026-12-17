@@ -1,7 +1,8 @@
 /**
  * Orca-inspired Filter Popover & Active Filter Chips for the unified Ctrl+K
- * palette. Supports switching search scope (All / Tabs / Commands / Wiki / Agents) and
- * adding/toggling Knowledge Base tag filters (AND semantics).
+ * palette. Supports switching search scope (All / Tabs / Commands / Wiki / Agents /
+ * Literature), adding/toggling Knowledge Base tag filters (AND semantics), and
+ * widening the Literature search from metadata to full text and annotations.
  */
 
 import {
@@ -18,6 +19,7 @@ import {
   BookOpen,
   Check,
   Layers,
+  Library,
   ListFilter,
   Plus,
   Tag,
@@ -27,6 +29,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import type { PaletteMode } from "../command-registry";
 import { syncCommandPaletteGutterTarget } from "./palette-gutter";
@@ -48,6 +51,7 @@ const SCOPE_OPTIONS: readonly ScopeOption[] = [
   { id: "commands", labelKey: "palette.scopes.commands", shortcut: ">", icon: Terminal },
   { id: "wiki", labelKey: "palette.scopes.wiki", shortcut: "#", icon: BookOpen },
   { id: "agents", labelKey: "palette.scopes.agents", shortcut: "&", icon: Bot },
+  { id: "literature", labelKey: "palette.scopes.literature", shortcut: "/", icon: Library },
 ];
 
 export const PaletteFilterMenu = forwardRef<
@@ -61,6 +65,8 @@ export const PaletteFilterMenu = forwardRef<
     onClearAll: () => void;
     onRequestInputFocus: () => void;
     portalContainer: HTMLElement | null;
+    literatureFulltext: boolean;
+    onLiteratureFulltextChange: (enabled: boolean) => void;
   }
 >(function PaletteFilterMenu(
   {
@@ -72,6 +78,8 @@ export const PaletteFilterMenu = forwardRef<
     onClearAll,
     onRequestInputFocus,
     portalContainer,
+    literatureFulltext,
+    onLiteratureFulltextChange,
   },
   ref,
 ) {
@@ -80,7 +88,7 @@ export const PaletteFilterMenu = forwardRef<
   const [tagDraft, setTagDraft] = useState("");
   const tagInputRef = useRef<HTMLInputElement>(null);
 
-  const selectionCount = (scope !== "all" ? 1 : 0) + selectedTags.length;
+  const selectionCount = (scope !== "all" ? 1 : 0) + selectedTags.length + (literatureFulltext ? 1 : 0);
   const active = selectionCount > 0;
 
   const handleOpenChange = useCallback(
@@ -210,6 +218,18 @@ export const PaletteFilterMenu = forwardRef<
               );
             })}
           </div>
+        </div>
+
+        <div className="border-t border-border/60 px-3 py-1.5">
+          <label className="flex cursor-pointer items-center gap-2 text-[12px]">
+            <Switch
+              size="sm"
+              checked={literatureFulltext}
+              onCheckedChange={onLiteratureFulltextChange}
+              aria-label={t("palette.filter.fulltext")}
+            />
+            <span className="min-w-0 flex-1 truncate">{t("palette.filter.fulltext")}</span>
+          </label>
         </div>
 
         <div className="border-t border-border/60 p-1.5">

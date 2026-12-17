@@ -69,12 +69,23 @@
     "createBranch": "Branch here",
     "branchNoConversation": "This conversation has nothing to branch from yet",
     "branchMessageGone": "That message is no longer in the stored conversation; reopen the conversation and try again",
-    "copyMessage": "Copy message"
+    "copyMessage": "Copy message",
+    "forkFromResponse": "Fork from this response",
+    "forkedFrom": "Forked from",
+    "forkedFromUnknown": "Forked from another chat"
   },
   "transcript": {
     "loadEarlier": "Load earlier messages ({{count}})",
     "empty": "This session has no messages yet",
     "scrollToBottom": "Scroll to bottom",
+    "railLabel": "Your messages",
+    "railEmptyMessage": "Message",
+    "railImageMessage": "Image attachment",
+    "railYesterday": "Yesterday {{time}}",
+    "railFilterPlaceholder": "Filter your messages",
+    "railMatchCount": "{{count}} of {{total}}",
+    "railNoMatches": "No messages match",
+    "railTickLabel": "Message {{index}} of {{count}}: {{text}}",
     "copiedCode": "Copied!",
     "copyCode": "Copy"
   },
@@ -144,6 +155,7 @@
     "currentModelTitle": "Current model {{spec}}, click to switch",
     "chooseModel": "Choose model",
     "effortLabel": "Reasoning effort",
+    "iconTitle": "{{label}}: {{value}}",
     "effortTitle": "Reasoning effort: {{effort}}, click to switch",
     "noThinking": "The current model does not support thinking",
     "compact": "Compact conversation",
@@ -246,6 +258,17 @@
     "noCapture": "No capture",
     "openTabsAria": "Open tabs",
     "tabN": "Tab {{n}}"
+  },
+  "contextUsage": {
+    "title": "Context",
+    "label": "Context {{used}} of {{window}} tokens, {{percent}}% used",
+    "percentLabel": "Context {{percent}}% used",
+    "estimated": "Estimated from the last response.",
+    "deferredNote": "Loaded on demand. Not counted in the used total.",
+    "rowInput": "New input",
+    "rowCache": "Cache read",
+    "rowCacheCreation": "Cache write",
+    "rowOutput": "Output"
   },
   "usage": {
     "input": "Input {{value}}",

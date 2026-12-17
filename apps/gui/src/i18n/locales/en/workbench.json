@@ -1,27 +1,31 @@
 {
   "palette": {
     "title": "Search & command palette",
-    "description": "Ctrl+K to open · search tabs, commands, and knowledge base · Tab to filter · Enter to open.",
-    "placeholderAll": "Search tabs, commands, knowledge base or agents… (> commands, # wiki, @ tabs, & agents)",
+    "description": "Ctrl+K to open · search tabs, commands, knowledge base, and literature · Tab to filter · Enter to open.",
+    "placeholderAll": "Search tabs, commands, knowledge base or agents… (> commands, # wiki, @ tabs, & agents, / literature)",
     "placeholderCommands": "Run a command…",
     "placeholderWiki": "Search knowledge base (BM25 full-text, or tag:name)…",
     "placeholderTabs": "Jump to an open tab…",
     "placeholderAgents": "Search agents (fuzzy name match)…",
+    "placeholderLiterature": "Search literature (title, authors, journal, and other metadata)…",
     "empty": "No matching results",
     "emptyCommands": "No matching commands",
     "emptyWiki": "No matching knowledge base entries",
     "emptyTabs": "No matching open tabs",
     "emptyAgents": "No matching agents",
+    "emptyLiterature": "No matching literature",
     "emptyHint": "Try another keyword, or press Tab to adjust filters.",
     "emptyTagsHint": "No entries matched all selected tags.",
     "searchingWiki": "Searching knowledge base…",
     "searchingAgents": "Searching agents…",
+    "searchingLiterature": "Searching literature…",
     "resultSummary": "{{count}} results",
     "seeMore": "See more",
     "moreTabs": "{{count}} more open tabs",
     "moreCommands": "{{count}} more commands",
     "moreWiki": "{{count}} more knowledge base entries",
     "moreAgents": "{{count}} more agents",
+    "moreLiterature": "{{count}} more articles",
     "clearScopeAria": "{{scope}}, show everything",
     "createEntry": "Create entry \"{{title}}\"",
     "editorCategory": "editor",
@@ -31,20 +35,24 @@
       "tabs": "Open Tabs",
       "commands": "Commands",
       "wiki": "Knowledge Base",
-      "agents": "Agents"
+      "agents": "Agents",
+      "literature": "Literature"
     },
     "sections": {
       "tabs": "Open Tabs",
       "commands": "Commands",
       "wiki": "Knowledge Base",
       "wikiRecent": "Recent Knowledge Base",
-      "agents": "Agents"
+      "agents": "Agents",
+      "literature": "Literature",
+      "literatureRecent": "Newest Literature"
     },
     "badges": {
       "currentTab": "Current Tab",
       "split": "Split",
       "doesNotExist": "New",
-      "agent": "Agent"
+      "agent": "Agent",
+      "pdf": "PDF"
     },
     "categories": {
       "view": "View",
@@ -59,6 +67,7 @@
       "label": "Filter",
       "trigger": "Filter search scope and tags",
       "scopeHeading": "Scope",
+      "fulltext": "Literature: full text and annotations",
       "tagsHeading": "Wiki Tags",
       "tagsAndHint": "AND",
       "tagsLabel": "Tags",
@@ -77,7 +86,8 @@
       "showAll": "Show everything",
       "commands": "Commands",
       "wiki": "Wiki",
-      "agents": "Agents"
+      "agents": "Agents",
+      "literature": "Literature"
     }
   },
   "commandCenter": {
@@ -90,6 +100,7 @@
     "openCommandPalette": "Run command",
     "wikiSearch": "Search knowledge base",
     "agentSearch": "Search agents",
+    "literatureSearch": "Search literature",
     "toggleSecondarySidebar": "Toggle secondary side bar",
     "resetViewLocations": "Reset view locations",
     "toggleSidebar": "Toggle side bar",

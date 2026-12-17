@@ -12,9 +12,11 @@ use crate::error::{AcpError, Result};
 use crate::mcp::types::{HostServerDef, McpTransport, McpWorkspaces};
 use crate::types::{
     AgentCapabilitiesView, AgentInfo, ConfigOption, HarnessConfig, HarnessInput, McpAccessMode,
-    PermissionMode, SessionModelsState, SessionModesState, SessionStatus, StoredSessionEvent,
+    PermissionMode, SessionForkKind, SessionModelsState, SessionModesState, SessionStatus,
+    StoredSessionEvent,
 };
 use crate::usage::types::{AccountUsagePreferences, ProviderUsageSnapshot, UsageProviderId};
+use crate::workspace::{Workspace, WorkspaceKind, WorkspaceMount};
 
 /// One row of `acp_mcp_servers`: a host-list server as it is stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,6 +100,10 @@ CREATE TABLE IF NOT EXISTS acp_sessions (
     last_error           TEXT,
     created_by_agent     TEXT,
     wiki_entry_id        TEXT,
+    forked_from_session_id TEXT,
+    forked_from_event_seq  INTEGER,
+    fork_kind              TEXT,
+    fork_context_pending   INTEGER NOT NULL DEFAULT 0,
     created_at           INTEGER NOT NULL,
     updated_at           INTEGER NOT NULL
 );
@@ -159,6 +165,34 @@ CREATE TABLE IF NOT EXISTS acp_usage_preferences (
     updated_at INTEGER NOT NULL
 );
 
+-- A workspace: one directory a harness session runs in, with the mounts a
+-- session there is given. `crates/acp/src/workspace` owns this table.
+CREATE TABLE IF NOT EXISTS acp_workspaces (
+    id                      TEXT PRIMARY KEY NOT NULL,
+    name                    TEXT NOT NULL,
+    slug                    TEXT NOT NULL,
+    kind                    TEXT NOT NULL,
+    root_path               TEXT NOT NULL UNIQUE,
+    parent_workspace_id     TEXT,
+    git_branch              TEXT,
+    base_branch             TEXT,
+    mounts_json             TEXT NOT NULL DEFAULT '[]',
+    default_harness_id      TEXT,
+    default_permission_mode TEXT NOT NULL DEFAULT 'auto_allow_workspace',
+    default_mcp_access      TEXT NOT NULL DEFAULT 'read_only',
+    standing_instructions   TEXT,
+    wiki_entry_id           TEXT,
+    tags_json               TEXT NOT NULL DEFAULT '[]',
+    pinned                  INTEGER NOT NULL DEFAULT 0,
+    archived                INTEGER NOT NULL DEFAULT 0,
+    created_by_agent        TEXT,
+    created_at              INTEGER NOT NULL,
+    updated_at              INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_acp_workspaces_active
+    ON acp_workspaces(archived, pinned DESC, updated_at DESC);
+
 CREATE TABLE IF NOT EXISTS acp_usage_cache (
     provider      TEXT PRIMARY KEY NOT NULL,
     snapshot_json TEXT NOT NULL,
@@ -180,6 +214,12 @@ const MIGRATION_ALTERS: &[&str] = &[
     "ALTER TABLE acp_sessions ADD COLUMN standing_instructions TEXT",
     "ALTER TABLE acp_harnesses ADD COLUMN mcp_access TEXT NOT NULL DEFAULT 'read_only'",
     "ALTER TABLE acp_sessions ADD COLUMN mcp_access TEXT NOT NULL DEFAULT 'read_only'",
+    "ALTER TABLE acp_sessions ADD COLUMN workspace_id TEXT",
+    "ALTER TABLE acp_sessions ADD COLUMN read_only_dirs_json TEXT NOT NULL DEFAULT '[]'",
+    "ALTER TABLE acp_sessions ADD COLUMN forked_from_session_id TEXT",
+    "ALTER TABLE acp_sessions ADD COLUMN forked_from_event_seq INTEGER",
+    "ALTER TABLE acp_sessions ADD COLUMN fork_kind TEXT",
+    "ALTER TABLE acp_sessions ADD COLUMN fork_context_pending INTEGER NOT NULL DEFAULT 0",
 ];
 
 /// Stored row for `acp_sessions`.
@@ -213,6 +253,19 @@ pub struct StoredSessionRow {
     pub linked_skill_roots: Vec<String>,
     /// Standing instructions delivered to the harness's system prompt.
     pub standing_instructions: Option<String>,
+    /// The workspace a session was opened in, when it was opened in one.
+    pub workspace_id: Option<String>,
+    /// Roots a session may read but never edit without asking, whatever its
+    /// permission mode: read-only mounts and a managed workspace's `inputs/`.
+    pub read_only_dirs: Vec<String>,
+    /// The chat this session was forked from, if any.
+    pub forked_from_session_id: Option<String>,
+    /// The last copied event seq of the source history (child boundary).
+    pub forked_from_event_seq: Option<i64>,
+    /// `native` (ACP `session/fork`) or `portable` (local transcript copy).
+    pub fork_kind: Option<SessionForkKind>,
+    /// A portable fork still owes its harness the inherited history as context.
+    pub fork_context_pending: bool,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -493,7 +546,9 @@ impl AcpStorage {
                         modes_json, models_json, last_error, created_by_agent,
                         wiki_entry_id, created_at, updated_at,
                         mcp_delivered_json, mcp_resume_cursor, linked_skill_roots_json,
-                        standing_instructions, mcp_access
+                        standing_instructions, mcp_access, workspace_id,
+                        read_only_dirs_json, forked_from_session_id, forked_from_event_seq,
+                        fork_kind, fork_context_pending
                  FROM acp_sessions
                  ORDER BY updated_at DESC, created_at DESC",
                 (),
@@ -517,7 +572,9 @@ impl AcpStorage {
                         modes_json, models_json, last_error, created_by_agent,
                         wiki_entry_id, created_at, updated_at,
                         mcp_delivered_json, mcp_resume_cursor, linked_skill_roots_json,
-                        standing_instructions, mcp_access
+                        standing_instructions, mcp_access, workspace_id,
+                        read_only_dirs_json, forked_from_session_id, forked_from_event_seq,
+                        fork_kind, fork_context_pending
                  FROM acp_sessions WHERE id = ?1",
                 [id],
             )
@@ -530,6 +587,15 @@ impl AcpStorage {
     }
 
     pub async fn insert_session(&self, row: &StoredSessionRow) -> Result<()> {
+        self.insert_session_with_events(row, &[]).await
+    }
+
+    /// Insert a freshly forked session and its copied timeline in one transaction.
+    pub async fn insert_session_with_events(
+        &self,
+        row: &StoredSessionRow,
+        events: &[StoredSessionEvent],
+    ) -> Result<()> {
         let additional_dirs_json =
             serde_json::to_string(&row.additional_dirs).map_err(storage_err)?;
         let agent_info_json = row
@@ -566,6 +632,8 @@ impl AcpStorage {
             .map_err(storage_err)?;
         let linked_skill_roots_json =
             serde_json::to_string(&row.linked_skill_roots).map_err(storage_err)?;
+        let read_only_dirs_json =
+            serde_json::to_string(&row.read_only_dirs).map_err(storage_err)?;
 
         let conn = self.conn.lock().await;
         let params: Vec<SqlValue> = vec![
@@ -594,6 +662,14 @@ impl AcpStorage {
             SqlValue::Text(linked_skill_roots_json),
             opt_sql_text(row.standing_instructions.as_deref()),
             SqlValue::Text(row.mcp_access.as_str().to_string()),
+            opt_sql_text(row.workspace_id.as_deref()),
+            SqlValue::Text(read_only_dirs_json),
+            opt_sql_text(row.forked_from_session_id.as_deref()),
+            row.forked_from_event_seq
+                .map(SqlValue::Integer)
+                .unwrap_or(SqlValue::Null),
+            opt_sql_text(row.fork_kind.map(|kind| kind.as_str())),
+            SqlValue::Integer(bool_i64(row.fork_context_pending)),
         ];
         conn.execute(
             "INSERT INTO acp_sessions (
@@ -603,9 +679,64 @@ impl AcpStorage {
                 modes_json, models_json, last_error, created_by_agent,
                 wiki_entry_id, created_at, updated_at,
                 mcp_delivered_json, mcp_resume_cursor, linked_skill_roots_json,
-                standing_instructions, mcp_access
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)",
+                standing_instructions, mcp_access, workspace_id, read_only_dirs_json,
+                forked_from_session_id, forked_from_event_seq, fork_kind, fork_context_pending
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31)",
             params,
+        )
+        .await
+        .map_err(storage_err)?;
+        for event in events {
+            let payload_json = serde_json::to_string(&event.payload).map_err(storage_err)?;
+            conn.execute(
+                "INSERT INTO acp_events (session_id, seq, turn_id, kind, payload_json, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                (
+                    row.id.as_str(),
+                    event.seq,
+                    event.turn_id.as_deref(),
+                    event.kind.as_str(),
+                    payload_json.as_str(),
+                    event.created_at,
+                ),
+            )
+            .await
+            .map_err(storage_err)?;
+        }
+        Ok(())
+    }
+
+    /// Atomically consume a portable fork's one-time context handoff flag.
+    pub async fn take_fork_context_pending(&self, id: &str) -> Result<bool> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT fork_context_pending FROM acp_sessions WHERE id = ?1",
+                [id],
+            )
+            .await
+            .map_err(storage_err)?;
+        let pending = match rows.next().await.map_err(storage_err)? {
+            Some(row) => col_i64(&row, 0)? != 0,
+            None => return Ok(false),
+        };
+        drop(rows);
+        if pending {
+            conn.execute(
+                "UPDATE acp_sessions SET fork_context_pending = 0 WHERE id = ?1",
+                [id],
+            )
+            .await
+            .map_err(storage_err)?;
+        }
+        Ok(pending)
+    }
+
+    pub async fn set_fork_context_pending(&self, id: &str, pending: bool) -> Result<()> {
+        let conn = self.conn.lock().await;
+        conn.execute(
+            "UPDATE acp_sessions SET fork_context_pending = ?1 WHERE id = ?2",
+            (bool_i64(pending), id),
         )
         .await
         .map_err(storage_err)?;
@@ -1077,6 +1208,220 @@ impl AcpStorage {
 
     // ── Events ───────────────────────────────────────────────────────
 
+    /// Store `workspace_id` on a session. An unknown workspace is refused.
+    pub async fn set_session_workspace(&self, id: &str, workspace_id: Option<&str>) -> Result<()> {
+        let conn = self.conn.lock().await;
+        conn.execute(
+            "UPDATE acp_sessions SET workspace_id = ?1 WHERE id = ?2",
+            (workspace_id, id),
+        )
+        .await
+        .map_err(storage_err)?;
+        Ok(())
+    }
+
+    /// Store what a session's workspace adds to it: its additional
+    /// directories, the roots it may not edit unasked, its skill roots, and
+    /// its standing instructions behind the workspace's.
+    pub async fn update_session_dirs(
+        &self,
+        id: &str,
+        additional_dirs: &[String],
+        read_only_dirs: &[String],
+        linked_skill_roots: &[String],
+        standing_instructions: Option<&str>,
+    ) -> Result<()> {
+        let dirs = serde_json::to_string(additional_dirs).map_err(storage_err)?;
+        let read_only = serde_json::to_string(read_only_dirs).map_err(storage_err)?;
+        let skills = serde_json::to_string(linked_skill_roots).map_err(storage_err)?;
+        let conn = self.conn.lock().await;
+        conn.execute(
+            "UPDATE acp_sessions
+             SET additional_dirs_json = ?1, read_only_dirs_json = ?2,
+                 linked_skill_roots_json = ?3, standing_instructions = ?4
+             WHERE id = ?5",
+            (dirs, read_only, skills, standing_instructions, id),
+        )
+        .await
+        .map_err(storage_err)?;
+        Ok(())
+    }
+
+    /// Store the roots a session may read but not edit without asking.
+    pub async fn update_session_read_only_dirs(&self, id: &str, dirs: &[String]) -> Result<()> {
+        let dirs_json = serde_json::to_string(dirs).map_err(storage_err)?;
+        let conn = self.conn.lock().await;
+        conn.execute(
+            "UPDATE acp_sessions SET read_only_dirs_json = ?1 WHERE id = ?2",
+            (dirs_json, id),
+        )
+        .await
+        .map_err(storage_err)?;
+        Ok(())
+    }
+
+    /// Sessions that belong to no workspace yet, oldest first.
+    pub async fn list_sessions_without_workspace(&self) -> Result<Vec<(String, String)>> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT id, cwd FROM acp_sessions
+                 WHERE workspace_id IS NULL
+                 ORDER BY created_at ASC, id ASC",
+                (),
+            )
+            .await
+            .map_err(storage_err)?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next().await.map_err(storage_err)? {
+            out.push((col_text(&row, 0)?, col_text(&row, 1)?));
+        }
+        Ok(out)
+    }
+
+    // ── Workspaces ───────────────────────────────────────────────────
+
+    /// Every workspace, pinned first and then by last update. Archived ones
+    /// are returned only when `include_archived` is set.
+    pub async fn list_workspaces(&self, include_archived: bool) -> Result<Vec<Workspace>> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT id, name, slug, kind, root_path, parent_workspace_id, git_branch,
+                        base_branch, mounts_json, default_harness_id,
+                        default_permission_mode, default_mcp_access, standing_instructions,
+                        wiki_entry_id, tags_json, pinned, archived, created_by_agent,
+                        created_at, updated_at
+                 FROM acp_workspaces
+                 WHERE ?1 OR archived = 0
+                 ORDER BY pinned DESC, updated_at DESC, created_at DESC",
+                [i64::from(include_archived)],
+            )
+            .await
+            .map_err(storage_err)?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next().await.map_err(storage_err)? {
+            out.push(decode_workspace(&row)?);
+        }
+        Ok(out)
+    }
+
+    pub async fn get_workspace(&self, id: &str) -> Result<Option<Workspace>> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT id, name, slug, kind, root_path, parent_workspace_id, git_branch,
+                        base_branch, mounts_json, default_harness_id,
+                        default_permission_mode, default_mcp_access, standing_instructions,
+                        wiki_entry_id, tags_json, pinned, archived, created_by_agent,
+                        created_at, updated_at
+                 FROM acp_workspaces WHERE id = ?1",
+                [id],
+            )
+            .await
+            .map_err(storage_err)?;
+        match rows.next().await.map_err(storage_err)? {
+            Some(row) => Ok(Some(decode_workspace(&row)?)),
+            None => Ok(None),
+        }
+    }
+
+    pub async fn find_workspace_by_root(&self, root_path: &str) -> Result<Option<Workspace>> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT id, name, slug, kind, root_path, parent_workspace_id, git_branch,
+                        base_branch, mounts_json, default_harness_id,
+                        default_permission_mode, default_mcp_access, standing_instructions,
+                        wiki_entry_id, tags_json, pinned, archived, created_by_agent,
+                        created_at, updated_at
+                 FROM acp_workspaces WHERE root_path = ?1",
+                [root_path],
+            )
+            .await
+            .map_err(storage_err)?;
+        match rows.next().await.map_err(storage_err)? {
+            Some(row) => Ok(Some(decode_workspace(&row)?)),
+            None => Ok(None),
+        }
+    }
+
+    /// Insert a workspace, or replace the row that has the same `id`.
+    pub async fn upsert_workspace(&self, ws: &Workspace) -> Result<()> {
+        let mounts_json = serde_json::to_string(&ws.mounts).map_err(storage_err)?;
+        let tags_json = serde_json::to_string(&ws.tags).map_err(storage_err)?;
+        let params: Vec<SqlValue> = vec![
+            SqlValue::Text(ws.id.clone()),
+            SqlValue::Text(ws.name.clone()),
+            SqlValue::Text(ws.slug.clone()),
+            SqlValue::Text(ws.kind.as_str().to_string()),
+            SqlValue::Text(ws.root_path.clone()),
+            opt_sql_text(ws.parent_workspace_id.as_deref()),
+            opt_sql_text(ws.git_branch.as_deref()),
+            opt_sql_text(ws.base_branch.as_deref()),
+            SqlValue::Text(mounts_json),
+            opt_sql_text(ws.default_harness_id.as_deref()),
+            SqlValue::Text(ws.permission_mode.as_str().to_string()),
+            SqlValue::Text(ws.mcp_access.as_str().to_string()),
+            opt_sql_text(ws.standing_instructions.as_deref()),
+            opt_sql_text(ws.wiki_entry_id.as_deref()),
+            SqlValue::Text(tags_json),
+            SqlValue::Integer(bool_i64(ws.pinned)),
+            SqlValue::Integer(bool_i64(ws.archived)),
+            opt_sql_text(ws.created_by_agent.as_deref()),
+            SqlValue::Integer(ws.created_at),
+            SqlValue::Integer(ws.updated_at),
+        ];
+        let conn = self.conn.lock().await;
+        conn.execute(
+            "INSERT OR REPLACE INTO acp_workspaces (
+                id, name, slug, kind, root_path, parent_workspace_id, git_branch,
+                base_branch, mounts_json, default_harness_id, default_permission_mode,
+                default_mcp_access, standing_instructions, wiki_entry_id, tags_json,
+                pinned, archived, created_by_agent, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
+                       ?15, ?16, ?17, ?18, ?19, ?20)",
+            params,
+        )
+        .await
+        .map_err(storage_err)?;
+        Ok(())
+    }
+
+    pub async fn delete_workspace(&self, id: &str) -> Result<bool> {
+        let conn = self.conn.lock().await;
+        conn.execute(
+            "UPDATE acp_sessions SET workspace_id = NULL WHERE workspace_id = ?1",
+            [id],
+        )
+        .await
+        .map_err(storage_err)?;
+        let n = conn
+            .execute("DELETE FROM acp_workspaces WHERE id = ?1", [id])
+            .await
+            .map_err(storage_err)?;
+        Ok(n > 0)
+    }
+
+    /// How many sessions each workspace has.
+    pub async fn sessions_per_workspace(&self) -> Result<BTreeMap<String, usize>> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT workspace_id, COUNT(*) FROM acp_sessions
+                 WHERE workspace_id IS NOT NULL
+                 GROUP BY workspace_id",
+                (),
+            )
+            .await
+            .map_err(storage_err)?;
+        let mut out = BTreeMap::new();
+        while let Some(row) = rows.next().await.map_err(storage_err)? {
+            out.insert(col_text(&row, 0)?, col_i64(&row, 1)? as usize);
+        }
+        Ok(out)
+    }
+
     pub async fn append_event(
         &self,
         session_id: &str,
@@ -1306,6 +1651,43 @@ fn decode_session(row: &turso::Row) -> Result<StoredSessionRow> {
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default(),
         standing_instructions: col_opt_text(row, 23)?,
+        workspace_id: col_opt_text(row, 25)?,
+        read_only_dirs: col_opt_text(row, 26)?
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default(),
+        forked_from_session_id: col_opt_text(row, 27)?,
+        forked_from_event_seq: col_opt_i64(row, 28)?,
+        fork_kind: col_opt_text(row, 29)?.map(|s| SessionForkKind::parse(&s)),
+        fork_context_pending: col_i64(row, 30)? != 0,
+    })
+}
+
+fn decode_workspace(row: &turso::Row) -> Result<Workspace> {
+    Ok(Workspace {
+        id: col_text(row, 0)?,
+        name: col_text(row, 1)?,
+        slug: col_text(row, 2)?,
+        kind: WorkspaceKind::parse(&col_text(row, 3)?),
+        root_path: col_text(row, 4)?,
+        parent_workspace_id: col_opt_text(row, 5)?,
+        git_branch: col_opt_text(row, 6)?,
+        base_branch: col_opt_text(row, 7)?,
+        mounts: col_opt_text(row, 8)?
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default(),
+        default_harness_id: col_opt_text(row, 9)?,
+        permission_mode: PermissionMode::parse(&col_text(row, 10)?),
+        mcp_access: McpAccessMode::parse(&col_text(row, 11)?),
+        standing_instructions: col_opt_text(row, 12)?,
+        wiki_entry_id: col_opt_text(row, 13)?,
+        tags: col_opt_text(row, 14)?
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default(),
+        pinned: col_i64(row, 15)? != 0,
+        archived: col_i64(row, 16)? != 0,
+        created_by_agent: col_opt_text(row, 17)?,
+        created_at: col_i64(row, 18)?,
+        updated_at: col_i64(row, 19)?,
     })
 }
 
@@ -1379,6 +1761,16 @@ fn col_opt_text(row: &turso::Row, idx: usize) -> Result<Option<String>> {
         SqlValue::Text(s) => Ok(Some(s)),
         other => Err(AcpError::Storage(format!(
             "expected NULL/TEXT at col {idx}, got {other:?}"
+        ))),
+    }
+}
+
+fn col_opt_i64(row: &turso::Row, idx: usize) -> Result<Option<i64>> {
+    match row.get_value(idx).map_err(storage_err)? {
+        SqlValue::Null => Ok(None),
+        SqlValue::Integer(n) => Ok(Some(n)),
+        other => Err(AcpError::Storage(format!(
+            "expected NULL/INTEGER at col {idx}, got {other:?}"
         ))),
     }
 }
@@ -1459,6 +1851,8 @@ mod tests {
             title: "Exploratory analysis".into(),
             cwd: "/tmp".into(),
             additional_dirs: vec!["/var/tmp".into()],
+            workspace_id: None,
+            read_only_dirs: vec![],
             external_session_id: Some("ext-42".into()),
             permission_mode: PermissionMode::Ask,
             attach_mcp: true,
@@ -1476,6 +1870,10 @@ mod tests {
             mcp_resume_cursor: Some("{\"v\":1}".into()),
             linked_skill_roots: vec!["/skills/project-a".into()],
             standing_instructions: None,
+            forked_from_session_id: None,
+            forked_from_event_seq: None,
+            fork_kind: None,
+            fork_context_pending: false,
             created_at: now,
             updated_at: now,
         };

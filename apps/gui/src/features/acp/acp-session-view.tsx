@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Square } from "lucide-react";
+import { GitFork, Square } from "lucide-react";
+import { toast } from "sonner";
 import { useWorkbenchRuntime } from "@/app/workbench/runtime-context";
-import { AgentComposer, AgentStatusIcon, AgentTranscript, QueuedMessages, type SlashCommandItem } from "@/features/agent";
-import type { QueuedMessage } from "@/types";
+import { AgentComposer, AgentStatusIcon, AgentTranscript, QueuedMessages, summarizeReportedUsage, type SlashCommandItem } from "@/features/agent";
+import type { ChatItem, QueuedMessage } from "@/types";
 import { Button } from "@/components/ui/button";
 import {
   cancelAcpTurn,
+  forkAcpSession,
   restartAcpSession,
   setAcpConfigOption,
   setAcpModel,
@@ -23,6 +25,7 @@ import {
   discoverAcpSessionCommands,
   ensureAcpLoaded,
   loadAcpSessionDetail,
+  openAcpSessionTab,
   submitAcpPrompt,
   useAcpState,
 } from "./acp-store";
@@ -94,6 +97,40 @@ export function AcpSessionBody({
 
   const [draft, setDraft] = useState("");
   const [probingCommands, setProbingCommands] = useState(false);
+  const [forking, setForking] = useState(false);
+  const forkingRef = useRef(false);
+
+  const runFork = useCallback(
+    async (through?: { seq?: number; turnId?: string }) => {
+      if (forkingRef.current) return;
+      forkingRef.current = true;
+      setForking(true);
+      try {
+        const forked = await forkAcpSession(detail.id, {
+          ...(through?.seq !== undefined ? { through_seq: through.seq } : {}),
+          ...(through?.turnId ? { through_turn_id: through.turnId } : {}),
+        });
+        cacheAcpSessionDetail(forked);
+        openAcpSessionTab(forked.id, forked.title);
+      } catch (cause) {
+        toast.error(cause instanceof Error ? cause.message : String(cause));
+      } finally {
+        forkingRef.current = false;
+        setForking(false);
+      }
+    },
+    [detail.id],
+  );
+  const handleForkResponse = useCallback(
+    (message: ChatItem) => {
+      if (message.sourceSeq === undefined) return;
+      void runFork({ seq: message.sourceSeq, turnId: message.turnId });
+    },
+    [runFork],
+  );
+  const handleOpenForkSource = useCallback((sourceId: string) => {
+    openAcpSessionTab(sourceId);
+  }, []);
 
   const transcript = useMemo(
     () =>
@@ -101,8 +138,9 @@ export function AcpSessionBody({
         sessionStatus: detail.status,
         lastError: detail.status === "error" ? detail.last_error : null,
         localErrors,
+        forkedFrom: detail.forked_from,
       }),
-    [detail.events, detail.last_error, detail.status, localErrors, stream],
+    [detail.events, detail.forked_from, detail.last_error, detail.status, localErrors, stream],
   );
 
   // Map harness-reported commands & disk-scanned skills plus session lifecycle
@@ -134,8 +172,20 @@ export function AcpSessionBody({
         },
       });
     }
+    const hasFork = items.some((item) => item.name.toLowerCase() === "fork");
+    if (!hasFork && !forking) {
+      items.push({
+        name: "fork",
+        kind: "command",
+        description: t("session.slashForkDesc"),
+        builtin: true,
+        onRun: () => {
+          void runFork();
+        },
+      });
+    }
     return items;
-  }, [detail.available_commands, detail.id, t]);
+  }, [detail.available_commands, detail.id, forking, runFork, t]);
 
   const handleSlashOpen = () => {
     if (detail.live) return;
@@ -219,6 +269,7 @@ export function AcpSessionBody({
           reportAcpSessionError(detail.id, cause),
         );
       }}
+      contextUsage={summarizeReportedUsage(detail.usage?.used, detail.usage?.size)}
       agentEffort={effort ? effort.current : undefined}
       effortOptions={effort?.choices}
       onRefreshEffort={NOOP}
@@ -291,6 +342,12 @@ export function AcpSessionBody({
           </Button>
         )}
         <AgentStatusIcon status={status} />
+        {detail.forked_from && (
+          <GitFork
+            aria-hidden
+            className="size-3 shrink-0 text-muted-foreground"
+          />
+        )}
         <span className="min-w-0 truncate font-medium text-foreground">{detail.title}</span>
         <span className="shrink-0">·</span>
         <span
@@ -315,6 +372,8 @@ export function AcpSessionBody({
         historyLoading={false}
         streaming={transcript.streaming}
         status={status}
+        onFork={handleForkResponse}
+        onOpenForkSource={handleOpenForkSource}
         workingLabel={t("agent:work.waitingFor", { agent: detail.harness_name })}
         display={runtime.display}
         autoHeight={autoHeight}

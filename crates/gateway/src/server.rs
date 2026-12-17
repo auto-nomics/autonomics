@@ -4,6 +4,7 @@
 mod acp;
 mod acp_mcp_skills;
 mod acp_usage;
+mod acp_workspaces;
 mod agents;
 mod auth;
 mod config;

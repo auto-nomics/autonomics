@@ -585,6 +585,53 @@ impl SessionStatus {
     }
 }
 
+/// How a forked ACP session was created.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub enum SessionForkKind {
+    /// A new harness-native session made with ACP `session/fork`.
+    #[default]
+    Native,
+    /// Orca-side copy of the stored transcript; the first prompt hands it over as context.
+    Portable,
+}
+
+impl SessionForkKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Native => "native",
+            Self::Portable => "portable",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim() {
+            "portable" => Self::Portable,
+            _ => Self::Native,
+        }
+    }
+}
+
+/// The chat a session was forked from, resolved against the current store when read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct SessionForkedFrom {
+    pub session_id: String,
+    /// The last copied event seq in this session's own history; `0` when nothing precedes it.
+    pub through_seq: i64,
+    pub kind: SessionForkKind,
+    /// The source chat's shown name when it still exists on this host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_name: Option<String>,
+    /// The source is itself a fork, so its name carries the fork mark.
+    #[serde(default)]
+    pub source_forked: bool,
+    /// No readable source chat on this host: the divider names no chat to open.
+    #[serde(default)]
+    pub source_missing: bool,
+}
+
 /// Compact summary of one ACP session for sidebar lists and updates.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
@@ -596,6 +643,12 @@ pub struct SessionSummary {
     pub cwd: String,
     #[serde(default)]
     pub additional_dirs: Vec<String>,
+    /// The workspace the session was opened in, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<String>,
+    /// Roots the session may read but never change without asking.
+    #[serde(default)]
+    pub read_only_dirs: Vec<String>,
     #[serde(default)]
     pub external_session_id: Option<String>,
     pub permission_mode: PermissionMode,
@@ -624,6 +677,9 @@ pub struct SessionSummary {
     /// Reason why the harness did not receive session MCP servers, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools_off: Option<String>,
+    /// Present on a forked chat: the source and where its inherited history ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forked_from: Option<SessionForkedFrom>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -706,6 +762,10 @@ pub struct CreateSessionRequest {
     pub linked_skill_roots: Vec<String>,
     #[serde(default)]
     pub standing_instructions: Option<String>,
+    /// Open the session in this workspace. Its directory becomes the working
+    /// directory and its mounts, defaults and instructions apply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<String>,
     /// When `true`, immediately warm up the harness process in the background
     /// after creating the session so available models, modes, and config
     /// options populate before the first prompt is sent.
@@ -734,6 +794,21 @@ pub struct UpdateSessionRequest {
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct PromptRequest {
     pub text: String,
+}
+
+/// Fork an ACP session through a finished assistant response (or the latest finished one).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct ForkSessionRequest {
+    /// The assistant_message event seq to fork through. Omit to use the latest finished response.
+    #[serde(default)]
+    pub through_seq: Option<i64>,
+    /// The turn to fork through. Omit with `through_seq` to use the latest finished turn.
+    #[serde(default)]
+    pub through_turn_id: Option<String>,
+    /// Title of the fork; defaults to the source chat's title.
+    #[serde(default)]
+    pub title: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -813,6 +888,16 @@ pub enum AcpGatewayEvent {
     UsageUpdated {
         session_id: String,
         usage: UsageInfo,
+    },
+    /// A workspace was created or changed (`workspace_updated`). With
+    /// `files_changed`, its files changed too and a file panel should reload.
+    WorkspaceUpdated {
+        workspace: crate::workspace::Workspace,
+        files_changed: bool,
+    },
+    /// A workspace was deleted (`workspace_deleted`).
+    WorkspaceDeleted {
+        workspace_id: String,
     },
     /// An external harness account's quota reading changed (`account_usage_updated`).
     AccountUsageUpdated {

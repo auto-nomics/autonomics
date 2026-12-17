@@ -62,6 +62,16 @@ fn window_minutes(window: Option<&str>) -> Option<u32> {
     }
 }
 
+/// The window's stable short name, from the CLI's `window` key rather than
+/// its wording: the label identifies the picked status-bar window.
+fn window_label(window: Option<&str>) -> &str {
+    match window {
+        Some("weekly") => "weekly",
+        Some("5h") => "5h",
+        _ => "window",
+    }
+}
+
 /// Remove ANSI color escapes a terminal-oriented CLI leaves in its output.
 fn strip_ansi(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -93,6 +103,7 @@ fn strip_ansi(text: &str) -> String {
 }
 
 /// The most-used bucket of a window, as that window's headline.
+#[cfg(test)]
 fn headline(buckets: &[RateLimitBucket], minutes: u32) -> Option<RateLimitWindow> {
     buckets
         .iter()
@@ -107,7 +118,8 @@ fn headline(buckets: &[RateLimitBucket], minutes: u32) -> Option<RateLimitWindow
 }
 
 /// One quota `group` as buckets. A group with one bucket keeps only its
-/// group name; one with several carries `"<group> · <bucket>"`.
+/// group name; one with several carries `"<group> · <window>"`. Every
+/// bucket is listed: each account group has its own quota.
 fn group_buckets(group: &Value) -> Vec<RateLimitBucket> {
     let Some(name) = non_empty(group.get("name")) else {
         return Vec::new();
@@ -133,10 +145,12 @@ fn group_buckets(group: &Value) -> Vec<RateLimitBucket> {
             if !remaining.is_finite() {
                 return None;
             }
+            let window = bucket.get("window").and_then(Value::as_str);
             let window_name = non_empty(bucket.get("name"));
-            let label = match (&window_name, buckets.len()) {
-                (Some(window_name), n) if n > 1 => format!("{name} \u{b7} {window_name}"),
-                _ => name.clone(),
+            let label = if buckets.len() > 1 {
+                format!("{name} \u{b7} {}", window_label(window))
+            } else {
+                name.clone()
             };
             Some(RateLimitBucket {
                 id: Some(id),
@@ -387,9 +401,9 @@ pub(super) async fn fetch(_ctx: &super::FetchContext<'_>) -> ProviderUsageSnapsh
                 UsageFailureKind::UsageUnavailable,
             );
         }
+        // Only the buckets: the account holds one quota per model group, so
+        // the `session`/`weekly` headlines would repeat two of these rows.
         let mut snapshot = ok(UsageProviderId::Antigravity, now);
-        snapshot.session = headline(&buckets, 300);
-        snapshot.weekly = headline(&buckets, 10080);
         snapshot.buckets = buckets;
         snapshot.metadata.source = Some("cli".into());
         snapshot.metadata.last_successful_source = Some("cli".into());
@@ -472,7 +486,8 @@ mod tests {
     fn usage_groups_become_buckets_with_headlines() {
         let (buckets, _) = parse(&format!("noise\n{}\n", reply())).unwrap();
         assert_eq!(buckets.len(), 3, "disabled buckets are skipped");
-        assert_eq!(buckets[0].name, "Gemini 3 Pro \u{b7} limit");
+        assert_eq!(buckets[0].name, "Gemini 3 Pro \u{b7} 5h");
+        assert_eq!(buckets[1].name, "Gemini 3 Pro \u{b7} weekly");
         assert_eq!(buckets[0].used_percent, 60.0);
         assert_eq!(buckets[0].window_minutes, 300);
         assert_eq!(

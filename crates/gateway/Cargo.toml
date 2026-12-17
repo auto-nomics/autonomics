@@ -16,6 +16,8 @@ text-embedding = { path = "../text-embedding" }
 api-server = { path = "../api-server" }
 wiki = { path = "../wiki" }
 acp = { path = "../acp", features = ["schema"] }
+# Workspace file operations behind `/api/v1/acp/workspaces/*/files`.
+local-fs = { path = "../local-fs" }
 bib-base = { path = "../bib-base" }
 bib-types = { path = "../bib-types" }
 axum = { version = "0.8", features = ["macros", "ws"] }

@@ -25,7 +25,9 @@ use sha2::Digest;
 use thiserror::Error;
 use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock as AsyncRwLock};
 
+pub mod error;
 pub mod uri;
+pub mod workspace;
 
 const STREAM_CHUNK: usize = 64 * 1024;
 
@@ -43,6 +45,14 @@ pub enum LocalFsError {
     IsDirectory(String),
     #[error("not a directory: {0}")]
     NotDirectory(String),
+    #[error("not empty: {0}")]
+    NotEmpty(String),
+    #[error("protected workspace path: {0}")]
+    Protected(String),
+    #[error("upload of {0} failed: {1}")]
+    Upload(String, String),
+    #[error("file {path} is larger than the {limit}-byte upload limit")]
+    TooLarge { path: String, limit: u64 },
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }
@@ -51,12 +61,17 @@ impl LocalFsError {
     pub fn is_not_found(&self) -> bool {
         matches!(self, Self::NotFound(_))
     }
+
+    /// Whether a workspace rule, and not the filesystem, refused the call.
+    pub fn is_protected(&self) -> bool {
+        matches!(self, Self::Protected(_))
+    }
 }
 
 pub type Result<T> = std::result::Result<T, LocalFsError>;
 
 /// Map an I/O failure for `path` onto the error enum.
-fn io_error(path: &str, error: std::io::Error) -> LocalFsError {
+pub(crate) fn io_error(path: &str, error: std::io::Error) -> LocalFsError {
     match error.kind() {
         std::io::ErrorKind::NotFound => LocalFsError::NotFound(path.to_owned()),
         std::io::ErrorKind::AlreadyExists => LocalFsError::AlreadyExists(path.to_owned()),
@@ -94,7 +109,7 @@ impl std::fmt::Debug for LocalStore {
 
 /// Lexically normalize a store-relative path. `..` is folded; climbing past
 /// the root is refused rather than clamped.
-fn normalize(path: &str) -> Result<PathBuf> {
+pub(crate) fn normalize(path: &str) -> Result<PathBuf> {
     let mut stack: Vec<&str> = Vec::new();
     for segment in path.split('/') {
         match segment {

@@ -56,6 +56,19 @@ export type ChatItem = {
   originFrom?: string;
   /** True when reconstructed from persisted session history (timestamps are load-time synthetic). */
   fromHistory?: boolean;
+  /** ACP source event seq backing this row, used to fork through the response. */
+  sourceSeq?: number;
+  /** ACP turn id backing this row. */
+  turnId?: string;
+  /** True when this assistant response is the finished last reply of its turn and can be forked. */
+  forkable?: boolean;
+  /** Present on the divider row a forked chat inherits from its source. */
+  forkedFrom?: {
+    sessionId: string;
+    sourceName?: string | null;
+    sourceForked?: boolean;
+    sourceMissing?: boolean;
+  };
   time: number;
 };
 
