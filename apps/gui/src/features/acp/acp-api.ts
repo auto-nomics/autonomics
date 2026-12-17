@@ -92,7 +92,10 @@ export function startAcpSession(id: string): Promise<SessionDetail> {
   return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(id)}/start`);
 }
 
-export function sendAcpPrompt(id: string, text: string): Promise<{ turn_id: string }> {
+export function sendAcpPrompt(
+  id: string,
+  text: string,
+): Promise<{ turn_id: string; queued?: boolean }> {
   return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(id)}/prompt`, { text });
 }
 

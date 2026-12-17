@@ -399,7 +399,7 @@ export type TranscriptAreaProps = {
   onCopy: (text: string) => void;
   onBranch?: (role: "user" | "assistant", text: string) => void;
   empty: boolean;
-  emptyMessage?: string;
+  emptyMessage?: ReactNode;
   loadEarlier: () => void;
   atBottom: boolean;
   onScrollToBottom: () => void;
@@ -549,7 +549,7 @@ export function AgentTranscript({
   status?: string;
   display: DisplaySettings;
   onBranch?: (role: "user" | "assistant", text: string) => void;
-  emptyMessage?: string;
+  emptyMessage?: ReactNode;
   autoHeight?: boolean;
   className?: string;
   viewportClassName?: string;

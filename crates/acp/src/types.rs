@@ -578,6 +578,15 @@ pub struct StoredSessionEvent {
     pub created_at: i64,
 }
 
+/// One user prompt waiting behind an active turn in a live ACP session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct QueuedPrompt {
+    pub id: String,
+    pub text: String,
+    pub created_at: i64,
+}
+
 /// Full hydrated view of an ACP session for its editor tab.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
@@ -602,6 +611,8 @@ pub struct SessionDetail {
     pub usage: Option<UsageInfo>,
     #[serde(default)]
     pub pending_permissions: Vec<PendingPermission>,
+    #[serde(default)]
+    pub queued_prompts: Vec<QueuedPrompt>,
     #[serde(default)]
     pub stderr: Vec<String>,
     #[serde(default)]
@@ -755,6 +766,10 @@ pub enum AcpGatewayEvent {
         turn_id: String,
         stop_reason: String,
         error: Option<String>,
+    },
+    QueueUpdated {
+        session_id: String,
+        queued_prompts: Vec<QueuedPrompt>,
     },
     McpServersChanged,
     SkillsChanged,

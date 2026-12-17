@@ -49,7 +49,7 @@ import {
   useAcpState,
 } from "./acp-store";
 import { AgentStatusIcon, leafName } from "@/features/agent";
-import { AcpAgentIcon } from "./acp-agent-icon";
+import { AcpAgentIcon, resolveHarnessIconProps } from "./acp-agent-icon";
 import { AcpInspector, reportAcpError, reportAcpSessionError } from "./acp-inspector";
 import { acpAgentStatus } from "./acp-transcript";
 import type { PermissionMode, SessionDetail } from "./acp-types";
@@ -469,7 +469,9 @@ export function AcpSidebar(props: { headerEnd?: ReactNode; sessionId?: string | 
               ) : (
                 // Same row shape and context menu as the agent list.
                 <div role="list" aria-label={t("sidebar.sessionsSection")}>
-                  {acp.sessions.map(session => (
+                  {acp.sessions.map(session => {
+                    const harnessIcon = resolveHarnessIconProps(session, acp.harnesses);
+                    return (
                     <ContextMenu key={session.id}>
                       <ContextMenuTrigger render={
                         <button
@@ -477,26 +479,27 @@ export function AcpSidebar(props: { headerEnd?: ReactNode; sessionId?: string | 
                           role="listitem"
                           aria-label={t("sidebar.openSession", { title: session.title, status: t(`status.${session.status}`) })}
                           aria-current={editor?.kind === "acp-session" && String(editor.params.sessionId ?? "") === session.id ? "true" : undefined}
-                          className={cn("flex w-full items-start md:items-center gap-2 rounded-sm px-2 py-2 md:py-1.5 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground", editor?.kind === "acp-session" && String(editor.params.sessionId ?? "") === session.id && "bg-accent text-foreground")}
+                          className={cn("flex w-full items-start gap-2 rounded-sm px-2 py-2 md:py-1.5 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground", editor?.kind === "acp-session" && String(editor.params.sessionId ?? "") === session.id && "bg-accent text-foreground")}
                           onClick={() => {
                             openAcpSessionTab(session.id, session.title);
                             closeIfDrawer();
                           }}
                         >
-                          <span className="mt-0.5 shrink-0 md:mt-0">
+                          <span className="mt-0.5 shrink-0">
                             <AgentStatusIcon status={acpAgentStatus(session.status)} />
                           </span>
-                          <span className="flex min-w-0 flex-1 flex-col gap-0.5 md:flex-row md:items-center md:gap-2">
-                            <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                              <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground/90 md:text-xs md:font-normal md:text-inherit">{session.title}</span>
+                          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                            <span className="flex min-w-0 items-center gap-1.5">
+                              <AcpAgentIcon {...harnessIcon} variant="inline" size={13} />
+                              <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground/90 md:text-xs md:text-inherit">{session.title}</span>
                               {session.pending_permissions_count > 0 && (
                                 <Badge variant="destructive" className="h-4 shrink-0 px-1 text-[10px]">
                                   {session.pending_permissions_count}
                                 </Badge>
                               )}
                             </span>
-                            <span className="flex min-w-0 shrink-0 items-center gap-1 text-[11px] md:text-[10px] tabular-nums text-muted-foreground/80">
-                              <span className="max-w-36 md:max-w-24 truncate">{session.harness_name}</span>
+                            <span className="flex min-w-0 items-center gap-1 text-[11px] md:text-[10px] tabular-nums text-muted-foreground/80">
+                              <span className="truncate">{session.harness_name}</span>
                               <span aria-hidden>·</span>
                               <span className="truncate">{leafName(session.cwd) || session.cwd}</span>
                             </span>
@@ -513,7 +516,8 @@ export function AcpSidebar(props: { headerEnd?: ReactNode; sessionId?: string | 
                         </ContextMenuItem>
                       </ContextMenuContent>
                     </ContextMenu>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

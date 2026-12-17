@@ -22,6 +22,7 @@ import {
   stopAcpSession,
   updateAcpSession,
 } from "./acp-api";
+import { AcpAgentIcon, resolveHarnessIconProps } from "./acp-agent-icon";
 import { loadAcpSessionDetail, recordAcpSessionError, useAcpState } from "./acp-store";
 import type { ConfigOption, PermissionMode, SessionDetail, SessionMcpView } from "./acp-types";
 
@@ -202,6 +203,7 @@ export function AcpInspector({ sessionId }: { sessionId: string | null }) {
   };
   const models = acpModelSource(detail);
   const hasModeConfigOption = detail.config_options.some((opt) => opt.category === "mode" || opt.id === "mode");
+  const harnessIcon = resolveHarnessIconProps(detail, acp.harnesses);
 
   return (
     <>
@@ -214,10 +216,11 @@ export function AcpInspector({ sessionId }: { sessionId: string | null }) {
               <div className="flex justify-between gap-2">
                 <span className="shrink-0">{t("inspector.harness")}</span>
                 <span
-                  className="truncate"
+                  className="inline-flex min-w-0 items-center gap-1.5"
                   title={detail.agent_info ? `${detail.agent_info.title || detail.agent_info.name} ${detail.agent_info.version ?? ""}` : undefined}
                 >
-                  {detail.harness_name}
+                  <AcpAgentIcon {...harnessIcon} variant="inline" size={13} />
+                  <span className="truncate">{detail.harness_name}</span>
                 </span>
               </div>
               <div className="flex justify-between gap-2">

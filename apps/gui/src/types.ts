@@ -52,7 +52,7 @@ export type ChatItem = {
 };
 
 export type QueuedMessage = {
-  id: number;
+  id: number | string;
   text: string;
   status: "sending" | "queued";
 };

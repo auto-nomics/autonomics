@@ -1,0 +1,240 @@
+// End-to-end Playwright test verifying live ACP streaming over SSE:
+//   1. `thought_chunk` renders live reasoning before the turn finishes.
+//   2. `message_chunk` deltas stream incrementally into the transcript with
+//      `.md-streaming` active before any persisted `assistant_message` event.
+//   3. `session_event` + `turn_finished` transitions cleanly to persisted
+//      messages with zero duplication.
+// Run with: node tests/acp-streaming.mjs
+import { chromium } from 'playwright';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import http from 'node:http';
+
+const MOCK_PORT = 14397;
+const VITE_PORT = 1449;
+const origin = `http://127.0.0.1:${VITE_PORT}`;
+
+const snapshot = {
+  last_seq: 0,
+  agents: [],
+  contexts: {},
+  display_settings: { collapse_thinking: false, collapse_tool_calls: false, collapse_tool_results: false },
+};
+
+const sessionSummary = {
+  id: 'sess-stream',
+  harness_id: 'h-fh',
+  harness_name: 'Freehand',
+  title: 'Streaming Check',
+  cwd: '/workspace',
+  additional_dirs: [],
+  external_session_id: 'fh-1',
+  permission_mode: 'ask',
+  attach_mcp: true,
+  mcp_attached: false,
+  status: 'idle',
+  live: true,
+  pending_permissions_count: 0,
+  last_error: null,
+  created_at: 1700000000,
+  updated_at: 1700000000,
+};
+
+const sessionDetail = {
+  ...sessionSummary,
+  agent_info: { name: 'freehand', title: 'Freehand', version: '0.1.5' },
+  capabilities: { load_session: true, mcp_http: true },
+  config_options: [
+    {
+      id: 'model',
+      name: 'Model',
+      category: 'model',
+      current_value: 'glm-5.4',
+      options: [{ value: 'glm-5.4', name: 'glm-5.4' }],
+    },
+  ],
+  modes: null,
+  models: {
+    current_model_id: 'glm-5.4',
+    available_models: [{ model_id: 'glm-5.4', name: 'glm-5.4' }],
+  },
+  available_commands: [],
+  plan: [],
+  usage: null,
+  pending_permissions: [],
+  stderr: [],
+  events: [
+    { seq: 1, session_id: 'sess-stream', turn_id: 't1', kind: 'user_prompt', payload: { text: 'Stream a reply' }, created_at: 1700000001 },
+  ],
+};
+
+let pushFrame = null;
+const buffered = [];
+const sendFrame = (frame) => {
+  if (pushFrame) pushFrame(frame);
+  else buffered.push(frame);
+};
+
+const mock = http.createServer((req, res) => {
+  const path = decodeURIComponent(new URL(req.url, 'http://mock').pathname);
+  const json = (body) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(body));
+  };
+  if (path === '/api/session') return json({});
+  if (path === '/api/v1/state') return json(snapshot);
+  if (path === '/api/v1/bib/collections/changes') return json({ revision: 0 });
+  if (path === '/api/v1/acp/presets') return json([]);
+  if (path === '/api/v1/acp/harnesses') {
+    return json([
+      {
+        id: 'h-fh',
+        name: 'Freehand',
+        preset: 'freehand',
+        command: 'freehand',
+        args: ['acp'],
+        env: {},
+        env_remove: [],
+        default_cwd: '/workspace',
+        auth_method: null,
+        permission_mode: 'ask',
+        attach_mcp: true,
+        enabled: true,
+        created_at: 1700000000,
+        updated_at: 1700000000,
+      },
+    ]);
+  }
+  if (path === '/api/v1/acp/sessions') return json([sessionSummary]);
+  if (path === '/api/v1/acp/sessions/sess-stream') return json(sessionDetail);
+  if (path === '/api/v1/acp/sessions/sess-stream/mcp') return json({ servers: [], running: true, restart_recommended: false });
+  if (path === '/api/v1/events') {
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+    pushFrame = (frame) => res.write(`id: ${frame.id}\nevent: ${frame.event}\ndata: ${JSON.stringify(frame.data)}\n\n`);
+    while (buffered.length) pushFrame(buffered.shift());
+    req.on('close', () => { pushFrame = null; });
+    return;
+  }
+  res.writeHead(404, { 'content-type': 'application/json' });
+  res.end('{"error":"not mocked"}');
+});
+
+const server = spawn(
+  process.execPath,
+  ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', String(VITE_PORT), '--strictPort', '--bypass-lock'],
+  {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, AUTONOMICS_HTTP_API_ADDR: `127.0.0.1:${MOCK_PORT}` },
+  },
+);
+
+let output = '';
+server.stdout.on('data', (chunk) => { output += chunk; });
+server.stderr.on('data', (chunk) => { output += chunk; });
+
+let browser;
+try {
+  mock.listen(MOCK_PORT, '127.0.0.1');
+  for (let attempt = 0; ; attempt++) {
+    if (server.exitCode !== null || attempt > 200) throw new Error(`Vite failed: ${output}`);
+    if (output.includes(origin)) break;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+
+  const executablePath =
+    process.env.PDF_TEST_CHROMIUM ||
+    (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined);
+  browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.addInitScript(() => {
+    localStorage.setItem('autonomics.lang', 'en');
+  });
+
+  await page.goto(origin);
+  await page.getByRole('button', { name: 'ACP' }).click();
+  await page.getByText('Streaming Check').first().click();
+
+  const sessionView = page.locator('[data-acp-session="sess-stream"]');
+  await sessionView.getByText('Stream a reply').waitFor({ state: 'visible' });
+  await page.waitForTimeout(200);
+  assert.notEqual(pushFrame, null, 'SSE connection must be established');
+
+  // 1. Live thought_chunk renders immediately while turn is running.
+  sendFrame({
+    id: 1,
+    event: 'acp',
+    data: { kind: 'session_updated', session: { ...sessionSummary, status: 'running' } },
+  });
+  sendFrame({
+    id: 2,
+    event: 'acp',
+    data: { kind: 'thought_chunk', session_id: 'sess-stream', turn_id: 't1', text: 'Planning streaming steps...' },
+  });
+  await sessionView.getByText('Planning streaming steps...').waitFor({ state: 'visible' });
+
+  // 2. Live message_chunk deltas stream incrementally with `.md-streaming`.
+  sendFrame({
+    id: 3,
+    event: 'acp',
+    data: { kind: 'message_chunk', session_id: 'sess-stream', turn_id: 't1', text: 'Hello ' },
+  });
+  await sessionView.locator('.md-streaming').getByText('Hello').waitFor({ state: 'visible' });
+
+  sendFrame({
+    id: 4,
+    event: 'acp',
+    data: { kind: 'message_chunk', session_id: 'sess-stream', turn_id: 't1', text: 'streaming world!' },
+  });
+  await sessionView.locator('.md-streaming').getByText('Hello streaming world!').waitFor({ state: 'visible' });
+
+  // 3. Persisted session_event + turn_finished replaces streaming row cleanly without duplicates.
+  sendFrame({
+    id: 5,
+    event: 'acp',
+    data: {
+      kind: 'session_event',
+      session_id: 'sess-stream',
+      event: { seq: 2, session_id: 'sess-stream', turn_id: 't1', kind: 'thought', payload: { text: 'Planning streaming steps...' }, created_at: 1700000002 },
+    },
+  });
+  sendFrame({
+    id: 6,
+    event: 'acp',
+    data: {
+      kind: 'session_event',
+      session_id: 'sess-stream',
+      event: { seq: 3, session_id: 'sess-stream', turn_id: 't1', kind: 'assistant_message', payload: { text: 'Hello streaming world!' }, created_at: 1700000003 },
+    },
+  });
+  sendFrame({
+    id: 7,
+    event: 'acp',
+    data: { kind: 'turn_finished', session_id: 'sess-stream', turn_id: 't1', stop_reason: 'end_turn', error: null },
+  });
+  sendFrame({
+    id: 8,
+    event: 'acp',
+    data: { kind: 'session_updated', session: { ...sessionSummary, status: 'idle' } },
+  });
+
+  await sessionView.locator('.md-streaming').waitFor({ state: 'detached' });
+  assert.equal(
+    await sessionView.getByText('Hello streaming world!').count(),
+    1,
+    'persisted assistant message must appear exactly once after streaming finishes',
+  );
+  assert.equal(
+    await sessionView.getByText('Planning streaming steps...').count(),
+    1,
+    'persisted thought must appear exactly once after streaming finishes',
+  );
+  assert.equal(errors.length, 0, `unexpected page errors: ${errors.join('; ')}`);
+  console.log('PASS: acp-streaming.mjs');
+} finally {
+  if (browser) await browser.close();
+  server.kill('SIGTERM');
+  mock.close();
+}

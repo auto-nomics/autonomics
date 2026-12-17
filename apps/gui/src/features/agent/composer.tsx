@@ -404,7 +404,7 @@ export function AgentComposer(props: AgentComposerProps) {
       className="relative shrink-0 px-2 pb-2 pt-0 sm:px-3 sm:pb-3 keyboard-open:pb-1"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!pasting) props.onSend();
+        if (!pasting && hasContent && busy !== "send") props.onSend();
       }}
     >
       {/* Model switcher: bottom sheet on mobile, floating popover on desktop. */}
@@ -610,29 +610,43 @@ export function AgentComposer(props: AgentComposerProps) {
             className="max-h-36 min-h-9 resize-none overflow-y-auto border-0 bg-transparent px-0 py-1 focus-visible:ring-0 md:max-h-48 md:text-sm dark:bg-transparent"
           />
           {turnActive ? (
-            /* 回合进行中:发送键变终止键,外圈虚线环旋转,颜色跟随
-             * 生命周期状态(流式=天蓝、工具=琥珀、等待=紫、错误=红)。 */
-            <span className="relative mb-0.5 flex shrink-0">
-              <span
-                aria-hidden
-                data-status-ring=""
-                className={cn(
-                  "pointer-events-none absolute -inset-1 animate-spin rounded-full border-2 border-dashed motion-reduce:animate-none",
-                  tone.border,
-                )}
-              />
-              <Button
-                type="button"
-                size="icon"
-                variant="secondary"
-                className={cn("rounded-full", tone.text)}
-                onClick={props.onCancel}
-                aria-label={t("composer.cancel")}
-                title={t("composer.cancelTitle", { status: running || t("composer.runningDefault") })}
-              >
-                <Square className="size-3.5 fill-current" />
-              </Button>
-            </span>
+            /* 回合进行中:保留终止键(外圈虚线环旋转,颜色跟随生命周期状态);
+             * 用户输入了新内容时同时展示发送键,便于鼠标/移动端直接入队。 */
+            <div className="mb-0.5 flex shrink-0 items-center gap-1.5">
+              {hasContent && (
+                <Button
+                  type="submit"
+                  size="icon"
+                  className="shrink-0 rounded-full"
+                  disabled={pasting || busy === "send"}
+                  aria-label={t("composer.send")}
+                  title={t("composer.sendTitle")}
+                >
+                  <ArrowUp />
+                </Button>
+              )}
+              <span className="relative flex shrink-0">
+                <span
+                  aria-hidden
+                  data-status-ring=""
+                  className={cn(
+                    "pointer-events-none absolute -inset-1 animate-spin rounded-full border-2 border-dashed motion-reduce:animate-none",
+                    tone.border,
+                  )}
+                />
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="secondary"
+                  className={cn("rounded-full", tone.text)}
+                  onClick={props.onCancel}
+                  aria-label={t("composer.cancel")}
+                  title={t("composer.cancelTitle", { status: running || t("composer.runningDefault") })}
+                >
+                  <Square className="size-3.5 fill-current" />
+                </Button>
+              </span>
+            </div>
           ) : (
             <Button
               type="submit"

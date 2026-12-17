@@ -7,7 +7,7 @@
 //! attaches Autonomics's local Streamable HTTP `/mcp` server when supported,
 //! and broadcasts typed [`AcpGatewayEvent`] updates for SSE fan-out.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -66,9 +66,9 @@ use crate::types::{
     AcpGatewayEvent, AgentCapabilitiesView, AgentInfo, AvailableCommand, ConfigOption,
     CreateSessionRequest, DiscoverHarnessesResult, HarnessConfig, HarnessInput, HarnessPreset,
     PendingPermission, PermissionDecision, PermissionMode, PlanEntry, PresetAvailability,
-    ProbeResult, RegistryAgentEntry, SessionDetail, SessionModelsState, SessionModesState,
-    SessionStatus, SessionSummary, ToolCallDigest, TurnOutcome, TurnProgress, UpdateSessionRequest,
-    UsageInfo,
+    ProbeResult, QueuedPrompt, RegistryAgentEntry, SessionDetail, SessionModelsState,
+    SessionModesState, SessionStatus, SessionSummary, ToolCallDigest, TurnOutcome, TurnProgress,
+    UpdateSessionRequest, UsageInfo,
 };
 use crate::version::VersionCache;
 
@@ -145,6 +145,12 @@ struct ActiveTurn {
     tool_call_order: Vec<String>,
 }
 
+struct QueuedTurn {
+    turn_id: String,
+    text: String,
+    created_at: i64,
+}
+
 struct LiveSessionState {
     status: SessionStatus,
     permission_mode: PermissionMode,
@@ -158,10 +164,24 @@ struct LiveSessionState {
     usage: Option<UsageInfo>,
     pending_permissions: HashMap<String, PendingPermissionEntry>,
     active_turn: Option<ActiveTurn>,
+    queued_turns: VecDeque<QueuedTurn>,
     last_error: Option<String>,
     assistant_buf: String,
     thought_buf: String,
     tool_calls: HashMap<String, Value>,
+}
+
+impl LiveSessionState {
+    fn queued_prompts_snapshot(&self) -> Vec<QueuedPrompt> {
+        self.queued_turns
+            .iter()
+            .map(|entry| QueuedPrompt {
+                id: entry.turn_id.clone(),
+                text: entry.text.clone(),
+                created_at: entry.created_at,
+            })
+            .collect()
+    }
 }
 
 struct LiveSession {
@@ -638,6 +658,7 @@ impl AcpManager {
                 plan: st.plan.clone(),
                 usage: st.usage.clone(),
                 pending_permissions,
+                queued_prompts: st.queued_prompts_snapshot(),
                 stderr: live.process.rpc.stderr_snapshot(),
                 events,
             })
@@ -653,6 +674,7 @@ impl AcpManager {
                 plan: vec![],
                 usage: None,
                 pending_permissions: vec![],
+                queued_prompts: vec![],
                 stderr: vec![],
                 events,
             })
@@ -717,7 +739,18 @@ impl AcpManager {
     // ── Live Session Control ─────────────────────────────────────────
 
     pub async fn send_prompt(self: &Arc<Self>, session_id: &str, text: String) -> Result<String> {
-        self.send_prompt_internal(session_id, text, None, None)
+        let (turn_id, _) = self.send_prompt_enqueued(session_id, text).await?;
+        Ok(turn_id)
+    }
+
+    /// Send a prompt to an interactive ACP session, queueing it behind any
+    /// active turn in FIFO order. Returns `(turn_id, queued)`.
+    pub async fn send_prompt_enqueued(
+        self: &Arc<Self>,
+        session_id: &str,
+        text: String,
+    ) -> Result<(String, bool)> {
+        self.send_prompt_internal(session_id, text, None, None, true)
             .await
     }
 
@@ -730,8 +763,8 @@ impl AcpManager {
     ) -> Result<TrackedTurn> {
         let (progress_tx, progress) = mpsc::unbounded_channel();
         let (outcome_tx, outcome) = oneshot::channel();
-        let turn_id = self
-            .send_prompt_internal(session_id, text, Some(progress_tx), Some(outcome_tx))
+        let (turn_id, _) = self
+            .send_prompt_internal(session_id, text, Some(progress_tx), Some(outcome_tx), false)
             .await?;
         Ok(TrackedTurn {
             session_id: session_id.to_string(),
@@ -741,13 +774,55 @@ impl AcpManager {
         })
     }
 
+    async fn prepare_wire_text(live: &LiveSession, text: &str) -> String {
+        // Build wire prompt text: consume one-shot standing instructions /
+        // linked-skills fallback prefix, and append any mid-session linked
+        // skill deltas while keeping the user's raw prompt in `user_prompt`.
+        let mut wire_prefix_parts: Vec<String> = Vec::new();
+        if let Some(prefix) = live.prompt_prefix.lock().await.take()
+            && !prefix.is_empty()
+        {
+            wire_prefix_parts.push(escape_context_commands(
+                live.harness_preset.as_deref(),
+                &prefix,
+            ));
+        }
+        if !live.linked_skill_roots.is_empty() {
+            let projects = scan_linked_projects(&live.linked_skill_roots);
+            let unloaded: &[LinkedSkillProject] = if live.native_skill_roots.is_empty() {
+                &projects
+            } else {
+                &[]
+            };
+            let current_section = linked_skills_section(&projects, unloaded);
+            let delta = {
+                let mut prev = live.linked_skills_snapshot.lock().await;
+                let out = linked_skills_delta(prev.as_deref(), current_section.as_deref());
+                *prev = current_section;
+                out
+            };
+            if let Some(delta) = delta {
+                wire_prefix_parts.push(escape_context_commands(
+                    live.harness_preset.as_deref(),
+                    &delta,
+                ));
+            }
+        }
+        if wire_prefix_parts.is_empty() {
+            text.to_string()
+        } else {
+            format!("{}\n\n{text}", wire_prefix_parts.join("\n\n"))
+        }
+    }
+
     async fn send_prompt_internal(
         self: &Arc<Self>,
         session_id: &str,
         text: String,
         progress_tx: Option<mpsc::UnboundedSender<TurnProgress>>,
         outcome_tx: Option<oneshot::Sender<TurnOutcome>>,
-    ) -> Result<String> {
+        queue_if_busy: bool,
+    ) -> Result<(String, bool)> {
         let trimmed = text.trim();
         if trimmed.is_empty() {
             return Err(AcpError::InvalidConfig(
@@ -815,72 +890,53 @@ impl AcpManager {
         let turn_id = uuid::Uuid::new_v4().to_string();
         let cancel = CancellationToken::new();
 
-        // Build wire prompt text: consume one-shot standing instructions /
-        // linked-skills fallback prefix, and append any mid-session linked
-        // skill deltas while keeping the user's raw prompt in `user_prompt`.
-        let mut wire_prefix_parts: Vec<String> = Vec::new();
-        if let Some(prefix) = live.prompt_prefix.lock().await.take()
-            && !prefix.is_empty()
-        {
-            wire_prefix_parts.push(escape_context_commands(
-                live.harness_preset.as_deref(),
-                &prefix,
-            ));
-        }
-        if !live.linked_skill_roots.is_empty() {
-            let projects = scan_linked_projects(&live.linked_skill_roots);
-            let unloaded: &[LinkedSkillProject] = if live.native_skill_roots.is_empty() {
-                &projects
-            } else {
-                &[]
-            };
-            let current_section = linked_skills_section(&projects, unloaded);
-            let delta = {
-                let mut prev = live.linked_skills_snapshot.lock().await;
-                let out = linked_skills_delta(prev.as_deref(), current_section.as_deref());
-                *prev = current_section;
-                out
-            };
-            if let Some(delta) = delta {
-                wire_prefix_parts.push(escape_context_commands(
-                    live.harness_preset.as_deref(),
-                    &delta,
-                ));
-            }
-        }
-        let wire_text = if wire_prefix_parts.is_empty() {
-            text.clone()
-        } else {
-            format!("{}\n\n{text}", wire_prefix_parts.join("\n\n"))
-        };
-
-        {
+        let queued_snapshot = {
             let mut st = live.state.lock().await;
             if st.active_turn.is_some() {
-                return Err(AcpError::Busy(
-                    "another turn is already active in this ACP session".into(),
-                ));
+                if !queue_if_busy {
+                    return Err(AcpError::Busy(
+                        "another turn is already active in this ACP session".into(),
+                    ));
+                }
+                st.queued_turns.push_back(QueuedTurn {
+                    turn_id: turn_id.clone(),
+                    text: text.clone(),
+                    created_at: now_ms(),
+                });
+                Some(st.queued_prompts_snapshot())
+            } else {
+                st.active_turn = Some(ActiveTurn {
+                    turn_id: turn_id.clone(),
+                    cancel: cancel.clone(),
+                    progress_tx,
+                    outcome_tx,
+                    assistant_segments: Vec::new(),
+                    tool_call_order: Vec::new(),
+                });
+                st.status = SessionStatus::Running;
+                st.last_error = None;
+                st.assistant_buf.clear();
+                st.thought_buf.clear();
+                st.tool_calls.clear();
+                None
             }
-            st.active_turn = Some(ActiveTurn {
-                turn_id: turn_id.clone(),
-                cancel: cancel.clone(),
-                progress_tx,
-                outcome_tx,
-                assistant_segments: Vec::new(),
-                tool_call_order: Vec::new(),
+        };
+
+        if let Some(queued_prompts) = queued_snapshot {
+            self.emit(AcpGatewayEvent::QueueUpdated {
+                session_id: session_id.to_string(),
+                queued_prompts,
             });
-            st.status = SessionStatus::Running;
-            st.last_error = None;
-            st.assistant_buf.clear();
-            st.thought_buf.clear();
-            st.tool_calls.clear();
+            return Ok((turn_id, true));
         }
+
+        let wire_text = Self::prepare_wire_text(&live, &text).await;
         let _ = self
             .storage
             .update_session_status(session_id, SessionStatus::Running, None)
             .await;
 
-        let prompt_event = self
+        let prompt_event = match self
             .storage
             .append_event(
                 session_id,
@@ -888,7 +944,16 @@ impl AcpManager {
                 "user_prompt",
                 &json!({ "text": text }),
             )
-            .await?;
+            .await
+        {
+            Ok(ev) => ev,
+            Err(err) => {
+                let mut st = live.state.lock().await;
+                st.active_turn = None;
+                st.status = SessionStatus::Idle;
+                return Err(err);
+            }
+        };
         self.emit(AcpGatewayEvent::SessionEvent {
             session_id: session_id.to_string(),
             event: prompt_event,
@@ -904,93 +969,107 @@ impl AcpManager {
                 .await;
         });
 
-        Ok(turn_id)
+        Ok((turn_id, false))
     }
 
     async fn execute_turn(
         self: Arc<Self>,
         session_id: String,
-        turn_id: String,
-        text: String,
+        mut turn_id: String,
+        mut wire_text: String,
         live: Arc<LiveSession>,
-        cancel: CancellationToken,
+        mut cancel: CancellationToken,
     ) {
-        let params = json!({
-            "sessionId": live.external_session_id,
-            "prompt": [{ "type": "text", "text": text }],
-        });
-        let call_fut = live.process.rpc.call("session/prompt", params, None);
-        tokio::pin!(call_fut);
+        loop {
+            let params = json!({
+                "sessionId": live.external_session_id,
+                "prompt": [{ "type": "text", "text": wire_text }],
+            });
+            let call_fut = live.process.rpc.call("session/prompt", params, None);
+            tokio::pin!(call_fut);
 
-        let rpc_result = tokio::select! {
-            res = &mut call_fut => res,
-            _ = cancel.cancelled() => {
-                self.cancel_pending_permissions(&live).await;
-                let _ = live.process.rpc.notify(
-                    "session/cancel",
-                    json!({ "sessionId": live.external_session_id }),
-                );
-                match tokio::time::timeout(CANCEL_TIMEOUT, &mut call_fut).await {
-                    Ok(res) => res,
-                    Err(_) => Err(AcpError::Cancelled),
+            let rpc_result = tokio::select! {
+                res = &mut call_fut => res,
+                _ = cancel.cancelled() => {
+                    self.cancel_pending_permissions(&live).await;
+                    let _ = live.process.rpc.notify(
+                        "session/cancel",
+                        json!({ "sessionId": live.external_session_id }),
+                    );
+                    match tokio::time::timeout(CANCEL_TIMEOUT, &mut call_fut).await {
+                        Ok(res) => res,
+                        Err(_) => Err(AcpError::Cancelled),
+                    }
                 }
-            }
-        };
-
-        let (ack_tx, ack_rx) = oneshot::channel();
-        if live
-            .pump_cmd_tx
-            .send(PumpCommand::FlushTurn {
-                turn_id: turn_id.clone(),
-                ack: ack_tx,
-            })
-            .is_ok()
-        {
-            let _ = tokio::time::timeout(Duration::from_secs(3), ack_rx).await;
-        }
-        self.cancel_pending_permissions(&live).await;
-
-        let (stop_reason, error_msg, next_status, drop_live) = match rpc_result {
-            Ok(val) => {
-                let reason = val
-                    .get("stopReason")
-                    .and_then(Value::as_str)
-                    .unwrap_or("end_turn")
-                    .to_string();
-                (reason, None, SessionStatus::Idle, false)
-            }
-            Err(AcpError::Cancelled) => ("cancelled".to_string(), None, SessionStatus::Idle, false),
-            Err(err) => {
-                if cancel.is_cancelled() {
-                    ("cancelled".to_string(), None, SessionStatus::Idle, false)
-                } else {
-                    let drop = matches!(err, AcpError::Process(_));
-                    let msg = err.to_string();
-                    ("error".to_string(), Some(msg), SessionStatus::Error, drop)
-                }
-            }
-        };
-
-        let (outcome_tx, outcome) = {
-            let mut st = live.state.lock().await;
-            let active = st.active_turn.take();
-            st.status = next_status;
-            st.last_error = error_msg.clone();
-
-            let (outcome_tx, assistant_text, tool_call_order) = match active {
-                Some(turn) => (
-                    turn.outcome_tx,
-                    turn.assistant_segments.join("\n\n"),
-                    turn.tool_call_order,
-                ),
-                None => (None, String::new(), Vec::new()),
             };
-            let mut tool_calls = Vec::with_capacity(st.tool_calls.len());
-            let mut seen_ids = HashSet::new();
-            let mut touched_paths = Vec::new();
-            for id in tool_call_order {
-                if let Some(raw) = st.tool_calls.get(&id) {
-                    seen_ids.insert(id);
+
+            let (ack_tx, ack_rx) = oneshot::channel();
+            if live
+                .pump_cmd_tx
+                .send(PumpCommand::FlushTurn {
+                    turn_id: turn_id.clone(),
+                    ack: ack_tx,
+                })
+                .is_ok()
+            {
+                let _ = tokio::time::timeout(Duration::from_secs(3), ack_rx).await;
+            }
+            self.cancel_pending_permissions(&live).await;
+
+            let (stop_reason, error_msg, next_status, drop_live) = match rpc_result {
+                Ok(val) => {
+                    let reason = val
+                        .get("stopReason")
+                        .and_then(Value::as_str)
+                        .unwrap_or("end_turn")
+                        .to_string();
+                    (reason, None, SessionStatus::Idle, false)
+                }
+                Err(AcpError::Cancelled) => {
+                    ("cancelled".to_string(), None, SessionStatus::Idle, false)
+                }
+                Err(err) => {
+                    if cancel.is_cancelled() {
+                        ("cancelled".to_string(), None, SessionStatus::Idle, false)
+                    } else {
+                        let drop = matches!(err, AcpError::Process(_));
+                        let msg = err.to_string();
+                        ("error".to_string(), Some(msg), SessionStatus::Error, drop)
+                    }
+                }
+            };
+
+            let (outcome_tx, outcome, next_queued, queued_update) = {
+                let mut st = live.state.lock().await;
+                let active = st.active_turn.take();
+
+                let (outcome_tx, assistant_text, tool_call_order) = match active {
+                    Some(turn) => (
+                        turn.outcome_tx,
+                        turn.assistant_segments.join("\n\n"),
+                        turn.tool_call_order,
+                    ),
+                    None => (None, String::new(), Vec::new()),
+                };
+                let mut tool_calls = Vec::with_capacity(st.tool_calls.len());
+                let mut seen_ids = HashSet::new();
+                let mut touched_paths = Vec::new();
+                for id in tool_call_order {
+                    if let Some(raw) = st.tool_calls.get(&id) {
+                        seen_ids.insert(id);
+                        let digest = extract_tool_call_digest(raw);
+                        for path in &digest.locations {
+                            if !touched_paths.contains(path) {
+                                touched_paths.push(path.clone());
+                            }
+                        }
+                        tool_calls.push(digest);
+                    }
+                }
+                for (id, raw) in &st.tool_calls {
+                    if seen_ids.contains(id) {
+                        continue;
+                    }
                     let digest = extract_tool_call_digest(raw);
                     for path in &digest.locations {
                         if !touched_paths.contains(path) {
@@ -999,70 +1078,158 @@ impl AcpManager {
                     }
                     tool_calls.push(digest);
                 }
-            }
-            for (id, raw) in &st.tool_calls {
-                if seen_ids.contains(id) {
-                    continue;
+                let outcome = TurnOutcome {
+                    session_id: session_id.clone(),
+                    turn_id: turn_id.clone(),
+                    stop_reason: stop_reason.clone(),
+                    assistant_text,
+                    tool_calls,
+                    plan: st.plan.clone(),
+                    usage: st.usage.clone(),
+                    touched_paths,
+                    error: error_msg.clone(),
+                };
+
+                // Drain the next FIFO queued prompt when the session is healthy
+                // (normal completion or user-initiated turn cancel). On RPC/process
+                // errors, clear the queue rather than cascading failures.
+                if !drop_live
+                    && error_msg.is_none()
+                    && let Some(next) = st.queued_turns.pop_front()
+                {
+                    let next_cancel = CancellationToken::new();
+                    st.active_turn = Some(ActiveTurn {
+                        turn_id: next.turn_id.clone(),
+                        cancel: next_cancel.clone(),
+                        progress_tx: None,
+                        outcome_tx: None,
+                        assistant_segments: Vec::new(),
+                        tool_call_order: Vec::new(),
+                    });
+                    st.status = SessionStatus::Running;
+                    st.last_error = None;
+                    st.assistant_buf.clear();
+                    st.thought_buf.clear();
+                    st.tool_calls.clear();
+                    let snapshot = st.queued_prompts_snapshot();
+                    (
+                        outcome_tx,
+                        outcome,
+                        Some((next, next_cancel)),
+                        Some(snapshot),
+                    )
+                } else {
+                    st.status = next_status;
+                    st.last_error = error_msg.clone();
+                    let cleared = if st.queued_turns.is_empty() {
+                        None
+                    } else {
+                        st.queued_turns.clear();
+                        Some(Vec::new())
+                    };
+                    (outcome_tx, outcome, None, cleared)
                 }
-                let digest = extract_tool_call_digest(raw);
-                for path in &digest.locations {
-                    if !touched_paths.contains(path) {
-                        touched_paths.push(path.clone());
-                    }
-                }
-                tool_calls.push(digest);
+            };
+
+            if let Some(err_text) = &error_msg {
+                self.append_session_error(&session_id, Some(&turn_id), err_text)
+                    .await;
+            } else if let Ok(ev) = self
+                .storage
+                .append_event(
+                    &session_id,
+                    Some(&turn_id),
+                    "turn_end",
+                    &json!({ "stop_reason": stop_reason }),
+                )
+                .await
+            {
+                self.emit(AcpGatewayEvent::SessionEvent {
+                    session_id: session_id.clone(),
+                    event: ev,
+                });
             }
-            let outcome = TurnOutcome {
+
+            if let Some(tx) = outcome_tx {
+                let _ = tx.send(outcome);
+            }
+
+            self.emit(AcpGatewayEvent::TurnFinished {
                 session_id: session_id.clone(),
                 turn_id: turn_id.clone(),
-                stop_reason: stop_reason.clone(),
-                assistant_text,
-                tool_calls,
-                plan: st.plan.clone(),
-                usage: st.usage.clone(),
-                touched_paths,
+                stop_reason,
                 error: error_msg.clone(),
-            };
-            (outcome_tx, outcome)
-        };
-        if drop_live {
-            self.live.write().await.remove(&session_id);
-        }
-        let _ = self
-            .storage
-            .update_session_status(&session_id, next_status, error_msg.as_deref())
-            .await;
-
-        if let Some(err_text) = &error_msg {
-            self.append_session_error(&session_id, Some(&turn_id), err_text)
-                .await;
-        } else if let Ok(ev) = self
-            .storage
-            .append_event(
-                &session_id,
-                Some(&turn_id),
-                "turn_end",
-                &json!({ "stop_reason": stop_reason }),
-            )
-            .await
-        {
-            self.emit(AcpGatewayEvent::SessionEvent {
-                session_id: session_id.clone(),
-                event: ev,
             });
-        }
 
-        if let Some(tx) = outcome_tx {
-            let _ = tx.send(outcome);
-        }
+            if let Some(queued_prompts) = queued_update {
+                self.emit(AcpGatewayEvent::QueueUpdated {
+                    session_id: session_id.clone(),
+                    queued_prompts,
+                });
+            }
 
-        self.emit(AcpGatewayEvent::TurnFinished {
-            session_id: session_id.clone(),
-            turn_id,
-            stop_reason,
-            error: error_msg,
-        });
-        self.emit_session_summary(&session_id).await;
+            if let Some((next_turn, next_cancel)) = next_queued {
+                match self
+                    .storage
+                    .append_event(
+                        &session_id,
+                        Some(&next_turn.turn_id),
+                        "user_prompt",
+                        &json!({ "text": next_turn.text }),
+                    )
+                    .await
+                {
+                    Ok(ev) => {
+                        self.emit(AcpGatewayEvent::SessionEvent {
+                            session_id: session_id.clone(),
+                            event: ev,
+                        });
+                    }
+                    Err(err) => {
+                        let msg = err.to_string();
+                        let cleared = {
+                            let mut st = live.state.lock().await;
+                            st.active_turn = None;
+                            st.status = SessionStatus::Error;
+                            st.last_error = Some(msg.clone());
+                            if st.queued_turns.is_empty() {
+                                None
+                            } else {
+                                st.queued_turns.clear();
+                                Some(Vec::new())
+                            }
+                        };
+                        let _ = self
+                            .storage
+                            .update_session_status(&session_id, SessionStatus::Error, Some(&msg))
+                            .await;
+                        if let Some(queued_prompts) = cleared {
+                            self.emit(AcpGatewayEvent::QueueUpdated {
+                                session_id: session_id.clone(),
+                                queued_prompts,
+                            });
+                        }
+                        self.emit_session_summary(&session_id).await;
+                        break;
+                    }
+                }
+                self.emit_session_summary(&session_id).await;
+                wire_text = Self::prepare_wire_text(&live, &next_turn.text).await;
+                turn_id = next_turn.turn_id;
+                cancel = next_cancel;
+                continue;
+            }
+
+            if drop_live {
+                self.live.write().await.remove(&session_id);
+            }
+            let _ = self
+                .storage
+                .update_session_status(&session_id, next_status, error_msg.as_deref())
+                .await;
+            self.emit_session_summary(&session_id).await;
+            break;
+        }
     }
 
     pub async fn cancel_turn(&self, session_id: &str) -> Result<()> {
@@ -1092,9 +1259,14 @@ impl AcpManager {
 
     async fn stop_session_internal(&self, session_id: &str, emit_update: bool) -> Result<()> {
         let removed = self.live.write().await.remove(session_id);
+        let mut cleared_queue = false;
         if let Some(live) = removed {
             let cancel = {
-                let st = live.state.lock().await;
+                let mut st = live.state.lock().await;
+                if !st.queued_turns.is_empty() {
+                    st.queued_turns.clear();
+                    cleared_queue = true;
+                }
                 st.active_turn.as_ref().map(|t| t.cancel.clone())
             };
             if let Some(token) = cancel {
@@ -1116,6 +1288,12 @@ impl AcpManager {
             .update_session_status(session_id, SessionStatus::Stopped, None)
             .await;
         if emit_update {
+            if cleared_queue {
+                self.emit(AcpGatewayEvent::QueueUpdated {
+                    session_id: session_id.to_string(),
+                    queued_prompts: Vec::new(),
+                });
+            }
             self.emit_session_summary(session_id).await;
         }
         Ok(())
@@ -2518,6 +2696,7 @@ impl AcpManager {
                 usage: None,
                 pending_permissions: HashMap::new(),
                 active_turn: None,
+                queued_turns: VecDeque::new(),
                 last_error: None,
                 assistant_buf: String::new(),
                 thought_buf: String::new(),
@@ -4203,6 +4382,191 @@ done
                 .current_value,
             "glm-5.4"
         );
+        manager.stop_session(&sid).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn send_prompt_queues_while_turn_active_and_drains_fifo() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = AcpStorage::open(&dir.path().join("acp.db")).await.unwrap();
+        let manager = AcpManager::new(storage, dir.path().to_path_buf(), None)
+            .await
+            .unwrap();
+
+        // Turn 1 waits on a permission request so the test can deterministically
+        // enqueue turns 2 and 3 while turn 1 is still active, then release it.
+        let script = r#"
+            read -r line
+            printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"queue-mock","title":"Queue Mock","version":"1.0"},"agentCapabilities":{},"authMethods":[]}}'
+            read -r line
+            printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"ext-q1"}}'
+            # Turn 1
+            read -r line
+            printf '%s\n' '{"jsonrpc":"2.0","id":99,"method":"session/request_permission","params":{"sessionId":"ext-q1","toolCall":{"toolCallId":"tc-1","title":"Gate turn 1","kind":"read"},"options":[{"optionId":"allow-once","name":"Allow","kind":"allow_once"}]}}'
+            read -r perm_resp
+            printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-q1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Reply 1"}}}}'
+            printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+            # Turn 2
+            read -r line
+            printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-q1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Reply 2"}}}}'
+            printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}'
+            # Turn 3
+            read -r line
+            printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-q1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Reply 3"}}}}'
+            printf '%s\n' '{"jsonrpc":"2.0","id":5,"result":{"stopReason":"end_turn"}}'
+            sleep 5
+        "#;
+
+        let harness = manager
+            .create_harness(&HarnessInput {
+                name: "Queue Mock".into(),
+                preset: None,
+                command: "sh".into(),
+                args: vec!["-c".into(), script.into()],
+                env: BTreeMap::new(),
+                env_remove: vec![],
+                default_cwd: None,
+                auth_method: None,
+                permission_mode: PermissionMode::Ask,
+                description: None,
+                tags: vec![],
+                attach_mcp: false,
+                enabled: true,
+            })
+            .await
+            .unwrap();
+
+        let session = manager
+            .create_session(CreateSessionRequest {
+                harness_id: harness.id,
+                title: Some("Queue run".into()),
+                cwd: Some(dir.path().display().to_string()),
+                additional_dirs: vec![],
+                permission_mode: Some(PermissionMode::Ask),
+                attach_mcp: Some(false),
+                created_by_agent: None,
+                wiki_entry_id: None,
+                linked_skill_roots: vec![],
+                standing_instructions: None,
+                auto_start: false,
+            })
+            .await
+            .unwrap();
+        let sid = session.summary.id;
+        let mut rx = manager.subscribe();
+
+        let (t1, q1) = manager
+            .send_prompt_enqueued(&sid, "first prompt".into())
+            .await
+            .unwrap();
+        assert!(!q1, "first prompt should start immediately");
+
+        let req_id = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Ok(AcpGatewayEvent::PermissionRequested {
+                    session_id,
+                    permission,
+                }) = rx.recv().await
+                    && session_id == sid
+                {
+                    return permission.request_id;
+                }
+            }
+        })
+        .await
+        .expect("turn 1 should pause on permission gate");
+
+        let (t2, q2) = manager
+            .send_prompt_enqueued(&sid, "second prompt".into())
+            .await
+            .unwrap();
+        assert!(q2, "second prompt should be queued while turn 1 is active");
+
+        let (t3, q3) = manager
+            .send_prompt_enqueued(&sid, "third prompt".into())
+            .await
+            .unwrap();
+        assert!(q3, "third prompt should be queued behind turn 2");
+
+        // Tracked dispatch still reports Busy rather than queueing silently.
+        let tracked_err = manager
+            .send_prompt_tracked(&sid, "tracked prompt".into())
+            .await
+            .err()
+            .expect("send_prompt_tracked must reject while active");
+        assert!(matches!(tracked_err, AcpError::Busy(_)));
+
+        let mid = manager.get_session(&sid).await.unwrap();
+        let queued_texts: Vec<&str> = mid.queued_prompts.iter().map(|q| q.text.as_str()).collect();
+        assert_eq!(queued_texts, vec!["second prompt", "third prompt"]);
+        assert_eq!(mid.queued_prompts[0].id, t2);
+        assert_eq!(mid.queued_prompts[1].id, t3);
+
+        // Release turn 1 and wait for all three turns to finish in FIFO order.
+        manager
+            .respond_permission(
+                &sid,
+                &req_id,
+                PermissionDecision::Selected {
+                    option_id: "allow-once".into(),
+                },
+            )
+            .await
+            .unwrap();
+
+        let finished_turns = tokio::time::timeout(Duration::from_secs(5), async {
+            let mut ids = Vec::new();
+            while ids.len() < 3 {
+                if let Ok(AcpGatewayEvent::TurnFinished {
+                    session_id,
+                    turn_id,
+                    error,
+                    ..
+                }) = rx.recv().await
+                    && session_id == sid
+                {
+                    assert!(error.is_none(), "unexpected error: {error:?}");
+                    ids.push(turn_id);
+                }
+            }
+            ids
+        })
+        .await
+        .expect("all three turns should finish");
+        assert_eq!(finished_turns, vec![t1, t2, t3]);
+
+        // Wait briefly for final status/queue update after the last TurnFinished.
+        let final_detail = tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let d = manager.get_session(&sid).await.unwrap();
+                if d.summary.status == SessionStatus::Idle && d.queued_prompts.is_empty() {
+                    return d;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("session should settle back to idle with an empty queue");
+
+        let prompts: Vec<&str> = final_detail
+            .events
+            .iter()
+            .filter(|ev| ev.kind == "user_prompt")
+            .filter_map(|ev| ev.payload.get("text").and_then(Value::as_str))
+            .collect();
+        assert_eq!(
+            prompts,
+            vec!["first prompt", "second prompt", "third prompt"]
+        );
+
+        let replies: Vec<&str> = final_detail
+            .events
+            .iter()
+            .filter(|ev| ev.kind == "assistant_message")
+            .filter_map(|ev| ev.payload.get("text").and_then(Value::as_str))
+            .collect();
+        assert_eq!(replies, vec!["Reply 1", "Reply 2", "Reply 3"]);
+
         manager.stop_session(&sid).await.unwrap();
     }
 }

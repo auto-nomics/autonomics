@@ -170,7 +170,7 @@ export function acpAgentStatus(status: SessionDetail["status"]): string {
 
 export function acpMessages(
   events: StoredSessionEvent[],
-  stream: { text: string; thought: string } | undefined,
+  stream: { text: string; thought: string; startedAt?: number } | undefined,
   options?: {
     lastError?: string | null;
     localErrors?: readonly { id: number; message: string; time: number; afterSeq: number }[];
@@ -276,14 +276,18 @@ export function acpMessages(
     }
   }
 
+  const streamTime = stream?.startedAt ?? Date.now();
   const thoughtItem: ChatItem | null = stream?.thought
-    ? { id: STREAM_THOUGHT_ID, role: "thinking", text: stream.thought, time: Date.now() }
+    ? { id: STREAM_THOUGHT_ID, role: "thinking", text: stream.thought, time: streamTime }
     : null;
   const textItem: ChatItem | null = stream?.text
-    ? { id: STREAM_TEXT_ID, role: "assistant", text: stream.text, time: Date.now() }
+    ? { id: STREAM_TEXT_ID, role: "assistant", text: stream.text, time: streamTime }
     : null;
-  // While the answer streams, the turn's reasoning is already complete text;
-  // it streams itself only until the first answer chunk arrives.
-  if (thoughtItem && textItem) messages.push(thoughtItem);
+  // `AgentTranscript` renders only items in `messages` and uses `streaming?.id`
+  // to mark the active streaming tail row (cursor + auto-scroll). Keep both
+  // active reasoning and answer rows in `messages`; once the first answer chunk
+  // arrives, `streaming` switches to `textItem` so reasoning renders completed.
+  if (thoughtItem) messages.push(thoughtItem);
+  if (textItem) messages.push(textItem);
   return { messages, streaming: textItem ?? thoughtItem };
 }

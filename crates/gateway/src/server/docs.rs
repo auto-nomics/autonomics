@@ -145,6 +145,7 @@ use crate::proto::*;
         acp::PermissionOption,
         acp::PendingPermission,
         acp::PermissionDecision,
+        acp::QueuedPrompt,
         acp::UsageInfo,
         acp::SessionStatus,
         acp::SessionSummary,

@@ -1,9 +1,10 @@
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, Plus, X, Paperclip } from "lucide-react";
+import { Check, Plus, Paperclip } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { contextKindLabel, resourceKey, type ContextResource } from "./context-model";
+import { DraftAttachmentChip } from "./draft-context-attachments";
 
 type Basket = {
   resources: ContextResource[];
@@ -76,26 +77,33 @@ export function ContextBasket({ actions }: { actions?: ReactNode }) {
   const { t } = useTranslation("context");
   const basket = useContextBasket();
   const [preview, setPreview] = useState<ContextResource | null>(null);
-  if (!basket) return null;
-  return <section aria-label={t("basket.sectionLabel")} className="flex min-w-0 shrink-0 flex-col gap-1.5 px-3 py-1">
-    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+  if (!basket || (!basket.resources.length && !actions)) return null;
+  return (
+    <section aria-label={t("basket.sectionLabel")} className="contents">
       {actions && <div className="min-w-0 max-w-full">{actions}</div>}
       {basket.resources.map(resource => (
-        <span key={resourceKey(resource)} className="inline-flex h-8 min-w-0 max-w-full items-center rounded-md bg-secondary text-xs text-muted-foreground sm:max-w-56 md:h-6">
-          <button type="button" aria-label={t("basket.itemLabel", { kind: contextKindLabel[resource.kind], title: resource.title })} className="flex h-full min-w-0 items-center gap-1 rounded-sm pl-2 pr-1 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" title={t("basket.previewTitle", { title: resource.title, scope: resource.scope })} onClick={() => setPreview(resource)}>
-            <Paperclip className="size-3 shrink-0" aria-hidden="true" />
-            <span className="truncate">{resource.title}</span>
-          </button>
-          <button type="button" className="flex size-8 shrink-0 items-center justify-center rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring md:size-6" aria-label={t("basket.removeReferenceFull", { title: resource.title })} title={t("basket.removeReference")} onClick={() => basket.remove(resource)}><X className="size-3" aria-hidden="true" /></button>
-        </span>
+        <DraftAttachmentChip
+          key={resourceKey(resource)}
+          icon={<Paperclip className="size-3 shrink-0" aria-hidden="true" />}
+          previewLabel={t("basket.itemLabel", { kind: contextKindLabel[resource.kind], title: resource.title })}
+          previewTitle={t("basket.previewTitle", { title: resource.title, scope: resource.scope })}
+          removeLabel={t("basket.removeReferenceFull", { title: resource.title })}
+          onPreview={() => setPreview(resource)}
+          onRemove={() => {
+            basket.remove(resource);
+            if (preview === resource) setPreview(null);
+          }}
+        >
+          {resource.title}
+        </DraftAttachmentChip>
       ))}
-    </div>
-    <Dialog open={Boolean(preview)} onOpenChange={open => { if (!open) setPreview(null); }}>
-      <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-2xl">
-        <DialogHeader><DialogTitle className="pr-6 leading-relaxed [overflow-wrap:anywhere]">{preview?.title}</DialogTitle><DialogDescription>{preview?.scope}</DialogDescription></DialogHeader>
-        <p className="break-all text-xs text-muted-foreground">{t("basket.sourceLine", { source: preview?.source })}{preview?.revision ? ` · ${t("basket.revisionLine", { revision: preview.revision })}` : ""}</p>
-        <pre className="whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]">{preview?.content}</pre>
-      </DialogContent>
-    </Dialog>
-  </section>;
+      <Dialog open={Boolean(preview)} onOpenChange={open => { if (!open) setPreview(null); }}>
+        <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader><DialogTitle className="pr-6 leading-relaxed [overflow-wrap:anywhere]">{preview?.title}</DialogTitle><DialogDescription>{preview?.scope}</DialogDescription></DialogHeader>
+          <p className="break-all text-xs text-muted-foreground">{t("basket.sourceLine", { source: preview?.source })}{preview?.revision ? ` · ${t("basket.revisionLine", { revision: preview.revision })}` : ""}</p>
+          <pre className="whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]">{preview?.content}</pre>
+        </DialogContent>
+      </Dialog>
+    </section>
+  );
 }

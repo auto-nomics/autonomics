@@ -5,7 +5,7 @@
  * stays presentation-free.
  */
 
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import type { EditorTabApi } from "./editor-tab-api";
 import type { EditorRef } from "./workbench-store";
@@ -23,6 +23,8 @@ export type EditorKind = {
   /** Optional longer name for quick-open. */
   name?(editor: EditorRef): string;
   icon?(editor: EditorRef): LucideIcon | undefined;
+  /** Optional custom tab icon element (takes precedence over `icon`). */
+  renderIcon?(editor: EditorRef): ReactNode;
   body: ComponentType<EditorContext>;
   /** Explicit, bounded data safe to share with the agent at message time. */
   agentContext?(editor: EditorRef): Record<string, string | number | boolean | null> | null;

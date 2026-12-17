@@ -9,12 +9,12 @@ if (!i18next.hasResourceBundle("en", "acp")) {
   i18next.addResourceBundle("en", "acp", enAcp);
 }
 
-export { AcpAgentIcon } from "./acp-agent-icon";
+export { AcpAgentIcon, resolveHarnessIconProps } from "./acp-agent-icon";
 export { AcpSidebar, NewAcpSessionDialog } from "./acp-sidebar";
 export { AcpHarnessesView } from "./acp-harnesses-view";
 export { AcpMcpPanel } from "./acp-mcp-panel";
 export { AcpSkillsPanel } from "./acp-skills-panel";
-export { AcpSessionBody, AcpSessionView } from "./acp-session-view";
+export { AcpSessionBody, AcpSessionTabIcon, AcpSessionView } from "./acp-session-view";
 export { acpAgentStatus } from "./acp-transcript";
 export { createAcpSession } from "./acp-api";
 export { reportAcpError, reportAcpSessionError } from "./acp-inspector";

@@ -249,12 +249,17 @@ function FreehandIcon({ size }: { size: number }) {
 const PRESET_ALIASES: Record<string, string> = {
   claude: "claude-code",
   "claude-acp": "claude-code",
+  "claude-agent-acp": "claude-code",
   "claude-agent-teams": "claude-code",
   "codex-acp": "codex",
+  "codex-cli": "codex",
+  "gemini-cli": "gemini",
+  "opencode-cli": "opencode",
   "opencode-v2": "opencode2",
   "github-copilot-cli": "copilot",
   "grok-build": "grok",
   "factory-droid": "droid",
+  agy: "antigravity",
   "antigravity-acp": "antigravity",
   dsb: "dsh",
   "amp-acp": "amp",
@@ -344,6 +349,53 @@ function normalizePreset(preset?: string | null): string | null {
   if (!preset) return null;
   const key = preset.trim().toLowerCase();
   return PRESET_ALIASES[key] ?? key;
+}
+
+function inferKnownPreset(hint?: string | null): string | null {
+  if (!hint) return null;
+  const base = hint.trim().split(/[\\/]/).pop()?.replace(/\.exe$/i, "") ?? "";
+  const candidates = [
+    base.toLowerCase(),
+    base.toLowerCase().replace(/[\s_]+/g, "-"),
+  ];
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    const normalized = PRESET_ALIASES[candidate] ?? candidate;
+    if (normalized in SVG_ICONS || normalized in PNG_ICONS) return normalized;
+  }
+  return null;
+}
+
+/**
+ * Resolve the brand icon props for an ACP session by matching its harness
+ * config first, then falling back to known preset/command/name hints so the
+ * icon renders even before `harnesses` finishes loading or for custom configs.
+ */
+export function resolveHarnessIconProps(
+  session: {
+    harness_id: string;
+    harness_name: string;
+    agent_info?: { name?: string | null } | null;
+  },
+  harnesses: ReadonlyArray<{
+    id: string;
+    name: string;
+    preset?: string | null;
+    command?: string | null;
+  }>,
+): { preset: string | null; name: string; custom: boolean } {
+  const matched = harnesses.find((item) => item.id === session.harness_id);
+  const preset =
+    matched?.preset ??
+    inferKnownPreset(session.harness_id) ??
+    inferKnownPreset(matched?.command) ??
+    inferKnownPreset(session.agent_info?.name) ??
+    inferKnownPreset(session.harness_name);
+  return {
+    preset: preset ?? null,
+    name: matched?.name || session.harness_name,
+    custom: !preset,
+  };
 }
 
 function renderBrandGlyph(key: string | null, size: number): ReactNode | null {

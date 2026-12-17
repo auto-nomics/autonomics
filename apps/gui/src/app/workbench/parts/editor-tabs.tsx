@@ -170,7 +170,7 @@ export function EditorTabs(props: { groupId: GroupId; group: EditorGroup }) {
                 : "text-muted-foreground hover:bg-accent/60",
             )}
           >
-            {Icon && <Icon className="size-3.5 shrink-0" aria-hidden />}
+            {kind.renderIcon ? kind.renderIcon(editor) : Icon && <Icon className="size-3.5 shrink-0" aria-hidden />}
             <span className="min-w-0 truncate">{title}</span>
             {dirty && <span aria-hidden="true" title={t("editorTabs.unsaved")} className="size-1.5 shrink-0 rounded-full bg-current" />}
             <button
@@ -204,7 +204,7 @@ export function EditorTabs(props: { groupId: GroupId; group: EditorGroup }) {
                 activateEditor(props.groupId, editor.id);
                 if (editor.kind === "agent") runtime.selectAgent(String(editor.params.path ?? ""));
                 if (menuRef.current) menuRef.current.open = false;
-              }}>{Icon && <Icon className="size-3.5 shrink-0" />}<span className="truncate">{kind.title(editor)}</span></button>;
+              }}>{kind.renderIcon ? kind.renderIcon(editor) : Icon && <Icon className="size-3.5 shrink-0" />}<span className="truncate">{kind.title(editor)}</span></button>;
             })}
           </div>
         </details>}

@@ -27,7 +27,7 @@ import {
   SlidersHorizontal,
   Terminal,
 } from "lucide-react";
-import { AcpSessionView, AcpSidebar, openAcpHarnessesTab, registerAcpOpeners } from "@/features/acp";
+import { AcpSessionTabIcon, AcpSessionView, AcpSidebar, openAcpHarnessesTab, registerAcpOpeners } from "@/features/acp";
 import type { BibliographyWorkspace } from "@/features/bibliography";
 import { BibliographyView } from "@/features/bibliography";
 import { registerBibRecordOpener } from "@/features/bibliography/bib-record-opener";
@@ -709,6 +709,7 @@ export function registerWorkbenchEditorKinds(): void {
       (editor.state as { title?: string } | null)?.title ||
       String(editor.params.sessionId ?? ""),
     icon: () => Terminal,
+    renderIcon: (editor) => <AcpSessionTabIcon sessionId={String(editor.params.sessionId ?? "")} />,
     body: AcpSessionEditorBody,
     mount: "keep-alive",
   });

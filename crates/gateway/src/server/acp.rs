@@ -52,6 +52,7 @@ pub(crate) struct RegistryQuery {
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub(crate) struct PromptAcceptedResponse {
     pub turn_id: String,
+    pub queued: bool,
 }
 
 pub(super) fn map_err(err: acp::AcpError) -> GatewayError {
@@ -331,14 +332,14 @@ pub(crate) async fn send_prompt(
     Path(id): Path<String>,
     Json(req): Json<acp::PromptRequest>,
 ) -> GatewayResult<(StatusCode, Json<PromptAcceptedResponse>)> {
-    let turn_id = state
+    let (turn_id, queued) = state
         .acp
-        .send_prompt(&id, req.text)
+        .send_prompt_enqueued(&id, req.text)
         .await
         .map_err(map_err)?;
     Ok((
         StatusCode::ACCEPTED,
-        Json(PromptAcceptedResponse { turn_id }),
+        Json(PromptAcceptedResponse { turn_id, queued }),
     ))
 }
 

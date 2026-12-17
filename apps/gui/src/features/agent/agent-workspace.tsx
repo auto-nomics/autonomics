@@ -9,9 +9,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import i18next from "@/i18n";
-import { ContextBasket, useContextBasket } from "@/features/context/context-basket";
+import { ContextBasket, serializeContext, useContextBasket } from "@/features/context";
 import { TokenUsageBadge } from "./token-usage";
-import { serializeContext } from "@/features/context/context-model";
 import { QueuedMessages } from "./queued-messages";
 import { openResourceLink } from "./resource-links";
 import { attachCitationHoverCards } from "@/features/wiki/citation-hover-card";
@@ -124,6 +123,14 @@ export type AgentWorkspaceProps = {
 export function AgentWorkspace(props: AgentWorkspaceProps) {
   const { t } = useTranslation("agent");
   const basket = useContextBasket();
+  const hasBasketResources = Boolean(basket?.resources.length);
+  const composerAttachments =
+    props.contextAttachments || hasBasketResources ? (
+      <>
+        {props.contextAttachments}
+        {hasBasketResources && <ContextBasket />}
+      </>
+    ) : undefined;
   const sendMessage = async () => {
     const resources = basket?.resources ?? [];
     if (await props.onSendMessage(serializeContext(resources))) basket?.clearSent(resources);
@@ -508,10 +515,9 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
           {transcriptElement}
 
           <QueuedMessages messages={props.queuedMessages ?? []} />
-          <ContextBasket />
           <AgentComposer
             contextControl={props.contextControl}
-            contextAttachments={props.contextAttachments}
+            contextAttachments={composerAttachments}
             activeAgent={activeAgent}
             draft={draft}
             busy={busy}

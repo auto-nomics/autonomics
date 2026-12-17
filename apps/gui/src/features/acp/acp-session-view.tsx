@@ -2,21 +2,28 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Square } from "lucide-react";
 import { useWorkbenchRuntime } from "@/app/workbench/runtime-context";
-import { AgentComposer, AgentStatusIcon, AgentTranscript } from "@/features/agent";
+import { AgentComposer, AgentStatusIcon, AgentTranscript, QueuedMessages } from "@/features/agent";
+import type { QueuedMessage } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Command, CommandGroup, CommandItem, CommandList } from "@/components/ui/command";
 import {
   cancelAcpTurn,
-  sendAcpPrompt,
   setAcpConfigOption,
   setAcpModel,
   startAcpSession,
   stopAcpSession,
 } from "./acp-api";
+import { AcpAgentIcon, resolveHarnessIconProps } from "./acp-agent-icon";
 import { acpEffortSource, acpModelSource, reportAcpSessionError } from "./acp-inspector";
 import { AcpPermissionGate } from "./acp-permission-gate";
 import { acpAgentStatus, acpMessages } from "./acp-transcript";
-import { cacheAcpSessionDetail, loadAcpSessionDetail, useAcpState } from "./acp-store";
+import {
+  cacheAcpSessionDetail,
+  ensureAcpLoaded,
+  loadAcpSessionDetail,
+  submitAcpPrompt,
+  useAcpState,
+} from "./acp-store";
 import type { AvailableCommand, SessionDetail } from "./acp-types";
 
 /** Namespace prefix for the composer's model pill (`provider:model`). */
@@ -124,9 +131,9 @@ export function AcpSessionBody({
   const acpState = useAcpState();
   const stream = acpState.streaming[detail.id];
   const localErrors = acpState.localErrors[detail.id];
+  const pendingPrompts = acpState.pendingPrompts[detail.id];
 
   const [draft, setDraft] = useState("");
-  const [sending, setSending] = useState(false);
 
   const transcript = useMemo(
     () =>
@@ -161,20 +168,36 @@ export function AcpSessionBody({
   const effort = acpEffortSource(detail);
   const currentModelName =
     models?.choices.find((choice) => choice.value === models.current)?.name ?? models?.current ?? null;
-  const busy = detail.status === "running" || detail.status === "starting";
+  const queuedMessages = useMemo<QueuedMessage[]>(() => {
+    const serverQueued: QueuedMessage[] = (detail.queued_prompts ?? []).map((item) => ({
+      id: item.id,
+      text: item.text,
+      status: "queued",
+    }));
+    const serverIds = new Set(serverQueued.map((item) => String(item.id)));
+    const localPending: QueuedMessage[] = (pendingPrompts ?? [])
+      .filter((item) => !item.turnId || !serverIds.has(item.turnId))
+      .map((item) => ({
+        id: item.localId,
+        text: item.text,
+        status: item.status,
+      }));
+    return [...serverQueued, ...localPending];
+  }, [detail.queued_prompts, pendingPrompts]);
+  const harnessIcon = useMemo(
+    () => resolveHarnessIconProps(detail, acpState.harnesses),
+    [acpState.harnesses, detail],
+  );
 
   const handleSend = async () => {
     const text = draft.trim();
-    if (!text || sending || busy) return;
-    setSending(true);
+    if (!text) return;
     setDraft("");
     try {
-      await sendAcpPrompt(detail.id, text);
+      await submitAcpPrompt(detail.id, text);
     } catch (cause) {
-      setDraft(text);
+      setDraft((current) => (current ? `${text}\n\n${current}` : text));
       reportAcpSessionError(detail.id, cause);
-    } finally {
-      setSending(false);
     }
   };
 
@@ -182,7 +205,7 @@ export function AcpSessionBody({
     <AgentComposer
       activeAgent={detail.id}
       draft={draft}
-      busy={sending ? "send" : null}
+      busy={null}
       streamingActive={Boolean(stream?.text || stream?.thought)}
       status={status}
       currentModelSpec={currentModelName ? `${ACP_MODEL_SPEC}:${currentModelName}` : null}
@@ -230,7 +253,7 @@ export function AcpSessionBody({
         void cancelAcpTurn(detail.id).catch((cause) => reportAcpSessionError(detail.id, cause))
       }
       onCompact={() =>
-        void sendAcpPrompt(detail.id, "/compact").catch((cause) =>
+        void submitAcpPrompt(detail.id, "/compact").catch((cause) =>
           reportAcpSessionError(detail.id, cause),
         )
       }
@@ -279,7 +302,14 @@ export function AcpSessionBody({
         <AgentStatusIcon status={status} />
         <span className="min-w-0 truncate font-medium text-foreground">{detail.title}</span>
         <span className="shrink-0">·</span>
-        <span className="max-w-28 truncate shrink-0 sm:max-w-none" title={detail.cwd}>{detail.harness_name}</span>
+        <span
+          className="inline-flex max-w-36 shrink-0 items-center gap-1.5 sm:max-w-none"
+          title={detail.cwd}
+          data-acp-harness-badge=""
+        >
+          <AcpAgentIcon {...harnessIcon} variant="inline" size={14} />
+          <span className="truncate">{detail.harness_name}</span>
+        </span>
         <span className="hidden sm:inline">·</span>
         <span className="hidden truncate sm:inline">{currentModelName ?? t("agent:header.noModel")}</span>
         <span className="hidden sm:inline">·</span>
@@ -297,7 +327,21 @@ export function AcpSessionBody({
         display={runtime.display}
         autoHeight={autoHeight}
         contentClassName={contentClassName}
-        emptyMessage={emptyMessage ?? `${t("session.emptyTitle")} — ${t("session.emptyHint")}`}
+        emptyMessage={
+          emptyMessage ?? (
+            <div className="mx-auto flex max-w-md flex-col items-center gap-2.5 py-6 text-center">
+              <AcpAgentIcon {...harnessIcon} variant="badge" size={20} />
+              <div className="space-y-1">
+                <p className="text-sm font-medium text-foreground">
+                  {detail.harness_name} · {t("session.emptyTitle")}
+                </p>
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  {t("session.emptyHint")}
+                </p>
+              </div>
+            </div>
+          )
+        }
         trailing={
           <>
             {detail.pending_permissions.map((permission, index) => (
@@ -314,16 +358,19 @@ export function AcpSessionBody({
         }
       />
 
-      {/* Shared agent composer: send key becomes a cancel key with the status
-          ring while a turn is in flight; the model pill switches the
-          harness's model; "/" lists the harness's own commands. */}
+      {/* Queued prompts + shared agent composer: users can keep sending while a
+          turn is in flight; queued messages drain in FIFO order as each turn ends. */}
       {composer &&
         (composerClassName ? (
           <div className={composerClassName} data-acp-cell-composer="">
+            <QueuedMessages messages={queuedMessages} />
             {composer}
           </div>
         ) : (
-          composer
+          <>
+            <QueuedMessages messages={queuedMessages} />
+            {composer}
+          </>
         ))}
     </div>
   );
@@ -340,6 +387,7 @@ export function AcpSessionView(props: {
   const loading = acp.detailLoading[props.sessionId] ?? false;
 
   useEffect(() => {
+    ensureAcpLoaded();
     void loadAcpSessionDetail(props.sessionId);
   }, [props.sessionId]);
 
@@ -363,4 +411,16 @@ export function AcpSessionView(props: {
   }
 
   return <AcpSessionBody detail={detail} headerStart={props.headerStart} />;
+}
+
+/** Reactive harness icon for an `acp-session` workbench editor tab. */
+export function AcpSessionTabIcon({ sessionId }: { sessionId: string }) {
+  const acp = useAcpState();
+  const session =
+    acp.details[sessionId] ?? acp.sessions.find((item) => item.id === sessionId);
+  if (!session) {
+    return <AcpAgentIcon name="ACP" variant="inline" size={14} custom />;
+  }
+  const icon = resolveHarnessIconProps(session, acp.harnesses);
+  return <AcpAgentIcon {...icon} variant="inline" size={14} />;
 }

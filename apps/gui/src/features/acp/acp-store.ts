@@ -12,6 +12,7 @@ import {
   fetchAcpPresets,
   fetchAcpSession,
   fetchAcpSessions,
+  sendAcpPrompt,
 } from "./acp-api";
 import type {
   AcpGatewayEvent,
@@ -25,6 +26,7 @@ export type AcpStreamingBuffer = {
   turnId: string;
   text: string;
   thought: string;
+  startedAt: number;
 };
 
 export type AcpLocalError = {
@@ -32,6 +34,13 @@ export type AcpLocalError = {
   message: string;
   time: number;
   afterSeq: number;
+};
+
+export type AcpPendingPrompt = {
+  localId: string;
+  text: string;
+  status: "sending" | "queued";
+  turnId?: string;
 };
 
 export type AcpStoreState = {
@@ -48,6 +57,7 @@ export type AcpStoreState = {
   detailLoading: Record<string, boolean>;
   streaming: Record<string, AcpStreamingBuffer>;
   localErrors: Record<string, AcpLocalError[]>;
+  pendingPrompts: Record<string, AcpPendingPrompt[]>;
 };
 
 let state: AcpStoreState = {
@@ -64,9 +74,12 @@ let state: AcpStoreState = {
   detailLoading: {},
   streaming: {},
   localErrors: {},
+  pendingPrompts: {},
 };
 
 let nextLocalErrorId = -1000;
+let nextPendingPromptSeq = 1;
+const promptSendChains = new Map<string, Promise<unknown>>();
 
 function hasTrailingPersistedError(
   events: SessionDetail["events"],
@@ -142,6 +155,74 @@ export function useAcpPendingPermissionCount(): number {
   return Array.isArray(snap.sessions)
     ? snap.sessions.reduce((sum, s) => sum + (s.pending_permissions_count || 0), 0)
     : 0;
+}
+
+function setSessionPendingPrompts(
+  sessionId: string,
+  transform: (current: AcpPendingPrompt[]) => AcpPendingPrompt[],
+): void {
+  const current = state.pendingPrompts[sessionId] ?? [];
+  const next = transform(current);
+  if (next === current) return;
+  const nextMap = { ...state.pendingPrompts };
+  if (next.length > 0) nextMap[sessionId] = next;
+  else delete nextMap[sessionId];
+  emit({ pendingPrompts: nextMap });
+}
+
+/** Submit a prompt to an ACP session while showing it immediately in the queue.
+ *  Serializes HTTP requests per session so rapid submissions preserve FIFO order
+ *  even while the harness is starting up or running an active turn. */
+export function submitAcpPrompt(sessionId: string, text: string): Promise<void> {
+  const localId = `acp-pending-${nextPendingPromptSeq++}`;
+  setSessionPendingPrompts(sessionId, (current) => [
+    ...current,
+    { localId, text, status: "sending" },
+  ]);
+
+  const previous = promptSendChains.get(sessionId) ?? Promise.resolve();
+  const run = previous
+    .catch(() => {})
+    .then(async () => {
+      try {
+        const res = await sendAcpPrompt(sessionId, text);
+        const turnId = res?.turn_id;
+        const queued = Boolean(res?.queued);
+        setSessionPendingPrompts(sessionId, (current) => {
+          const detail = state.details[sessionId];
+          const alreadyStarted = Boolean(
+            turnId &&
+              detail?.events.some(
+                (ev) => ev.kind === "user_prompt" && ev.turn_id === turnId,
+              ),
+          );
+          const inServerQueue = Boolean(
+            turnId && detail?.queued_prompts?.some((item) => item.id === turnId),
+          );
+          if (!queued || alreadyStarted || inServerQueue) {
+            return current.filter((item) => item.localId !== localId);
+          }
+          return current.map((item) =>
+            item.localId === localId ? { ...item, status: "queued", turnId } : item,
+          );
+        });
+      } catch (cause) {
+        setSessionPendingPrompts(sessionId, (current) =>
+          current.filter((item) => item.localId !== localId),
+        );
+        throw cause;
+      }
+    });
+
+  const tracked = run
+    .catch(() => {})
+    .finally(() => {
+      if (promptSendChains.get(sessionId) === tracked) {
+        promptSendChains.delete(sessionId);
+      }
+    });
+  promptSendChains.set(sessionId, tracked);
+  return run;
 }
 
 // ---------------------------------------------------------------------------
@@ -247,6 +328,7 @@ function mergeSessionDetail(
           updated_at: existing.updated_at,
           pending_permissions: existing.pending_permissions,
           pending_permissions_count: existing.pending_permissions_count,
+          queued_prompts: existing.queued_prompts,
         }
       : {}),
     config_options: keepExistingOptions ? existing.config_options : fetched.config_options,
@@ -339,11 +421,13 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
       const { [event.session_id]: _removed, ...restDetails } = state.details;
       const { [event.session_id]: _removedStream, ...restStreaming } = state.streaming;
       const { [event.session_id]: _removedErrors, ...restLocalErrors } = state.localErrors;
+      const { [event.session_id]: _removedPending, ...restPendingPrompts } = state.pendingPrompts;
       emit({
         sessions,
         details: restDetails,
         streaming: restStreaming,
         localErrors: restLocalErrors,
+        pendingPrompts: restPendingPrompts,
       });
       return;
     }
@@ -352,6 +436,21 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
       if (!existing) return;
       const already = existing.events.some((item) => item.seq === event.event.seq);
       const nextEvents = already ? existing.events : [...existing.events, event.event];
+      let nextQueuedPrompts = existing.queued_prompts;
+      let nextPendingPrompts = state.pendingPrompts;
+      if (event.event.kind === "user_prompt" && event.event.turn_id) {
+        const turnId = event.event.turn_id;
+        if (nextQueuedPrompts?.some((item) => item.id === turnId)) {
+          nextQueuedPrompts = nextQueuedPrompts.filter((item) => item.id !== turnId);
+        }
+        const currentPending = state.pendingPrompts[event.session_id];
+        if (currentPending?.some((item) => item.turnId === turnId)) {
+          const remaining = currentPending.filter((item) => item.turnId !== turnId);
+          nextPendingPrompts = { ...state.pendingPrompts };
+          if (remaining.length > 0) nextPendingPrompts[event.session_id] = remaining;
+          else delete nextPendingPrompts[event.session_id];
+        }
+      }
       let nextStreaming = state.streaming;
       const buf = state.streaming[event.session_id];
       if (buf && (event.event.kind === "assistant_message" || event.event.kind === "thought")) {
@@ -384,19 +483,31 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
       emit({
         details: {
           ...state.details,
-          [event.session_id]: { ...existing, events: nextEvents },
+          [event.session_id]: {
+            ...existing,
+            events: nextEvents,
+            queued_prompts: nextQueuedPrompts,
+          },
         },
         streaming: nextStreaming,
         localErrors: nextLocalErrors,
+        pendingPrompts: nextPendingPrompts,
       });
       return;
     }
     case "message_chunk": {
-      const current = state.streaming[event.session_id] ?? {
-        turnId: event.turn_id,
-        text: "",
-        thought: "",
-      };
+      const existing = state.streaming[event.session_id];
+      const sameTurn =
+        existing &&
+        (!existing.turnId || !event.turn_id || existing.turnId === event.turn_id);
+      const current = sameTurn
+        ? existing
+        : {
+            turnId: event.turn_id,
+            text: "",
+            thought: "",
+            startedAt: Date.now(),
+          };
       emit({
         streaming: {
           ...state.streaming,
@@ -404,17 +515,25 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
             turnId: event.turn_id || current.turnId,
             text: current.text + event.text,
             thought: current.thought,
+            startedAt: current.startedAt,
           },
         },
       });
       return;
     }
     case "thought_chunk": {
-      const current = state.streaming[event.session_id] ?? {
-        turnId: event.turn_id,
-        text: "",
-        thought: "",
-      };
+      const existing = state.streaming[event.session_id];
+      const sameTurn =
+        existing &&
+        (!existing.turnId || !event.turn_id || existing.turnId === event.turn_id);
+      const current = sameTurn
+        ? existing
+        : {
+            turnId: event.turn_id,
+            text: "",
+            thought: "",
+            startedAt: Date.now(),
+          };
       emit({
         streaming: {
           ...state.streaming,
@@ -422,6 +541,7 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
             turnId: event.turn_id || current.turnId,
             text: current.text,
             thought: current.thought + event.text,
+            startedAt: current.startedAt,
           },
         },
       });
@@ -549,7 +669,41 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
     }
     case "turn_finished": {
       const { [event.session_id]: _cleared, ...restStreaming } = state.streaming;
-      emit({ streaming: restStreaming });
+      let nextPendingPrompts = state.pendingPrompts;
+      const currentPending = state.pendingPrompts[event.session_id];
+      if (currentPending?.some((item) => item.turnId === event.turn_id)) {
+        const remaining = currentPending.filter((item) => item.turnId !== event.turn_id);
+        nextPendingPrompts = { ...state.pendingPrompts };
+        if (remaining.length > 0) nextPendingPrompts[event.session_id] = remaining;
+        else delete nextPendingPrompts[event.session_id];
+      }
+      emit({ streaming: restStreaming, pendingPrompts: nextPendingPrompts });
+      return;
+    }
+    case "queue_updated": {
+      const existing = state.details[event.session_id];
+      const serverIds = new Set(event.queued_prompts.map((item) => item.id));
+      let nextPendingPrompts = state.pendingPrompts;
+      const currentPending = state.pendingPrompts[event.session_id];
+      if (currentPending?.some((item) => item.turnId && serverIds.has(item.turnId))) {
+        const remaining = currentPending.filter(
+          (item) => !item.turnId || !serverIds.has(item.turnId),
+        );
+        nextPendingPrompts = { ...state.pendingPrompts };
+        if (remaining.length > 0) nextPendingPrompts[event.session_id] = remaining;
+        else delete nextPendingPrompts[event.session_id];
+      }
+      emit({
+        ...(existing
+          ? {
+              details: {
+                ...state.details,
+                [event.session_id]: { ...existing, queued_prompts: event.queued_prompts },
+              },
+            }
+          : {}),
+        pendingPrompts: nextPendingPrompts,
+      });
       return;
     }
     case "tool_call":

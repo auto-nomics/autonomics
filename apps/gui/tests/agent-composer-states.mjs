@@ -33,6 +33,20 @@ const mock = http.createServer((req, res) => {
   if (path === '/api/v1/state') return json(snapshot);
   if (path === '/api/v1/agents/a1/sessions/s1/history') return json({ messages: [] });
   if (path === '/api/v1/bib/collections/changes') return json({ revision: 0 });
+  if (path === '/api/v1/bib/articles/paper-1') {
+    return json({
+      article: { id: 'paper-1', title: 'Dissecting pleiotropy', abstract_text: '', authors: [], year: 2025, identifiers: [] },
+      fulltext: { file_format: 'txt' },
+      attachments: [{ key: 'TEXT', link_mode: 0, content_type: 'text/plain', title: 'Research text' }],
+      annotations: [],
+    });
+  }
+  if (path.endsWith('/raw')) {
+    res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('Latent factor models estimate shared pleiotropy.');
+    return;
+  }
+  if (path.endsWith('/annotations')) return json({ annotations: [] });
   if (path === '/api/v1/agents//root/alpha/cancel' && req.method === 'POST') {
     posted.cancel += 1;
     res.writeHead(202); res.end(); return;
@@ -123,9 +137,10 @@ try {
   assert.equal(posted.cancel, 1, 'cancel POSTed to /agents/{path}/cancel');
   assert.equal(await composer.inputValue(), '未完成的草稿', 'cancel must not clear the draft');
 
-  // ── CANCELLED: send returns. ──
+  // ── CANCELLED: cancel disappears and send stays ready. ──
   sendFrame({ id: 3, event: 'agent', data: { agent: '/root/alpha', event: { LifecycleChanged: 'CANCELLED' } } });
   flush();
+  await cancel.waitFor({ state: 'detached' });
   await send.waitFor({ state: 'visible' });
   assert.equal(await form.getByText('已终止').count(), 0, 'no termination text in the composer');
   assert.equal(await page.getByRole('button', { name: '终止' }).count(), 0, 'cancel button gone after termination');
@@ -171,6 +186,45 @@ try {
   await attachments.getByRole('button', { name: '解除文档绑定' }).click();
   assert.equal(await bound.count(), 0);
   assert.ok(await image.isVisible(), 'unbinding leaves the pasted image attached');
+
+  // ── reader citations live inside the composer card alongside other attachments ──
+  await page.evaluate(async () => {
+    const { openEditor } = await import('/src/app/workbench/workbench-store.ts');
+    openEditor({
+      kind: 'reader',
+      params: { articleId: 'paper-1', title: 'Dissecting pleiotropy', attachmentKey: 'TEXT' },
+      activate: true,
+    });
+  });
+  const reader = page.locator('.zotero-pdf-reader[data-hosted]');
+  await reader.waitFor({ state: 'visible' });
+  await page.locator('.reader-txt-document').waitFor({ state: 'visible' });
+  await page.evaluate(() => {
+    const doc = document.querySelector('.reader-txt-document');
+    const range = document.createRange();
+    range.selectNodeContents(doc);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+    document.querySelector('.reader-reflow').dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  });
+  await page.waitForFunction(() => !document.querySelector('.reader-selection-popup').hidden);
+  await reader.locator('[data-action=add-selection-context]').click();
+  await page.locator('[data-editor-group] [role="tab"][title="/root/alpha"]').click();
+  await composer.waitFor({ state: 'visible' });
+  const basket = form.getByRole('region', { name: '上下文篮子' });
+  const readerCitation = basket.getByRole('button', { name: '证据 Dissecting pleiotropy · 选中文本', exact: true });
+  await readerCitation.waitFor({ state: 'visible' });
+  const cardBox = await form.locator('> div').first().boundingBox();
+  const citationBox = await readerCitation.boundingBox();
+  assert.ok(
+    citationBox.x >= cardBox.x
+      && citationBox.x + citationBox.width <= cardBox.x + cardBox.width
+      && citationBox.y >= cardBox.y
+      && citationBox.y + citationBox.height <= cardBox.y + cardBox.height,
+    'reader citation chip must render inside the composer input card',
+  );
+  await basket.getByRole('button', { name: /移除引用：Dissecting pleiotropy/ }).click();
+  assert.equal(await readerCitation.count(), 0, 'removing reader citation clears it from composer');
 
   assert.deepEqual(errors, []);
   console.log('agent-composer-states: all assertions passed');

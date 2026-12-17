@@ -242,6 +242,12 @@ export type StoredSessionEvent = {
   created_at: number;
 };
 
+export type QueuedPrompt = {
+  id: string;
+  text: string;
+  created_at: number;
+};
+
 export type SessionDetail = SessionSummary & {
   agent_info?: AgentInfo | null;
   capabilities?: AgentCapabilitiesView | null;
@@ -252,6 +258,7 @@ export type SessionDetail = SessionSummary & {
   plan: PlanEntry[];
   usage?: UsageInfo | null;
   pending_permissions: PendingPermission[];
+  queued_prompts?: QueuedPrompt[];
   stderr: string[];
   events: StoredSessionEvent[];
 };
@@ -295,6 +302,7 @@ export type AcpGatewayEvent =
   | { kind: "permission_resolved"; session_id: string; request_id: string; decision: PermissionDecision; auto_approved: boolean }
   | { kind: "stderr_line"; session_id: string; line: string }
   | { kind: "turn_finished"; session_id: string; turn_id: string; stop_reason: string; error?: string | null }
+  | { kind: "queue_updated"; session_id: string; queued_prompts: QueuedPrompt[] }
   | { kind: "mcp_servers_changed" }
   | { kind: "skills_changed" };
 

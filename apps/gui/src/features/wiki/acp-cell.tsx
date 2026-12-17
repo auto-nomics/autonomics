@@ -319,7 +319,6 @@ export function AcpCell({
     return renderPicker(onCancelEdit);
   }
 
-  const harness = acp.harnesses.find((item) => item.id === (detail?.harness_id ?? body.harness_id));
   const missing = checkedSessionId === sessionId && !loading && !detail;
 
   if (editing && picking) {
@@ -390,9 +389,6 @@ export function AcpCell({
         emptyMessage={editing ? undefined : "暂无对话记录，双击进入编辑模式发送消息"}
         headerActions={
           <>
-            {harness && (
-              <AcpAgentIcon preset={harness.preset} name={harness.name} variant="inline" custom size={14} />
-            )}
             <Button
               type="button"
               size="icon-xs"
