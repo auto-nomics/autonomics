@@ -9,6 +9,7 @@ import {
   ChevronRight,
   Copy,
   GitFork,
+  GitBranch,
   LoaderCircle,
   Terminal,
   Wrench,
@@ -147,19 +148,18 @@ function MessageActions({ copyLabel, onCopy, onBranch, onFork }: {
   onFork?: () => void;
 }) {
   const { t } = useTranslation("agent");
-  const action = "flex min-h-8 items-center gap-1 rounded px-1.5 py-1 text-xs text-muted-foreground hover:text-foreground md:min-h-0 md:px-0 md:py-0 md:text-[11px]";
-  return <div className="mt-0.5 flex items-center gap-2 opacity-0 transition focus-within:opacity-100 group-hover:opacity-100 md:gap-3">
+  // Icon-only on every breakpoint: the padding stays so the hit target does not
+  // shrink with the glyph, and the row's first button pulls back to the text edge.
+  const action = "flex min-h-8 min-w-8 items-center justify-center rounded px-1.5 py-1 text-muted-foreground hover:text-foreground";
+  return <div className="mt-0.5 flex items-center gap-1 opacity-0 transition focus-within:opacity-100 group-hover:opacity-100 md:gap-2">
     <button type="button" className={action} title={copyLabel} aria-label={copyLabel} onClick={onCopy}>
-      <Copy className="size-3" />
-      {copyLabel}
+      <Copy className="size-3.5" />
     </button>
     {onBranch && <button type="button" className={action} title={t("message.createBranch")} aria-label={t("message.createBranch")} onClick={onBranch}>
-      <GitFork className="size-3" />
-      {t("message.createBranch")}
+      <GitBranch className="size-3.5" />
     </button>}
     {onFork && <button type="button" className={action} title={t("message.forkFromResponse")} aria-label={t("message.forkFromResponse")} onClick={onFork}>
-      <GitFork className="size-3" />
-      {t("message.forkFromResponse")}
+      <GitFork className="size-3.5" />
     </button>}
   </div>;
 }

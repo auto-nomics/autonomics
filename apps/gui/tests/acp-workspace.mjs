@@ -460,6 +460,12 @@ try {
 
   // 3. Create an ACP session from a configured harness (auto_start warms up models).
   await acpBlock.getByRole('button', { name: 'New session', exact: true }).first().click();
+  const launchDialog = page.locator('[data-acp-launch-dialog]');
+  await launchDialog.locator('[role="radio"][aria-checked="true"]').first().waitFor();
+  await launchDialog.locator('[data-acp-launch-prompt]').waitFor();
+  await launchDialog.locator('[data-acp-launch-options] button').first().click();
+  await launchDialog.locator('[data-launch-option="permission:auto_allow_workspace"]').waitFor();
+  await launchDialog.locator('[data-launch-option="permission:ask"]').click();
   await page.getByRole('button', { name: 'Create & open' }).click();
   assert.equal(
     calls.find((c) => c.method === 'POST' && c.path === '/acp/sessions')?.body?.auto_start,
@@ -496,9 +502,10 @@ try {
   assert.ok(harnessNames.length >= 2, 'all configured harnesses listed');
   // An enabled harness row starts a session with that harness preselected.
   await harnessRows.filter({ hasText: 'Claude Code' }).click();
-  await page.locator('[role="dialog"] select').first().waitFor();
+  const launchHarness = page.locator('[role="dialog"] [role="radio"][aria-checked="true"]').first();
+  await launchHarness.waitFor();
   assert.ok(
-    (await page.locator('[role="dialog"] select').first().locator('option:checked').textContent()).includes('Claude Code'),
+    (await launchHarness.textContent()).includes('Claude Code'),
     'new-session dialog preselects the clicked harness',
   );
   await page.locator('[role="dialog"]').getByRole('button', { name: 'Cancel', exact: true }).click();

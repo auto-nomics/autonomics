@@ -4,7 +4,10 @@ import { GitFork, Square } from "lucide-react";
 import { toast } from "sonner";
 import { useWorkbenchRuntime } from "@/app/workbench/runtime-context";
 import { AgentComposer, AgentStatusIcon, AgentTranscript, QueuedMessages, summarizeReportedUsage, type SlashCommandItem } from "@/features/agent";
+import { restoreFailedContextDraft } from "@/features/context/context-draft";
+import { parseContextMessage, serializeContext, type ContextResource } from "@/features/context/context-model";
 import type { ChatItem, QueuedMessage } from "@/types";
+import { useAgentContextBinding } from "@/app/workbench/agent-context-binding";
 import { Button } from "@/components/ui/button";
 import {
   cancelAcpTurn,
@@ -29,11 +32,31 @@ import {
   submitAcpPrompt,
   useAcpState,
 } from "./acp-store";
-import type { PermissionMode, SessionDetail } from "./acp-types";
+import type { AcpPromptAttachment, PermissionMode, SessionDetail } from "./acp-types";
 
 /** Namespace prefix for the composer's model pill (`provider:model`). */
 const ACP_MODEL_SPEC = "acp";
 const NOOP = () => {};
+
+const IMAGE_DATA_URL_RE = /^data:(image\/[a-z0-9.+-]+);base64,/i;
+
+/** Split a composer draft into the ACP wire parts: images become native
+ *  prompt attachments, every other context resource (selections, bound
+ *  documents, library items) stays in the text envelope the harness reads. */
+export function splitAcpDraft(draft: string) {
+  const parsed = parseContextMessage(draft);
+  const images = (parsed?.resources ?? []).filter(
+    (item): item is ContextResource & { kind: "image" } => item.kind === "image",
+  );
+  const attachments: AcpPromptAttachment[] = [];
+  for (const image of images) {
+    const match = IMAGE_DATA_URL_RE.exec(image.content);
+    if (!match) continue;
+    attachments.push({ name: image.title, mime_type: match[1], data: image.content.slice(match[0].length) });
+  }
+  const rest = (parsed?.resources ?? []).filter((item) => item.kind !== "image");
+  return { text: parsed?.text ?? draft, attachments, rest };
+}
 
 /** Session permission policies, most to least restrictive. */
 const PERMISSION_MODES: readonly PermissionMode[] = ["ask", "auto_allow_workspace", "auto_allow_all"];
@@ -223,14 +246,27 @@ export function AcpSessionBody({
     [acpState.harnesses, detail],
   );
 
+  // Same document binding and tracked text selections as the internal agent
+  // composer; extras are resolved on send so they reflect the live editors.
+  const binding = useAgentContextBinding();
+
   const handleSend = async (textOverride?: string) => {
-    const text = (textOverride ?? draft).trim();
-    if (!text) return;
+    const sent = textOverride ?? draft;
+    const { text, attachments, rest } = splitAcpDraft(sent);
+    const bound = binding.getResource();
+    const extras = [...(bound ? [bound] : []), ...binding.getSelectionResources()];
+    const textResources = [...rest, ...extras];
+    const body = [text.trim(), serializeContext(textResources).trim()].filter(Boolean).join("\n\n");
+    if (!body && !attachments.length) return;
     setDraft("");
     try {
-      await submitAcpPrompt(detail.id, text);
+      await submitAcpPrompt(detail.id, body, attachments);
     } catch (cause) {
-      setDraft((current) => (current ? `${text}\n\n${current}` : text));
+      // A failed POST keeps the request, images included, for retry; the
+      // send-time extras (binding, selections) are re-resolved on that retry.
+      setDraft((current) =>
+        current.trim() ? restoreFailedContextDraft(current, sent) : sent,
+      );
       reportAcpSessionError(detail.id, cause);
     }
   };
@@ -296,8 +332,10 @@ export function AcpSessionBody({
         }
       }}
       showCompact={detail.available_commands.some((command) => command.name === "compact")}
-      // The ACP prompt wire is plain text; attachment markup would be sent verbatim.
-      imagePaste={false}
+      // Pasted images go out as native ACP image blocks (saved to a file and
+      // referenced by path when the harness lacks `promptCapabilities.image`).
+      contextControl={binding.control}
+      contextAttachments={binding.attachments}
       onDraftChange={setDraft}
       onSend={(textOverride) => void handleSend(textOverride)}
       onCancel={() =>

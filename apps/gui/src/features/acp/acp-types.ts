@@ -272,6 +272,16 @@ export type StoredSessionEvent = {
   created_at: number;
 };
 
+/** One binary attachment of a prompt. Images travel as a native ACP image
+ *  block when the harness accepts them; otherwise the gateway saves the file
+ *  and references its path in the prompt. */
+export type AcpPromptAttachment = {
+  name: string;
+  mime_type: string;
+  /** Base64 bytes, without a data-URL prefix. */
+  data: string;
+};
+
 export type QueuedPrompt = {
   id: string;
   text: string;

@@ -304,5 +304,15 @@
     "missingNotice": "Referenced agent ({{path}}) no longer exists in agent.db.",
     "reselect": "Re-select",
     "emptyTranscriptReadonly": "No messages yet — double-click to start chatting"
+  },
+  "acpCell": {
+    "emptyTitle": "Bind an external harness session to this card",
+    "emptyDescription": "Resume an existing ACP session, or start a new one on a configured harness.",
+    "selectExistingAction": "Select session",
+    "createNewAction": "New session",
+    "currentBadge": "Current"
+  },
+  "citationSuggest": {
+    "aria": "Literature suggestions"
   }
 }

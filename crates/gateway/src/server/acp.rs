@@ -31,7 +31,11 @@ pub(super) fn routes() -> Router<GatewayState> {
         )
         .route("/acp/sessions/{id}/start", post(start_session))
         .route("/acp/sessions/{id}/fork", post(fork_session))
-        .route("/acp/sessions/{id}/prompt", post(send_prompt))
+        // Prompt bodies carry base64 attachments.
+        .route(
+            "/acp/sessions/{id}/prompt",
+            post(send_prompt).layer(axum::extract::DefaultBodyLimit::max(160 * 1024 * 1024)),
+        )
         .route("/acp/sessions/{id}/cancel", post(cancel_turn))
         .route("/acp/sessions/{id}/stop", post(stop_session))
         .route(
@@ -354,7 +358,7 @@ pub(crate) async fn send_prompt(
 ) -> GatewayResult<(StatusCode, Json<PromptAcceptedResponse>)> {
     let (turn_id, queued) = state
         .acp
-        .send_prompt_enqueued(&id, req.text)
+        .send_prompt_enqueued_with(&id, req.text, req.attachments)
         .await
         .map_err(map_err)?;
     Ok((

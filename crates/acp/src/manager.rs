@@ -13,6 +13,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use arc_swap::ArcSwapOption;
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, RwLock, broadcast, mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
@@ -67,9 +69,9 @@ use crate::types::{
     AcpGatewayEvent, AgentCapabilitiesView, AgentInfo, AvailableCommand, ConfigOption,
     CreateSessionRequest, DiscoverHarnessesResult, ForkSessionRequest, HarnessConfig, HarnessInput,
     HarnessPreset, McpAccessMode, PendingPermission, PermissionDecision, PermissionMode, PlanEntry,
-    PresetAvailability, ProbeResult, QueuedPrompt, RegistryAgentEntry, SessionDetail,
-    SessionForkKind, SessionForkedFrom, SessionModelsState, SessionModesState, SessionStatus,
-    SessionSummary, StoredSessionEvent, ToolCallDigest, TurnOutcome, TurnProgress,
+    PresetAvailability, ProbeResult, PromptAttachment, QueuedPrompt, RegistryAgentEntry,
+    SessionDetail, SessionForkKind, SessionForkedFrom, SessionModelsState, SessionModesState,
+    SessionStatus, SessionSummary, StoredSessionEvent, ToolCallDigest, TurnOutcome, TurnProgress,
     UpdateSessionRequest, UsageInfo,
 };
 use crate::usage::AccountUsageMonitor;
@@ -201,6 +203,21 @@ struct QueuedTurn {
     turn_id: String,
     text: String,
     created_at: i64,
+    /// ACP content blocks for the prompt's attachments, sent before the text.
+    blocks: Vec<Value>,
+    /// Attachment names recorded on the queued turn's `user_prompt` event.
+    attachment_names: Vec<String>,
+    /// Path references for attachments the harness must open itself; appended
+    /// to the wire prompt only.
+    note: Option<String>,
+}
+
+/// Request attachments resolved against a live harness's capabilities.
+#[derive(Default)]
+struct ResolvedAttachments {
+    blocks: Vec<Value>,
+    names: Vec<String>,
+    note: Option<String>,
 }
 
 struct LiveSessionState {
@@ -1123,8 +1140,113 @@ impl AcpManager {
         session_id: &str,
         text: String,
     ) -> Result<(String, bool)> {
-        self.send_prompt_internal(session_id, text, None, None, true)
+        self.send_prompt_enqueued_with(session_id, text, Vec::new())
             .await
+    }
+
+    /// [`Self::send_prompt_enqueued`] carrying binary attachments.
+    pub async fn send_prompt_enqueued_with(
+        self: &Arc<Self>,
+        session_id: &str,
+        text: String,
+        attachments: Vec<PromptAttachment>,
+    ) -> Result<(String, bool)> {
+        self.send_prompt_internal(session_id, text, attachments, None, None, true)
+            .await
+    }
+
+    /// Turn request attachments into ACP content blocks for a live harness.
+    /// Images go inline when the harness advertises
+    /// `promptCapabilities.image`; everything else is written under
+    /// `<state_dir>/attachments/<session>` and referenced by path in a note
+    /// appended to the wire prompt (never to the stored `user_prompt` text).
+    async fn resolve_attachments(
+        &self,
+        session_id: &str,
+        live: &LiveSession,
+        attachments: &[PromptAttachment],
+    ) -> Result<ResolvedAttachments> {
+        const MAX_ATTACHMENTS: usize = 16;
+        const MAX_DECODED_BYTES: usize = 8 * 1024 * 1024;
+        let mut out = ResolvedAttachments::default();
+        if attachments.is_empty() {
+            return Ok(out);
+        }
+        if attachments.len() > MAX_ATTACHMENTS {
+            return Err(AcpError::InvalidConfig(format!(
+                "a prompt carries at most {MAX_ATTACHMENTS} attachments"
+            )));
+        }
+        let bad = |name: &str| {
+            AcpError::InvalidConfig(format!("attachment `{name}` is not valid base64"))
+        };
+        let mut saved = Vec::new();
+        for attachment in attachments {
+            let bytes = STANDARD
+                .decode(attachment.data.as_bytes())
+                .map_err(|_| bad(&attachment.name))?;
+            if bytes.is_empty() {
+                return Err(AcpError::InvalidConfig(format!(
+                    "attachment `{}` is empty",
+                    attachment.name
+                )));
+            }
+            if bytes.len() > MAX_DECODED_BYTES {
+                return Err(AcpError::InvalidConfig(format!(
+                    "attachment `{}` exceeds {} MiB",
+                    attachment.name,
+                    MAX_DECODED_BYTES / (1024 * 1024),
+                )));
+            }
+            out.names.push(attachment.name.clone());
+            if live.capabilities.prompt_image && attachment.is_image() {
+                out.blocks.push(json!({
+                    "type": "image",
+                    "mimeType": attachment.mime_type,
+                    "data": STANDARD.encode(bytes.as_slice()),
+                }));
+                continue;
+            }
+            let dir = self
+                .state_dir
+                .join("attachments")
+                .join(session_id)
+                .join(uuid::Uuid::new_v4().to_string());
+            let safe: String = attachment
+                .name
+                .rsplit(['/', '\\'])
+                .next()
+                .unwrap_or("")
+                .chars()
+                .filter(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_'))
+                .take(80)
+                .collect();
+            let file_name = if safe.is_empty() {
+                "attachment".to_string()
+            } else {
+                safe
+            };
+            let path = dir.join(file_name);
+            let stored = async {
+                tokio::fs::create_dir_all(&dir).await?;
+                tokio::fs::write(&path, bytes).await
+            }
+            .await;
+            stored.map_err(|err| {
+                AcpError::InvalidConfig(format!(
+                    "failed to store attachment `{}`: {err}",
+                    attachment.name
+                ))
+            })?;
+            saved.push(format!("- {}: {}", attachment.name, path.display()));
+        }
+        if !saved.is_empty() {
+            out.note = Some(format!(
+                "User attachments saved as local files (open them with your file tools):\n{}",
+                saved.join("\n")
+            ));
+        }
+        Ok(out)
     }
 
     /// Start an ACP turn and return a reliable [`TrackedTurn`] carrying
@@ -1137,7 +1259,14 @@ impl AcpManager {
         let (progress_tx, progress) = mpsc::unbounded_channel();
         let (outcome_tx, outcome) = oneshot::channel();
         let (turn_id, _) = self
-            .send_prompt_internal(session_id, text, Some(progress_tx), Some(outcome_tx), false)
+            .send_prompt_internal(
+                session_id,
+                text,
+                Vec::new(),
+                Some(progress_tx),
+                Some(outcome_tx),
+                false,
+            )
             .await?;
         Ok(TrackedTurn {
             session_id: session_id.to_string(),
@@ -1192,12 +1321,13 @@ impl AcpManager {
         self: &Arc<Self>,
         session_id: &str,
         text: String,
+        attachments: Vec<PromptAttachment>,
         progress_tx: Option<mpsc::UnboundedSender<TurnProgress>>,
         outcome_tx: Option<oneshot::Sender<TurnOutcome>>,
         queue_if_busy: bool,
     ) -> Result<(String, bool)> {
         let trimmed = text.trim();
-        if trimmed.is_empty() {
+        if trimmed.is_empty() && attachments.is_empty() {
             return Err(AcpError::InvalidConfig(
                 "prompt text must not be empty".into(),
             ));
@@ -1260,6 +1390,9 @@ impl AcpManager {
         }
 
         let live = self.ensure_live_session(session_id).await?;
+        let resolved = self
+            .resolve_attachments(session_id, &live, &attachments)
+            .await?;
         let turn_id = uuid::Uuid::new_v4().to_string();
         let cancel = CancellationToken::new();
 
@@ -1276,6 +1409,9 @@ impl AcpManager {
                     turn_id: turn_id.clone(),
                     text: text.clone(),
                     created_at: now_ms(),
+                    blocks: resolved.blocks.clone(),
+                    attachment_names: resolved.names.clone(),
+                    note: resolved.note.clone(),
                 });
                 (Some(st.queued_prompts_snapshot()), None)
             } else {
@@ -1344,10 +1480,13 @@ impl AcpManager {
             });
         }
         let base_wire = Self::prepare_wire_text(&live, &text).await;
-        let wire_text = match &fork_context {
+        let mut wire_text = match &fork_context {
             Some(context) => format!("{context}\n\n{base_wire}"),
             None => base_wire,
         };
+        if let Some(note) = &resolved.note {
+            wire_text = format!("{wire_text}\n\n{note}");
+        }
         let _ = self
             .storage
             .update_session_status(session_id, SessionStatus::Running, None)
@@ -1359,7 +1498,7 @@ impl AcpManager {
                 session_id,
                 Some(&turn_id),
                 "user_prompt",
-                &json!({ "text": text }),
+                &json!({ "text": text, "attachments": resolved.names }),
             )
             .await
         {
@@ -1402,7 +1541,7 @@ impl AcpManager {
         let tid = turn_id.clone();
         tokio::spawn(async move {
             manager
-                .execute_turn(sid, tid, wire_text, live, cancel)
+                .execute_turn(sid, tid, wire_text, resolved.blocks, live, cancel)
                 .await;
         });
 
@@ -1414,13 +1553,16 @@ impl AcpManager {
         session_id: String,
         mut turn_id: String,
         mut wire_text: String,
+        mut blocks: Vec<Value>,
         live: Arc<LiveSession>,
         mut cancel: CancellationToken,
     ) {
         loop {
+            let mut prompt = blocks.clone();
+            prompt.push(json!({ "type": "text", "text": wire_text }));
             let params = json!({
                 "sessionId": live.external_session_id,
-                "prompt": [{ "type": "text", "text": wire_text }],
+                "prompt": prompt,
             });
             let call_fut = live.process.rpc.call("session/prompt", params, None);
             tokio::pin!(call_fut);
@@ -1649,7 +1791,7 @@ impl AcpManager {
                         &session_id,
                         Some(&next_turn.turn_id),
                         "user_prompt",
-                        &json!({ "text": next_turn.text }),
+                        &json!({ "text": next_turn.text, "attachments": next_turn.attachment_names }),
                     )
                     .await
                 {
@@ -1702,6 +1844,10 @@ impl AcpManager {
                 }
                 self.emit_session_summary(&session_id).await;
                 wire_text = Self::prepare_wire_text(&live, &next_turn.text).await;
+                if let Some(note) = &next_turn.note {
+                    wire_text = format!("{wire_text}\n\n{note}");
+                }
+                blocks = next_turn.blocks.clone();
                 turn_id = next_turn.turn_id;
                 cancel = next_cancel;
                 continue;
@@ -5403,6 +5549,198 @@ done
             "glm-5.4"
         );
         manager.stop_session(&sid).await.unwrap();
+    }
+
+    /// Mock harness that answers `initialize` and `session/new`, copies the
+    /// first `session/prompt` line into `$ACP_TEST_CAPTURE`, then ends the turn.
+    fn capturing_script(caps: &str) -> String {
+        format!(
+            r#"
+            read -r line
+            printf '%s\n' '{{"jsonrpc":"2.0","id":1,"result":{{"protocolVersion":1,"agentInfo":{{"name":"capture-mock","title":"Capture Mock","version":"1.0"}},"agentCapabilities":{{"promptCapabilities":{{"image":{caps}}}}},"authMethods":[]}}}}'
+            read -r line
+            printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"sessionId":"ext-c1"}}}}'
+            read -r line
+            printf '%s' "$line" > "$ACP_TEST_CAPTURE"
+            printf '%s\n' '{{"jsonrpc":"2.0","id":3,"result":{{"stopReason":"end_turn"}}}}'
+            sleep 5
+            "#
+        )
+    }
+
+    async fn capturing_manager(
+        script: String,
+    ) -> (tempfile::TempDir, std::sync::Arc<AcpManager>, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let capture = dir.path().join("prompt.json");
+        let storage = AcpStorage::open(&dir.path().join("acp.db")).await.unwrap();
+        let manager = AcpManager::new(storage, dir.path().to_path_buf(), None)
+            .await
+            .unwrap();
+        let harness = manager
+            .create_harness(&HarnessInput {
+                name: "Capture Mock".into(),
+                preset: None,
+                command: "sh".into(),
+                args: vec!["-c".into(), script],
+                env: BTreeMap::from([("ACP_TEST_CAPTURE".into(), capture.display().to_string())]),
+                env_remove: vec![],
+                default_cwd: None,
+                auth_method: None,
+                permission_mode: PermissionMode::Ask,
+                description: None,
+                tags: vec![],
+                attach_mcp: false,
+                mcp_access: McpAccessMode::ReadOnly,
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        let session = manager
+            .create_session(CreateSessionRequest {
+                workspace_id: None,
+                harness_id: harness.id,
+                title: Some("Attachment run".into()),
+                cwd: Some(dir.path().display().to_string()),
+                additional_dirs: vec![],
+                permission_mode: None,
+                attach_mcp: Some(false),
+                mcp_access: None,
+                created_by_agent: None,
+                wiki_entry_id: None,
+                linked_skill_roots: vec![],
+                standing_instructions: None,
+                auto_start: false,
+            })
+            .await
+            .unwrap();
+        (dir, manager, session.summary.id)
+    }
+
+    fn png_attachment() -> PromptAttachment {
+        PromptAttachment {
+            name: "../shot one.png".into(),
+            mime_type: "image/png".into(),
+            data: "aGVsbG8=".into(),
+        }
+    }
+
+    /// Wait until the started turn has finished and the queue is empty.
+    async fn settle(manager: &AcpManager, sid: &str) {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let detail = manager.get_session(sid).await.unwrap();
+                if detail.summary.status == SessionStatus::Idle && detail.queued_prompts.is_empty()
+                {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("session should settle back to idle");
+    }
+
+    fn read_capture(dir: &std::path::Path) -> Value {
+        let text = std::fs::read_to_string(dir.join("prompt.json")).unwrap();
+        serde_json::from_str(&text).unwrap()
+    }
+
+    #[tokio::test]
+    async fn image_attachment_is_sent_as_native_prompt_block() {
+        let (dir, manager, sid) = capturing_manager(capturing_script("true")).await;
+        manager
+            .send_prompt_enqueued_with(&sid, "what is this".into(), vec![png_attachment()])
+            .await
+            .unwrap();
+        // The turn ends only after the prompt line was captured.
+        settle(&manager, &sid).await;
+        manager.stop_session(&sid).await.unwrap();
+
+        let captured = read_capture(dir.path());
+        let prompt = captured["params"]["prompt"].as_array().unwrap();
+        assert_eq!(prompt[0]["type"], "image");
+        assert_eq!(prompt[0]["mimeType"], "image/png");
+        assert_eq!(prompt[0]["data"], "aGVsbG8=");
+        assert!(
+            prompt[1]["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("what is this")
+        );
+
+        // The stored prompt keeps the user's text and only names the image.
+        let events = manager.storage.list_events(&sid).await.unwrap();
+        let stored = events.iter().find(|ev| ev.kind == "user_prompt").unwrap();
+        let payload = &stored.payload;
+        assert_eq!(payload["text"], "what is this");
+        assert_eq!(payload["attachments"][0], "../shot one.png");
+        // Nothing on disk: the harness took the bytes inline.
+        assert!(!dir.path().join("attachments").exists());
+    }
+
+    #[tokio::test]
+    async fn attachment_without_image_capability_is_saved_and_referenced() {
+        let (dir, manager, sid) = capturing_manager(capturing_script("false")).await;
+        manager
+            .send_prompt_enqueued_with(&sid, "describe this".into(), vec![png_attachment()])
+            .await
+            .unwrap();
+        settle(&manager, &sid).await;
+        manager.stop_session(&sid).await.unwrap();
+
+        let captured = read_capture(dir.path());
+        let prompt = captured["params"]["prompt"].as_array().unwrap();
+        assert_eq!(prompt.len(), 1);
+        let wire = prompt[0]["text"].as_str().unwrap();
+        let line = wire
+            .lines()
+            .find(|line| line.contains("shot one.png"))
+            .unwrap_or_else(|| panic!("no attachment reference in {wire}"));
+        let path = line.rsplit(": ").next().unwrap();
+        // The name is flattened to a basename under the session's directory.
+        assert!(path.contains("/attachments/"), "{path}");
+        assert!(path.ends_with("shotone.png"), "{path}");
+        assert_eq!(std::fs::read(path).unwrap(), b"hello");
+        assert_eq!(payload_text(&manager, &sid).await, "describe this");
+    }
+
+    #[tokio::test]
+    async fn image_only_prompt_and_bad_attachments() {
+        let (dir, manager, sid) = capturing_manager(capturing_script("true")).await;
+        // Rejected requests never open a turn.
+        let bad = PromptAttachment {
+            data: "not base64 !!".into(),
+            ..png_attachment()
+        };
+        let err = manager
+            .send_prompt_enqueued_with(&sid, "x".into(), vec![bad])
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("not valid base64"), "{err}");
+        let empty = manager
+            .send_prompt_enqueued_with(&sid, "  ".into(), Vec::new())
+            .await
+            .unwrap_err();
+        assert!(empty.to_string().contains("must not be empty"), "{empty}");
+
+        manager
+            .send_prompt_enqueued_with(&sid, String::new(), vec![png_attachment()])
+            .await
+            .unwrap();
+        settle(&manager, &sid).await;
+        manager.stop_session(&sid).await.unwrap();
+
+        let captured = read_capture(dir.path());
+        let prompt = captured["params"]["prompt"].as_array().unwrap();
+        assert_eq!(prompt[0]["type"], "image");
+        assert!(prompt[1]["text"].as_str().unwrap().is_empty());
+    }
+
+    async fn payload_text(manager: &AcpManager, sid: &str) -> String {
+        let events = manager.storage.list_events(sid).await.unwrap();
+        let stored = events.iter().find(|ev| ev.kind == "user_prompt").unwrap();
+        stored.payload["text"].as_str().unwrap().to_string()
     }
 
     #[tokio::test]

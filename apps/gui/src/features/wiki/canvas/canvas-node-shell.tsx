@@ -556,7 +556,15 @@ export function CanvasNodeShell({
                 onRequestPan={maximized ? undefined : onRequestPan}
                 onRequestEdit={() => onRequestEdit(cell)}
                 className={`wiki-canvas-node-content ${fixedHeight ? "is-fixed-height" : ""} ${
-                  maximized && (cell.kind === "agent" || cell.kind === "acp" || cell.kind === "excalidraw") ? "is-fill" : ""
+                  maximized &&
+                  (cell.kind === "agent" ||
+                    cell.kind === "acp" ||
+                    cell.kind === "excalidraw" ||
+                    // A Markdown cell being edited fills its pane instead of
+                    // sitting in a short strip under the toolbar.
+                    (editing && (cell.kind === "md" || cell.kind === "note")))
+                    ? "is-fill"
+                    : ""
                 } ${showLodPlaceholder && alwaysKeepLoaded ? "hidden" : ""}`}
               >
                 {children}

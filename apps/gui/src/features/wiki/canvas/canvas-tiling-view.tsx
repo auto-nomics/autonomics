@@ -552,9 +552,24 @@ export function CanvasTilingView({
           editing={editingHere}
           readonly={readonly}
           onRequestEdit={() => onEditCell(cell.id)}
-          className={`wiki-tiling-pane-body ${cell.kind === "agent" || cell.kind === "acp" || cell.kind === "excalidraw" ? "is-fill" : ""}`}
+          className={`wiki-tiling-pane-body ${
+            cell.kind === "agent" ||
+            cell.kind === "acp" ||
+            cell.kind === "excalidraw" ||
+            // A Markdown cell being edited fills its pane (see canvas-node-shell).
+            (editingHere && (cell.kind === "md" || cell.kind === "note"))
+              ? "is-fill"
+              : ""
+          }`}
         >
-          {renderCellBody(cell, editingHere, cell.kind === "agent" || cell.kind === "acp" || isMaximized)}
+          {renderCellBody(
+            cell,
+            editingHere,
+            cell.kind === "agent" ||
+              cell.kind === "acp" ||
+              isMaximized ||
+              (editingHere && (cell.kind === "md" || cell.kind === "note")),
+          )}
         </CanvasCellBoundary>
 
         {dropZone && (

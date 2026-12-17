@@ -29,6 +29,7 @@ import type {
   SessionSummary,
   UpdateUsagePreferencesRequest,
   UsageProviderId,
+  AcpPromptAttachment,
 } from "./acp-types";
 
 export type AcpStreamingBuffer = {
@@ -205,7 +206,11 @@ function setSessionPendingPrompts(
 /** Submit a prompt to an ACP session while showing it immediately in the queue.
  *  Serializes HTTP requests per session so rapid submissions preserve FIFO order
  *  even while the harness is starting up or running an active turn. */
-export function submitAcpPrompt(sessionId: string, text: string): Promise<void> {
+export function submitAcpPrompt(
+  sessionId: string,
+  text: string,
+  attachments: AcpPromptAttachment[] = [],
+): Promise<void> {
   const localId = `acp-pending-${nextPendingPromptSeq++}`;
   setSessionPendingPrompts(sessionId, (current) => [
     ...current,
@@ -217,7 +222,7 @@ export function submitAcpPrompt(sessionId: string, text: string): Promise<void> 
     .catch(() => {})
     .then(async () => {
       try {
-        const res = await sendAcpPrompt(sessionId, text);
+        const res = await sendAcpPrompt(sessionId, text, attachments);
         const turnId = res?.turn_id;
         const queued = Boolean(res?.queued);
         setSessionPendingPrompts(sessionId, (current) => {

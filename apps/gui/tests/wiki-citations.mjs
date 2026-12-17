@@ -7,10 +7,12 @@
 //   - clicking a mark (or the card's action) opens the bibliography
 //     library on that record;
 //   - the cell editor shows the same marks, keeps the source through the
-//     editor's markdown round trip, and navigates the same way.
+//     editor's markdown round trip, and navigates the same way;
+//   - typing `[@` in the cell editor searches the library and completes a
+//     citekey (Enter / Tab / click), also as a further key in a group.
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
-import { cellDraft, cellsRoute, openCellEditor } from './wiki-cell-helpers.mjs';
+import { cellDraft, cellsRoute, mdCell, openCellEditor } from './wiki-cell-helpers.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
@@ -148,6 +150,11 @@ try {
       await route.fulfill({ json: state });
       return;
     }
+    // The shell reads account usage on startup and crashes without a reply.
+    if (path.endsWith('/acp/usage')) {
+      await route.fulfill({ json: { preferences: { status_bar_mode: 'compact', pinned_providers: [], enabled_providers: {} }, providers: {} } });
+      return;
+    }
     if (path.endsWith('/events')) {
       // Keep the SSE stream pending forever: a finite body closes the
       // stream, and the app's reconnect cycle unmounts the workbench
@@ -252,6 +259,28 @@ try {
     "beta2021": {"citekey": "beta2021", "title": "Beta 2021", "authors": [], "identifiers": []},
   };
   const bibRequests = [];
+  // `[@` completion searches the library metadata. The local index matches
+  // whole tokens, so `dee` finds nothing and the newest records are filtered
+  // instead.
+  const LIBRARY = [
+    ...Object.values(RECORDS).map(record => ({ id: `art-${record.citekey}`, ...record, keywords: [] })),
+    { id: 'art-xu', citekey: 'xu2024deep', title: 'Deep learning of regulatory sequences', authors: [{ fore_name: 'H', last_name: 'Xu' }], year: 2024, keywords: [] },
+    { id: 'art-zhang', citekey: 'zhang2019', title: 'A single-cell atlas', authors: [{ fore_name: 'Q', last_name: 'Zhang' }, { fore_name: 'R', last_name: 'Wang' }], year: 2019, keywords: [] },
+    { id: 'art-nokey', title: 'Deep clue without a citekey', authors: [], keywords: [] },
+  ];
+  const searchBodies = [];
+  const citationSearchPage = (body) => {
+    searchBodies.push(body);
+    const tokens = (body.expression?.op === 'and' ? body.expression.clauses : body.expression ? [body.expression] : []).map(clause => clause.value);
+    const words = item => `${item.title} ${item.citekey ?? ''}`.toLowerCase().split(/\W+/);
+    const whole = item => tokens.every(token => words(item).some(word => word.startsWith(token.toLowerCase())));
+    // A word still being typed (`dee`) finds nothing, as in the real index.
+    const hits = tokens.some(token => !LIBRARY.some(item => words(item).includes(token.toLowerCase())))
+      ? []
+      : tokens.length ? LIBRARY.filter(whole) : LIBRARY;
+    const articles = hits.map(({ id, citekey, title, authors, year, identifiers }) => ({ id, citekey, title, authors, year, identifiers: identifiers ?? [], journal: null, keywords: [] }));
+    return { articles, total: hits.length, index_generation: 'test:1', next_cursor: null, hits: hits.map(item => ({ article_id: item.id, title: item.title, score: 1, snippet: '', highlight_ranges: [] })) };
+  };
   await page.route('**/api/v1/bib/**', async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -259,7 +288,7 @@ try {
     if (path.endsWith('/collections')) { await route.fulfill({ json: { collections: [] } }); return; }
     if (path.endsWith('/health')) { await route.fulfill({ json: { article_count: 4 } }); return; }
     if (path.endsWith('/search/v2')) {
-      await route.fulfill({ json: { articles: [], total: 0, index_generation: 'test:1', next_cursor: null, hits: [], facets: { tags: [], creators: [], publication_types: [], years: [], fulltext_status: [] } } });
+      await route.fulfill({ json: citationSearchPage(request.postDataJSON()) });
       return;
     }
     const record = path.includes('/articles/') && RECORDS[path.split('/').pop().replace(/^art-/, '')];
@@ -290,6 +319,10 @@ try {
     nodes.map((node) => [node.dataset.citekeys ?? node.dataset.citekey, node.textContent]));
   const card = () => page.getByRole('dialog', { name: '文献记录' });
   const recordLoads = (key) => bibRequests.filter((r) => r === `GET /api/v1/bib/articles/${key}`).length;
+  // The opened record is named by its ID in the detail pane. Wait on the
+  // rendered text: Playwright's visibility check does not settle on the
+  // workbench's virtual list.
+  const recordShown = (id) => page.waitForFunction(text => document.body.innerText.includes(text), id);
   const backToWiki = async () => {
     await page.mouse.move(0, 0);
     await page.getByRole('tab', { name: '番茄栽培' }).click();
@@ -319,6 +352,9 @@ try {
   await page.screenshot({ path: '/tmp/wiki-citation-read.png' });
 
   // ── 阅读模式: hover card ──
+  // On the canvas a card's content takes pointers only once the card is
+  // focused; the first click is consumed by that.
+  await mdCell(wiki).click({ position: { x: 8, y: 8 } });
   await wiki.locator('a.md-citation[data-citekey="smith2024a-k3x9"]').first().hover();
   await card().waitFor({ timeout: 10_000 });
   await card().getByText('Smith 2024').waitFor();
@@ -342,7 +378,7 @@ try {
   await page.waitForTimeout(250);
   await middle.click();
   await page.getByRole('tab', { name: /文献与证据/ }).first().waitFor({ timeout: 10_000 });
-  await page.getByText('Beta 2021').first().waitFor({ timeout: 10_000 });
+  await recordShown('art-beta2021');
   assert.equal(recordLoads('art-beta2021'), 1, 'card opens the middle reference by its record ID');
   await backToWiki();
 
@@ -358,7 +394,7 @@ try {
   // ── 阅读模式: navigation ──
   await wiki.locator('a.md-citation[data-citekey="jones2021.ab"]').click();
   await page.getByRole('tab', { name: /文献与证据/ }).first().waitFor({ timeout: 10_000 });
-  await page.getByText('Jones 2021').first().waitFor({ timeout: 10_000 });
+  await recordShown('art-jones2021.ab');
   assert.equal(recordLoads('art-jones2021.ab'), 1, 'mark opens the corresponding record ID');
   await card().waitFor({ state: 'hidden' });
   await backToWiki();
@@ -368,7 +404,7 @@ try {
   await card().waitFor({ timeout: 10_000 });
   await page.keyboard.press('Enter');
   await page.getByRole('tab', { name: /文献与证据/ }).first().waitFor({ timeout: 10_000 });
-  await page.getByText('Jones 2021').first().waitFor({ timeout: 10_000 });
+  await recordShown('art-jones2021.ab');
   await backToWiki();
 
   // ── the cell editor: same marks, source preserved, same navigation ──
@@ -400,6 +436,76 @@ try {
   }, 'entry-1').then(handle => handle.jsonValue());
   for (const source of SOURCES) assert.ok(draft.includes(source), `citation source survives editing: ${JSON.stringify(draft)}`);
 
+  // ── the cell editor: typing `[@` searches the library and completes a key ──
+  const citationHint = wiki.getByRole('listbox', { name: '文献建议' });
+  const citationOptions = () => citationHint.getByRole('option').allTextContents();
+  const drafts = () => cellDraft(page, 'entry-1');
+  const typeIn = async (text) => {
+    await editorBody.focus();
+    await page.keyboard.type(text, { delay: 20 });
+  };
+  searchBodies.length = 0;
+  // The pointer left over from the last click would sit on a popup row and
+  // select it by hover as the list changes.
+  await page.mouse.move(0, 0);
+  await typeIn(' [@');
+  await page.waitForFunction(() => document.querySelectorAll('[data-wiki-citation-hint] [role="option"]').length > 0);
+  assert.deepEqual(
+    (await citationOptions()).map(text => text.match(/@(\S+)$/)[1]),
+    ['smith2024a-k3x9', 'jones2021.ab', 'alpha2020', 'beta2021', 'xu2024deep', 'zhang2019'],
+    'empty query lists the newest records, dropping the one without a citekey');
+  assert.ok(searchBodies.every(body => !body.default_fields.includes('attachment_content') && body.mode === 'lexical'), 'metadata-only lexical lookup');
+  await page.screenshot({ path: '/tmp/wiki-citation-suggest.png' });
+
+  await typeIn('dee');
+  await page.waitForFunction(() => document.querySelectorAll('[data-wiki-citation-hint] [role="option"]').length === 1);
+  assert.deepEqual(await citationOptions(), ['Deep learning of regulatory sequencesXu H · 2024@xu2024deep'], 'a word still being typed matches by prefix; the record without a citekey is dropped');
+  await page.keyboard.press('Enter');
+  await citationHint.waitFor({ state: 'hidden' });
+  assert.ok((await drafts()).endsWith(' [@xu2024deep]'), `Enter inserts a closed citation: ${JSON.stringify(await drafts())}`);
+
+  // Arrow keys move the choice; Tab completes too.
+  await typeIn(' [@zhang2019; @');
+  await page.waitForFunction(() => document.querySelectorAll('[data-wiki-citation-hint] [role="option"]').length > 0);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Tab');
+  await citationHint.waitFor({ state: 'hidden' });
+  assert.ok((await drafts()).endsWith(' [@zhang2019; @jones2021.ab]'), `a second key joins the open group, closed: ${JSON.stringify(await drafts())}`);
+
+  // The key itself can be typed.
+  await typeIn(' [@zhan');
+  await page.waitForFunction(() => document.querySelectorAll('[data-wiki-citation-hint] [role="option"]').length === 1);
+  await citationHint.getByRole('option').first().click();
+  await citationHint.waitFor({ state: 'hidden' });
+  assert.ok((await drafts()).endsWith(' [@zhang2019]'), 'clicking a suggestion inserts it');
+
+  // An unmatched key closes the popup once the lookup comes back empty.
+  await typeIn(' [@qqqq]');
+  await citationHint.waitFor({ state: 'hidden', timeout: 10_000 });
+  // `[@ bad]` is not a citation: no popup once the space is typed.
+  await typeIn(' [@ bad]');
+  await citationHint.waitFor({ state: 'hidden', timeout: 10_000 });
+  for (let i = 0; i < ' [@qqqq] [@ bad]'.length; i++) await page.keyboard.press('Backspace');
+
+  // Same in source mode.
+  await mode('源码');
+  await typeIn(' [@xu');
+  await page.waitForFunction(() => document.querySelectorAll('[data-wiki-citation-hint] [role="option"]').length > 0);
+  await page.keyboard.press('Enter');
+  await citationHint.waitFor({ state: 'hidden' });
+  assert.ok((await drafts()).endsWith(' [@xu2024deep]'), 'source mode completes too');
+
+  // In source mode the caret can sit before a group's `]` (in live render a
+  // finished group is one atomic widget): `; @` then adds a key to it.
+  await editorBody.focus();
+  await page.keyboard.press('ArrowLeft');
+  await typeIn('; @dee');
+  await page.waitForFunction(() => document.querySelectorAll('[data-wiki-citation-hint] [role="option"]').length === 1);
+  await page.keyboard.press('Enter');
+  await citationHint.waitFor({ state: 'hidden' });
+  assert.ok((await drafts()).endsWith('[@xu2024deep; @xu2024deep]'), `a third key extends a closed group: ${JSON.stringify(await drafts())}`);
+  await mode('实时渲染');
+
   // Hover and click work on the editor marks too.
   await editorBody.locator('[data-citekeys]').hover();
   await card().getByText('Alpha 2020').waitFor({ timeout: 10_000 });
@@ -407,9 +513,10 @@ try {
   await card().waitFor({ state: 'hidden', timeout: 10_000 });
   await editorBody.locator('[data-citekey="beta2021"]').click();
   await page.getByRole('tab', { name: /文献与证据/ }).first().waitFor({ timeout: 10_000 });
-  await page.getByText('Beta 2021').first().waitFor({ timeout: 10_000 });
+  await recordShown('art-beta2021');
 
   await backToWiki();
+
   const saveResponse = page.waitForResponse(response => response.url().endsWith('/entries/entry-1/cells') && response.request().method() === 'PUT');
   await wiki.locator('button[title="保存 (Shift+Enter)"]').click();
   await saveResponse;

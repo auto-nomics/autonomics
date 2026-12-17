@@ -22,7 +22,10 @@ import {
   findActiveWikiLinkQuery,
   warmWikiEntryCache,
 } from "../wikilink-suggest";
+import { applyCitationCompletion, findActiveCitationQuery } from "../citation-suggest";
+import { CitationPopup } from "./citation-popup";
 import { extractHeadings } from "./editor-commands";
+import { popupAnchorFor, type EditorPopupAnchor } from "./editor-popup-anchor";
 import { chineseBracketConversionExtension, wikiKeymapExtension } from "./editor-extensions";
 import { wikiEditorBaseTheme, wikiSourceModeTheme, wikiSyntaxTheme } from "./editor-theme";
 import { EditorToolbar } from "./editor-toolbar";
@@ -33,6 +36,10 @@ import { WikiLinkPopup, type WikiLinkPopupState } from "./wikilink-popup";
 const externalSyncAnnotation = Annotation.define<boolean>();
 
 const uploadMarker = (token: string) => `<!--wiki-image-upload:${token}-->`;
+
+type EditorPopupState =
+  | ({ kind: "wikilink" } & WikiLinkPopupState)
+  | { kind: "citation"; query: string; anchor: EditorPopupAnchor };
 
 export function WikiMarkdownEditor({
   entryId,
@@ -74,10 +81,12 @@ export function WikiMarkdownEditor({
   const [outline, setOutline] = useState<OutlineItem[]>([]);
 
   const [uploads, setUploads] = useState<ImageUploadJob[]>([]);
-  const [wikiPopup, setWikiPopup] = useState<WikiLinkPopupState | null>(null);
-  const wikiPopupOpenRef = useRef(false);
-  const wikiPopupQueryRef = useRef<WikiLinkPopupState | null>(null);
-  wikiPopupQueryRef.current = wikiPopup;
+  const [editorPopup, setEditorPopup] = useState<EditorPopupState | null>(null);
+  const editorPopupOpenRef = useRef(false);
+  const wikilinkPopupQueryRef = useRef<WikiLinkPopupState | null>(null);
+  const citationPopupQueryRef = useRef<string | null>(null);
+  wikilinkPopupQueryRef.current = editorPopup?.kind === "wikilink" ? editorPopup : null;
+  citationPopupQueryRef.current = editorPopup?.kind === "citation" ? editorPopup.query : null;
 
   const lastPublishedRef = useRef<string>(getContent());
   const uploadActionsRef = useRef({
@@ -144,42 +153,28 @@ export function WikiMarkdownEditor({
   const switchModeRef = useRef(switchMode);
   switchModeRef.current = switchMode;
 
-  const updateWikiLinkPopup = useCallback((view: EditorView) => {
+  // One popup at a time: a `[[wikilink` wins over a `[@citation`.
+  const updateEditorPopup = useCallback((view: EditorView) => {
     const sel = view.state.selection.main;
     const text = view.state.doc.toString();
-    const active = findActiveWikiLinkQuery(text, sel.from, sel.to);
-    if (!active) {
-      setWikiPopup(null);
-      return;
-    }
     const rootEl = rootRef.current;
-    const coords = view.coordsAtPos(sel.from);
-    if (!rootEl || !coords) {
-      setWikiPopup(null);
+    const wikilink = findActiveWikiLinkQuery(text, sel.from, sel.to);
+    const citation = wikilink ? null : findActiveCitationQuery(text, sel.from, sel.to);
+    const anchor = rootEl ? popupAnchorFor(rootEl, view, (wikilink ?? citation)?.start ?? null) : null;
+    if (!anchor) {
+      setEditorPopup(null);
       return;
     }
-    const rootRect = rootEl.getBoundingClientRect();
-    const scale = rootEl.offsetWidth > 0 ? rootRect.width / rootEl.offsetWidth : 1;
-    const scrollContainer = rootEl.closest<HTMLElement>(".wiki-canvas-node-content") ?? rootEl;
-    const visibleBottom = Math.min(
-      window.innerHeight - 72,
-      scrollContainer.getBoundingClientRect().bottom,
+    setEditorPopup(
+      wikilink
+        ? { kind: "wikilink", query: wikilink, ...anchor }
+        : { kind: "citation", query: citation?.query ?? "", anchor },
     );
-    const above = coords.bottom + 140 > visibleBottom;
-    const maxLeft = Math.max(8, rootEl.offsetWidth - 200);
-    const localLeft = Math.min(
-      maxLeft,
-      Math.max(8, (coords.left - rootRect.left) / (scale || 1)),
-    );
-    const localTop = above
-      ? Math.max(36, (coords.top - rootRect.top) / (scale || 1) - 4)
-      : Math.max(36, (coords.bottom - rootRect.top) / (scale || 1) + 4);
-    setWikiPopup({ query: active, left: localLeft, top: localTop, above });
   }, []);
 
   const handleSelectWikiLink = useCallback((title: string) => {
     const view = viewRef.current;
-    const current = wikiPopupQueryRef.current;
+    const current = wikilinkPopupQueryRef.current;
     if (!view || !current) return;
     const value = view.state.doc.toString();
     const applied = applyWikiLinkCompletion(value, current.query, title);
@@ -193,7 +188,24 @@ export function WikiMarkdownEditor({
       selection: { anchor: applied.caret },
       scrollIntoView: true,
     });
-    setWikiPopup(null);
+    setEditorPopup(null);
+    view.focus();
+  }, []);
+
+  const handleSelectCitation = useCallback((citekey: string) => {
+    const view = viewRef.current;
+    const query = citationPopupQueryRef.current;
+    if (!view || query === null) return;
+    const value = view.state.doc.toString();
+    const active = findActiveCitationQuery(value, view.state.selection.main.from, view.state.selection.main.to);
+    if (!active || active.query !== query) return;
+    const change = applyCitationCompletion(value, active, citekey);
+    view.dispatch({
+      changes: change,
+      selection: { anchor: change.from + change.insert.length },
+      scrollIntoView: true,
+    });
+    setEditorPopup(null);
     view.focus();
   }, []);
 
@@ -354,7 +366,7 @@ export function WikiMarkdownEditor({
         wikiKeymapExtension({
           getOnSaveNext: () => callbacksRef.current.onSaveNext,
           switchMode: (mode) => switchModeRef.current(mode),
-          isPopupOpen: () => wikiPopupOpenRef.current,
+          isPopupOpen: () => editorPopupOpenRef.current,
         }),
         keymap.of([...defaultKeymap, ...historyKeymap]),
         EditorView.updateListener.of((update) => {
@@ -373,7 +385,7 @@ export function WikiMarkdownEditor({
             }
           }
           if (update.docChanged || update.selectionSet) {
-            updateWikiLinkPopup(update.view);
+            updateEditorPopup(update.view);
           }
         }),
       ],
@@ -588,14 +600,26 @@ export function WikiMarkdownEditor({
         </div>
       </div>
 
-      <WikiLinkPopup
-        state={wikiPopup}
-        onSelect={handleSelectWikiLink}
-        onClose={() => setWikiPopup(null)}
-        onActiveChange={(open) => {
-          wikiPopupOpenRef.current = open;
-        }}
-      />
+      {editorPopup?.kind === "citation" ? (
+        <CitationPopup
+          anchor={editorPopup.anchor}
+          query={editorPopup.query}
+          onSelect={handleSelectCitation}
+          onClose={() => setEditorPopup(null)}
+          onActiveChange={(open) => {
+            editorPopupOpenRef.current = open;
+          }}
+        />
+      ) : (
+        <WikiLinkPopup
+          state={wikilinkPopupQueryRef.current}
+          onSelect={handleSelectWikiLink}
+          onClose={() => setEditorPopup(null)}
+          onActiveChange={(open) => {
+            editorPopupOpenRef.current = open;
+          }}
+        />
+      )}
     </div>
   );
 }

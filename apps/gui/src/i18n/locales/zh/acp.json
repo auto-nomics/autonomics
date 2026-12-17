@@ -65,7 +65,7 @@
   },
   "newSessionDialog": {
     "title": "新建 ACP 会话",
-    "description": "选择外部 ACP Harness 与独立工作目录。会话将直接通过 ACP v1 与外部执行代理通信。",
+    "description": "选择 Harness 即可开始；先写下任务，会作为首条消息发送。",
     "harness": "外部 Harness",
     "noEnabledHarness": "没有可用的已启用 Harness，请先前往 Harness 管理页配置。",
     "sessionTitle": "会话名称（可选）",
@@ -80,7 +80,22 @@
     "attachMcpHint": "当外部 Harness 支持 HTTP MCP 时，自动注入本地 Autonomics MCP 服务。",
     "create": "创建并打开",
     "creating": "创建中…",
-    "cancel": "取消"
+    "cancel": "取消",
+    "searchHarnesses": "搜索 Harness…",
+    "launchWith": "使用 {{name}} 新建会话",
+    "noHarnessMatch": "没有匹配的 Harness。",
+    "cwdDefault": "{{dir}}",
+    "promptPlaceholder": "描述要开始的任务（可选）",
+    "promptHint": "回车即创建会话并发送；Shift+Enter 换行。",
+    "startWithPrompt": "创建并发送",
+    "mcpOff": "不挂载 MCP",
+    "mcpOffDesc": "此会话不挂载 Autonomics 知识库 MCP。",
+    "cwdLeafDefault": "默认目录",
+    "options": {
+      "permission": "权限",
+      "mcp": "MCP",
+      "more": "更多"
+    }
   },
   "harnesses": {
     "title": "外部 ACP Harness 管理",

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Bot,
@@ -14,8 +14,6 @@ import {
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useActiveEditorContext } from "@/app/workbench/active-editor-context";
 import {
@@ -25,24 +23,10 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { useContainerSidebar } from "@/components/ui/container-sidebar";
 import { cn } from "@/lib/utils";
+import { deleteAcpSession, discoverAcpHarnesses, stopAcpSession } from "./acp-api";
 import {
-  createAcpSession,
-  deleteAcpSession,
-  discoverAcpHarnesses,
-  stopAcpSession,
-} from "./acp-api";
-import {
-  cacheAcpSessionDetail,
   closeAcpSessionTab,
   ensureAcpLoaded,
   openAcpHarnessesTab,
@@ -54,7 +38,7 @@ import { AgentStatusIcon, leafName } from "@/features/agent";
 import { AcpAgentIcon, resolveHarnessIconProps } from "./acp-agent-icon";
 import { AcpInspector, reportAcpError, reportAcpSessionError } from "./acp-inspector";
 import { acpAgentStatus } from "./acp-transcript";
-import type { McpAccessMode, PermissionMode, SessionDetail } from "./acp-types";
+
 
 type SidebarView = "list" | "harnesses" | "overview";
 
@@ -64,283 +48,9 @@ const SIDEBAR_TABS = [
   { id: "overview", labelKey: "sidebar.tabs.overview", icon: SlidersHorizontal },
 ] as const;
 
-const selectClass =
-  "h-9 md:h-8 w-full rounded-md border border-input bg-background px-2 text-sm";
+import { NewAcpSessionDialog } from "./acp-launch-dialog";
 
-export function NewAcpSessionDialog(props: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  initialHarnessId?: string;
-  /** When supplied, receives the newly created session instead of opening a workbench tab. */
-  onCreated?: (detail: SessionDetail) => void;
-  /** Mirrors the in-flight create so the triggering harness row can show it. */
-  onCreatingChange?: (harnessId: string | null) => void;
-}) {
-  const { t } = useTranslation("acp");
-  const acp = useAcpState();
-  const enabledHarnesses = useMemo(
-    () => acp.harnesses.filter((h) => h.enabled),
-    [acp.harnesses],
-  );
-  const recentCwds = useMemo(() => {
-    const seen = new Set<string>();
-    const out: string[] = [];
-    for (const s of acp.sessions) {
-      if (s.cwd && !seen.has(s.cwd)) {
-        seen.add(s.cwd);
-        out.push(s.cwd);
-      }
-      if (out.length >= 5) break;
-    }
-    return out;
-  }, [acp.sessions]);
-
-  const [harnessId, setHarnessId] = useState("");
-  const [title, setTitle] = useState("");
-  const [cwd, setCwd] = useState("");
-  const [additionalDirsText, setAdditionalDirsText] = useState("");
-  const [permissionMode, setPermissionMode] = useState<PermissionMode>("ask");
-  const [attachMcp, setAttachMcp] = useState(true);
-  const [mcpAccess, setMcpAccess] = useState<McpAccessMode>("read_only");
-  const [creating, setCreating] = useState(false);
-
-  useEffect(() => {
-    if (!props.open) return;
-    ensureAcpLoaded();
-    const chosen =
-      enabledHarnesses.find((h) => h.id === props.initialHarnessId) ??
-      enabledHarnesses[0];
-    if (chosen) {
-      setHarnessId(chosen.id);
-      setCwd(chosen.default_cwd ?? "");
-      setPermissionMode(chosen.permission_mode);
-      setAttachMcp(chosen.attach_mcp);
-      setMcpAccess(chosen.mcp_access ?? "read_only");
-    } else {
-      setHarnessId("");
-    }
-    setTitle("");
-    setAdditionalDirsText("");
-  }, [props.open, props.initialHarnessId, enabledHarnesses]);
-
-  const onSelectHarness = (nextId: string) => {
-    setHarnessId(nextId);
-    const target = enabledHarnesses.find((h) => h.id === nextId);
-    if (target) {
-      if (target.default_cwd) setCwd(target.default_cwd);
-      setPermissionMode(target.permission_mode);
-      setAttachMcp(target.attach_mcp);
-      setMcpAccess(target.mcp_access ?? "read_only");
-    }
-  };
-
-  const handleCreate = async () => {
-    if (!harnessId || creating) return;
-    setCreating(true);
-    props.onCreatingChange?.(harnessId);
-    try {
-      const additional_dirs = additionalDirsText
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter(Boolean);
-      const detail = await createAcpSession({
-        harness_id: harnessId,
-        title: title.trim() || undefined,
-        cwd: cwd.trim() || undefined,
-        additional_dirs,
-        permission_mode: permissionMode,
-        attach_mcp: attachMcp,
-        mcp_access: attachMcp ? mcpAccess : "read_only",
-        auto_start: true,
-      });
-      cacheAcpSessionDetail(detail);
-      props.onOpenChange(false);
-      if (props.onCreated) {
-        props.onCreated(detail);
-      } else {
-        openAcpSessionTab(detail.id, detail.title);
-      }
-    } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : String(cause));
-      props.onCreatingChange?.(null);
-    } finally {
-      setCreating(false);
-    }
-  };
-
-  return (
-    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>{t("newSessionDialog.title")}</DialogTitle>
-          <DialogDescription>{t("newSessionDialog.description")}</DialogDescription>
-        </DialogHeader>
-
-        {enabledHarnesses.length === 0 ? (
-          <div className="space-y-3 py-2 text-sm text-muted-foreground">
-            <p>{t("newSessionDialog.noEnabledHarness")}</p>
-            <Button
-              size="sm"
-              onClick={() => {
-                props.onOpenChange(false);
-                openAcpHarnessesTab();
-              }}
-            >
-              {t("sidebar.configureHarness")}
-            </Button>
-          </div>
-        ) : (
-          <div className="grid gap-3 py-1">
-            <label className="grid gap-1">
-              <span className="text-xs font-medium text-muted-foreground">
-                {t("newSessionDialog.harness")}
-              </span>
-              <select
-                className={selectClass}
-                value={harnessId}
-                onChange={(e) => onSelectHarness(e.target.value)}
-              >
-                {enabledHarnesses.map((h) => (
-                  <option key={h.id} value={h.id}>
-                    {h.name} ({h.command})
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="grid gap-1">
-              <span className="text-xs font-medium text-muted-foreground">
-                {t("newSessionDialog.sessionTitle")}
-              </span>
-              <Input
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder={t("newSessionDialog.sessionTitlePlaceholder")}
-                enterKeyHint="next"
-              />
-            </label>
-
-            <div className="grid gap-1">
-              <label className="grid gap-1">
-                <span className="text-xs font-medium text-muted-foreground">
-                  {t("newSessionDialog.cwd")}
-                </span>
-                <Input
-                  value={cwd}
-                  onChange={(e) => setCwd(e.target.value)}
-                  placeholder={t("newSessionDialog.cwdPlaceholder")}
-                  className="font-mono text-xs"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                />
-              </label>
-              {recentCwds.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                  <span className="text-[11px] text-muted-foreground">
-                    {t("newSessionDialog.recentCwds")}:
-                  </span>
-                  {recentCwds.map((dir) => (
-                    <button
-                      key={dir}
-                      type="button"
-                      title={dir}
-                      onClick={() => setCwd(dir)}
-                      className="rounded border bg-muted/50 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
-                    >
-                      {leafName(dir)}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <label className="grid gap-1">
-              <span className="text-xs font-medium text-muted-foreground">
-                {t("newSessionDialog.additionalDirs")}
-              </span>
-              <Textarea
-                rows={2}
-                value={additionalDirsText}
-                onChange={(e) => setAdditionalDirsText(e.target.value)}
-                placeholder={t("newSessionDialog.additionalDirsPlaceholder")}
-                className="font-mono text-xs"
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-              />
-            </label>
-
-            <label className="grid gap-1">
-              <span className="text-xs font-medium text-muted-foreground">
-                {t("newSessionDialog.permissionMode")}
-              </span>
-              <select
-                className={selectClass}
-                value={permissionMode}
-                onChange={(e) => setPermissionMode(e.target.value as PermissionMode)}
-              >
-                <option value="ask">{t("permissions.ask")}</option>
-                <option value="auto_allow_workspace">
-                  {t("permissions.auto_allow_workspace")}
-                </option>
-                <option value="auto_allow_all">{t("permissions.auto_allow_all")}</option>
-              </select>
-            </label>
-
-            <label className="flex items-start gap-2 rounded-md border p-2.5 text-xs">
-              <input
-                type="checkbox"
-                checked={attachMcp}
-                onChange={(e) => setAttachMcp(e.target.checked)}
-                className="mt-0.5 size-4 accent-[var(--primary)]"
-              />
-              <span className="grid gap-0.5">
-                <span className="font-medium text-foreground">
-                  {t("newSessionDialog.attachMcp")}
-                </span>
-                <span className="text-muted-foreground">
-                  {t("newSessionDialog.attachMcpHint")}
-                </span>
-              </span>
-            </label>
-
-            {attachMcp && (
-              <label className="grid gap-1">
-                <span className="text-xs font-medium text-muted-foreground">
-                  {t("mcpAccess.label")}
-                </span>
-                <select
-                  className={selectClass}
-                  value={mcpAccess}
-                  onChange={(e) => setMcpAccess(e.target.value as McpAccessMode)}
-                >
-                  <option value="read_only">{t("mcpAccess.read_only")}</option>
-                  <option value="curate">{t("mcpAccess.curate")}</option>
-                  <option value="full">{t("mcpAccess.full")}</option>
-                </select>
-                <span className="text-[11px] text-muted-foreground">
-                  {t(`mcpAccess.hint.${mcpAccess}`)}
-                </span>
-              </label>
-            )}
-          </div>
-        )}
-
-        <DialogFooter>
-          <Button variant="ghost" onClick={() => props.onOpenChange(false)}>
-            {t("newSessionDialog.cancel")}
-          </Button>
-          {enabledHarnesses.length > 0 && (
-            <Button disabled={!harnessId || creating} onClick={() => void handleCreate()}>
-              {creating ? t("newSessionDialog.creating") : t("newSessionDialog.create")}
-            </Button>
-          )}
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
+export { NewAcpSessionDialog };
 
 export function AcpSidebar(props: { headerEnd?: ReactNode; sessionId?: string | null }) {
   const { t } = useTranslation("acp");

@@ -304,5 +304,15 @@
     "missingNotice": "引用的 Agent（{{path}}）在 agent.db 中不存在或已删除。",
     "reselect": "重新选择",
     "emptyTranscriptReadonly": "暂无对话记录，双击进入编辑模式发送消息"
+  },
+  "acpCell": {
+    "emptyTitle": "为卡片绑定一个外部 Harness 会话",
+    "emptyDescription": "引用已有 ACP 会话继续对话，或选择一个已配置的 Harness 新建会话。",
+    "selectExistingAction": "选择会话",
+    "createNewAction": "新建会话",
+    "currentBadge": "当前"
+  },
+  "citationSuggest": {
+    "aria": "文献建议"
   }
 }

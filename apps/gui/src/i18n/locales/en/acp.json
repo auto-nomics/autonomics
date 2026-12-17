@@ -65,7 +65,7 @@
   },
   "newSessionDialog": {
     "title": "New ACP session",
-    "description": "Choose an external ACP harness and working directory. The session speaks ACP v1 directly to the harness process.",
+    "description": "Pick a harness and start. Type a task to send it as the first message.",
     "harness": "External harness",
     "noEnabledHarness": "No enabled harness found. Configure one in ACP Harnesses first.",
     "sessionTitle": "Session title (optional)",
@@ -80,7 +80,22 @@
     "attachMcpHint": "Automatically inject the local Autonomics HTTP MCP endpoint when supported by the harness.",
     "create": "Create & open",
     "creating": "Creating…",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "searchHarnesses": "Search harnesses…",
+    "launchWith": "Start a session with {{name}}",
+    "noHarnessMatch": "No harness matches your search.",
+    "cwdDefault": "{{dir}}",
+    "promptPlaceholder": "Describe the task to start with (optional)",
+    "promptHint": "Enter starts the session and sends the message. Shift+Enter for a new line.",
+    "startWithPrompt": "Create & send",
+    "mcpOff": "MCP off",
+    "mcpOffDesc": "Do not attach the Autonomics knowledge MCP to this session.",
+    "cwdLeafDefault": "Default folder",
+    "options": {
+      "permission": "Permissions",
+      "mcp": "MCP",
+      "more": "More"
+    }
   },
   "harnesses": {
     "title": "External ACP Harnesses",

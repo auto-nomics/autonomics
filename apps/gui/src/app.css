@@ -840,10 +840,12 @@ body {
 .wiki-image-pending, .wiki-image-error { display: inline-block; padding: .5em; border: 1px dashed var(--border); color: var(--muted-foreground); }
 
 /* ── native CodeMirror 6 wiki Markdown editor ──────────────────────────── */
+/* Always embedded in a canvas cell: the background stays transparent so edit
+   mode paints exactly what the rendered preview paints (the card surface). */
 .wiki-md-editor {
   position: relative;
-  background: var(--background);
-  color: var(--foreground);
+  background: transparent;
+  color: var(--card-foreground, var(--foreground));
 }
 .wiki-editor-toolbar {
   position: relative;
@@ -953,6 +955,25 @@ body {
   height: 15px;
 }
 
+/* Inside a fill pane (maximized card / tiled pane) the editor stretches to the
+   pane's full height, so clicking anywhere below the last line focuses it. */
+:is(.wiki-canvas-node-content, .wiki-tiling-pane-body).is-fill .wiki-md-editor,
+:is(.wiki-canvas-node-content, .wiki-tiling-pane-body).is-fill .wiki-md-editor-document,
+:is(.wiki-canvas-node-content, .wiki-tiling-pane-body).is-fill .wiki-md-editor-surface,
+:is(.wiki-canvas-node-content, .wiki-tiling-pane-body).is-fill .cm-editor {
+  flex: 1 1 0;
+  min-height: 0;
+}
+/* A fill pane carries no padding of its own: the toolbar sits flush with the
+   pane edge and the text column keeps the editor's regular measure. */
+:is(.wiki-canvas-node-content, .wiki-tiling-pane-body).is-fill:has(.wiki-md-editor) {
+  padding: 0;
+}
+/* In an auto-height card the pane already pads the text, so the editor adds no
+   further inset and the first line lines up with the preview. */
+:is(.wiki-canvas-node-content, .wiki-tiling-pane-body):not(.is-fill) .wiki-md-editor .cm-content {
+  padding: 0 0 8px;
+}
 .wiki-md-editor-document {
   flex: 1;
   min-width: 0;
@@ -1026,6 +1047,35 @@ body {
 .wiki-editor-hint-item.is-active {
   background: var(--accent);
   color: var(--accent-foreground);
+}
+/* `[@` literature suggestions: title and authors over the citekey. */
+.wiki-editor-hint--citation {
+  max-width: 420px;
+  max-height: 320px;
+}
+.wiki-editor-hint--citation .wiki-editor-hint-item {
+  gap: 12px;
+  padding: 6px 9px;
+}
+.wiki-editor-hint-main {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-direction: column;
+  line-height: 1.35;
+}
+.wiki-editor-hint-key {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wiki-editor-hint-item.is-active .wiki-editor-hint-key {
+  color: inherit;
 }
 
 /* Live Preview (IR) Typography & Widgets */

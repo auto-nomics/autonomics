@@ -793,7 +793,31 @@ pub struct UpdateSessionRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct PromptRequest {
+    /// Text may be empty when `attachments` is non-empty.
     pub text: String,
+    /// Binary attachments for the prompt. Images go to the harness as a
+    /// native ACP image block when it advertises
+    /// `promptCapabilities.image`; anything else is written under the
+    /// manager's attachment directory and the wire prompt gains a path the
+    /// harness can open with its own tools.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<PromptAttachment>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct PromptAttachment {
+    /// Display name; also the fallback file name (sanitized).
+    pub name: String,
+    pub mime_type: String,
+    /// Raw file bytes, base64-encoded (no data-URL prefix).
+    pub data: String,
+}
+
+impl PromptAttachment {
+    pub fn is_image(&self) -> bool {
+        self.mime_type.starts_with("image/")
+    }
 }
 
 /// Fork an ACP session through a finished assistant response (or the latest finished one).

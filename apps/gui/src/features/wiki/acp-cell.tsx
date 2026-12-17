@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, ArrowLeftRight, ExternalLink, Plug, Plus, Search, Settings2 } from "lucide-react";
+import { AlertTriangle, ArrowLeftRight, ExternalLink, MessageSquareText, Plus, Search, Settings2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
   AcpAgentIcon,
@@ -40,19 +40,20 @@ function AcpSessionPicker({
   saving,
   onPick,
   onCreate,
-  onOpenNewDialog,
+  onCreated,
   onCancel,
 }: {
   currentSessionId?: string;
   saving: boolean;
   onPick: (session: SessionSummary) => void;
   onCreate: (harness: HarnessConfig) => Promise<boolean>;
-  onOpenNewDialog: () => void;
+  onCreated: (created: SessionDetail) => void;
   onCancel: () => void;
 }) {
   const { t } = useTranslation("acp");
   const acp = useAcpState();
   const [creating, setCreating] = useState<string | null>(null);
+  const [showCustom, setShowCustom] = useState(false);
   const enabled = acp.harnesses.filter((harness) => harness.enabled);
   const busy = saving || creating !== null;
 
@@ -67,11 +68,21 @@ function AcpSessionPicker({
   };
 
   return (
-    <div className="flex flex-col gap-2 text-sm" data-acp-cell-picker="">
-      <div className="overflow-hidden rounded-md border bg-background">
-        <Command loop>
+    <div
+      className="flex h-full min-h-0 flex-1 flex-col text-sm"
+      data-acp-cell-picker=""
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          onCancel();
+        }
+      }}
+    >
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden border-b border-border/50">
+        <Command loop className="jump-palette-command flex min-h-0 flex-1 flex-col rounded-none! bg-transparent p-0">
           <CommandInput autoFocus placeholder="搜索现有 ACP 会话，或选择 Harness 快速新建…" />
-          <CommandList className="max-h-64">
+          <CommandList className="min-h-0 flex-1 max-h-none overflow-y-auto px-0 py-1 [scrollbar-gutter:stable]">
             <CommandEmpty>未找到匹配的 ACP 会话或 Harness</CommandEmpty>
             {acp.sessions.length > 0 && (
               <CommandGroup heading="现有 ACP 会话">
@@ -79,15 +90,29 @@ function AcpSessionPicker({
                   <CommandItem
                     key={session.id}
                     disabled={busy}
+                    shape="palette-row"
+                    className="mx-0 gap-2.5 px-2.5 py-2"
                     value={`${sessionLabel(session)} ${session.harness_name} ${session.cwd}`}
                     data-checked={currentSessionId === session.id ? "true" : undefined}
                     onSelect={() => onPick(session)}
                   >
-                    <AgentStatusIcon status={acpAgentStatus(session.status)} />
-                    <span className="truncate font-medium">{sessionLabel(session)}</span>
-                    <span className="min-w-0 truncate pl-2 text-xs text-muted-foreground">
-                      {session.harness_name}
+                    <span className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border/50 bg-muted/35">
+                      <AgentStatusIcon status={acpAgentStatus(session.status)} />
                     </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate font-medium text-foreground">{sessionLabel(session)}</span>
+                        {currentSessionId === session.id && (
+                          <span className="shrink-0 rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                            {t("wiki:acpCell.currentBadge")}
+                          </span>
+                        )}
+                      </div>
+                      <div className="truncate text-[11px] text-muted-foreground/75" title={session.cwd || undefined}>
+                        {session.harness_name}
+                        {session.cwd ? ` · ${session.cwd}` : ""}
+                      </div>
+                    </div>
                     <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">
                       {t(`status.${session.status}`)}
                     </span>
@@ -101,21 +126,24 @@ function AcpSessionPicker({
                   <CommandItem
                     key={harness.id}
                     disabled={busy}
+                    shape="palette-row"
+                    className="mx-0 gap-2.5 px-2.5 py-2"
                     value={`新建 new ${harness.name} ${harness.command}`}
                     onSelect={() => void create(harness)}
                   >
-                    <AcpAgentIcon preset={harness.preset} name={harness.name} variant="inline" custom />
-                    <span className="truncate font-medium">
-                      {creating === harness.id ? `正在启动 ${harness.name}…` : `新建 · ${harness.name}`}
+                    <span className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border/50 bg-muted/35">
+                      <AcpAgentIcon preset={harness.preset} name={harness.name} variant="inline" custom />
                     </span>
-                    {harness.default_cwd && (
-                      <span
-                        title={harness.default_cwd}
-                        className="min-w-0 truncate pl-2 text-xs text-muted-foreground"
-                      >
-                        {harness.default_cwd}
-                      </span>
-                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-medium text-foreground">
+                        {creating === harness.id ? `正在启动 ${harness.name}…` : `新建 · ${harness.name}`}
+                      </div>
+                      {harness.default_cwd && (
+                        <div title={harness.default_cwd} className="truncate text-[11px] text-muted-foreground/75">
+                          {harness.default_cwd}
+                        </div>
+                      )}
+                    </div>
                   </CommandItem>
                 ))}
               </CommandGroup>
@@ -123,24 +151,21 @@ function AcpSessionPicker({
           </CommandList>
         </Command>
       </div>
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5">
-          {enabled.length > 0 ? (
-            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={onOpenNewDialog}>
-              <Plus className="size-3.5" />
-              自定义新建会话…
-            </Button>
-          ) : (
-            <Button type="button" size="sm" variant="outline" onClick={openAcpHarnessesTab}>
-              <Settings2 className="size-3.5" />
-              {t("sidebar.configureHarness")}
-            </Button>
-          )}
-        </div>
-        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onCancel}>
+      <div className="flex shrink-0 items-center justify-between gap-2 pt-2 text-[11px] text-muted-foreground">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={enabled.length > 0 ? () => setShowCustom(true) : openAcpHarnessesTab}
+          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-medium transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
+        >
+          {enabled.length > 0 ? <Plus className="size-3" /> : <Settings2 className="size-3" />}
+          <span>{enabled.length > 0 ? "自定义新建会话…" : t("sidebar.configureHarness")}</span>
+        </button>
+        <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={onCancel}>
           取消
         </Button>
       </div>
+      {showCustom && <NewAcpSessionDialog open onOpenChange={setShowCustom} onCreated={onCreated} />}
     </div>
   );
 }
@@ -168,13 +193,16 @@ export function AcpCell({
   onCancelEdit: () => void;
   onBind: (next: AcpBody) => Promise<boolean>;
 }) {
-  const { t } = useTranslation("acp");
+  const { t } = useTranslation(["acp", "wiki"]);
   const acp = useAcpState();
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [picking, setPicking] = useState(false);
   const [newDialogOpen, setNewDialogOpen] = useState(false);
   const [createError, setCreateError] = useState("");
   const [checkedSessionId, setCheckedSessionId] = useState<string | null>(null);
+  // "New session" on an unbound cell: open the creation dialog once edit mode is active.
+  const [unboundCreate, setUnboundCreate] = useState(false);
+  const [openedCreateDialog, setOpenedCreateDialog] = useState(false);
 
   const sessionId = body?.session_id ?? "";
   const detail = sessionId ? acp.details[sessionId] : undefined;
@@ -203,8 +231,16 @@ export function AcpCell({
     if (!editing) {
       setPicking(false);
       setNewDialogOpen(false);
+      setUnboundCreate(false);
+      setOpenedCreateDialog(false);
     }
   }, [editing]);
+
+  useEffect(() => {
+    if (!editing || !unboundCreate || openedCreateDialog) return;
+    setOpenedCreateDialog(true);
+    setNewDialogOpen(true);
+  }, [editing, unboundCreate, openedCreateDialog]);
 
   // Leave edit mode when clicking outside the cell unless the target lives in
   // an overlay opened by the composer or picker (dialog, popover, select, menu).
@@ -275,12 +311,12 @@ export function AcpCell({
   };
 
   const renderPicker = (cancelAction: () => void) => (
-    <div ref={rootRef} className={fullscreen ? "min-h-0 flex-1 overflow-y-auto p-3" : "p-1"}>
+    <div ref={rootRef} className="flex h-full min-h-0 flex-1 flex-col">
       <AcpSessionPicker
         currentSessionId={sessionId || undefined}
         saving={saving}
         onCancel={cancelAction}
-        onOpenNewDialog={() => setNewDialogOpen(true)}
+        onCreated={bindDetail}
         onPick={(session) =>
           void bind({
             session_id: session.id,
@@ -308,12 +344,38 @@ export function AcpCell({
   if (!body || !sessionId) {
     if (!editing) {
       return (
-        <div className="flex items-center justify-between gap-2 py-1 text-sm">
-          <p className="j-PlaceholderContent m-0">空 ACP cell，双击或点击选择外部 Harness 会话</p>
-          <Button type="button" size="xs" variant="outline" onClick={onStartEdit}>
-            <Plug className="size-3.5" />
-            选择会话
-          </Button>
+        <div
+          ref={rootRef}
+          className="flex h-full min-h-[160px] flex-1 flex-col items-center justify-center gap-3.5 px-4 py-6 text-center"
+          data-acp-cell-empty=""
+        >
+          <div className="flex size-10 items-center justify-center rounded-xl border border-border/60 bg-muted/40 text-muted-foreground">
+            <MessageSquareText className="size-5" />
+          </div>
+          <div className="space-y-1">
+            <p className="m-0 text-sm font-medium text-foreground">{t("wiki:acpCell.emptyTitle")}</p>
+            <p className="m-0 max-w-sm text-xs leading-relaxed text-muted-foreground">
+              {t("wiki:acpCell.emptyDescription")}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <Button type="button" size="sm" variant="default" onClick={onStartEdit}>
+              <Search className="size-3.5" />
+              {t("wiki:acpCell.selectExistingAction")}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setUnboundCreate(true);
+                onStartEdit();
+              }}
+            >
+              <Plus className="size-3.5" />
+              {t("wiki:acpCell.createNewAction")}
+            </Button>
+          </div>
         </div>
       );
     }

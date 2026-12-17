@@ -3,6 +3,7 @@
 // so external harness sessions render through the same message rows, trace
 // grouping and work containers as internal agents.
 import i18next from "i18next";
+import { parseContextMessage } from "@/features/context/context-model";
 import type { ChatItem, CompactionView } from "@/types";
 import type { SessionDetail, SessionForkedFrom, StoredSessionEvent } from "./acp-types";
 
@@ -313,9 +314,25 @@ export function acpMessages(
       ...(ev.turn_id ? { turnId: ev.turn_id } : {}),
     };
     switch (ev.kind) {
-      case "user_prompt":
-        messages.push({ ...base, id: ev.seq * 4, role: "user", text: String(payload.text ?? "") });
+      case "user_prompt": {
+        // The stored text keeps the full context envelope; show its visible
+        // part with one line per attached item, like the internal transcript.
+        const raw = String(payload.text ?? "");
+        const parsed = parseContextMessage(raw);
+        const names = Array.isArray(payload.attachments)
+          ? payload.attachments.filter((name): name is string => typeof name === "string")
+          : [];
+        const attached = [...names, ...(parsed?.resources ?? []).map((item) => item.title)];
+        messages.push({
+          ...base,
+          id: ev.seq * 4,
+          role: "user",
+          text: [parsed?.text ?? raw, ...attached.map((name) => `📎 ${name}`)]
+            .filter(Boolean)
+            .join("\n\n"),
+        });
         break;
+      }
       case "assistant_message":
         messages.push({
           ...base,

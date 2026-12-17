@@ -1,5 +1,6 @@
 import { gatewayRequest } from "@/gateway";
 import type {
+  AcpPromptAttachment,
   AvailableCommand,
   ConfigOption,
   CreateSessionRequest,
@@ -109,8 +110,9 @@ export function forkAcpSession(
 export function sendAcpPrompt(
   id: string,
   text: string,
+  attachments: AcpPromptAttachment[] = [],
 ): Promise<{ turn_id: string; queued?: boolean }> {
-  return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(id)}/prompt`, { text });
+  return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(id)}/prompt`, { text, attachments });
 }
 
 export function cancelAcpTurn(id: string): Promise<void> {

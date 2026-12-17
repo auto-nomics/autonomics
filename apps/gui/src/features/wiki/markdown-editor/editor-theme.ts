@@ -29,6 +29,7 @@ export const wikiEditorBaseTheme = EditorView.theme({
     caretColor: "var(--primary)",
     padding: "16px max(48px, calc((100% - 768px) / 2))",
     minHeight: "220px",
+    flexGrow: "1",
   },
   ".cm-line": {
     padding: "1px 0",
