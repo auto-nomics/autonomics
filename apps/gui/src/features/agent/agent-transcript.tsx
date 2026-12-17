@@ -9,6 +9,7 @@ import {
   ChevronRight,
   Copy,
   GitFork,
+  LoaderCircle,
   Terminal,
   Wrench,
   XCircle,
@@ -391,6 +392,8 @@ export type TranscriptAreaProps = {
   blocks: TranscriptBlock[];
   streamingId: number | null;
   agentWorking: boolean;
+  /** True when paused for human approval/input; suppresses the generic working tail line. */
+  awaitingInput?: boolean;
   display: DisplaySettings;
   expanded: Record<number, boolean>;
   onToggle: (id: number, open: boolean) => void;
@@ -408,6 +411,8 @@ export type TranscriptAreaProps = {
   className?: string;
   viewportClassName?: string;
   contentClassName?: string;
+  /** Optional label for the live tail activity line while waiting for output. */
+  workingLabel?: string;
   /** Extra rows mounted after the last message — decision gates and other
    *  live controls that belong to the tail of the transcript. */
   trailing?: ReactNode;
@@ -419,6 +424,7 @@ export function TranscriptArea({
   blocks,
   streamingId,
   agentWorking,
+  awaitingInput = false,
   display,
   expanded,
   onToggle,
@@ -436,9 +442,23 @@ export function TranscriptArea({
   className,
   viewportClassName,
   contentClassName,
+  workingLabel,
   trailing,
 }: TranscriptAreaProps) {
   const { t } = useTranslation("agent");
+  const lastBlock = blocks[blocks.length - 1];
+  const tailOwnsActivity = (() => {
+    if (!lastBlock) return false;
+    if (!("trace" in lastBlock)) {
+      return Boolean(lastBlock.message.compaction?.running);
+    }
+    const hasTools = lastBlock.trace.some((item) => item.role === "tool");
+    if (!hasTools) return false;
+    const first = lastBlock.trace[0];
+    const hasStreaming = streamingId !== null && lastBlock.trace.some((item) => item.id === streamingId);
+    return hasStreaming || (agentWorking && !first.fromHistory);
+  })();
+  const showTailActivity = agentWorking && !awaitingInput && streamingId === null && !tailOwnsActivity;
   const body = historyLoading ? (
     <TranscriptSkeleton />
   ) : (
@@ -492,8 +512,18 @@ export function TranscriptArea({
           </WorkContainer>
         );
       })}
-      {empty && (
+      {empty && !showTailActivity && (
         <div className="p-6 text-center text-sm text-muted-foreground">{emptyMessage ?? t("transcript.empty")}</div>
+      )}
+      {showTailActivity && (
+        <div
+          data-transcript-activity="true"
+          aria-live="polite"
+          className="flex items-center gap-2 py-1 text-xs text-muted-foreground"
+        >
+          <LoaderCircle aria-hidden className="size-3.5 shrink-0 animate-spin" />
+          <span className="shimmer">{workingLabel || t("work.working")}</span>
+        </div>
       )}
       {trailing}
     </>
@@ -541,6 +571,7 @@ export function AgentTranscript({
   className,
   viewportClassName,
   contentClassName,
+  workingLabel,
   trailing,
 }: {
   messages: ChatItem[];
@@ -554,6 +585,7 @@ export function AgentTranscript({
   className?: string;
   viewportClassName?: string;
   contentClassName?: string;
+  workingLabel?: string;
   trailing?: ReactNode;
 }) {
   const { t } = useTranslation("agent");
@@ -704,6 +736,7 @@ export function AgentTranscript({
         blocks={blocks}
         streamingId={streaming?.id ?? null}
         agentWorking={isAgentWorkingStatus(running)}
+        awaitingInput={running.includes("waiting")}
         display={display}
         expanded={expanded}
         onToggle={toggleExpand}
@@ -720,6 +753,7 @@ export function AgentTranscript({
         autoHeight={autoHeight}
         viewportClassName={viewportClassName}
         contentClassName={contentClassName}
+        workingLabel={workingLabel}
         trailing={trailing}
       />
     </div>

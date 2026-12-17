@@ -26,7 +26,7 @@
  */
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertCircle, ChevronDown, Minimize2 } from "lucide-react";
+import { AlertCircle, ChevronDown, LoaderCircle, Minimize2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatTokenCount } from "@/lib/token-format";
 import type { CompactionView } from "@/types";
@@ -35,22 +35,48 @@ export function CompactionRow({ compaction }: { compaction: CompactionView }) {
   const { t } = useTranslation("agent");
   const [open, setOpen] = useState(false);
   const detailsId = useId();
-  const { running, phase, summary, plan, stats, error } = compaction;
+  const { running, phase, summary, plan, stats, tokens, durationMs, skipped, cancelled, error } = compaction;
   const failed = Boolean(error);
-  const hasDetails = Boolean(plan || summary || stats);
-  const Icon = failed ? AlertCircle : Minimize2;
+  const isSkipped = !failed && !running && !cancelled && Boolean(skipped);
+  const state = failed
+    ? "failed"
+    : running
+      ? "running"
+      : cancelled
+        ? "cancelled"
+        : isSkipped
+          ? "skipped"
+          : "completed";
+  const showDuration = Boolean(
+    !stats && !running && !failed && !cancelled && !isSkipped && typeof durationMs === "number" && durationMs >= 1000,
+  );
+  const hasDetails = Boolean(plan || summary || stats || showDuration);
+  const Icon = failed ? AlertCircle : running ? LoaderCircle : Minimize2;
   const rule = failed ? "to-destructive/40" : "to-foreground/25 dark:to-foreground/15";
   const label = failed
     ? t("compaction.failureReason", { reason: error })
     : running
       ? phase === "Rebuilding" ? t("compaction.rebuilding") : t("compaction.compressing")
-      : t("compaction.done");
+      : cancelled
+        ? t("compaction.cancelled")
+        : isSkipped
+          ? (skipped && skipped.trim().length > 0 ? skipped.trim() : t("compaction.skipped"))
+          : t("compaction.done");
   const sizes = stats && stats.freed_tokens > 0
     ? t("compaction.freed", { tokens: formatTokenCount(stats.freed_tokens) })
-    : null;
+    : tokens && (tokens.before || tokens.after)
+      ? tokens.before && tokens.after
+        ? t("compaction.tokensRange", {
+            before: formatTokenCount(tokens.before),
+            after: formatTokenCount(tokens.after),
+          })
+        : tokens.before
+          ? t("compaction.tokensBefore", { before: formatTokenCount(tokens.before) })
+          : t("compaction.tokensAfter", { after: formatTokenCount(tokens.after!) })
+      : null;
   const content = (
     <>
-      <Icon aria-hidden className="size-3 shrink-0" />
+      <Icon aria-hidden className={cn("size-3 shrink-0", running && "animate-spin")} />
       <span
         aria-live="polite"
         className={cn("min-w-0 break-words", running && "shimmer motion-reduce:shimmer-none")}
@@ -62,7 +88,7 @@ export function CompactionRow({ compaction }: { compaction: CompactionView }) {
   );
 
   return (
-    <section aria-label={t("compaction.ariaLabel")}>
+    <section aria-label={t("compaction.ariaLabel")} data-compaction-state={state}>
       <div
         title={error ?? undefined}
         className={cn(
@@ -98,6 +124,7 @@ export function CompactionRow({ compaction }: { compaction: CompactionView }) {
           {plan && <p>{t("compaction.plan", { head: plan.head_messages, headTokens: plan.head_tokens, tail: plan.tail_messages })}</p>}
           {summary && <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-sans">{summary}</pre>}
           {stats && <p>{t("compaction.stats", { before: stats.messages_before, after: stats.messages_after, freed: stats.freed_tokens, seconds: (stats.duration_ms / 1000).toFixed(1) })}</p>}
+          {showDuration && <p>{t("compaction.duration", { seconds: (durationMs! / 1000).toFixed(1) })}</p>}
         </div>
       )}
     </section>

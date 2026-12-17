@@ -12,23 +12,26 @@ import {
   wikiLinkPreviewExtension,
 } from "@/features/wiki";
 import { cn } from "@/lib/utils";
+import { slashCommandPreviewExtension, type SlashCommandItem } from "./slash-commands";
 
 const externalSyncAnnotation = Annotation.define<boolean>();
 
 export type ComposerEditorHandle = {
   focus: () => void;
   replaceRange: (from: number, to: number, insert: string, caret: number) => void;
+  insertSlashTrigger: () => void;
 };
 
 export type ComposerEditorProps = {
   value: string;
   placeholder: string;
   ariaLabel: string;
+  slashCommands?: SlashCommandItem[];
   onChange: (value: string) => void;
   onSelectionChange: (value: string, selectionStart: number, selectionEnd: number) => void;
   onPasteImages?: (files: File[], pastedText: string) => void;
   onSubmitShortcut: () => void;
-  onWikiKeyDown?: (event: KeyboardEvent) => boolean;
+  onMenuKeyDown?: (event: KeyboardEvent) => boolean;
   className?: string;
 };
 
@@ -47,6 +50,7 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
     const viewRef = useRef<EditorView | null>(null);
     const placeholderCompartmentRef = useRef(new Compartment());
     const attrsCompartmentRef = useRef(new Compartment());
+    const slashCompartmentRef = useRef(new Compartment());
     const emittedQueueRef = useRef<string[]>([]);
     const initialValueRef = useRef(props.value);
     const wikiRevision = useWikiRevision();
@@ -56,14 +60,14 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
       onSelectionChange: props.onSelectionChange,
       onPasteImages: props.onPasteImages,
       onSubmitShortcut: props.onSubmitShortcut,
-      onWikiKeyDown: props.onWikiKeyDown,
+      onMenuKeyDown: props.onMenuKeyDown,
     });
     callbacksRef.current = {
       onChange: props.onChange,
       onSelectionChange: props.onSelectionChange,
       onPasteImages: props.onPasteImages,
       onSubmitShortcut: props.onSubmitShortcut,
-      onWikiKeyDown: props.onWikiKeyDown,
+      onMenuKeyDown: props.onMenuKeyDown,
     };
 
     useImperativeHandle(ref, () => ({
@@ -80,6 +84,22 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
         view.dispatch({
           changes: { from: clampedFrom, to: clampedTo, insert },
           selection: { anchor: clampedCaret },
+          scrollIntoView: true,
+        });
+        view.focus();
+      },
+      insertSlashTrigger() {
+        const view = viewRef.current;
+        if (!view) return;
+        const doc = view.state.doc.toString();
+        const sel = view.state.selection.main;
+        const before = doc.slice(0, sel.from);
+        const needsSpace = before.length > 0 && !/\s$/.test(before);
+        const insert = needsSpace ? " /" : "/";
+        const caret = sel.from + insert.length;
+        view.dispatch({
+          changes: { from: sel.from, to: sel.to, insert },
+          selection: { anchor: caret },
           scrollIntoView: true,
         });
         view.focus();
@@ -105,6 +125,7 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
 
       const placeholderCompartment = placeholderCompartmentRef.current;
       const attrsCompartment = attrsCompartmentRef.current;
+      const slashCompartment = slashCompartmentRef.current;
 
       const state = EditorState.create({
         doc: initialValueRef.current,
@@ -115,6 +136,7 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
           EditorView.lineWrapping,
           placeholderCompartment.of(cmPlaceholder(props.placeholder)),
           attrsCompartment.of(buildContentAttributes(props.ariaLabel, props.placeholder)),
+          slashCompartment.of(slashCommandPreviewExtension(props.slashCommands ?? [])),
           wikiLinkPreviewExtension({ revealBoundary: "inside" }),
           chineseBracketConversionExtension(),
           Prec.highest(
@@ -127,7 +149,7 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
                   callbacksRef.current.onSubmitShortcut();
                   return true;
                 }
-                if (callbacksRef.current.onWikiKeyDown?.(event)) {
+                if (callbacksRef.current.onMenuKeyDown?.(event)) {
                   return true;
                 }
                 return false;
@@ -244,6 +266,17 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
       });
       view.contentDOM.dataset.composerValue = props.value;
     }, [props.value]);
+
+    // Keep slash command decorations synchronized with available commands.
+    useEffect(() => {
+      const view = viewRef.current;
+      if (!view) return;
+      view.dispatch({
+        effects: slashCompartmentRef.current.reconfigure(
+          slashCommandPreviewExtension(props.slashCommands ?? []),
+        ),
+      });
+    }, [props.slashCommands]);
 
     // Refresh wikilink resolved/missing chip styling when wiki entries change.
     useEffect(() => {

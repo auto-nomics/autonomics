@@ -3,7 +3,7 @@
 // so external harness sessions render through the same message rows, trace
 // grouping and work containers as internal agents.
 import i18next from "i18next";
-import type { ChatItem } from "@/types";
+import type { ChatItem, CompactionView } from "@/types";
 import type { SessionDetail, StoredSessionEvent } from "./acp-types";
 
 /** ACP `toolCall.kind` → the agent-side tool name. The name drives the work
@@ -24,11 +24,13 @@ const LAST_ERROR_ID = -3;
 const STREAM_THOUGHT_ID = -2;
 const STREAM_TEXT_ID = -1;
 
-/** Merge successive `tool_call` update events sharing a `toolCallId` into one
- *  chronological entry while keeping every other event intact. */
+/** Merge successive `tool_call` update events sharing a `toolCallId` and
+ *  successive `compaction` lifecycle events sharing a `compaction_id` into
+ *  one chronological entry while keeping every other event intact. */
 export function compactTimeline(events: StoredSessionEvent[]): StoredSessionEvent[] {
   const out: StoredSessionEvent[] = [];
   const toolIndex = new Map<string, number>();
+  const compactionIndex = new Map<string, number>();
 
   for (const ev of events) {
     if (ev.kind === "permission_request" || ev.kind === "plan") {
@@ -45,6 +47,23 @@ export function compactTimeline(events: StoredSessionEvent[]): StoredSessionEven
           continue;
         }
         toolIndex.set(key, out.length);
+      }
+    }
+    if (ev.kind === "compaction") {
+      const rawId = ev.payload?.compaction_id;
+      const key =
+        typeof rawId === "string" && rawId.length > 0
+          ? rawId
+          : ev.turn_id
+            ? `turn:${ev.turn_id}`
+            : null;
+      if (key) {
+        const existingIdx = compactionIndex.get(key);
+        if (existingIdx !== undefined) {
+          out[existingIdx] = ev;
+          continue;
+        }
+        compactionIndex.set(key, out.length);
       }
     }
     out.push(ev);
@@ -168,16 +187,77 @@ export function acpAgentStatus(status: SessionDetail["status"]): string {
   }
 }
 
+function compactionViewFromEvent(
+  ev: StoredSessionEvent,
+  options: { settledTurns: ReadonlySet<string>; sessionTerminal: boolean },
+): CompactionView {
+  const payload = (ev.payload ?? {}) as Record<string, unknown>;
+  const status = typeof payload.status === "string" ? payload.status : "completed";
+  const staleRunning =
+    status === "running" &&
+    (options.sessionTerminal || (Boolean(ev.turn_id) && options.settledTurns.has(ev.turn_id!)));
+  const running = status === "running" && !staleRunning;
+  const cancelled = status === "cancelled";
+  const skipped =
+    status === "skipped"
+      ? typeof payload.detail === "string" && payload.detail.trim()
+        ? payload.detail.trim()
+        : i18next.t("agent:compaction.skipped")
+      : null;
+  const error =
+    status === "failed"
+      ? typeof payload.error === "string" && payload.error.trim()
+        ? payload.error.trim()
+        : "Compaction failed"
+      : null;
+  const before =
+    typeof payload.tokens_before === "number" && Number.isFinite(payload.tokens_before)
+      ? payload.tokens_before
+      : undefined;
+  const after =
+    typeof payload.tokens_after === "number" && Number.isFinite(payload.tokens_after)
+      ? payload.tokens_after
+      : undefined;
+  const durationMs =
+    typeof payload.duration_ms === "number" && Number.isFinite(payload.duration_ms)
+      ? payload.duration_ms
+      : null;
+  const summary = typeof payload.summary === "string" ? payload.summary : "";
+  return {
+    running,
+    phase: null,
+    summary,
+    plan: null,
+    stats: null,
+    tokens: before !== undefined || after !== undefined ? { before, after } : null,
+    durationMs,
+    skipped,
+    cancelled,
+    error,
+  };
+}
+
 export function acpMessages(
   events: StoredSessionEvent[],
   stream: { text: string; thought: string; startedAt?: number } | undefined,
   options?: {
+    sessionStatus?: SessionDetail["status"];
     lastError?: string | null;
     localErrors?: readonly { id: number; message: string; time: number; afterSeq: number }[];
   },
 ): { messages: ChatItem[]; streaming: ChatItem | null } {
   const messages: ChatItem[] = [];
   const localErrors = options?.localErrors ?? [];
+  const settledTurns = new Set<string>();
+  for (const ev of events) {
+    if ((ev.kind === "turn_end" || ev.kind === "error") && ev.turn_id) {
+      settledTurns.add(ev.turn_id);
+    }
+  }
+  const sessionTerminal =
+    options?.sessionStatus === "idle" ||
+    options?.sessionStatus === "stopped" ||
+    options?.sessionStatus === "error";
   let localIdx = 0;
 
   const pushLocalError = (err: { id: number; message: string; time: number }) => {
@@ -208,6 +288,15 @@ export function acpMessages(
         break;
       case "tool_call":
         messages.push(...toolCallItems(ev));
+        break;
+      case "compaction":
+        messages.push({
+          ...base,
+          id: ev.seq * 4,
+          role: "status",
+          text: "",
+          compaction: compactionViewFromEvent(ev, { settledTurns, sessionTerminal }),
+        });
         break;
       case "permission_resolved": {
         const decision = payload.decision as { outcome?: string; option_id?: string } | undefined;

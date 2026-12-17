@@ -43,10 +43,11 @@ use crate::presets::{
     resolve_executable,
 };
 use crate::protocol::{
-    ParsedSessionUpdate, PermissionWireWrite, build_initialize_params, evaluate_auto_permission,
-    filter_mcp_servers_for_capabilities, format_permission_result, is_auth_required_error,
-    parse_config_options, parse_initialize_result, parse_permission_request, parse_session_setup,
-    parse_session_update, resolve_permission_wire_write,
+    CompactionUpdate, ParsedSessionUpdate, PermissionWireWrite, build_initialize_params,
+    evaluate_auto_permission, filter_mcp_servers_for_capabilities, format_permission_result,
+    is_auth_required_error, parse_config_options, parse_initialize_result,
+    parse_permission_request, parse_session_setup, parse_session_update,
+    resolve_permission_wire_write,
 };
 use crate::registry::AcpRegistryClient;
 use crate::skills::discovery::{SkillScanRequest, scan_skills_with, scanned_commands};
@@ -140,6 +141,51 @@ pub struct TrackedTurn {
     pub outcome: oneshot::Receiver<TurnOutcome>,
 }
 
+struct ActiveCompaction {
+    id: String,
+    turn_id: Option<String>,
+    started_at: i64,
+    manual: bool,
+    reply: String,
+    summary: String,
+    started_id: Option<String>,
+    cancelled_id: Option<String>,
+    error: Option<String>,
+    usage_reported: bool,
+}
+
+impl ActiveCompaction {
+    fn manual(turn_id: String, started_at: i64) -> Self {
+        Self {
+            id: format!("compaction:{turn_id}"),
+            turn_id: Some(turn_id),
+            started_at,
+            manual: true,
+            reply: String::new(),
+            summary: String::new(),
+            started_id: None,
+            cancelled_id: None,
+            error: None,
+            usage_reported: false,
+        }
+    }
+
+    fn auto(id: String, turn_id: Option<String>, started_at: i64) -> Self {
+        Self {
+            id,
+            turn_id,
+            started_at,
+            manual: false,
+            reply: String::new(),
+            summary: String::new(),
+            started_id: None,
+            cancelled_id: None,
+            error: None,
+            usage_reported: false,
+        }
+    }
+}
+
 struct ActiveTurn {
     turn_id: String,
     cancel: CancellationToken,
@@ -168,6 +214,7 @@ struct LiveSessionState {
     usage: Option<UsageInfo>,
     pending_permissions: HashMap<String, PendingPermissionEntry>,
     active_turn: Option<ActiveTurn>,
+    compaction: Option<ActiveCompaction>,
     queued_turns: VecDeque<QueuedTurn>,
     last_error: Option<String>,
     assistant_buf: String,
@@ -995,7 +1042,8 @@ impl AcpManager {
         let turn_id = uuid::Uuid::new_v4().to_string();
         let cancel = CancellationToken::new();
 
-        let queued_snapshot = {
+        let is_compact = crate::dialect::is_compact_prompt(&text);
+        let (queued_snapshot, started_compaction_id) = {
             let mut st = live.state.lock().await;
             if st.active_turn.is_some() {
                 if !queue_if_busy {
@@ -1008,7 +1056,7 @@ impl AcpManager {
                     text: text.clone(),
                     created_at: now_ms(),
                 });
-                Some(st.queued_prompts_snapshot())
+                (Some(st.queued_prompts_snapshot()), None)
             } else {
                 st.active_turn = Some(ActiveTurn {
                     turn_id: turn_id.clone(),
@@ -1018,12 +1066,20 @@ impl AcpManager {
                     assistant_segments: Vec::new(),
                     tool_call_order: Vec::new(),
                 });
+                let compaction_id = if is_compact {
+                    let entry = ActiveCompaction::manual(turn_id.clone(), now_ms());
+                    let id = entry.id.clone();
+                    st.compaction = Some(entry);
+                    Some(id)
+                } else {
+                    None
+                };
                 st.status = SessionStatus::Running;
                 st.last_error = None;
                 st.assistant_buf.clear();
                 st.thought_buf.clear();
                 st.tool_calls.clear();
-                None
+                (None, compaction_id)
             }
         };
 
@@ -1055,6 +1111,7 @@ impl AcpManager {
             Err(err) => {
                 let mut st = live.state.lock().await;
                 st.active_turn = None;
+                st.compaction = None;
                 st.status = SessionStatus::Idle;
                 return Err(err);
             }
@@ -1063,6 +1120,18 @@ impl AcpManager {
             session_id: session_id.to_string(),
             event: prompt_event,
         });
+        if let Some(compaction_id) = started_compaction_id {
+            self.emit_compaction_event(
+                session_id,
+                Some(&turn_id),
+                json!({
+                    "compaction_id": compaction_id,
+                    "status": "running",
+                    "manual": true,
+                }),
+            )
+            .await;
+        }
         self.emit_session_summary(session_id).await;
 
         let manager = Arc::clone(self);
@@ -1144,11 +1213,20 @@ impl AcpManager {
                 }
             };
 
-            let (outcome_tx, outcome, next_queued, queued_update) = {
+            let (outcome_tx, outcome, settled_compaction, next_queued, queued_update) = {
                 let mut st = live.state.lock().await;
                 let active = st.active_turn.take();
+                let settled_compaction = if st
+                    .compaction
+                    .as_ref()
+                    .is_some_and(|c| c.turn_id.as_deref() == Some(turn_id.as_str()))
+                {
+                    st.compaction.take()
+                } else {
+                    None
+                };
 
-                let (outcome_tx, assistant_text, tool_call_order) = match active {
+                let (outcome_tx, mut assistant_text, tool_call_order) = match active {
                     Some(turn) => (
                         turn.outcome_tx,
                         turn.assistant_segments.join("\n\n"),
@@ -1156,6 +1234,12 @@ impl AcpManager {
                     ),
                     None => (None, String::new(), Vec::new()),
                 };
+                if assistant_text.is_empty()
+                    && let Some(comp) = &settled_compaction
+                    && !comp.reply.trim().is_empty()
+                {
+                    assistant_text = comp.reply.trim().to_string();
+                }
                 let mut tool_calls = Vec::with_capacity(st.tool_calls.len());
                 let mut seen_ids = HashSet::new();
                 let mut touched_paths = Vec::new();
@@ -1203,6 +1287,14 @@ impl AcpManager {
                     && let Some(next) = st.queued_turns.pop_front()
                 {
                     let next_cancel = CancellationToken::new();
+                    let next_compact_id = if crate::dialect::is_compact_prompt(&next.text) {
+                        let entry = ActiveCompaction::manual(next.turn_id.clone(), now_ms());
+                        let id = entry.id.clone();
+                        st.compaction = Some(entry);
+                        Some(id)
+                    } else {
+                        None
+                    };
                     st.active_turn = Some(ActiveTurn {
                         turn_id: next.turn_id.clone(),
                         cancel: next_cancel.clone(),
@@ -1220,7 +1312,8 @@ impl AcpManager {
                     (
                         outcome_tx,
                         outcome,
-                        Some((next, next_cancel)),
+                        settled_compaction,
+                        Some((next, next_cancel, next_compact_id)),
                         Some(snapshot),
                     )
                 } else {
@@ -1232,9 +1325,21 @@ impl AcpManager {
                         st.queued_turns.clear();
                         Some(Vec::new())
                     };
-                    (outcome_tx, outcome, None, cleared)
+                    (outcome_tx, outcome, settled_compaction, None, cleared)
                 }
             };
+
+            if let Some(compaction) = settled_compaction {
+                self.settle_compaction(
+                    &live,
+                    &session_id,
+                    &turn_id,
+                    compaction,
+                    &stop_reason,
+                    error_msg.as_deref(),
+                )
+                .await;
+            }
 
             if let Some(err_text) = &error_msg {
                 self.append_session_error(&session_id, Some(&turn_id), err_text)
@@ -1274,7 +1379,7 @@ impl AcpManager {
                 });
             }
 
-            if let Some((next_turn, next_cancel)) = next_queued {
+            if let Some((next_turn, next_cancel, next_compact_id)) = next_queued {
                 match self
                     .storage
                     .append_event(
@@ -1296,6 +1401,7 @@ impl AcpManager {
                         let cleared = {
                             let mut st = live.state.lock().await;
                             st.active_turn = None;
+                            st.compaction = None;
                             st.status = SessionStatus::Error;
                             st.last_error = Some(msg.clone());
                             if st.queued_turns.is_empty() {
@@ -1318,6 +1424,18 @@ impl AcpManager {
                         self.emit_session_summary(&session_id).await;
                         break;
                     }
+                }
+                if let Some(compaction_id) = next_compact_id {
+                    self.emit_compaction_event(
+                        &session_id,
+                        Some(&next_turn.turn_id),
+                        json!({
+                            "compaction_id": compaction_id,
+                            "status": "running",
+                            "manual": true,
+                        }),
+                    )
+                    .await;
                 }
                 self.emit_session_summary(&session_id).await;
                 wire_text = Self::prepare_wire_text(&live, &next_turn.text).await;
@@ -2800,6 +2918,7 @@ impl AcpManager {
                 usage: None,
                 pending_permissions: HashMap::new(),
                 active_turn: None,
+                compaction: None,
                 queued_turns: VecDeque::new(),
                 last_error: None,
                 assistant_buf: String::new(),
@@ -3018,9 +3137,21 @@ impl AcpManager {
                 let Some(turn_id) = turn_id else {
                     return;
                 };
-                {
+                let absorbed = {
                     let mut st = live.state.lock().await;
-                    st.assistant_buf.push_str(&text);
+                    if let Some(comp) = &mut st.compaction
+                        && comp.manual
+                        && comp.turn_id.as_deref() == Some(turn_id.as_str())
+                    {
+                        comp.reply.push_str(&text);
+                        true
+                    } else {
+                        st.assistant_buf.push_str(&text);
+                        false
+                    }
+                };
+                if absorbed {
+                    return;
                 }
                 self.emit(AcpGatewayEvent::MessageChunk {
                     session_id: live.session_id.clone(),
@@ -3035,9 +3166,20 @@ impl AcpManager {
                 let Some(turn_id) = turn_id else {
                     return;
                 };
-                {
+                let absorbed = {
                     let mut st = live.state.lock().await;
-                    st.thought_buf.push_str(&text);
+                    if let Some(comp) = &st.compaction
+                        && comp.manual
+                        && comp.turn_id.as_deref() == Some(turn_id.as_str())
+                    {
+                        true
+                    } else {
+                        st.thought_buf.push_str(&text);
+                        false
+                    }
+                };
+                if absorbed {
+                    return;
                 }
                 self.emit(AcpGatewayEvent::ThoughtChunk {
                     session_id: live.session_id.clone(),
@@ -3207,22 +3349,65 @@ impl AcpManager {
                 });
             }
             ParsedSessionUpdate::UsageUpdate(usage) => {
-                {
+                let stale = {
                     let mut st = live.state.lock().await;
-                    st.usage = Some(usage.clone());
+                    let in_manual_compaction = st.compaction.as_ref().is_some_and(|c| {
+                        c.manual
+                            && turn_id
+                                .as_deref()
+                                .is_some_and(|tid| c.turn_id.as_deref() == Some(tid))
+                    });
+                    if in_manual_compaction
+                        && crate::dialect::compaction_usage_is_stale(live.harness_preset.as_deref())
+                    {
+                        true
+                    } else {
+                        if let Some(comp) = &mut st.compaction
+                            && in_manual_compaction
+                        {
+                            comp.usage_reported = true;
+                        }
+                        st.usage = Some(usage.clone());
+                        false
+                    }
+                };
+                if !stale {
+                    self.emit(AcpGatewayEvent::UsageUpdated {
+                        session_id: live.session_id.clone(),
+                        usage,
+                    });
                 }
-                self.emit(AcpGatewayEvent::UsageUpdated {
-                    session_id: live.session_id.clone(),
-                    usage,
-                });
             }
-            ParsedSessionUpdate::SessionInfoUpdate { title } => {
+            ParsedSessionUpdate::CompactionUpdate(update) => {
+                if !suppress_replay {
+                    self.handle_compaction_update(live, turn_id.as_deref(), update)
+                        .await;
+                }
+            }
+            ParsedSessionUpdate::CompactionSummaryChunk(text) => {
+                if !suppress_replay && !text.is_empty() {
+                    let mut st = live.state.lock().await;
+                    if let Some(comp) = &mut st.compaction {
+                        comp.summary.push_str(&text);
+                    }
+                }
+            }
+            ParsedSessionUpdate::SessionInfoUpdate { title, meta } => {
                 if let Some(title) = title {
                     let _ = self
                         .storage
                         .update_session_title(&live.session_id, &title)
                         .await;
                     self.emit_session_summary(&live.session_id).await;
+                }
+                if !suppress_replay
+                    && let Some(compaction_update) = crate::dialect::dialect_compaction_update(
+                        live.harness_preset.as_deref(),
+                        meta.as_ref(),
+                    )
+                {
+                    self.handle_compaction_update(live, turn_id.as_deref(), compaction_update)
+                        .await;
                 }
             }
             ParsedSessionUpdate::Other { kind, raw } => {
@@ -3459,6 +3644,244 @@ impl AcpManager {
             self.emit(AcpGatewayEvent::SessionEvent {
                 session_id: live.session_id.clone(),
                 event: ev,
+            });
+        }
+    }
+
+    async fn emit_compaction_event(&self, session_id: &str, turn_id: Option<&str>, payload: Value) {
+        if let Ok(ev) = self
+            .storage
+            .append_event(session_id, turn_id, "compaction", &payload)
+            .await
+        {
+            self.emit(AcpGatewayEvent::SessionEvent {
+                session_id: session_id.to_string(),
+                event: ev,
+            });
+        }
+    }
+
+    async fn handle_compaction_update(
+        &self,
+        live: &Arc<LiveSession>,
+        turn_id: Option<&str>,
+        update: CompactionUpdate,
+    ) {
+        enum Action {
+            None,
+            StartAuto {
+                compaction_id: String,
+            },
+            FinishAuto {
+                compaction_id: String,
+                status: String,
+                summary: Option<String>,
+                error: Option<String>,
+                duration_ms: u64,
+            },
+        }
+
+        let action = {
+            let mut st = live.state.lock().await;
+            if let Some(comp) = &mut st.compaction
+                && comp.manual
+            {
+                match update.status.as_str() {
+                    "in_progress" => {
+                        if update.compaction_id.is_some() {
+                            comp.started_id = update.compaction_id;
+                        }
+                    }
+                    "cancelled" => {
+                        comp.cancelled_id =
+                            update.compaction_id.or_else(|| comp.started_id.clone());
+                    }
+                    "failed" if comp.error.is_none() => {
+                        comp.error = update
+                            .error
+                            .or_else(|| Some("compaction failed".to_string()));
+                    }
+                    _ => {}
+                }
+                Action::None
+            } else {
+                match update.status.as_str() {
+                    "in_progress" => {
+                        let id = update
+                            .compaction_id
+                            .unwrap_or_else(|| format!("compaction:auto:{}", now_ms()));
+                        let already_same = st.compaction.as_ref().is_some_and(|c| c.id == id);
+                        if already_same {
+                            Action::None
+                        } else {
+                            st.compaction = Some(ActiveCompaction::auto(
+                                id.clone(),
+                                turn_id.map(ToOwned::to_owned),
+                                now_ms(),
+                            ));
+                            Action::StartAuto { compaction_id: id }
+                        }
+                    }
+                    "completed" | "cancelled" | "failed" => {
+                        let taken = st.compaction.take();
+                        let (compaction_id, summary, duration_ms) = match taken {
+                            Some(comp) => {
+                                let elapsed =
+                                    now_ms().saturating_sub(comp.started_at).max(0) as u64;
+                                let summary = (!comp.summary.trim().is_empty())
+                                    .then(|| comp.summary.trim().to_string());
+                                (comp.id, summary, elapsed)
+                            }
+                            None => (
+                                update
+                                    .compaction_id
+                                    .unwrap_or_else(|| format!("compaction:auto:{}", now_ms())),
+                                None,
+                                0,
+                            ),
+                        };
+                        Action::FinishAuto {
+                            compaction_id,
+                            status: update.status,
+                            summary,
+                            error: update.error,
+                            duration_ms,
+                        }
+                    }
+                    _ => Action::None,
+                }
+            }
+        };
+
+        match action {
+            Action::None => {}
+            Action::StartAuto { compaction_id } => {
+                self.flush_text_buffers(live, turn_id).await;
+                self.emit_compaction_event(
+                    &live.session_id,
+                    turn_id,
+                    json!({
+                        "compaction_id": compaction_id,
+                        "status": "running",
+                        "manual": false,
+                    }),
+                )
+                .await;
+            }
+            Action::FinishAuto {
+                compaction_id,
+                status,
+                summary,
+                error,
+                duration_ms,
+            } => {
+                let mut payload = json!({
+                    "compaction_id": compaction_id,
+                    "status": status,
+                    "manual": false,
+                    "duration_ms": duration_ms,
+                });
+                if let Some(summary) = summary {
+                    payload["summary"] = Value::String(summary);
+                }
+                if let Some(error) = error {
+                    payload["error"] = Value::String(error);
+                }
+                self.emit_compaction_event(&live.session_id, turn_id, payload)
+                    .await;
+            }
+        }
+    }
+
+    async fn settle_compaction(
+        &self,
+        live: &Arc<LiveSession>,
+        session_id: &str,
+        turn_id: &str,
+        compaction: ActiveCompaction,
+        stop_reason: &str,
+        error_msg: Option<&str>,
+    ) {
+        let preset = live.harness_preset.as_deref();
+        let duration_ms = now_ms().saturating_sub(compaction.started_at).max(0) as u64;
+        let cancelled = stop_reason == "cancelled"
+            || (compaction.cancelled_id.is_some()
+                && compaction.cancelled_id == compaction.started_id);
+
+        let mut payload = json!({
+            "compaction_id": compaction.id,
+            "manual": compaction.manual,
+            "duration_ms": duration_ms,
+        });
+
+        let mut refreshed_tokens_after: Option<u64> = None;
+
+        if let Some(err) = error_msg {
+            payload["status"] = Value::String("failed".to_string());
+            payload["error"] = Value::String(err.to_string());
+        } else if cancelled {
+            payload["status"] = Value::String("cancelled".to_string());
+        } else if let Some(err) = compaction.error {
+            payload["status"] = Value::String("failed".to_string());
+            payload["error"] = Value::String(err);
+        } else if let Some(verdict) =
+            crate::dialect::classify_compaction_reply(preset, &compaction.reply)
+        {
+            match verdict {
+                crate::dialect::CompactionReplyVerdict::Skipped { detail } => {
+                    payload["status"] = Value::String("skipped".to_string());
+                    payload["detail"] = Value::String(detail);
+                }
+                crate::dialect::CompactionReplyVerdict::Failed { detail } => {
+                    payload["status"] = Value::String("failed".to_string());
+                    payload["error"] = Value::String(detail);
+                }
+            }
+        } else if stop_reason != "end_turn" {
+            payload["status"] = Value::String("failed".to_string());
+            payload["error"] = Value::String(stop_reason.to_string());
+        } else {
+            payload["status"] = Value::String("completed".to_string());
+            let tokens = crate::dialect::parse_compaction_reply_tokens(preset, &compaction.reply);
+            if let Some((before, after)) = tokens {
+                payload["tokens_before"] = json!(before);
+                payload["tokens_after"] = json!(after);
+                if !compaction.usage_reported {
+                    refreshed_tokens_after = Some(after);
+                }
+            }
+            let summary = if !compaction.summary.trim().is_empty() {
+                Some(compaction.summary.trim().to_string())
+            } else if tokens.is_none() && !compaction.reply.trim().is_empty() {
+                Some(compaction.reply.trim().to_string())
+            } else {
+                None
+            };
+            if let Some(summary) = summary {
+                payload["summary"] = Value::String(summary);
+            }
+        }
+
+        self.emit_compaction_event(session_id, Some(turn_id), payload)
+            .await;
+
+        if let Some(after) = refreshed_tokens_after {
+            let updated_usage = {
+                let mut st = live.state.lock().await;
+                let mut next = st.usage.clone().unwrap_or(UsageInfo {
+                    used: None,
+                    size: None,
+                    cost_amount: None,
+                    cost_currency: None,
+                    raw: json!({}),
+                });
+                next.used = Some(after);
+                st.usage = Some(next.clone());
+                next
+            };
+            self.emit(AcpGatewayEvent::UsageUpdated {
+                session_id: session_id.to_string(),
+                usage: updated_usage,
             });
         }
     }
@@ -4874,6 +5297,185 @@ done
             .expect("live turn should finish")
             .unwrap();
         assert_eq!(outcome.assistant_text, "Fresh reply");
+
+        manager.stop_session(&sid).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn compact_turn_tracks_running_state_absorbs_reply_and_handles_auto_compaction() {
+        let dir = tempfile::tempdir().unwrap();
+        let script_path = dir.path().join("mock-compact.sh");
+        let script = r#"#!/bin/sh
+while IFS= read -r line; do
+    case "$line" in
+        *'"method":"initialize"'*)
+            id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+            printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentInfo":{"name":"MockAgy","version":"1.0"},"agentCapabilities":{"mcpCapabilities":{"http":true,"sse":false}},"authMethods":[]}}\n' "$id"
+            ;;
+        *'"method":"session/new"'*)
+            id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+            printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"ext-cmp"}}\n' "$id"
+            ;;
+        *'"method":"session/prompt"'*)
+            id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+            case "$line" in
+                *'/compact'*)
+                    # Emit stale pre-compaction usage (should be dropped on antigravity)
+                    printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-cmp","update":{"sessionUpdate":"usage_update","used":99999,"size":100000}}}\n'
+                    # Emit noisy thought + OMP-style token completion reply (absorbed into compaction row)
+                    printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-cmp","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"internal compact thought"}}}}\n'
+                    printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-cmp","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Compaction complete. Tokens: 32639 -> 17109 (saved 15530)."}}}}\n'
+                    printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+                    ;;
+                *'trigger-auto'*)
+                    printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-cmp","update":{"sessionUpdate":"compaction_update","compactionId":"auto-1","status":"in_progress"}}}\n'
+                    printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-cmp","update":{"sessionUpdate":"compaction_summary_chunk","content":{"type":"text","text":"Auto summary."}}}}\n'
+                    printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-cmp","update":{"sessionUpdate":"compaction_update","compactionId":"auto-1","status":"completed"}}}\n'
+                    printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-cmp","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"After auto compact"}}}}\n'
+                    printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+                    ;;
+            esac
+            ;;
+    esac
+done
+"#;
+        std::fs::write(&script_path, script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        let storage = AcpStorage::open_in_memory().await.unwrap();
+        let manager = AcpManager::new(storage, dir.path().to_path_buf(), None)
+            .await
+            .unwrap();
+        let harness = manager
+            .create_harness(&HarnessInput {
+                name: "Antigravity".into(),
+                preset: Some("antigravity".into()),
+                command: script_path.display().to_string(),
+                args: vec![],
+                env: BTreeMap::new(),
+                env_remove: vec![],
+                default_cwd: Some(dir.path().display().to_string()),
+                auth_method: None,
+                permission_mode: PermissionMode::Ask,
+                description: None,
+                tags: vec![],
+                attach_mcp: false,
+                mcp_access: McpAccessMode::ReadOnly,
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        let created = manager
+            .create_session(CreateSessionRequest {
+                harness_id: harness.id,
+                title: Some("Compaction Test".into()),
+                cwd: Some(dir.path().display().to_string()),
+                additional_dirs: vec![],
+                permission_mode: None,
+                attach_mcp: Some(false),
+                mcp_access: None,
+                created_by_agent: None,
+                wiki_entry_id: None,
+                linked_skill_roots: vec![],
+                standing_instructions: None,
+                auto_start: true,
+            })
+            .await
+            .unwrap();
+        let sid = created.summary.id;
+        let mut rx = manager.subscribe();
+
+        // 1. Manual `/compact` emits running -> completed compaction events,
+        // absorbs chunks, filters stale antigravity usage, and refreshes usage from token reply.
+        let tracked = manager
+            .send_prompt_tracked(&sid, "/compact".into())
+            .await
+            .unwrap();
+        let outcome = tokio::time::timeout(Duration::from_secs(5), tracked.outcome)
+            .await
+            .expect("compact turn should finish")
+            .unwrap();
+        assert_eq!(outcome.stop_reason, "end_turn");
+
+        let mut streamed_during_compact = 0usize;
+        let mut live_compaction_statuses = Vec::new();
+        while let Ok(ev) = rx.try_recv() {
+            match ev {
+                AcpGatewayEvent::MessageChunk { session_id, .. }
+                | AcpGatewayEvent::ThoughtChunk { session_id, .. }
+                    if session_id == sid =>
+                {
+                    streamed_during_compact += 1;
+                }
+                AcpGatewayEvent::SessionEvent { session_id, event }
+                    if session_id == sid && event.kind == "compaction" =>
+                {
+                    if let Some(status) = event.payload.get("status").and_then(Value::as_str) {
+                        live_compaction_statuses.push(status.to_string());
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(
+            streamed_during_compact, 0,
+            "manual compact must absorb noisy chunks"
+        );
+        assert_eq!(live_compaction_statuses, vec!["running", "completed"]);
+
+        let detail = manager.get_session(&sid).await.unwrap();
+        assert_eq!(
+            detail.usage.as_ref().and_then(|u| u.used),
+            Some(17109),
+            "stale 99999 usage must be dropped and replaced by parsed tokens_after"
+        );
+        let compaction_events: Vec<_> = detail
+            .events
+            .iter()
+            .filter(|e| e.kind == "compaction")
+            .collect();
+        assert_eq!(compaction_events.len(), 2);
+        assert_eq!(compaction_events[0].payload["status"], "running");
+        assert_eq!(compaction_events[1].payload["status"], "completed");
+        assert_eq!(compaction_events[1].payload["tokens_before"], 32639);
+        assert_eq!(compaction_events[1].payload["tokens_after"], 17109);
+        assert_eq!(
+            compaction_events[0].payload["compaction_id"],
+            compaction_events[1].payload["compaction_id"]
+        );
+        assert!(
+            detail
+                .events
+                .iter()
+                .all(|e| e.kind != "assistant_message" && e.kind != "thought"),
+            "manual compact must not persist absorbed assistant/thought rows"
+        );
+
+        // 2. Auto-compaction during a regular turn via `compaction_update` + `compaction_summary_chunk`.
+        let tracked2 = manager
+            .send_prompt_tracked(&sid, "trigger-auto".into())
+            .await
+            .unwrap();
+        let outcome2 = tokio::time::timeout(Duration::from_secs(5), tracked2.outcome)
+            .await
+            .expect("auto compact turn should finish")
+            .unwrap();
+        assert_eq!(outcome2.assistant_text, "After auto compact");
+
+        let detail2 = manager.get_session(&sid).await.unwrap();
+        let auto_events: Vec<_> = detail2
+            .events
+            .iter()
+            .filter(|e| e.kind == "compaction" && e.payload["compaction_id"] == "auto-1")
+            .collect();
+        assert_eq!(auto_events.len(), 2);
+        assert_eq!(auto_events[0].payload["status"], "running");
+        assert_eq!(auto_events[1].payload["status"], "completed");
+        assert_eq!(auto_events[1].payload["summary"], "Auto summary.");
 
         manager.stop_session(&sid).await.unwrap();
     }

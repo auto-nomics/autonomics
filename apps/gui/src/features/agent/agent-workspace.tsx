@@ -41,6 +41,8 @@ import {
   type TranscriptAreaProps,
 } from "./agent-transcript";
 import { AgentComposer } from "./composer";
+import { openAgentDialog } from "./dialogs";
+import type { SlashCommandItem } from "./slash-commands";
 import { isAgentWorkingStatus } from "./work-container";
 
 /** The workspace renders through a portal into the active agent editor
@@ -131,6 +133,40 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
         {hasBasketResources && <ContextBasket />}
       </>
     ) : undefined;
+  const workspaceSlashCommands = useMemo<SlashCommandItem[]>(
+    () => [
+      {
+        name: "history",
+        kind: "command",
+        description: t("dialogs.cmdHistory"),
+        builtin: true,
+        onRun: () => openAgentDialog("history"),
+      },
+      {
+        name: "copy",
+        kind: "command",
+        description: t("dialogs.cmdCopy"),
+        builtin: true,
+        onRun: () => openAgentDialog("copy"),
+      },
+      {
+        name: "new",
+        kind: "command",
+        description: t("picker.newAgent"),
+        builtin: true,
+        onRun: () => props.onSpawn(),
+      },
+      {
+        name: "resume",
+        kind: "command",
+        description: t("dialogs.cmdResume"),
+        builtin: true,
+        onRun: () => openAgentDialog("resume"),
+      },
+    ],
+    [props.onSpawn, t],
+  );
+
   const sendMessage = async () => {
     const resources = basket?.resources ?? [];
     if (await props.onSendMessage(serializeContext(resources))) basket?.clearSent(resources);
@@ -536,6 +572,7 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
             onSend={sendMessage}
             onCancel={props.onCancel}
             onCompact={props.onCompact}
+            slashCommands={workspaceSlashCommands}
           />
         </>
       ) : (

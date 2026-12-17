@@ -4,8 +4,14 @@
     "rebuilding": "Rebuilding context",
     "compressing": "Compacting context",
     "done": "Context compacted",
+    "skipped": "Nothing to compact",
+    "cancelled": "Compaction cancelled",
     "failureReason": "Compaction failed: {{reason}}",
     "freed": "freed about {{tokens}} tokens",
+    "tokensRange": "{{before}} → {{after}} tokens",
+    "tokensBefore": "from {{before}} tokens",
+    "tokensAfter": "now {{after}} tokens",
+    "duration": "{{seconds}}s",
     "plan": "Summarizing {{head}} messages (about {{headTokens}} tokens), keeping the last {{tail}}",
     "stats": "{{before}} → {{after}} messages · freed about {{freed}} tokens · {{seconds}}s"
   },
@@ -15,6 +21,7 @@
   },
   "work": {
     "working": "Working…",
+    "waitingFor": "Waiting for {{agent}}…",
     "workingFor": "Working for {{duration}}",
     "worked": "Worked",
     "workedFor": "Worked for {{duration}}",
@@ -144,7 +151,17 @@
     "runningDefault": "running",
     "inputPlaceholder": "{{prompt}} Ctrl+Enter to send · Ctrl+R to search prompt history",
     "permissionLabel": "Permissions",
-    "permissionTitle": "Permission policy: {{policy}}"
+    "permissionTitle": "Permission policy: {{policy}}",
+    "slashCommands": "Slash commands",
+    "slashCommandsTitle": "Insert slash command (/)",
+    "slashCommandsGroup": "Commands",
+    "slashSkillsGroup": "Skills",
+    "slashLoading": "Discovering commands…",
+    "slashMenuHint": "↑↓ Navigate · Tab / Enter Complete · Ctrl+Enter Send · Esc Close",
+    "slashCompactDesc": "Compact the current conversation context",
+    "slashModelDesc": "Switch the active model",
+    "slashEffortDesc": "Change reasoning effort level",
+    "slashCancelDesc": "Cancel the current turn"
   },
   "image": {
     "reading": "Reading image…",

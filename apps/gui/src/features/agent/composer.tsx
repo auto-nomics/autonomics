@@ -8,7 +8,7 @@ import {
   type WikiSuggestEntry,
 } from "@/features/wiki";
 import i18next from "i18next";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Archive,
@@ -19,7 +19,10 @@ import {
   ChevronDown,
   Cpu,
   Shield,
+  Sparkles,
   Square,
+  SquareSlash,
+  Terminal,
 } from "lucide-react";
 import type { AgentModelInfo, ModelGroup, ModelRow } from "@/types";
 import { Button } from "@/components/ui/button";
@@ -36,6 +39,16 @@ import { cn } from "@/lib/utils";
 import { agentStatusTone, statusLabel } from "./agent";
 import { ComposerEditor, type ComposerEditorHandle } from "./composer-editor";
 import { ModelPicker } from "./model-picker";
+import {
+  filterAndGroupSlashCommands,
+  findActiveSlashCommandQuery,
+  formatSlashInvocation,
+  matchSubmittedSlashCommand,
+  mergeSlashCommands,
+  slashCommandInvokePrefix,
+  type ActiveSlashCommandQuery,
+  type SlashCommandItem,
+} from "./slash-commands";
 
 /** Reasoning-effort ladder; mirrors `ReasoningEffort` in
  *  crates/agentik-types/src/reasoning.rs — every variant must appear.
@@ -128,7 +141,7 @@ export type AgentComposerProps = {
   /** Sets the per-agent reasoning-effort override. */
   onChangeEffort: (path: string, effort: string) => Promise<void>;
   onDraftChange: (value: string) => void;
-  onSend: () => void;
+  onSend: (textOverride?: string) => void;
   /** 终止当前回复(POST /agents/{id}/cancel)。 */
   onCancel: () => void;
   /** 压缩对话(POST /agents/{id}/compact)——composer 内的 Archive 图标。 */
@@ -151,6 +164,12 @@ export type AgentComposerProps = {
   permission?: { value: string; label: string; title?: string };
   permissionOptions?: PermissionOption[];
   onChangePermission?: (path: string, value: string) => Promise<void>;
+  /** Backend/harness slash commands & skills surfaced when typing `/` (or `$`). */
+  slashCommands?: SlashCommandItem[];
+  /** True while backend slash commands are being discovered (e.g. dormant ACP probe). */
+  slashLoading?: boolean;
+  /** Called when the slash menu opens so callers can lazily probe dormant commands. */
+  onSlashOpen?: () => void;
 };
 
 /** 回合操作中心:消息输入 + 发送/终止键 + 模型/推理力度切换 + 压缩/DAG。
@@ -177,11 +196,16 @@ export function AgentComposer(props: AgentComposerProps) {
   const [modelPickerError, setModelPickerError] = useState<string | null>(null);
 
   const editorRef = useRef<ComposerEditorHandle | null>(null);
+  const slashMenuRef = useRef<HTMLDivElement | null>(null);
+  const dismissedSlashRef = useRef<{ start: number; prefix: string; query: string } | null>(null);
   const [wikiQuery, setWikiQuery] = useState<ActiveWikiLinkQuery | null>(null);
   const [wikiItems, setWikiItems] = useState<WikiSuggestEntry[]>([]);
   const [wikiLoading, setWikiLoading] = useState(false);
   const [wikiActiveIndex, setWikiActiveIndex] = useState(0);
   const wikiOpen = Boolean(wikiQuery && (wikiItems.length > 0 || wikiLoading));
+
+  const [slashQuery, setSlashQuery] = useState<ActiveSlashCommandQuery | null>(null);
+  const [slashActiveIndex, setSlashActiveIndex] = useState(0);
 
   // Composer turn state: a turn is in flight unless the lifecycle rests on
   // a terminal state — busy covers the POST window before the first
@@ -201,12 +225,10 @@ export function AgentComposer(props: AgentComposerProps) {
     ? (props.effortOptions.find((option) => option.value === props.agentEffort)?.label ?? props.agentEffort ?? t("effort.label"))
     : effortLabel(props.agentEffort);
 
-  const toggleModelPicker = async () => {
-    if (modelPickerOpen) {
-      setModelPickerOpen(false);
-      return;
-    }
+  const openModelPicker = async () => {
     setEffortPickerOpen(false);
+    setSlashQuery(null);
+    setWikiQuery(null);
     setModelPickerError(null);
     try {
       await props.onLoadModelCatalog();
@@ -216,24 +238,135 @@ export function AgentComposer(props: AgentComposerProps) {
     setModelPickerOpen(true);
   };
 
+  const toggleModelPicker = async () => {
+    if (modelPickerOpen) {
+      setModelPickerOpen(false);
+      return;
+    }
+    await openModelPicker();
+  };
+
+  const openEffortPicker = () => {
+    setModelPickerOpen(false);
+    setSlashQuery(null);
+    setWikiQuery(null);
+    setEffortPickerOpen(true);
+  };
+
   const toggleEffortPicker = () => {
     if (effortPickerOpen) {
       setEffortPickerOpen(false);
       return;
     }
-    setModelPickerOpen(false);
-    setEffortPickerOpen(true);
+    openEffortPicker();
   };
+
+  const actionRefs = useRef({
+    onCompact: props.onCompact,
+    onCancel: props.onCancel,
+    onSlashOpen: props.onSlashOpen,
+    openModelPicker,
+    openEffortPicker,
+  });
+  actionRefs.current = {
+    onCompact: props.onCompact,
+    onCancel: props.onCancel,
+    onSlashOpen: props.onSlashOpen,
+    openModelPicker,
+    openEffortPicker,
+  };
+
+  // Merge caller-supplied backend commands (taking precedence) with built-in
+  // composer UI slash commands so `/` works consistently on every agent surface.
+  const allSlashCommands = useMemo<SlashCommandItem[]>(() => {
+    const builtins: SlashCommandItem[] = [];
+    if (showCompact) {
+      builtins.push({
+        name: "compact",
+        kind: "command",
+        description: t("composer.slashCompactDesc"),
+        builtin: true,
+        onRun: () => actionRefs.current.onCompact(),
+      });
+    }
+    builtins.push({
+      name: "model",
+      kind: "command",
+      description: t("composer.slashModelDesc"),
+      builtin: true,
+      onRun: () => void actionRefs.current.openModelPicker(),
+    });
+    if (showEffort && props.agentEffort !== null) {
+      builtins.push({
+        name: "effort",
+        kind: "command",
+        description: t("composer.slashEffortDesc"),
+        builtin: true,
+        onRun: () => actionRefs.current.openEffortPicker(),
+      });
+    }
+    if (turnActive) {
+      builtins.push({
+        name: "cancel",
+        kind: "command",
+        description: t("composer.slashCancelDesc"),
+        builtin: true,
+        onRun: () => actionRefs.current.onCancel(),
+      });
+    }
+    return mergeSlashCommands(props.slashCommands ?? [], builtins);
+  }, [props.slashCommands, showCompact, showEffort, props.agentEffort, turnActive, t]);
+
+  const supportsDollarSlash = useMemo(
+    () => allSlashCommands.some((command) => slashCommandInvokePrefix(command) === "$"),
+    [allSlashCommands],
+  );
+
+  const slashMatch = useMemo(() => {
+    if (!slashQuery) return { groups: [], flat: [] as SlashCommandItem[] };
+    return filterAndGroupSlashCommands(allSlashCommands, slashQuery);
+  }, [allSlashCommands, slashQuery]);
+
+  const slashOpen = Boolean(slashQuery && (slashMatch.flat.length > 0 || props.slashLoading));
 
   // Pre-warm the wiki entry cache so `[[` completion opens with 0ms local hits.
   useEffect(() => {
     void warmWikiEntryCache();
   }, []);
 
-  // Reset wikilink completion when switching agents.
+  // Reset completion menus when switching agents.
   useEffect(() => {
     setWikiQuery(null);
+    setSlashQuery(null);
+    dismissedSlashRef.current = null;
   }, [activeAgent]);
+
+  // Keep slash menu highlight valid and scroll active row into view.
+  useEffect(() => {
+    setSlashActiveIndex(0);
+  }, [slashQuery?.start, slashQuery?.prefix, slashQuery?.query]);
+
+  useEffect(() => {
+    if (slashMatch.flat.length > 0 && slashActiveIndex >= slashMatch.flat.length) {
+      setSlashActiveIndex(slashMatch.flat.length - 1);
+    }
+  }, [slashMatch.flat.length, slashActiveIndex]);
+
+  useEffect(() => {
+    if (!slashOpen) return;
+    const activeEl = slashMenuRef.current?.querySelector<HTMLElement>('[aria-selected="true"]');
+    activeEl?.scrollIntoView({ block: "nearest" });
+  }, [slashOpen, slashActiveIndex]);
+
+  // Notify caller when the slash menu transitions open (e.g. dormant ACP probe).
+  const slashMenuWasOpenRef = useRef(false);
+  useEffect(() => {
+    const active = Boolean(slashQuery);
+    if (active && !slashMenuWasOpenRef.current) {
+      actionRefs.current.onSlashOpen?.();
+    }
+    slashMenuWasOpenRef.current = active;
+  }, [slashQuery]);
 
   // Stream wiki entry suggestions for the active `[[query` token.
   useEffect(() => {
@@ -250,13 +383,76 @@ export function AgentComposer(props: AgentComposerProps) {
     });
   }, [wikiQuery?.start, wikiQuery?.query]);
 
-  const syncWikiQuery = (value: string, selStart: number, selEnd: number) => {
-    const next = findActiveWikiLinkQuery(value, selStart, selEnd);
-    setWikiQuery(next);
-    if (next) {
+  const syncComposerQueries = (value: string, selStart: number, selEnd: number) => {
+    const nextWiki = findActiveWikiLinkQuery(value, selStart, selEnd);
+    setWikiQuery(nextWiki);
+    if (nextWiki) {
+      setSlashQuery(null);
       setModelPickerOpen(false);
       setEffortPickerOpen(false);
+      return;
     }
+    const nextSlash = findActiveSlashCommandQuery(value, selStart, selEnd, {
+      allowDollar: supportsDollarSlash,
+    });
+    if (!nextSlash) {
+      dismissedSlashRef.current = null;
+      setSlashQuery(null);
+      return;
+    }
+    const dismissed = dismissedSlashRef.current;
+    if (
+      dismissed &&
+      dismissed.start === nextSlash.start &&
+      dismissed.prefix === nextSlash.prefix &&
+      dismissed.query === nextSlash.query
+    ) {
+      setSlashQuery(null);
+      return;
+    }
+    dismissedSlashRef.current = null;
+    setSlashQuery(nextSlash);
+    setModelPickerOpen(false);
+    setEffortPickerOpen(false);
+  };
+
+  const selectSlashCommand = (command: SlashCommandItem) => {
+    if (!slashQuery) return;
+    const invocation = formatSlashInvocation(command);
+    let tokenEnd = slashQuery.end;
+    while (tokenEnd < visibleDraft.length && !/\s/.test(visibleDraft[tokenEnd])) {
+      tokenEnd++;
+    }
+    setSlashQuery(null);
+    dismissedSlashRef.current = null;
+
+    const hasFollowingSpace = visibleDraft[tokenEnd] === " ";
+    const insert = hasFollowingSpace ? invocation : `${invocation} `;
+    const caret = slashQuery.start + invocation.length + 1;
+    if (editorRef.current) {
+      editorRef.current.replaceRange(slashQuery.start, tokenEnd, insert, caret);
+    } else {
+      const nextText = visibleDraft.slice(0, slashQuery.start) + insert + visibleDraft.slice(tokenEnd);
+      props.onDraftChange(nextText + serializeContext(attachedDraft?.resources ?? []));
+    }
+  };
+
+  const submitComposer = () => {
+    if (pasting || busy === "send" || !hasContent) return;
+    const hasImages = Boolean(attachedDraft?.resources.some((item) => item.kind === "image"));
+    if (!hasImages) {
+      const matched = matchSubmittedSlashCommand(visibleDraft, allSlashCommands);
+      if (matched?.command.onRun) {
+        setSlashQuery(null);
+        setWikiQuery(null);
+        props.onDraftChange(serializeContext(attachedDraft?.resources ?? []));
+        void matched.command.onRun(matched.args);
+        return;
+      }
+    }
+    setSlashQuery(null);
+    setWikiQuery(null);
+    props.onSend();
   };
 
   const selectWikiSuggestion = (title: string) => {
@@ -315,7 +511,51 @@ export function AgentComposer(props: AgentComposerProps) {
     }
   };
 
-  const handleWikiKeyDown = (event: KeyboardEvent): boolean => {
+  const handleMenuKeyDown = (event: KeyboardEvent): boolean => {
+    if (slashOpen) {
+      const count = slashMatch.flat.length;
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        if (count > 0) setSlashActiveIndex((i) => (i + 1) % count);
+        return true;
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        if (count > 0) setSlashActiveIndex((i) => (i - 1 + count) % count);
+        return true;
+      }
+      if (event.key === "Tab" && count > 0) {
+        event.preventDefault();
+        selectSlashCommand(slashMatch.flat[slashActiveIndex] ?? slashMatch.flat[0]);
+        return true;
+      }
+      if (
+        event.key === "Enter" &&
+        !event.shiftKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        count > 0
+      ) {
+        event.preventDefault();
+        selectSlashCommand(slashMatch.flat[slashActiveIndex] ?? slashMatch.flat[0]);
+        return true;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        if (slashQuery) {
+          dismissedSlashRef.current = {
+            start: slashQuery.start,
+            prefix: slashQuery.prefix,
+            query: slashQuery.query,
+          };
+        }
+        setSlashQuery(null);
+        return true;
+      }
+      return false;
+    }
     if (!wikiOpen) return false;
     if (event.key === "ArrowDown") {
       event.preventDefault();
@@ -359,17 +599,18 @@ export function AgentComposer(props: AgentComposerProps) {
   // already folding away. Both pills stay excluded: their own clicks go
   // through the toggles.
   useEffect(() => {
-    if (!modelPickerOpen && !effortPickerOpen && !wikiOpen) return;
+    if (!modelPickerOpen && !effortPickerOpen && !wikiOpen && !slashOpen) return;
     const onPointerDown = (event: PointerEvent) => {
       if (!(event.target instanceof Element)) return;
       if (event.target.closest("[data-composer-popover]")) return;
       setModelPickerOpen(false);
       setEffortPickerOpen(false);
       setWikiQuery(null);
+      setSlashQuery(null);
     };
     document.addEventListener("pointerdown", onPointerDown, true);
     return () => document.removeEventListener("pointerdown", onPointerDown, true);
-  }, [modelPickerOpen, effortPickerOpen, wikiOpen]);
+  }, [modelPickerOpen, effortPickerOpen, wikiOpen, slashOpen]);
 
   const modelPickerBody = (
     <ModelPicker
@@ -419,7 +660,7 @@ export function AgentComposer(props: AgentComposerProps) {
       className="relative shrink-0 px-2 pb-2 pt-0 sm:px-3 sm:pb-3 keyboard-open:pb-1"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!pasting && hasContent && busy !== "send") props.onSend();
+        submitComposer();
       }}
     >
       {/* Model switcher: bottom sheet on mobile, floating popover on desktop. */}
@@ -456,6 +697,89 @@ export function AgentComposer(props: AgentComposerProps) {
           className="absolute bottom-full left-2 z-30 mb-2 w-48 overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-lg sm:left-3"
         >
           {effortPickerBody}
+        </div>
+      )}
+      {/* Slash command & skill autocomplete popover triggered by `/` (or Codex `$`). */}
+      {slashOpen && (
+        <div
+          ref={slashMenuRef}
+          data-composer-popover=""
+          data-testid="composer-slash-menu"
+          role="listbox"
+          aria-label={t("composer.slashCommands")}
+          className="absolute inset-x-2 bottom-full z-30 mb-2 overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-lg sm:inset-x-3"
+        >
+          <div className="max-h-56 overflow-y-auto p-1 md:max-h-72">
+            {slashMatch.flat.length > 0 ? (() => {
+              let flatOffset = 0;
+              return slashMatch.groups.map((group) => {
+                const startIndex = flatOffset;
+                flatOffset += group.items.length;
+                const showHeading = slashMatch.groups.length > 1 || group.kind === "skill";
+                return (
+                  <div key={group.kind} className={startIndex > 0 ? "mt-1 border-t pt-1" : undefined}>
+                    {showHeading && (
+                      <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
+                        {group.kind === "skill" ? t("composer.slashSkillsGroup") : t("composer.slashCommandsGroup")}
+                      </div>
+                    )}
+                    {group.items.map((command, offset) => {
+                      const index = startIndex + offset;
+                      const active = index === slashActiveIndex;
+                      const invocation = formatSlashInvocation(command);
+                      const isSkill = command.kind === "skill";
+                      return (
+                        <button
+                          key={`${command.kind ?? "command"}:${invocation}`}
+                          type="button"
+                          role="option"
+                          aria-selected={active}
+                          data-slash-option={invocation}
+                          data-slash-kind={command.kind ?? "command"}
+                          onMouseDown={(event) => {
+                            event.preventDefault();
+                            selectSlashCommand(command);
+                          }}
+                          onMouseEnter={() => setSlashActiveIndex(index)}
+                          className={cn(
+                            "flex min-h-10 w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm outline-none transition-colors md:min-h-0 md:px-2 md:py-1.5",
+                            active ? "bg-accent text-accent-foreground" : "hover:bg-accent/60",
+                          )}
+                        >
+                          {isSkill ? (
+                            <Sparkles className="size-3.5 shrink-0 text-muted-foreground" />
+                          ) : (
+                            <Terminal className="size-3.5 shrink-0 text-muted-foreground" />
+                          )}
+                          <span className="shrink-0 font-mono text-[13px] font-medium">{invocation}</span>
+                          {command.inputHint && (
+                            <span className="shrink-0 truncate max-w-36 font-mono text-[11px] text-muted-foreground/80">
+                              {command.inputHint}
+                            </span>
+                          )}
+                          {command.description && (
+                            <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+                              {command.description}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              });
+            })() : (
+              <div className="px-2.5 py-2 text-xs text-muted-foreground" data-slash-loading="">
+                {t("composer.slashLoading")}
+              </div>
+            )}
+          </div>
+          {slashMatch.flat.length > 0 && (
+            <div className="hidden items-center justify-between border-t bg-muted/35 px-2.5 py-1 text-[10px] text-muted-foreground md:flex">
+              <span>{t("composer.slashMenuHint")}</span>
+              {props.slashLoading && <span>{t("composer.slashLoading")}</span>}
+            </div>
+          )}
         </div>
       )}
       {/* Wikilink completion popover triggered by `[[` or `【【`. */}
@@ -522,18 +846,14 @@ export function AgentComposer(props: AgentComposerProps) {
             value={visibleDraft}
             ariaLabel={t("composer.placeholder")}
             placeholder={t("composer.inputPlaceholder", { prompt: t("composer.placeholder") })}
+            slashCommands={allSlashCommands}
             onChange={(nextValue) => {
               props.onDraftChange(nextValue + serializeContext(attachedDraft?.resources ?? []));
             }}
-            onSelectionChange={syncWikiQuery}
+            onSelectionChange={syncComposerQueries}
             onPasteImages={imagePaste ? (files, pastedText) => void handlePasteImages(files, pastedText) : undefined}
-            onSubmitShortcut={() => {
-              if (hasContent && !pasting && busy !== "send") {
-                setWikiQuery(null);
-                props.onSend();
-              }
-            }}
-            onWikiKeyDown={handleWikiKeyDown}
+            onSubmitShortcut={submitComposer}
+            onMenuKeyDown={handleMenuKeyDown}
           />
           {turnActive ? (
             /* 回合进行中:保留终止键(外圈虚线环旋转,颜色跟随生命周期状态);
@@ -667,6 +987,29 @@ export function AgentComposer(props: AgentComposerProps) {
           </DropdownMenu>}
           <div className="ml-auto flex shrink-0 items-center gap-0.5">
             {props.contextControl}
+            {(allSlashCommands.length > 0 || props.onSlashOpen) && (
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="ghost"
+                data-composer-popover=""
+                data-testid="composer-slash-trigger"
+                aria-label={t("composer.slashCommands")}
+                title={t("composer.slashCommandsTitle")}
+                aria-expanded={slashOpen}
+                disabled={!activeAgent}
+                onClick={() => {
+                  if (slashOpen) {
+                    setSlashQuery(null);
+                    return;
+                  }
+                  dismissedSlashRef.current = null;
+                  editorRef.current?.insertSlashTrigger();
+                }}
+              >
+                <SquareSlash className="size-3.5" />
+              </Button>
+            )}
             {showCompact && <Button
               size="icon-xs"
               variant="ghost"

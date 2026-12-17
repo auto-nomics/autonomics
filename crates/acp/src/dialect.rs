@@ -16,7 +16,15 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
+use crate::protocol::CompactionUpdate;
 use crate::types::{AvailableCommand, CommandKind, CommandSource};
+
+/// Dialect-level classification of a `/compact` text reply (Orca `AcpCompactionReply`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CompactionReplyVerdict {
+    Skipped { detail: String },
+    Failed { detail: String },
+}
 
 /// Harnesses that expand a skill only under `/skill:<name>` (Pi, Auggie, OMP,
 /// Kimi): a bare `/<name>` reaches the model as text.
@@ -69,6 +77,146 @@ pub fn command_only_prompt(text: &str) -> Option<&str> {
         return None;
     }
     Some(name)
+}
+
+/// Whether `text` invokes `/compact` (or Codex `$compact`), with or without
+/// trailing focus instructions (e.g. `/compact`, `/compact keep tests`).
+pub fn is_compact_prompt(text: &str) -> bool {
+    let trimmed = text.trim_start();
+    let Some(rest) = trimmed
+        .strip_prefix('/')
+        .or_else(|| trimmed.strip_prefix('$'))
+    else {
+        return false;
+    };
+    let token_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+    rest[..token_end].eq_ignore_ascii_case("compact")
+}
+
+/// Whether `usage_update` frames emitted during a `/compact` turn carry stale
+/// pre-compaction totals (Orca's `dialect.compactionUsageIsStale`).
+pub fn compaction_usage_is_stale(preset: Option<&str>) -> bool {
+    preset == Some("antigravity")
+}
+
+/// Translate harness-specific compaction markers carried inside
+/// `session_info_update._meta` into a standard [`CompactionUpdate`]
+/// (Orca's `opencode-dialect.ts::compactionUpdate`).
+pub fn dialect_compaction_update(
+    preset: Option<&str>,
+    session_info_meta: Option<&Value>,
+) -> Option<CompactionUpdate> {
+    let meta = session_info_meta?;
+    let marker = match preset {
+        Some("opencode") | Some("opencode2") | None => meta.get("opencode/compaction"),
+        _ => meta.get("opencode/compaction"),
+    }?;
+    let status_raw = marker.get("status").and_then(Value::as_str)?;
+    let compaction_id = marker
+        .get("messageId")
+        .or_else(|| marker.get("message_id"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+    match status_raw {
+        "started" => Some(CompactionUpdate {
+            compaction_id,
+            status: "in_progress".to_string(),
+            error: None,
+        }),
+        "completed" => Some(CompactionUpdate {
+            compaction_id,
+            status: "completed".to_string(),
+            error: None,
+        }),
+        "failed" => {
+            let err_obj = marker.get("error");
+            let err_type = err_obj.and_then(|e| e.get("type")).and_then(Value::as_str);
+            let err_msg = err_obj
+                .and_then(|e| e.get("message"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            if matches!(err_type, Some("aborted" | "compaction.interrupted")) {
+                return Some(CompactionUpdate {
+                    compaction_id,
+                    status: "cancelled".to_string(),
+                    error: None,
+                });
+            }
+            let defect = err_type == Some("compaction.failed")
+                && err_msg.is_some_and(|msg| msg.contains('\n'));
+            Some(CompactionUpdate {
+                compaction_id,
+                status: "failed".to_string(),
+                error: if defect {
+                    None
+                } else {
+                    err_msg.map(ToOwned::to_owned)
+                },
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Inspect a `/compact` turn's plain-text reply for no-op ("Nothing to compact")
+/// or failure wording (Orca's `omp-dialect.ts::compactionReply`).
+pub fn classify_compaction_reply(
+    _preset: Option<&str>,
+    reply: &str,
+) -> Option<CompactionReplyVerdict> {
+    let trimmed = reply.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let is_noop = lower.contains("nothing to compact") || lower.contains("already compacted");
+    let is_failed =
+        lower.contains("compaction failed") || lower.contains("does not take focus instructions");
+    if is_failed {
+        if is_noop {
+            let detail = strip_leading_case_insensitive(trimmed, "compaction failed:")
+                .unwrap_or(trimmed)
+                .trim()
+                .to_string();
+            return Some(CompactionReplyVerdict::Skipped { detail });
+        }
+        return Some(CompactionReplyVerdict::Failed {
+            detail: trimmed.to_string(),
+        });
+    }
+    if is_noop && trimmed.len() <= 240 {
+        return Some(CompactionReplyVerdict::Skipped {
+            detail: trimmed.to_string(),
+        });
+    }
+    None
+}
+
+fn strip_leading_case_insensitive<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    if text.len() < prefix.len() || !text.is_char_boundary(prefix.len()) {
+        return None;
+    }
+    text[..prefix.len()]
+        .eq_ignore_ascii_case(prefix)
+        .then(|| &text[prefix.len()..])
+}
+
+/// Parse context token counts before and after compaction from a harness reply
+/// such as OMP's `"Compaction complete. Tokens: 32639 -> 17109 (saved 15530)."`
+/// (Orca's `omp-dialect.ts::compactionReplyTokens`).
+pub fn parse_compaction_reply_tokens(_preset: Option<&str>, reply: &str) -> Option<(u64, u64)> {
+    let trimmed = reply.trim();
+    let rest = trimmed.strip_prefix("Compaction complete. Tokens:")?.trim();
+    let (before_str, after_rest) = rest.split_once("->").or_else(|| rest.split_once('→'))?;
+    let before = before_str.trim().parse::<u64>().ok()?;
+    let after_token = after_rest.split_whitespace().next()?;
+    let after = after_token
+        .trim_end_matches(|c: char| !c.is_ascii_digit())
+        .parse::<u64>()
+        .ok()?;
+    Some((before, after))
 }
 
 /// What precedes a command's name to invoke it: `$` for Codex, `/` elsewhere.
@@ -619,5 +767,66 @@ mod tests {
             escape_context_commands(Some("codex"), "runs /compact"),
             "runs /compact"
         );
+    }
+
+    #[test]
+    fn compact_prompt_and_dialect_helpers_match_orca() {
+        assert!(is_compact_prompt("/compact"));
+        assert!(is_compact_prompt("  /compact focus on tests "));
+        assert!(is_compact_prompt("$compact"));
+        assert!(is_compact_prompt("/COMPACT"));
+        assert!(!is_compact_prompt("/compaction"));
+        assert!(!is_compact_prompt("please /compact"));
+
+        assert!(compaction_usage_is_stale(Some("antigravity")));
+        assert!(!compaction_usage_is_stale(Some("claude-code")));
+
+        assert_eq!(
+            classify_compaction_reply(Some("omp"), "Compaction failed: Nothing to compact"),
+            Some(CompactionReplyVerdict::Skipped {
+                detail: "Nothing to compact".into()
+            })
+        );
+        assert_eq!(
+            classify_compaction_reply(Some("omp"), "Compaction failed: upstream timeout"),
+            Some(CompactionReplyVerdict::Failed {
+                detail: "Compaction failed: upstream timeout".into()
+            })
+        );
+        assert_eq!(
+            parse_compaction_reply_tokens(
+                Some("omp"),
+                "Compaction complete. Tokens: 32639 -> 17109 (saved 15530)."
+            ),
+            Some((32639, 17109))
+        );
+
+        let opencode_started = dialect_compaction_update(
+            Some("opencode"),
+            Some(&json!({
+                "opencode/compaction": {
+                    "status": "started",
+                    "messageId": "msg-1",
+                    "reason": "manual"
+                }
+            })),
+        )
+        .unwrap();
+        assert_eq!(opencode_started.compaction_id.as_deref(), Some("msg-1"));
+        assert_eq!(opencode_started.status, "in_progress");
+
+        let opencode_cancelled = dialect_compaction_update(
+            Some("opencode"),
+            Some(&json!({
+                "opencode/compaction": {
+                    "status": "failed",
+                    "messageId": "msg-1",
+                    "reason": "manual",
+                    "error": { "type": "aborted", "message": "user stopped" }
+                }
+            })),
+        )
+        .unwrap();
+        assert_eq!(opencode_cancelled.status, "cancelled");
     }
 }

@@ -12,11 +12,13 @@ import {
   fetchAcpHarnesses,
   fetchAcpPresets,
   fetchAcpSession,
+  fetchAcpSessionCommands,
   fetchAcpSessions,
   sendAcpPrompt,
 } from "./acp-api";
 import type {
   AcpGatewayEvent,
+  AvailableCommand,
   HarnessConfig,
   AccountUsageState,
   HarnessPreset,
@@ -416,6 +418,47 @@ export function cacheAcpSessionDetail(detail: SessionDetail): void {
     details: { ...state.details, [detail.id]: detail },
     streaming: nextStreaming,
   });
+}
+
+const probedCommandSessions = new Set<string>();
+const commandDiscoveryInFlight = new Map<string, Promise<AvailableCommand[]>>();
+
+/**
+ * Discover available slash commands & skills for an ACP session.
+ * For stopped sessions with `probe = true`, asks the gateway to run a short-lived
+ * dormant ACP probe once per session and merges the result into the cached detail.
+ */
+export function discoverAcpSessionCommands(
+  sessionId: string,
+  probe = false,
+): Promise<AvailableCommand[]> {
+  const existing = state.details[sessionId];
+  if (probe && probedCommandSessions.has(sessionId)) {
+    return Promise.resolve(existing?.available_commands ?? []);
+  }
+  const inFlight = commandDiscoveryInFlight.get(sessionId);
+  if (inFlight) return inFlight;
+
+  const request = fetchAcpSessionCommands(sessionId, probe)
+    .then((commands) => {
+      if (probe) probedCommandSessions.add(sessionId);
+      const current = state.details[sessionId];
+      if (current && (commands.length > 0 || current.available_commands.length === 0)) {
+        emit({
+          details: {
+            ...state.details,
+            [sessionId]: { ...current, available_commands: commands },
+          },
+        });
+      }
+      return commands;
+    })
+    .catch(() => state.details[sessionId]?.available_commands ?? [])
+    .finally(() => {
+      commandDiscoveryInFlight.delete(sessionId);
+    });
+  commandDiscoveryInFlight.set(sessionId, request);
+  return request;
 }
 
 export function bumpAcpRevision(): void {

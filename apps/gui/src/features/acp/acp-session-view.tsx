@@ -2,12 +2,12 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Square } from "lucide-react";
 import { useWorkbenchRuntime } from "@/app/workbench/runtime-context";
-import { AgentComposer, AgentStatusIcon, AgentTranscript, QueuedMessages } from "@/features/agent";
+import { AgentComposer, AgentStatusIcon, AgentTranscript, QueuedMessages, type SlashCommandItem } from "@/features/agent";
 import type { QueuedMessage } from "@/types";
 import { Button } from "@/components/ui/button";
-import { Command, CommandGroup, CommandItem, CommandList } from "@/components/ui/command";
 import {
   cancelAcpTurn,
+  restartAcpSession,
   setAcpConfigOption,
   setAcpModel,
   startAcpSession,
@@ -20,12 +20,13 @@ import { AcpPermissionGate } from "./acp-permission-gate";
 import { acpAgentStatus, acpMessages } from "./acp-transcript";
 import {
   cacheAcpSessionDetail,
+  discoverAcpSessionCommands,
   ensureAcpLoaded,
   loadAcpSessionDetail,
   submitAcpPrompt,
   useAcpState,
 } from "./acp-store";
-import type { AvailableCommand, PermissionMode, SessionDetail } from "./acp-types";
+import type { PermissionMode, SessionDetail } from "./acp-types";
 
 /** Namespace prefix for the composer's model pill (`provider:model`). */
 const ACP_MODEL_SPEC = "acp";
@@ -54,57 +55,6 @@ function toModelRow(name: string) {
     output_token_price: 0,
     custom: true,
   };
-}
-
-/** Harness slash commands and skills for `/` (and Codex `$`), grouped into
- *  Skills and Commands with exact per-harness invocation syntax. */
-function SlashSuggestions({ commands, onPick }: {
-  commands: AvailableCommand[];
-  onPick: (command: AvailableCommand) => void;
-}) {
-  const { t } = useTranslation("acp");
-  const skills = commands.filter((c) => c.kind === "skill");
-  const slash = commands.filter((c) => c.kind !== "skill");
-  const formatInvoke = (c: AvailableCommand) =>
-    `${c.invoke_prefix ?? "/"}${c.invoke_name ?? c.name}`;
-  return (
-    <Command className="min-w-0 flex-1">
-      <CommandList className="max-h-48">
-        {skills.length > 0 && (
-          <CommandGroup heading={t("session.skillsGroup")}>
-            {skills.map((command) => (
-              <CommandItem
-                key={`skill:${command.name}`}
-                value={`skill:${command.name}`}
-                onSelect={() => onPick(command)}
-              >
-                <span className="font-mono font-medium">{formatInvoke(command)}</span>
-                {command.description && (
-                  <span className="truncate text-muted-foreground">{command.description}</span>
-                )}
-              </CommandItem>
-            ))}
-          </CommandGroup>
-        )}
-        {slash.length > 0 && (
-          <CommandGroup heading={t("session.commandsGroup")}>
-            {slash.map((command) => (
-              <CommandItem
-                key={`cmd:${command.name}`}
-                value={`cmd:${command.name}`}
-                onSelect={() => onPick(command)}
-              >
-                <span className="font-mono font-medium">{formatInvoke(command)}</span>
-                {command.description && (
-                  <span className="truncate text-muted-foreground">{command.description}</span>
-                )}
-              </CommandItem>
-            ))}
-          </CommandGroup>
-        )}
-      </CommandList>
-    </Command>
-  );
 }
 
 /**
@@ -143,32 +93,57 @@ export function AcpSessionBody({
   const pendingPrompts = acpState.pendingPrompts[detail.id];
 
   const [draft, setDraft] = useState("");
+  const [probingCommands, setProbingCommands] = useState(false);
 
   const transcript = useMemo(
     () =>
       acpMessages(detail.events, stream, {
+        sessionStatus: detail.status,
         lastError: detail.status === "error" ? detail.last_error : null,
         localErrors,
       }),
     [detail.events, detail.last_error, detail.status, localErrors, stream],
   );
 
-  const slashCommands = useMemo(() => {
-    if (!draft.startsWith("/") && !draft.startsWith("$")) return [];
-    const prefix = draft[0];
-    const query = draft.slice(1).split(/\s+/)[0].toLowerCase();
-    return detail.available_commands
-      .filter((command) => {
-        const expectedPrefix = command.invoke_prefix ?? "/";
-        if (prefix === "$" && expectedPrefix !== "$") return false;
-        const invokeName = (command.invoke_name ?? command.name).toLowerCase();
-        return (
-          command.name.toLowerCase().includes(query) ||
-          invokeName.includes(query)
-        );
-      })
-      .slice(0, 10);
-  }, [detail.available_commands, draft]);
+  // Map harness-reported commands & disk-scanned skills plus session lifecycle
+  // commands into the composer's Orca-style slash command catalog.
+  const slashCommands = useMemo<SlashCommandItem[]>(() => {
+    const items: SlashCommandItem[] = detail.available_commands.map((command) => ({
+      name: command.name,
+      kind: command.kind,
+      invokePrefix: command.invoke_prefix,
+      invokeName: command.invoke_name,
+      description: command.description,
+      inputHint: command.input_hint,
+      builtin: command.builtin,
+    }));
+    const hasRestart = items.some((item) => item.name.toLowerCase() === "restart");
+    if (!hasRestart) {
+      items.push({
+        name: "restart",
+        kind: "command",
+        description: t("session.slashRestartDesc"),
+        builtin: true,
+        onRun: async () => {
+          try {
+            const restarted = await restartAcpSession(detail.id);
+            cacheAcpSessionDetail(restarted);
+          } catch (cause) {
+            reportAcpSessionError(detail.id, cause);
+          }
+        },
+      });
+    }
+    return items;
+  }, [detail.available_commands, detail.id, t]);
+
+  const handleSlashOpen = () => {
+    if (detail.live) return;
+    setProbingCommands(true);
+    void discoverAcpSessionCommands(detail.id, true).finally(() => {
+      setProbingCommands(false);
+    });
+  };
 
   // Shared agent lifecycle vocabulary: drives the status icon, the composer's
   // send/cancel button and the transcript's work containers.
@@ -198,8 +173,8 @@ export function AcpSessionBody({
     [acpState.harnesses, detail],
   );
 
-  const handleSend = async () => {
-    const text = draft.trim();
+  const handleSend = async (textOverride?: string) => {
+    const text = (textOverride ?? draft).trim();
     if (!text) return;
     setDraft("");
     try {
@@ -273,7 +248,7 @@ export function AcpSessionBody({
       // The ACP prompt wire is plain text; attachment markup would be sent verbatim.
       imagePaste={false}
       onDraftChange={setDraft}
-      onSend={() => void handleSend()}
+      onSend={(textOverride) => void handleSend(textOverride)}
       onCancel={() =>
         void cancelAcpTurn(detail.id).catch((cause) => reportAcpSessionError(detail.id, cause))
       }
@@ -282,18 +257,9 @@ export function AcpSessionBody({
           reportAcpSessionError(detail.id, cause),
         )
       }
-      contextAttachments={
-        slashCommands.length > 0 && (
-          <div data-composer-popover="" className="flex min-w-0 flex-1 flex-col gap-1 rounded-md border bg-popover p-1">
-            <SlashSuggestions
-              commands={slashCommands}
-              onPick={(command) =>
-                setDraft(`${command.invoke_prefix ?? "/"}${command.invoke_name ?? command.name} `)
-              }
-            />
-          </div>
-        )
-      }
+      slashCommands={slashCommands}
+      slashLoading={probingCommands}
+      onSlashOpen={handleSlashOpen}
     />
   ) : null;
 
@@ -349,6 +315,7 @@ export function AcpSessionBody({
         historyLoading={false}
         streaming={transcript.streaming}
         status={status}
+        workingLabel={t("agent:work.waitingFor", { agent: detail.harness_name })}
         display={runtime.display}
         autoHeight={autoHeight}
         contentClassName={contentClassName}

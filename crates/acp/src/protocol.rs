@@ -40,6 +40,15 @@ pub enum PermissionWireWrite {
     Mode { mode_id: String },
 }
 
+/// Parsed ACP `compaction_update` notification (or dialect-translated marker).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompactionUpdate {
+    pub compaction_id: Option<String>,
+    /// Normalized status: `"in_progress"`, `"completed"`, `"cancelled"`, or `"failed"`.
+    pub status: String,
+    pub error: Option<String>,
+}
+
 /// Typed representation of ACP v1 `session/update` notifications.
 #[derive(Debug, Clone)]
 pub enum ParsedSessionUpdate {
@@ -56,8 +65,11 @@ pub enum ParsedSessionUpdate {
     /// kept for [`crate::dialect`] to classify with the harness known.
     AvailableCommandsUpdate(Vec<Value>),
     UsageUpdate(UsageInfo),
+    CompactionUpdate(CompactionUpdate),
+    CompactionSummaryChunk(String),
     SessionInfoUpdate {
         title: Option<String>,
+        meta: Option<Value>,
     },
     Other {
         kind: String,
@@ -577,12 +589,64 @@ pub fn parse_session_update(update: &Value) -> ParsedSessionUpdate {
                 raw: update.clone(),
             })
         }
+        "compaction_update" => {
+            let status_raw = update
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or("in_progress");
+            let status = match status_raw.to_ascii_lowercase().as_str() {
+                "started" | "running" | "in_progress" => "in_progress",
+                "completed" | "done" | "finished" => "completed",
+                "cancelled" | "canceled" | "aborted" => "cancelled",
+                "failed" | "error" => "failed",
+                other => other,
+            }
+            .to_string();
+            let compaction_id = update
+                .get("compactionId")
+                .or_else(|| update.get("compaction_id"))
+                .or_else(|| update.get("id"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
+            let error = update
+                .get("error")
+                .and_then(|err| {
+                    err.as_str()
+                        .or_else(|| err.get("message").and_then(Value::as_str))
+                })
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
+            ParsedSessionUpdate::CompactionUpdate(CompactionUpdate {
+                compaction_id,
+                status,
+                error,
+            })
+        }
+        "compaction_summary_chunk" => {
+            let text = extract_chunk_text(update).or_else(|| {
+                update
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned)
+            });
+            if let Some(text) = text {
+                ParsedSessionUpdate::CompactionSummaryChunk(text)
+            } else {
+                ParsedSessionUpdate::Other {
+                    kind: kind.to_string(),
+                    raw: update.clone(),
+                }
+            }
+        }
         "session_info_update" => ParsedSessionUpdate::SessionInfoUpdate {
             title: update
                 .get("title")
                 .and_then(Value::as_str)
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty()),
+            meta: update.get("_meta").cloned(),
         },
         other => ParsedSessionUpdate::Other {
             kind: other.to_string(),
@@ -904,5 +968,47 @@ mod tests {
                 option_id: "allow-1".into()
             })
         );
+    }
+
+    #[test]
+    fn parses_compaction_updates_and_summary_chunks() {
+        let started = parse_session_update(&json!({
+            "sessionUpdate": "compaction_update",
+            "compactionId": "cmp-1",
+            "status": "in_progress"
+        }));
+        match started {
+            ParsedSessionUpdate::CompactionUpdate(upd) => {
+                assert_eq!(upd.compaction_id.as_deref(), Some("cmp-1"));
+                assert_eq!(upd.status, "in_progress");
+                assert!(upd.error.is_none());
+            }
+            other => panic!("expected CompactionUpdate, got {other:?}"),
+        }
+
+        let failed = parse_session_update(&json!({
+            "sessionUpdate": "compaction_update",
+            "compactionId": "cmp-1",
+            "status": "failed",
+            "error": { "message": "context too small" }
+        }));
+        match failed {
+            ParsedSessionUpdate::CompactionUpdate(upd) => {
+                assert_eq!(upd.status, "failed");
+                assert_eq!(upd.error.as_deref(), Some("context too small"));
+            }
+            other => panic!("expected failed CompactionUpdate, got {other:?}"),
+        }
+
+        let chunk = parse_session_update(&json!({
+            "sessionUpdate": "compaction_summary_chunk",
+            "content": { "type": "text", "text": "Summary part 1" }
+        }));
+        match chunk {
+            ParsedSessionUpdate::CompactionSummaryChunk(text) => {
+                assert_eq!(text, "Summary part 1");
+            }
+            other => panic!("expected CompactionSummaryChunk, got {other:?}"),
+        }
     }
 }

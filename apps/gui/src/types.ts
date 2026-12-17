@@ -25,6 +25,14 @@ export type CompactionView = {
   summary: string;
   plan: { head_messages: number; head_tokens: number; tail_messages: number } | null;
   stats: { messages_before: number; messages_after: number; freed_tokens: number; summary_tokens: number; duration_ms: number } | null;
+  /** Optional before/after context token counts reported by an external ACP harness. */
+  tokens?: { before?: number; after?: number } | null;
+  /** Optional elapsed duration in ms when full message stats are unavailable (ACP). */
+  durationMs?: number | null;
+  /** Non-error skipped detail (e.g. "Nothing to compact"). */
+  skipped?: string | null;
+  /** True when the user cancelled an in-flight compaction. */
+  cancelled?: boolean;
   error: string | null;
 };
 
