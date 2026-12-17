@@ -27,6 +27,7 @@
 //! ```
 
 mod bootstrap;
+mod db;
 mod export;
 mod secret;
 mod sections;
@@ -38,6 +39,7 @@ pub use bootstrap::{
     CONFIG_DB, ENV_APP_DB, ENV_CONFIG_DB, ENV_STATE_DIR, config_db_path, gateway_bind_addr, open,
     open_existing, state_dir,
 };
+pub use db::{DbConn, DbHandle};
 pub use export::ImportReport;
 pub use secret::{REDACTED, SecretBox, is_sealed};
 pub use sections::{
@@ -53,7 +55,7 @@ pub use store::{ConfigStore, DISPLAY_KEYS, ENV_CONFIG_KEY_FILE, KEY_FILE, is_red
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     #[error("config database: {0}")]
-    Db(#[from] rusqlite::Error),
+    Db(#[from] turso::Error),
     #[error("cannot read or write the config key {path}: {source}")]
     Key {
         path: std::path::PathBuf,

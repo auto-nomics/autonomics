@@ -93,7 +93,7 @@ autonomics/
 │   ├── runtime/                  RuntimeHost 与共享智能体基础设施
 │   ├── vfs/                      基于 OpenDAL 的虚拟文件系统与 vbash 工具
 │   ├── bib-*, wiki/              文献库与 wiki
-│   ├── manuscript-*, research-protocol
+│   ├── manuscript-*
 │   ├── text-embedding/           本地嵌入 provider
 │   └── ...                       科研 API SDK 与支撑 crate
 ├── tools/                        Zotero 全文抽取器及其测试 fixture

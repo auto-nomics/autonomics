@@ -93,7 +93,7 @@ autonomics/
 │   ├── runtime/                  RuntimeHost and shared agent infrastructure
 │   ├── vfs/                      OpenDAL-backed virtual file system and vbash tools
 │   ├── bib-*, wiki/              Literature library and wiki
-│   ├── manuscript-*, research-protocol
+│   ├── manuscript-*
 │   ├── text-embedding/           Local embedding providers
 │   └── ...                       Scientific API SDKs and supporting crates
 ├── tools/                        Zotero full-text extractor and its test fixtures

@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Unified configuration store: config.db sections, secret sealing and CLI > Env > Db > Default resolution"
+description = "Turso-backed unified configuration store: config.db sections, secret sealing and CLI > Env > Db > Default resolution"
 
 [lib]
 name = "autonomics_config"
@@ -14,7 +14,8 @@ path = "src/lib.rs"
 aes-gcm.workspace = true
 base64 = "0.22"
 getrandom = "0.3"
-rusqlite = "0.40.1"
+tokio.workspace = true
+turso.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

@@ -16,7 +16,7 @@
 use std::sync::Arc;
 
 use arc_swap::ArcSwapOption;
-use runtime::model_bootstrap::{ModelStorage, ModelStorageError, SqliteModelStorage};
+use runtime::model_bootstrap::{ConfigModelStorage, ModelStorage, ModelStorageError};
 use runtime::{RuntimeConfig, RuntimeHost};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -121,7 +121,7 @@ pub async fn run_daemon(
     // ── Model worker + default model ─────────────────────────────────
     // The worker lives in the runtime crate; this is only the wiring:
     // storage in, model events bridged onto the hub.
-    let models_storage = Arc::new(SqliteModelStorage::open(&config.app_db_path)?);
+    let models_storage = Arc::new(ConfigModelStorage::open(&config.app_db_path)?);
     // Every manuscript compile (API and agent tool alike) uses the
     // resolved `runtime.tectonic` section from here on.
     runtime::manuscript_tools::install_engine_config(&config);

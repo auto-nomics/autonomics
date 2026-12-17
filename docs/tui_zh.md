@@ -17,7 +17,7 @@ Autonomics 智能体平台的交互式终端界面——通过一个基于 `rata
 - **文献管理** — `bib` 子命令：上传全文 PDF（自动提取纯文本）、列出待处理全文
   请求、查看文章状态、搜索本地文献库，以及导出为 BibTeX / RIS / Markdown / CSL JSON。
 - **OpenGWAS 缓存** — `cache` 子命令：刷新或清除 OpenGWAS `gwasinfo` 目录的本地
-  SQLite 快照。
+  Turso 快照。
 
 ## 构建与运行
 
@@ -161,7 +161,7 @@ Agent 标签页有两种输入模式——**浏览模式**（默认）和**输�
 
 ## `cache` 子命令
 
-管理 OpenGWAS `gwasinfo` 的本地 SQLite 缓存。
+管理 OpenGWAS `gwasinfo` 的本地 Turso 缓存。
 
 ```
 autonomics cache <ACTION>
@@ -177,7 +177,7 @@ Actions:
 autonomics cache refresh-opengwas [--show-cache-path]
 ```
 
-拉取完整目录并覆盖 SQLite 快照。需要设置 `OPENGWAS_TOKEN`。
+拉取完整目录并覆盖 Turso 快照。需要设置 `OPENGWAS_TOKEN`。
 
 **清除**
 
@@ -304,6 +304,6 @@ stdout。
 | `src/main.rs` | CLI 定义（clap）、子命令分发、`bib` 实现 |
 | `src/app.rs` | `App` 结构体、异步主循环、事件处理、模型热替换 |
 | `src/state.rs` | 所有 TUI 状态类型 + `AgentEvent → state` 归约器 |
-| `src/config_db.rs` | `providers` / `models` / `settings` 表的 SQLite CRUD |
+| `src/config_db.rs` | `providers` / `models` / `settings` 表的 Turso CRUD |
 | `src/widgets/` | Ratatui 组件（agent 标签页、对话、状态栏、输入、模型配置、工具执行） |
 | `src/xai_textarea/` | 内嵌多行文本区域（Emacs 键位、换行、撤销/重做） |

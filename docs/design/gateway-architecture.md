@@ -26,7 +26,7 @@ RPC 层。gateway 分支兑现该升级,核心动机:
 | D2 TUI 定位 | 彻底瘦客户端,单一代码路径;daemon 未运行时自动拉起 `autonomics serve --daemon` |
 | D3 传输 | v1 单 TCP loopback(`127.0.0.1:8765`,沿用 `AUTONOMICS_HTTP_API_ADDR`)+ REST(命令)+ SSE(事件)。UDS 留作后续加固 |
 | D4 鉴权 | gateway API 恒 bearer 保护:`AUTONOMICS_HTTP_API_TOKEN` 或每次启动生成、写入 `<state_dir>/gateway.token`(0600)——token 文件即本地进程的文件系统权限门。bib API 维持原契约(无 env token 则 loopback 开放) |
-| D5 写权归属 | app DB 的 rusqlite 连接只存在于 daemon(`gateway::model_store`);`Model` 构造(含 ChatGPT token 刷新回调)全部 daemon 侧 |
+| D5 写权归属 | app DB 的写入只存在于 daemon(`gateway::model_store`),经 `ConfigStore` 的 turso 数据库线程执行;`Model` 构造(含 ChatGPT token 刷新回调)全部 daemon 侧 |
 | D6 jay 分支 | 旧多前端实现(`github/jay`,基于 9/3 旧 main)只借鉴设计(flock 单写者、SSE 帧形状、thread≡session),代码在 main 上重写 |
 
 **Headline 行为变化**:TUI 退出不再杀 agent。前端生灭只是连接断开;agent/session

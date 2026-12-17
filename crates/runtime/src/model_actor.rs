@@ -1,16 +1,16 @@
 //! Model-management actor: the daemon-side owner of the app database,
 //! the default model slot, and the ChatGPT OAuth flows.
 //!
-//! One dedicated worker task owns the [`ModelStorage`] handle (SQLite
+//! One dedicated worker task owns the [`ModelStorage`] handle (turso
 //! today — the trait keeps the backend swappable); every consumer talks
 //! to it through [`ModelHandle`], a cheap clonable command sender, built
 //! by [`start`] on the worker side (`start` → worker task → handle).
 //!
 //! Consequences of the mailbox:
 //!
-//! - the rusqlite connection lives on exactly one task — no shared
-//!   mutex, no `block_in_place` at call sites (the storage's own sync
-//!   work is bounded point queries inside this dedicated task);
+//! - each storage call runs on the configuration store's database thread
+//!   and this actor owns the single task that issues them — no shared
+//!   mutex, no `block_in_place` at call sites;
 //! - multi-step operations (resolve → persist → swap slot → publish)
 //!   are atomic per mailbox turn, so `set_active_model` can no longer
 //!   interleave with itself;
