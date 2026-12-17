@@ -116,14 +116,14 @@ try {
   const gammaComposer = secondary.locator('[data-agent-workspace="/root/gamma"]').getByPlaceholder('输入消息…');
   await betaComposer.fill('beta draft');
   await gammaComposer.fill('gamma draft');
-  assert.equal(await betaComposer.inputValue(), 'beta draft');
-  assert.equal(await gammaComposer.inputValue(), 'gamma draft');
+  assert.equal(await betaComposer.getAttribute('data-composer-value'), 'beta draft');
+  assert.equal(await gammaComposer.getAttribute('data-composer-value'), 'gamma draft');
   const betaSend = page.waitForRequest(request => request.method() === 'POST' && decodeURIComponent(request.url()).includes('/root/beta/messages'));
   await betaComposer.press('Control+Enter');
   await betaSend;
-  await page.waitForFunction(() => document.querySelector('[data-editor-group="main"] textarea')?.value === '');
+  await page.waitForFunction(() => document.querySelector('[data-editor-group="main"] [data-composer-input]')?.getAttribute('data-composer-value') === '');
   assert.ok(sends.some(item => decodeURIComponent(item.url).includes('/root/beta/messages') && item.body.text === 'beta draft'));
-  assert.equal(await gammaComposer.inputValue(), 'gamma draft', 'sending from one group must not alter the other draft');
+  assert.equal(await gammaComposer.getAttribute('data-composer-value'), 'gamma draft', 'sending from one group must not alter the other draft');
 
   // Selecting an already open agent in the other group focuses that group,
   // while the current group remains visible.
@@ -131,7 +131,7 @@ try {
   await secondary.locator('[data-slot="command-item"]').filter({ hasText: 'alpha' }).click();
   await main.getByText('alpha answer').waitFor();
   await secondary.getByText('gamma answer').waitFor();
-  assert.equal(await gammaComposer.inputValue(), 'gamma draft');
+  assert.equal(await gammaComposer.getAttribute('data-composer-value'), 'gamma draft');
 
   // Resuming from the picker opens in the current workbench group, without
   // opening an external browser tab.

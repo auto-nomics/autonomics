@@ -153,7 +153,7 @@ try {
   assert.equal(await history.getByText('background notice').count(), 0, 'injected messages do not enter prompt history');
   await history.getByPlaceholder('过滤 prompt').fill('previous');
   await history.getByText('my previous prompt').click();
-  assert.equal(await page.getByPlaceholder('输入消息…').inputValue(), 'my previous prompt');
+  assert.equal(await page.getByPlaceholder('输入消息…').getAttribute('data-composer-value'), 'my previous prompt');
 
   assert.deepEqual(errors, []);
   console.log('agent-retry-status: all assertions passed');

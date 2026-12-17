@@ -18,36 +18,65 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{any, get};
 use serde_json::Value;
 
-use super::mcp::McpServer;
+use super::mcp::{EffectiveMcpPolicy, MCP_MAX_BODY_HARD_LIMIT_BYTES, McpServer};
 
 /// Adapter exposing Autonomics's Research Information Layer [`McpServer`] as
 /// the relay's built-in `autonomics-research` target (supporting Antigravity
-/// schema normalization and per-session grant tokens).
-pub struct BuiltinResearchMcp(pub McpServer);
+/// schema normalization, per-session grant tokens, and per-session
+/// `mcp_access` enforcement).
+pub struct BuiltinResearchMcp {
+    pub mcp: McpServer,
+    pub acp: Arc<AcpManager>,
+}
 
 #[async_trait::async_trait]
 impl BuiltinMcp for BuiltinResearchMcp {
-    async fn dispatch(&self, request: &Value) -> Option<Value> {
-        self.0.dispatch_rpc(request.clone()).await
+    async fn dispatch(&self, session_id: Option<&str>, request: &Value) -> Option<Value> {
+        let cfg = self.mcp.config_snapshot();
+        let policy = match session_id {
+            Some(sid) if sid.starts_with("probe:") => EffectiveMcpPolicy::from_config(&cfg),
+            Some(sid) => {
+                let mode = self
+                    .acp
+                    .session_mcp_access(sid)
+                    .await
+                    .unwrap_or(acp::McpAccessMode::ReadOnly);
+                EffectiveMcpPolicy::for_session(mode, &cfg)
+            }
+            None => EffectiveMcpPolicy::for_session(acp::McpAccessMode::ReadOnly, &cfg),
+        };
+        self.mcp
+            .dispatch_rpc_with_policy(request.clone(), policy, session_id)
+            .await
     }
 }
 
 /// Build the root-mounted MCP relay & OAuth callback router.
-pub fn router(acp: Arc<AcpManager>) -> Router {
+pub fn router(acp: Arc<AcpManager>, mcp: McpServer) -> Router {
     Router::new()
         .route("/mcp-relay/{kind}/{id}/mcp", any(handle_relay))
         .route("/mcp-relay/oauth/callback", get(handle_oauth_callback))
-        .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024))
-        .with_state(acp)
+        .layer(axum::extract::DefaultBodyLimit::max(
+            MCP_MAX_BODY_HARD_LIMIT_BYTES,
+        ))
+        .with_state((acp, mcp))
 }
 
 async fn handle_relay(
-    State(acp): State<Arc<AcpManager>>,
+    State((acp, mcp)): State<(Arc<AcpManager>, McpServer)>,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
+    let limit = mcp.max_body_bytes();
+    if body.len() > limit {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            format!("Request payload exceeds runtime.mcp.max_body_mb limit ({limit} bytes)"),
+        )
+            .into_response();
+    }
     let Some((target, normalize)) = relay_tool_path(uri.path(), uri.query()) else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -97,7 +126,7 @@ async fn handle_relay(
 }
 
 async fn handle_oauth_callback(
-    State(acp): State<Arc<AcpManager>>,
+    State((acp, _)): State<(Arc<AcpManager>, McpServer)>,
     uri: Uri,
     Query(params): Query<HashMap<String, String>>,
 ) -> Response {

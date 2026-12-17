@@ -218,7 +218,7 @@ try {
 
   const queue = sessionPane.getByRole('region', { name: '待处理消息' });
   await sendBtn.click();
-  assert.equal(await composer.inputValue(), '', 'draft clears immediately on queue submit');
+  assert.equal(await composer.getAttribute('data-composer-value'), '', 'draft clears immediately on queue submit');
   await queue.getByText('Follow-up one', { exact: true }).waitFor({ state: 'visible' });
   await queue.getByText('发送中…').waitFor({ state: 'visible' });
 
@@ -300,7 +300,7 @@ try {
   await composer.press('Control+Enter');
   await sessionPane.getByText('Queue send failed for test', { exact: false }).waitFor({ state: 'visible' });
   assert.equal(await queue.count(), 0, 'failed prompt must not linger in queue');
-  assert.equal(await composer.inputValue(), 'Failed follow-up', 'failed prompt restores draft');
+  assert.equal(await composer.getAttribute('data-composer-value'), 'Failed follow-up', 'failed prompt restores draft');
 
   assert.deepEqual(errors, []);
   console.log('acp-message-queue: all assertions passed');

@@ -872,6 +872,7 @@ pub fn preset_to_harness_input(preset: &HarnessPreset, use_fallback: bool) -> Ha
         description: Some(preset.description.clone()),
         tags: vec![category_tag.to_string()],
         attach_mcp: true,
+        mcp_access: crate::types::McpAccessMode::ReadOnly,
         enabled: true,
     }
 }

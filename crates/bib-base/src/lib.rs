@@ -83,7 +83,10 @@ pub use extraction::{
 pub use fulltext::{FullTextPage, PendingAttachmentExtraction, PendingExtraction};
 pub use http_options::BibHttpOptions;
 pub use hybrid_search::topic_expression as topic_search_expression;
-pub use library_tools::{bib_all_registrations, bib_read_registrations};
+pub use library_tools::{
+    bib_all_registrations, bib_curate_registrations, bib_destructive_registrations,
+    bib_read_registrations,
+};
 pub use literature_files::{LiteratureFiles, literature_address};
 pub use oa_fetch::fetch_fulltext_stored;
 pub use query::{

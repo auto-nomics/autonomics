@@ -252,7 +252,27 @@
     "fileSyncTitle": "CLI config file sync",
     "fileSyncHint": "Keep Autonomics host MCP bridge entries synchronized inside CLI-only harness config files.",
     "discoveredTitle": "Discovered in harness configs",
-    "import": "Import"
+    "import": "Import",
+    "builtinPolicyTitle": "Built-in Knowledge MCP access",
+    "builtinPolicyHint": "Controls default access for direct /mcp clients and global write kill-switches for Wiki and Bibliography. External ACP sessions can also set their own access level per harness or session.",
+    "builtinAccessMode": "Direct /mcp access mode",
+    "builtinPolicySaved": "Knowledge MCP policy updated.",
+    "enableWikiWrite": "Allow Wiki writes",
+    "enableWikiWriteHint": "Permit Wiki creation, editing, canvas updates, and attachments when write mode is active.",
+    "enableBibWrite": "Allow Bibliography writes",
+    "enableBibWriteHint": "Permit external literature search/import, collections, notes, and inline export when write mode is active."
+  },
+  "mcpAccess": {
+    "label": "Knowledge MCP access",
+    "harnessHint": "Default access tier (and agent-spawn ceiling) for this harness's sessions on the built-in research MCP.",
+    "read_only": "Read-only",
+    "curate": "Curate (reversible writes)",
+    "full": "Full (includes permanent cleanup)",
+    "hint": {
+      "read_only": "Read-only Wiki & Bibliography queries plus append-only artifact registration.",
+      "curate": "Adds versioned Wiki editing, canvas & attachment tools, literature search/import, collections, notes, and reversible soft-delete. Blocks permanent purge/erase.",
+      "full": "Unlocks all curation tools plus irreversible cleanup (wiki_purge, wiki_detach, bib_empty_trash, collection erase)."
+    }
   },
   "skills": {
     "searchPlaceholder": "Search skills by name, description, or harness…",

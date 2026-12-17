@@ -568,6 +568,77 @@ impl Section for WikiPreferencesConfig {
     }
 }
 
+/// `runtime.mcp` — Research Information Layer MCP server access policy.
+///
+/// Controls direct `/mcp` access tier, per-domain write switches (Wiki &
+/// Bibliography), and maximum JSON-RPC request payload size. Every field
+/// applies live without restarting the daemon.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RuntimeMcpConfig {
+    /// Access tier for direct `/mcp` callers: `"read_only"` (default),
+    /// `"curate"` (reversible/versioned writes + soft delete), or `"full"`
+    /// (includes permanent purge / erase).
+    pub access_mode: String,
+    /// Allow Wiki curation/maintenance write tools when the caller's access
+    /// mode permits writes.
+    pub enable_wiki_write: bool,
+    /// Allow Bibliography discovery/curation/maintenance write tools when the
+    /// caller's access mode permits writes.
+    pub enable_bib_write: bool,
+    /// Maximum JSON-RPC request body size in MiB (1..=128, default 64 to
+    /// accommodate base64-encoded Wiki image attachments).
+    pub max_body_mb: u64,
+}
+
+impl Default for RuntimeMcpConfig {
+    fn default() -> Self {
+        Self {
+            access_mode: "read_only".to_string(),
+            enable_wiki_write: true,
+            enable_bib_write: true,
+            max_body_mb: 64,
+        }
+    }
+}
+
+impl Section for RuntimeMcpConfig {
+    const SPEC: SectionSpec = SectionSpec {
+        namespace: "runtime.mcp",
+        restart_required: false,
+        fields: &[
+            field("access_mode", Some("AUTONOMICS_MCP_ACCESS_MODE"), Kind::Str),
+            field(
+                "enable_wiki_write",
+                Some("AUTONOMICS_MCP_ENABLE_WIKI_WRITE"),
+                Kind::Bool,
+            ),
+            field(
+                "enable_bib_write",
+                Some("AUTONOMICS_MCP_ENABLE_BIB_WRITE"),
+                Kind::Bool,
+            ),
+            field("max_body_mb", Some("AUTONOMICS_MCP_MAX_BODY_MB"), Kind::U64),
+        ],
+    };
+
+    fn validate(&self) -> Result<()> {
+        if !matches!(self.access_mode.as_str(), "read_only" | "curate" | "full") {
+            return Err(ConfigError::Invalid(format!(
+                "access_mode must be read_only, curate or full, found {:?}",
+                self.access_mode
+            )));
+        }
+        if !(1..=128).contains(&self.max_body_mb) {
+            return Err(ConfigError::Invalid(format!(
+                "max_body_mb must be between 1 and 128, found {}",
+                self.max_body_mb
+            )));
+        }
+        Ok(())
+    }
+}
+
 /// Every section kept in `config_sections`.
 pub const SECTIONS: &[SectionSpec] = &[
     <RuntimeHttpConfig as Section>::SPEC,
@@ -579,6 +650,7 @@ pub const SECTIONS: &[SectionSpec] = &[
     <RuntimeOAuthConfig as Section>::SPEC,
     <ExternalResourcesConfig as Section>::SPEC,
     <WikiPreferencesConfig as Section>::SPEC,
+    <RuntimeMcpConfig as Section>::SPEC,
 ];
 
 /// The spec of the section named `namespace`.
@@ -760,6 +832,10 @@ macro_rules! per_section {
             }
             "wiki.preferences" => {
                 type $t = WikiPreferencesConfig;
+                $body
+            }
+            "runtime.mcp" => {
+                type $t = RuntimeMcpConfig;
                 $body
             }
             other => return Err(ConfigError::UnknownNamespace(other.to_string())),
@@ -987,5 +1063,33 @@ mod tests {
         assert_eq!(parsed.editing_mode, "sv");
         assert!(!parsed.snap_to_grid);
         assert!(!parsed.wikilink_hover_preview);
+    }
+
+    #[test]
+    fn runtime_mcp_defaults_and_validation() {
+        let _guard = env_lock();
+        let r = resolve::<RuntimeMcpConfig>(None, None);
+        assert_eq!(
+            r.typed::<RuntimeMcpConfig>().unwrap(),
+            RuntimeMcpConfig::default()
+        );
+        assert!(
+            validate::<RuntimeMcpConfig>(&db(&[("access_mode", Value::String("admin".into()))]))
+                .is_err()
+        );
+        assert!(validate::<RuntimeMcpConfig>(&db(&[("max_body_mb", Value::from(0))])).is_err());
+        assert!(validate::<RuntimeMcpConfig>(&db(&[("max_body_mb", Value::from(256))])).is_err());
+
+        let valid = db(&[
+            ("access_mode", Value::String("curate".into())),
+            ("enable_wiki_write", Value::Bool(true)),
+            ("enable_bib_write", Value::Bool(false)),
+            ("max_body_mb", Value::from(32)),
+        ]);
+        let parsed = validate::<RuntimeMcpConfig>(&valid).unwrap();
+        assert_eq!(parsed.access_mode, "curate");
+        assert!(parsed.enable_wiki_write);
+        assert!(!parsed.enable_bib_write);
+        assert_eq!(parsed.max_body_mb, 32);
     }
 }

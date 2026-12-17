@@ -252,7 +252,27 @@
     "fileSyncTitle": "CLI 配置文件同步",
     "fileSyncHint": "允许将 Autonomics 桥接条目同步写入仅读取自有配置文件的 CLI Harness。",
     "discoveredTitle": "从本机 Harness 配置中发现",
-    "import": "导入"
+    "import": "导入",
+    "builtinPolicyTitle": "内置知识系统 MCP 写入策略",
+    "builtinPolicyHint": "控制直连 /mcp 客户端的默认访问档位，以及 Wiki 与文献库的全局写入总开关。托管的 ACP 会话也可在 Harness 或会话 Inspector 中单独开启写入。",
+    "builtinAccessMode": "直连 /mcp 访问档位",
+    "builtinPolicySaved": "知识系统 MCP 策略已实时生效。",
+    "enableWikiWrite": "允许 Wiki 写入",
+    "enableWikiWriteHint": "开启写入档位后，允许创建/编辑词条、维护 2D 画布与上传附件。",
+    "enableBibWrite": "允许文献库写入",
+    "enableBibWriteHint": "开启写入档位后，允许文献检索入库、维护集合/批注与内联导出引用。"
+  },
+  "mcpAccess": {
+    "label": "知识库 MCP 权限",
+    "harnessHint": "此 Harness 会话挂载内置知识系统 MCP 时的默认档位（同时作为智能体派生的权限上限）。",
+    "read_only": "只读 (Read-only)",
+    "curate": "整理写入 (Curate · 可逆)",
+    "full": "完全维护 (Full · 含永久清理)",
+    "hint": {
+      "read_only": "仅允许只读检索 Wiki 与文献库，以及追加登记 wiki_attach_artifact 产物。",
+      "curate": "开放版本化 Wiki 编辑、画布/附件维护、外部文献检索入库、集合/批注整理与软删除；禁止永久清理。",
+      "full": "在整理写入基础上，额外开放不可逆永久清理（wiki_purge、wiki_detach、bib_empty_trash、集合 erase）。"
+    }
   },
   "skills": {
     "searchPlaceholder": "按名称、描述或目标 Harness 搜索技能…",

@@ -625,6 +625,7 @@ mod tests {
             description: None,
             tags: vec![],
             attach_mcp: true,
+            mcp_access: crate::types::McpAccessMode::ReadOnly,
             enabled: true,
         };
         let res = probe_harness(&spec).await;
@@ -656,6 +657,7 @@ mod tests {
             description: None,
             tags: vec![],
             attach_mcp: false,
+            mcp_access: crate::types::McpAccessMode::ReadOnly,
             enabled: true,
         };
         let res = probe_harness(&spec).await;

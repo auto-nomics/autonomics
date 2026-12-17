@@ -308,13 +308,22 @@ async fn start_model_gateway(
     )
     .await
     .unwrap();
+    let config_store = Arc::new(
+        autonomics_config::ConfigStore::open(&config.app_db_path).expect("open config store"),
+    );
+    let initial_mcp_config = config_store
+        .section_typed::<autonomics_config::RuntimeMcpConfig>()
+        .unwrap_or_default();
+    let mcp_server =
+        crate::server::mcp::McpServer::from_infra(&host.infra(), initial_mcp_config, "test");
     acp_manager
         .relay()
         .register_builtin(
             acp::mcp::relay::BUILTIN_RESEARCH,
-            Arc::new(crate::server::mcp_relay::BuiltinResearchMcp(
-                crate::server::mcp::McpServer::from_infra(&host.infra(), "test"),
-            )),
+            Arc::new(crate::server::mcp_relay::BuiltinResearchMcp {
+                mcp: mcp_server.clone(),
+                acp: acp_manager.clone(),
+            }),
         )
         .await;
     host.set_acp(acp_manager.clone());
@@ -325,10 +334,9 @@ async fn start_model_gateway(
         control: host.control(),
         infra: host.infra(),
         acp: acp_manager.clone(),
+        mcp: mcp_server,
         models,
-        config: Arc::new(
-            autonomics_config::ConfigStore::open(&config.app_db_path).expect("open config store"),
-        ),
+        config: config_store,
         model_slot,
         addr: addr_slot.clone(),
         started: std::time::Instant::now(),

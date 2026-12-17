@@ -9,36 +9,18 @@ import { wikiAttachmentRef, wikiAttachmentUrl } from "@/lib/wiki-attachment-ref"
 import { openResourceLink } from "@/features/agent/resource-links";
 import { citationParts, type createCitationNumbering } from "../citations";
 import { resourceLinkHref } from "../external-links";
-import { findEntryByReference } from "../wiki-api";
 import { loadWikiImages } from "../wiki-images";
 import { openWikiEntry } from "../wiki-state";
-import type { WikiEntry } from "../wiki-types";
+import {
+  WikiLinkWidget,
+  entryResolveSyncCache,
+  focusEditorPos,
+  resolveWikiEntryCached,
+} from "./wikilink-widget";
+
+export { WikiLinkWidget };
 
 // ── Shared caches for zero-flicker widget updates ─────────────────────
-
-const entryResolveCache = new Map<string, Promise<WikiEntry | null>>();
-const entryResolveSyncCache = new Map<string, WikiEntry | null>();
-
-function resolveWikiEntryCached(target: string): Promise<WikiEntry | null> {
-  let pending = entryResolveCache.get(target);
-  if (!pending) {
-    pending = findEntryByReference(target)
-      .catch(() => null)
-      .then((entry) => {
-        entryResolveSyncCache.set(target, entry);
-        return entry;
-      });
-    entryResolveCache.set(target, pending);
-    // Refresh after a short TTL so newly created entries resolve cleanly.
-    window.setTimeout(() => {
-      if (entryResolveCache.get(target) === pending) {
-        entryResolveCache.delete(target);
-        entryResolveSyncCache.delete(target);
-      }
-    }, 30_000);
-  }
-  return pending;
-}
 
 const mermaidSvgCache = new Map<string, string>();
 let mermaidSeq = 0;
@@ -71,12 +53,7 @@ async function renderMermaidCached(source: string, dark: boolean): Promise<strin
 }
 
 function focusRange(view: EditorView, pos: number) {
-  const clamped = Math.max(0, Math.min(pos, view.state.doc.length));
-  view.dispatch({
-    selection: { anchor: clamped },
-    scrollIntoView: true,
-  });
-  view.focus();
+  focusEditorPos(view, pos);
 }
 
 // ── Horizontal Rule ───────────────────────────────────────────────────
@@ -405,71 +382,6 @@ export class UploadPlaceholderWidget extends WidgetType {
     span.setAttribute("role", "status");
     span.textContent = i18n.t("wiki:images.pending");
     return span;
-  }
-}
-
-// ── Wikilink Atomic Chip Widget ───────────────────────────────────────
-
-export class WikiLinkWidget extends WidgetType {
-  constructor(
-    readonly source: string,
-    readonly target: string,
-    readonly display: string,
-    readonly from: number,
-    readonly to: number,
-  ) {
-    super();
-  }
-
-  eq(other: WikiLinkWidget): boolean {
-    return (
-      this.source === other.source &&
-      this.target === other.target &&
-      this.display === other.display &&
-      this.from === other.from &&
-      this.to === other.to
-    );
-  }
-
-  toDOM(view: EditorView): HTMLElement {
-    const span = document.createElement("span");
-    span.className = "md-wikilink";
-    span.dataset.wikilink = this.target;
-    span.dataset.wikiLinkSource = this.source;
-    span.textContent = this.display;
-
-    if (entryResolveSyncCache.has(this.target)) {
-      const cached = entryResolveSyncCache.get(this.target);
-      span.classList.toggle("md-wikilink--missing", !cached);
-      span.classList.toggle("md-wikilink--resolved", !!cached);
-    }
-
-    void resolveWikiEntryCached(this.target).then((entry) => {
-      if (!span.isConnected) return;
-      span.classList.toggle("md-wikilink--missing", !entry);
-      span.classList.toggle("md-wikilink--resolved", !!entry);
-    });
-
-    span.addEventListener("mousedown", (event) => {
-      if (event.button !== 0) return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (event.ctrlKey || event.metaKey) {
-        void resolveWikiEntryCached(this.target).then((entry) => {
-          if (entry) openWikiEntry(entry.id, { title: entry.title, forceNew: true });
-          else toast.info(i18n.t("wiki:vditor.wikilinkToast", { title: this.target }));
-        });
-        return;
-      }
-      // Plain click exposes raw `[[target|display]]` with caret right before `]]`.
-      focusRange(view, Math.max(this.from, this.to - 2));
-    });
-
-    return span;
-  }
-
-  ignoreEvent(): boolean {
-    return true;
   }
 }
 

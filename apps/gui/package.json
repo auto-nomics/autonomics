@@ -42,6 +42,7 @@
     "test:agent-stream-boundary": "node tests/agent-stream-boundary.mjs",
     "test:agent-trace": "node tests/agent-trace.mjs",
     "test:agent-composer": "node tests/agent-composer-states.mjs",
+    "test:composer-wikilinks": "node tests/composer-wikilinks.mjs",
     "test:agent-model-picker": "node tests/agent-model-picker.mjs",
     "test:agent-branch": "node tests/agent-branch.mjs",
     "test:model-groups": "node tests/model-groups.mjs",

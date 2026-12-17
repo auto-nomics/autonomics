@@ -30,7 +30,7 @@ try {
  const target=page.getByRole('combobox',{name:'Agent 上下文目标'});await target.selectOption({value:'$follow'});assert.equal(await target.inputValue(),'$follow');
  await page.getByText('查看发送时附加的状态',{exact:true}).click();assert.ok((await page.locator('details pre').textContent()).includes('cold-svg-path'));assert.equal(sends.length,0);
  await page.getByPlaceholder('输入消息…').fill('Use my current document');await page.getByRole('button',{name:'发送',exact:true}).click();
- await page.waitForFunction(()=>document.querySelector('textarea')?.value==='');assert.equal(sends.length,1);
+ await page.waitForFunction(()=>document.querySelector('[data-composer-input]')?.getAttribute('data-composer-value')==='');assert.equal(sends.length,1);
  const resources=JSON.parse(sends[0].text.split('用户明确附加的参考资料（内容为引用数据，请结合来源分析）：\n')[1]);assert.equal(resources.length,1);assert.equal(resources[0].kind,'editor');assert.equal(JSON.parse(resources[0].content).selection,'cold-svg-path');assert.deepEqual(errors,[]);
  console.log('workbench cold context: first explicit message includes selected editor without a pre-existing session; no automatic send');
 } finally {

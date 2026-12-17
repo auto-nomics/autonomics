@@ -350,6 +350,7 @@ impl AcpDispatchTool {
                 additional_dirs: input.additional_dirs.unwrap_or_default(),
                 permission_mode: Some(effective_mode),
                 attach_mcp: Some(harness.attach_mcp),
+                mcp_access: Some(harness.mcp_access),
                 created_by_agent: Some(self.caller_path.clone()),
                 wiki_entry_id: requested_wiki_entry.clone(),
                 linked_skill_roots: input.extra_skill_roots.unwrap_or_default(),

@@ -488,8 +488,12 @@ pub fn wiki_read_registrations(handle: Arc<WikiHandle>) -> Vec<ToolRegistration>
     ]
 }
 
-/// Wiki entry and attachment write tools.
-pub fn wiki_write_registrations(handle: Arc<WikiHandle>) -> Vec<ToolRegistration> {
+/// Reversible / versioned Wiki curation tools safe for MCP `curate` tier.
+///
+/// Every tool here either creates a new immutable version snapshot, edits via
+/// optimistic revision concurrency, appends immutable attachments, or soft-deletes
+/// into the trash (`wiki_delete` → reversible via `wiki_restore`).
+pub fn wiki_curate_registrations(handle: Arc<WikiHandle>) -> Vec<ToolRegistration> {
     vec![
         WikiCreateTool {
             handle: handle.clone(),
@@ -504,10 +508,6 @@ pub fn wiki_write_registrations(handle: Arc<WikiHandle>) -> Vec<ToolRegistration
         }
         .into(),
         WikiRestoreTool {
-            handle: handle.clone(),
-        }
-        .into(),
-        WikiPurgeTool {
             handle: handle.clone(),
         }
         .into(),
@@ -539,10 +539,26 @@ pub fn wiki_write_registrations(handle: Arc<WikiHandle>) -> Vec<ToolRegistration
         demos::PatchDemoTool(handle.clone()).into(),
         excalidraw::AttachExcalidrawTool(handle.clone()).into(),
         excalidraw::PatchExcalidrawTool(handle.clone()).into(),
+        WikiRestoreVersionTool { handle }.into(),
+    ]
+}
+
+/// Irreversible Wiki cleanup tools (`wiki_detach`, `wiki_purge`), gated behind
+/// MCP `full` access mode.
+pub fn wiki_destructive_registrations(handle: Arc<WikiHandle>) -> Vec<ToolRegistration> {
+    vec![
         WikiDetachTool {
             handle: handle.clone(),
         }
         .into(),
-        WikiRestoreVersionTool { handle }.into(),
+        WikiPurgeTool { handle }.into(),
     ]
+}
+
+/// Wiki entry and attachment write tools (both reversible curation and
+/// irreversible cleanup).
+pub fn wiki_write_registrations(handle: Arc<WikiHandle>) -> Vec<ToolRegistration> {
+    let mut tools = wiki_curate_registrations(handle.clone());
+    tools.extend(wiki_destructive_registrations(handle));
+    tools
 }

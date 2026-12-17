@@ -1693,9 +1693,9 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent_config::AgentConfig;
     use crate::context::ContextState;
     use crate::lifecycle::AgentLifecycleStatus;
-    use crate::agent_config::AgentConfig;
     use crate::storage::AgentRuntimeOverrides;
     use agentik_sdk::AgentMessageExt;
 

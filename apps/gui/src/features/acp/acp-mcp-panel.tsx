@@ -19,6 +19,7 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
@@ -28,6 +29,7 @@ import {
   deleteAcpMcpServer,
   fetchAcpMcpServers,
   fetchDiscoveredAcpMcpServers,
+  fetchRuntimeMcpConfig,
   importAcpMcpPaste,
   importDiscoveredAcpMcpServer,
   probeAcpMcpServer,
@@ -37,14 +39,17 @@ import {
   setAcpMcpSharedProcess,
   signOutAcpMcpServer,
   startAcpMcpSignIn,
+  updateRuntimeMcpConfig,
 } from "./acp-api";
 import { ensureAcpLoaded, useAcpState } from "./acp-store";
 import type {
   DiscoveredMcpServer,
+  McpAccessMode,
   McpHostList,
   McpProbeReport,
   McpServerInput,
   McpServerView,
+  RuntimeMcpConfig,
 } from "./acp-types";
 
 const FILE_SYNC_AGENTS: { id: string; label: string }[] = [
@@ -95,22 +100,39 @@ export function AcpMcpPanel({ embedded = false }: { embedded?: boolean } = {}) {
     pasted: string;
   } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [builtinMcp, setBuiltinMcp] = useState<RuntimeMcpConfig | null>(null);
+  const [savingPolicy, setSavingPolicy] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [list, disc] = await Promise.all([
+      const [list, disc, policy] = await Promise.all([
         fetchAcpMcpServers(),
         fetchDiscoveredAcpMcpServers(),
+        fetchRuntimeMcpConfig().catch(() => null),
       ]);
       setHostList(list);
       setDiscovered(disc);
+      if (policy) setBuiltinMcp(policy);
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setLoading(false);
     }
   }, []);
+
+  const handleUpdateBuiltinMcp = async (patch: Partial<RuntimeMcpConfig>) => {
+    setSavingPolicy(true);
+    try {
+      const next = await updateRuntimeMcpConfig(patch);
+      setBuiltinMcp(next);
+      toast.success(t("mcp.builtinPolicySaved"));
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setSavingPolicy(false);
+    }
+  };
 
   useEffect(() => {
     void load();
@@ -303,6 +325,87 @@ export function AcpMcpPanel({ embedded = false }: { embedded?: boolean } = {}) {
 
   return (
     <div className="flex flex-col gap-5" data-testid="acp-mcp-panel">
+      {/* Built-in Research Knowledge System MCP Policy */}
+      {builtinMcp && (
+        <section
+          className="space-y-3 rounded-xl border bg-card p-4"
+          data-testid="builtin-mcp-policy"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex items-center gap-2">
+                <Server className="size-3.5 text-muted-foreground" />
+                <h3 className="text-xs font-semibold">{t("mcp.builtinPolicyTitle")}</h3>
+                <Badge variant="outline" className="px-1.5 py-0 font-mono text-[10px]">
+                  /mcp
+                </Badge>
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                {t("mcp.builtinPolicyHint")}
+              </p>
+            </div>
+            <NativeSelect
+              size="sm"
+              disabled={savingPolicy}
+              value={builtinMcp.access_mode}
+              aria-label={t("mcp.builtinAccessMode")}
+              onChange={(e) =>
+                void handleUpdateBuiltinMcp({
+                  access_mode: e.target.value as McpAccessMode,
+                })
+              }
+            >
+              <NativeSelectOption value="read_only">
+                {t("mcpAccess.read_only")}
+              </NativeSelectOption>
+              <NativeSelectOption value="curate">
+                {t("mcpAccess.curate")}
+              </NativeSelectOption>
+              <NativeSelectOption value="full">
+                {t("mcpAccess.full")}
+              </NativeSelectOption>
+            </NativeSelect>
+          </div>
+          <p className="text-[11px] text-muted-foreground">
+            {t(`mcpAccess.hint.${builtinMcp.access_mode}`)}
+          </p>
+          <div className="grid gap-2 border-t border-border/60 pt-2.5 sm:grid-cols-2">
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-border/50 bg-background/50 px-3 py-2">
+              <div className="min-w-0">
+                <p className="text-xs font-medium">{t("mcp.enableWikiWrite")}</p>
+                <p className="text-[11px] text-muted-foreground">
+                  {t("mcp.enableWikiWriteHint")}
+                </p>
+              </div>
+              <Switch
+                size="sm"
+                disabled={savingPolicy}
+                checked={builtinMcp.enable_wiki_write}
+                onCheckedChange={(checked) =>
+                  void handleUpdateBuiltinMcp({ enable_wiki_write: Boolean(checked) })
+                }
+              />
+            </div>
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-border/50 bg-background/50 px-3 py-2">
+              <div className="min-w-0">
+                <p className="text-xs font-medium">{t("mcp.enableBibWrite")}</p>
+                <p className="text-[11px] text-muted-foreground">
+                  {t("mcp.enableBibWriteHint")}
+                </p>
+              </div>
+              <Switch
+                size="sm"
+                disabled={savingPolicy}
+                checked={builtinMcp.enable_bib_write}
+                onCheckedChange={(checked) =>
+                  void handleUpdateBuiltinMcp({ enable_bib_write: Boolean(checked) })
+                }
+              />
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* Toolbar */}
       <div
         className={cn(

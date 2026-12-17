@@ -65,10 +65,10 @@ use crate::storage::{AcpStorage, StoredSessionRow, validate_harness_input};
 use crate::types::{
     AcpGatewayEvent, AgentCapabilitiesView, AgentInfo, AvailableCommand, ConfigOption,
     CreateSessionRequest, DiscoverHarnessesResult, HarnessConfig, HarnessInput, HarnessPreset,
-    PendingPermission, PermissionDecision, PermissionMode, PlanEntry, PresetAvailability,
-    ProbeResult, QueuedPrompt, RegistryAgentEntry, SessionDetail, SessionModelsState,
-    SessionModesState, SessionStatus, SessionSummary, ToolCallDigest, TurnOutcome, TurnProgress,
-    UpdateSessionRequest, UsageInfo,
+    McpAccessMode, PendingPermission, PermissionDecision, PermissionMode, PlanEntry,
+    PresetAvailability, ProbeResult, QueuedPrompt, RegistryAgentEntry, SessionDetail,
+    SessionModelsState, SessionModesState, SessionStatus, SessionSummary, ToolCallDigest,
+    TurnOutcome, TurnProgress, UpdateSessionRequest, UsageInfo,
 };
 use crate::usage::AccountUsageMonitor;
 use crate::version::VersionCache;
@@ -113,7 +113,10 @@ fn normalize_loopback_addr(addr: &str) -> String {
 }
 
 enum PumpCommand {
-    SetSuppressReplay(bool),
+    SetSuppressReplay {
+        suppress: bool,
+        ack: oneshot::Sender<()>,
+    },
     FlushTurn {
         turn_id: String,
         ack: oneshot::Sender<()>,
@@ -634,6 +637,7 @@ impl AcpManager {
             external_session_id: None,
             permission_mode: req.permission_mode.unwrap_or(harness.permission_mode),
             attach_mcp: req.attach_mcp.unwrap_or(harness.attach_mcp),
+            mcp_access: req.mcp_access.unwrap_or(harness.mcp_access),
             status: if req.auto_start {
                 SessionStatus::Starting
             } else {
@@ -782,6 +786,7 @@ impl AcpManager {
                 req.title.as_deref(),
                 req.permission_mode,
                 req.attach_mcp,
+                req.mcp_access,
             )
             .await?;
         if let Some(roots) = req.linked_skill_roots {
@@ -823,6 +828,17 @@ impl AcpManager {
             session_id: id.to_string(),
         });
         Ok(())
+    }
+
+    /// Look up the current built-in research MCP access tier for an ACP
+    /// session (`None` when the session does not exist or has `attach_mcp` off).
+    pub async fn session_mcp_access(&self, session_id: &str) -> Option<McpAccessMode> {
+        let row = self.storage.get_session(session_id).await.ok()??;
+        Some(if row.attach_mcp {
+            row.mcp_access
+        } else {
+            McpAccessMode::ReadOnly
+        })
     }
 
     // ── Live Session Control ─────────────────────────────────────────
@@ -1650,7 +1666,7 @@ impl AcpManager {
         )?;
 
         if live.capabilities.load_session {
-            let _ = live.pump_cmd_tx.send(PumpCommand::SetSuppressReplay(true));
+            Self::set_suppress_replay(live, true).await;
             let reload = live
                 .process
                 .rpc
@@ -1664,7 +1680,7 @@ impl AcpManager {
                     Some(SETUP_TIMEOUT),
                 )
                 .await;
-            let _ = live.pump_cmd_tx.send(PumpCommand::SetSuppressReplay(false));
+            Self::set_suppress_replay(live, false).await;
             reload?;
         }
 
@@ -2522,7 +2538,6 @@ impl AcpManager {
                 } else {
                     None
                 };
-                let _ = pump_cmd_tx.send(PumpCommand::SetSuppressReplay(true));
                 let res = process
                     .rpc
                     .call(
@@ -2531,7 +2546,6 @@ impl AcpManager {
                         Some(SETUP_TIMEOUT),
                     )
                     .await;
-                let _ = pump_cmd_tx.send(PumpCommand::SetSuppressReplay(false));
                 if let Some(g) = rule_guard {
                     g.undo().await;
                 }
@@ -2817,7 +2831,10 @@ impl AcpManager {
             .await
             .insert(session_id.to_string(), Arc::clone(&live));
 
-        self.spawn_session_pump(Arc::clone(&live), channels, stderr_rx, pump_cmd_rx);
+        self.spawn_session_pump(Arc::clone(&live), channels, stderr_rx, pump_cmd_rx, true);
+        // Drain any history replay buffered during `session/load` / startup
+        // while `suppress_replay` is active before accepting live turns.
+        Self::set_suppress_replay(&live, false).await;
 
         // Sync harness-enforced permission selector (Copilot, Droid, Goose,
         // Kimi, Qwen, Devin, CodeBuddy, Hermes, Antigravity) right on open.
@@ -2859,16 +2876,31 @@ impl AcpManager {
         Ok(live)
     }
 
+    async fn set_suppress_replay(live: &LiveSession, suppress: bool) {
+        let (ack_tx, ack_rx) = oneshot::channel();
+        if live
+            .pump_cmd_tx
+            .send(PumpCommand::SetSuppressReplay {
+                suppress,
+                ack: ack_tx,
+            })
+            .is_ok()
+        {
+            let _ = tokio::time::timeout(Duration::from_secs(3), ack_rx).await;
+        }
+    }
+
     fn spawn_session_pump(
         self: &Arc<Self>,
         live: Arc<LiveSession>,
         mut channels: AcpProcessChannels,
         mut stderr_rx: mpsc::UnboundedReceiver<String>,
         mut cmd_rx: mpsc::UnboundedReceiver<PumpCommand>,
+        initial_suppress_replay: bool,
     ) {
         let manager = Arc::clone(self);
         tokio::spawn(async move {
-            let mut suppress_replay = false;
+            let mut suppress_replay = initial_suppress_replay;
             let mut notifs_open = true;
             let mut reqs_open = true;
             let mut stderr_open = true;
@@ -2878,8 +2910,14 @@ impl AcpManager {
                     biased;
                     cmd = cmd_rx.recv() => {
                         match cmd {
-                            Some(PumpCommand::SetSuppressReplay(flag)) => {
-                                suppress_replay = flag;
+                            Some(PumpCommand::SetSuppressReplay { suppress, ack }) => {
+                                if !suppress {
+                                    while let Ok(notif) = channels.notifications.try_recv() {
+                                        manager.handle_notification(&live, notif, suppress_replay).await;
+                                    }
+                                }
+                                suppress_replay = suppress;
+                                let _ = ack.send(());
                             }
                             Some(PumpCommand::FlushTurn { turn_id, ack }) => {
                                 while let Ok(notif) = channels.notifications.try_recv() {
@@ -2977,13 +3015,16 @@ impl AcpManager {
                 if suppress_replay || text.is_empty() {
                     return;
                 }
+                let Some(turn_id) = turn_id else {
+                    return;
+                };
                 {
                     let mut st = live.state.lock().await;
                     st.assistant_buf.push_str(&text);
                 }
                 self.emit(AcpGatewayEvent::MessageChunk {
                     session_id: live.session_id.clone(),
-                    turn_id: turn_id.unwrap_or_default(),
+                    turn_id,
                     text,
                 });
             }
@@ -2991,13 +3032,16 @@ impl AcpManager {
                 if suppress_replay || text.is_empty() {
                     return;
                 }
+                let Some(turn_id) = turn_id else {
+                    return;
+                };
                 {
                     let mut st = live.state.lock().await;
                     st.thought_buf.push_str(&text);
                 }
                 self.emit(AcpGatewayEvent::ThoughtChunk {
                     session_id: live.session_id.clone(),
-                    turn_id: turn_id.unwrap_or_default(),
+                    turn_id,
                     text,
                 });
             }
@@ -3455,6 +3499,7 @@ impl AcpManager {
                     external_session_id: Some(live.external_session_id.clone()),
                     permission_mode: st.permission_mode,
                     attach_mcp: row.attach_mcp,
+                    mcp_access: row.mcp_access,
                     mcp_attached: live.mcp_attached,
                     status: st.status,
                     live: true,
@@ -3479,6 +3524,7 @@ impl AcpManager {
                 external_session_id: row.external_session_id,
                 permission_mode: row.permission_mode,
                 attach_mcp: row.attach_mcp,
+                mcp_access: row.mcp_access,
                 mcp_attached: false,
                 status: row.status,
                 live: false,
@@ -3544,6 +3590,7 @@ fn harness_to_input(h: &HarnessConfig) -> HarnessInput {
         description: h.description.clone(),
         tags: h.tags.clone(),
         attach_mcp: h.attach_mcp,
+        mcp_access: h.mcp_access,
         enabled: h.enabled,
     }
 }
@@ -3849,6 +3896,7 @@ mod tests {
                 description: Some("Copilot test harness".into()),
                 tags: vec!["coding".into()],
                 attach_mcp: false,
+                mcp_access: McpAccessMode::ReadOnly,
                 enabled: true,
             })
             .await
@@ -3862,6 +3910,7 @@ mod tests {
                 additional_dirs: vec![],
                 permission_mode: Some(PermissionMode::Ask),
                 attach_mcp: Some(false),
+                mcp_access: None,
                 created_by_agent: None,
                 wiki_entry_id: None,
                 linked_skill_roots: vec![],
@@ -3983,6 +4032,7 @@ mod tests {
                 description: Some("Bioinformatics Python/R runner".into()),
                 tags: vec!["bioinformatics".into(), "python".into()],
                 attach_mcp: false,
+                mcp_access: McpAccessMode::ReadOnly,
                 enabled: true,
             })
             .await
@@ -4006,6 +4056,7 @@ mod tests {
                 additional_dirs: vec![],
                 permission_mode: Some(PermissionMode::AutoAllowWorkspace),
                 attach_mcp: Some(false),
+                mcp_access: None,
                 created_by_agent: Some("/root/researcher".into()),
                 wiki_entry_id: Some("wiki-1".into()),
                 linked_skill_roots: vec![],
@@ -4138,6 +4189,7 @@ mod tests {
                 description: None,
                 tags: vec![],
                 attach_mcp: false,
+                mcp_access: McpAccessMode::ReadOnly,
                 enabled: true,
             })
             .await
@@ -4151,6 +4203,7 @@ mod tests {
                 additional_dirs: vec![],
                 permission_mode: Some(PermissionMode::AutoAllowAll),
                 attach_mcp: Some(false),
+                mcp_access: None,
                 created_by_agent: None,
                 wiki_entry_id: None,
                 linked_skill_roots: vec![],
@@ -4290,6 +4343,7 @@ done
                 description: None,
                 tags: vec![],
                 attach_mcp: false,
+                mcp_access: McpAccessMode::ReadOnly,
                 enabled: true,
             })
             .await
@@ -4303,6 +4357,7 @@ done
                 additional_dirs: vec![],
                 permission_mode: None,
                 attach_mcp: Some(false),
+                mcp_access: None,
                 created_by_agent: None,
                 wiki_entry_id: None,
                 linked_skill_roots: vec![],
@@ -4436,6 +4491,7 @@ done
                 description: None,
                 tags: vec![],
                 attach_mcp: false,
+                mcp_access: McpAccessMode::ReadOnly,
                 enabled: true,
             })
             .await
@@ -4448,6 +4504,7 @@ done
                 additional_dirs: vec![],
                 permission_mode: None,
                 attach_mcp: Some(false),
+                mcp_access: None,
                 created_by_agent: None,
                 wiki_entry_id: None,
                 linked_skill_roots: vec![],
@@ -4521,6 +4578,7 @@ done
                 description: None,
                 tags: vec![],
                 attach_mcp: false,
+                mcp_access: McpAccessMode::ReadOnly,
                 enabled: true,
             })
             .await
@@ -4534,6 +4592,7 @@ done
                 additional_dirs: vec![],
                 permission_mode: Some(PermissionMode::Ask),
                 attach_mcp: Some(false),
+                mcp_access: None,
                 created_by_agent: None,
                 wiki_entry_id: None,
                 linked_skill_roots: vec![],
@@ -4656,6 +4715,165 @@ done
             .filter_map(|ev| ev.payload.get("text").and_then(Value::as_str))
             .collect();
         assert_eq!(replies, vec!["Reply 1", "Reply 2", "Reply 3"]);
+
+        manager.stop_session(&sid).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn session_load_replay_chunks_do_not_leak_on_resume_or_model_switch() {
+        let dir = tempfile::tempdir().unwrap();
+        let fh_home = dir.path().join("freehand-home");
+        std::fs::create_dir_all(&fh_home).unwrap();
+        std::fs::write(
+            fh_home.join("config.json"),
+            r#"{"provider":"openai-chat","model":"glm-5.3","reasoning_effort":"medium"}"#,
+        )
+        .unwrap();
+
+        let script_path = dir.path().join("mock-freehand-replay.sh");
+        let script = r#"#!/bin/sh
+if [ "$1" = "models" ]; then
+    cat <<'EOF'
+Freehand Models
+  glm-5.3
+  glm-5.3-flash
+EOF
+    exit 0
+fi
+if [ "$1" != "acp" ]; then
+    exit 2
+fi
+FH_HOME="$FREEHAND_HOME"
+while IFS= read -r line; do
+    case "$line" in
+        *'"method":"initialize"'*)
+            id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+            printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentInfo":{"name":"freehand","version":"0.1.5"},"agentCapabilities":{"loadSession":true,"mcpCapabilities":{"http":true,"sse":false}},"authMethods":[]}}\n' "$id"
+            ;;
+        *'"method":"session/new"'*)
+            id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+            mkdir -p "$FH_HOME/sessions/20261217-100000-replay"
+            printf '{"provider":"openai-chat","model":"glm-5.3","reasoning_effort":"medium","workdir":"%s"}\n' "$(pwd)" > "$FH_HOME/sessions/20261217-100000-replay/config.json"
+            printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"20261217-100000-replay"}}\n' "$id"
+            ;;
+        *'"method":"session/load"'*)
+            id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+            printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"20261217-100000-replay","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Replayed thought"}}}}\n'
+            printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"20261217-100000-replay","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Replayed answer."}}}}\n'
+            printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"20261217-100000-replay","update":{"sessionUpdate":"tool_call","toolCallId":"tc-replay","title":"Replayed tool","status":"completed"}}}\n'
+            printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"
+            ;;
+        *'"method":"session/prompt"'*)
+            id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+            printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"20261217-100000-replay","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Fresh reply"}}}}\n'
+            printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+            ;;
+    esac
+done
+"#;
+        std::fs::write(&script_path, script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        let storage = AcpStorage::open_in_memory().await.unwrap();
+        let manager = AcpManager::new(storage, dir.path().to_path_buf(), None)
+            .await
+            .unwrap();
+        let harness = manager
+            .create_harness(&HarnessInput {
+                name: "Freehand".into(),
+                preset: Some("freehand".into()),
+                command: script_path.display().to_string(),
+                args: vec!["acp".into()],
+                env: BTreeMap::from([("FREEHAND_HOME".into(), fh_home.display().to_string())]),
+                env_remove: vec![],
+                default_cwd: Some(dir.path().display().to_string()),
+                auth_method: None,
+                permission_mode: PermissionMode::Ask,
+                description: None,
+                tags: vec![],
+                attach_mcp: false,
+                mcp_access: McpAccessMode::ReadOnly,
+                enabled: true,
+            })
+            .await
+            .unwrap();
+
+        let created = manager
+            .create_session(CreateSessionRequest {
+                harness_id: harness.id,
+                title: Some("Replay suppression".into()),
+                cwd: Some(dir.path().display().to_string()),
+                additional_dirs: vec![],
+                permission_mode: None,
+                attach_mcp: Some(false),
+                mcp_access: None,
+                created_by_agent: None,
+                wiki_entry_id: None,
+                linked_skill_roots: vec![],
+                standing_instructions: None,
+                auto_start: false,
+            })
+            .await
+            .unwrap();
+        let sid = created.summary.id;
+
+        // First boot establishes external_session_id, then stop so next start resumes via session/load.
+        manager.start_session(&sid).await.unwrap();
+        manager.stop_session(&sid).await.unwrap();
+
+        let mut rx = manager.subscribe();
+
+        // 1. Resume existing session -> session/load replays chunks before pump starts.
+        manager.start_session(&sid).await.unwrap();
+        // 2. Switch Freehand model -> reloads via session/load while pump is already running.
+        manager
+            .set_config_option(&sid, "model".into(), "glm-5.3-flash".into())
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(80)).await;
+
+        let mut leaked_chunks = Vec::new();
+        while let Ok(ev) = rx.try_recv() {
+            match ev {
+                AcpGatewayEvent::MessageChunk {
+                    session_id, text, ..
+                } if session_id == sid => leaked_chunks.push(text),
+                AcpGatewayEvent::ThoughtChunk {
+                    session_id, text, ..
+                } if session_id == sid => leaked_chunks.push(text),
+                _ => {}
+            }
+        }
+        assert!(
+            leaked_chunks.is_empty(),
+            "session/load replay must not emit live chunks: {leaked_chunks:?}"
+        );
+
+        let before_prompt = manager.get_session(&sid).await.unwrap();
+        assert_eq!(before_prompt.summary.status, SessionStatus::Idle);
+        assert!(
+            before_prompt
+                .events
+                .iter()
+                .all(|ev| ev.kind != "tool_call" && ev.kind != "assistant_message"),
+            "session/load replay must not persist duplicate events: {:?}",
+            before_prompt.events
+        );
+
+        // 3. Subsequent live prompt must only record its own fresh reply (no stale replay buffer).
+        let tracked = manager
+            .send_prompt_tracked(&sid, "Ask after model switch".into())
+            .await
+            .unwrap();
+        let outcome = tokio::time::timeout(Duration::from_secs(5), tracked.outcome)
+            .await
+            .expect("live turn should finish")
+            .unwrap();
+        assert_eq!(outcome.assistant_text, "Fresh reply");
 
         manager.stop_session(&sid).await.unwrap();
     }

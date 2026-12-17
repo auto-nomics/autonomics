@@ -258,6 +258,7 @@ export function AcpCell({
         cwd: harness.default_cwd?.trim() || undefined,
         permission_mode: harness.permission_mode,
         attach_mcp: harness.attach_mcp,
+        mcp_access: harness.mcp_access,
         auto_start: true,
       });
       cacheAcpSessionDetail(created);

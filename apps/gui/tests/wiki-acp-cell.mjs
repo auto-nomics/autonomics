@@ -281,7 +281,7 @@ try {
   assert.ok(calls.some((c) => c.path === '/acp/sessions/sess-acp-1/permissions/perm-1'));
 
   // 5. Send a follow-up prompt via the composer in edit mode.
-  const composerBox = acpCell.locator('[data-acp-cell-composer] textarea');
+  const composerBox = acpCell.locator('[data-acp-cell-composer] [data-composer-input]');
   await composerBox.waitFor();
   await composerBox.fill('Summarize top biomarkers');
   await composerBox.press('Control+Enter');

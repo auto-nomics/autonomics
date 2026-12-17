@@ -154,8 +154,10 @@ pub fn router_with_bib(
     env_token: Option<String>,
 ) -> Router {
     let auth = Arc::new(AuthContext::new(gateway_token));
-    let mcp_relay_router = mcp_relay::router(state.acp.clone());
-    let mcp_router = mcp::McpServer::from_infra(&state.infra, state.version)
+    let mcp_relay_router = mcp_relay::router(state.acp.clone(), state.mcp.clone());
+    let mcp_router = state
+        .mcp
+        .clone()
         .router()
         .layer(axum::middleware::from_fn_with_state(
             auth.clone(),

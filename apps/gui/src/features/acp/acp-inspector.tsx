@@ -24,7 +24,13 @@ import {
 } from "./acp-api";
 import { AcpAgentIcon, resolveHarnessIconProps } from "./acp-agent-icon";
 import { loadAcpSessionDetail, recordAcpSessionError, useAcpState } from "./acp-store";
-import type { ConfigOption, PermissionMode, SessionDetail, SessionMcpView } from "./acp-types";
+import type {
+  ConfigOption,
+  McpAccessMode,
+  PermissionMode,
+  SessionDetail,
+  SessionMcpView,
+} from "./acp-types";
 
 export function reportAcpError(cause: unknown) {
   toast.error(cause instanceof Error ? cause.message : String(cause));
@@ -317,6 +323,22 @@ export function AcpInspector({ sessionId }: { sessionId: string | null }) {
                   onCheckedChange={(checked) => void run(() => updateAcpSession(detail.id, { attach_mcp: Boolean(checked) }))}
                 />
               </SettingRow>
+              {detail.attach_mcp && (
+                <SelectSetting
+                  label={t("mcpAccess.label")}
+                  value={detail.mcp_access ?? "read_only"}
+                  disabled={busy}
+                  onChange={(value) =>
+                    void run(() =>
+                      updateAcpSession(detail.id, { mcp_access: value as McpAccessMode }),
+                    )
+                  }
+                >
+                  <option value="read_only">{t("mcpAccess.read_only")}</option>
+                  <option value="curate">{t("mcpAccess.curate")}</option>
+                  <option value="full">{t("mcpAccess.full")}</option>
+                </SelectSetting>
+              )}
             </CardContent>
           </Card>
         </section>

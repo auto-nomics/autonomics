@@ -975,6 +975,493 @@ async fn research_info_mcp_endpoint_serves_wiki_bib_and_blocks_writes() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mcp_write_tiers_annotations_and_per_session_relay_policy() {
+    let daemon = start_mock_gateway("unused").await;
+    let base = format!("http://{}/api/v1", daemon.addr);
+    let mcp_url = format!("http://{}/mcp", daemon.addr);
+    let relay_url = format!(
+        "http://{}/mcp-relay/builtin/autonomics-research/mcp",
+        daemon.addr
+    );
+    let http = reqwest::Client::new();
+    let auth = format!("Bearer {}", daemon.token);
+
+    let mcp_call = |url: String, bearer: String, body: Value| {
+        let http = http.clone();
+        async move {
+            http.post(&url)
+                .header("Authorization", bearer)
+                .json(&body)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap()
+        }
+    };
+
+    // 1. Default read_only mode: tools/list includes MCP ToolAnnotations and
+    //    direct tools/call rejects write tools even when invoked by name.
+    let list_ro = mcp_call(
+        mcp_url.clone(),
+        auth.clone(),
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }),
+    )
+    .await;
+    let ro_tools = list_ro["result"]["tools"].as_array().unwrap();
+    let wiki_search_tool = ro_tools
+        .iter()
+        .find(|t| t["name"] == "wiki_search")
+        .expect("wiki_search present");
+    assert_eq!(wiki_search_tool["annotations"]["readOnlyHint"], true);
+    assert_eq!(wiki_search_tool["annotations"]["destructiveHint"], false);
+    let attach_artifact_tool = ro_tools
+        .iter()
+        .find(|t| t["name"] == "wiki_attach_artifact")
+        .expect("wiki_attach_artifact present");
+    assert_eq!(attach_artifact_tool["annotations"]["readOnlyHint"], false);
+
+    let denied_create = mcp_call(
+        mcp_url.clone(),
+        auth.clone(),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "wiki_create",
+                "arguments": { "title": "Blocked in RO", "content": "nope" }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(denied_create["result"]["isError"], true);
+    assert!(
+        denied_create["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("curate")
+    );
+
+    // 2. Live switch runtime.mcp -> curate (no restart).
+    let put_curate = http
+        .put(format!("{base}/config/runtime.mcp"))
+        .header("Authorization", &auth)
+        .json(&json!({ "access_mode": "curate" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(put_curate.status(), reqwest::StatusCode::OK);
+
+    let list_curate = mcp_call(
+        mcp_url.clone(),
+        auth.clone(),
+        json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/list" }),
+    )
+    .await;
+    let curate_tools = list_curate["result"]["tools"].as_array().unwrap();
+    let curate_names: Vec<&str> = curate_tools
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    for expected in [
+        "wiki_create",
+        "wiki_edit",
+        "wiki_patch",
+        "wiki_delete",
+        "wiki_restore",
+        "bib_create_collection",
+        "bib_manage_collection",
+        "bib_delete",
+        "bib_export",
+        "literature_search",
+        "literature_import",
+        "literature_import_manual",
+    ] {
+        assert!(
+            curate_names.contains(&expected),
+            "curate mode missing `{expected}`: {curate_names:?}"
+        );
+    }
+    for forbidden in ["wiki_purge", "wiki_detach", "bib_empty_trash"] {
+        assert!(
+            !curate_names.contains(&forbidden),
+            "curate mode must hide `{forbidden}`"
+        );
+    }
+    let wiki_delete_meta = curate_tools
+        .iter()
+        .find(|t| t["name"] == "wiki_delete")
+        .unwrap();
+    assert_eq!(wiki_delete_meta["annotations"]["readOnlyHint"], false);
+    assert_eq!(wiki_delete_meta["annotations"]["destructiveHint"], true);
+
+    // 2a. Wiki create + soft-delete succeed; wiki_purge is blocked in curate mode.
+    let created = mcp_call(
+        mcp_url.clone(),
+        auth.clone(),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {
+                "name": "wiki_create",
+                "arguments": {
+                    "title": "Curated MCP Note",
+                    "content": "Initial curated observation."
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(created["result"]["isError"], false, "{created}");
+    let created_json: Value =
+        serde_json::from_str(created["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    let created_id = created_json["id"].as_str().unwrap().to_string();
+
+    let blocked_purge = mcp_call(
+        mcp_url.clone(),
+        auth.clone(),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {
+                "name": "wiki_purge",
+                "arguments": { "id": created_id }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(blocked_purge["result"]["isError"], true);
+    assert!(
+        blocked_purge["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("full")
+    );
+
+    // 2b. Bib collection create + trash succeed; erase is blocked in curate mode.
+    let col_created = mcp_call(
+        mcp_url.clone(),
+        auth.clone(),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": {
+                "name": "bib_create_collection",
+                "arguments": { "name": "MCP Curated Papers" }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(col_created["result"]["isError"], false, "{col_created}");
+    let col_json: Value = serde_json::from_str(
+        col_created["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    let col_id = col_json["collection_id"].as_str().unwrap().to_string();
+
+    let trashed = mcp_call(
+        mcp_url.clone(),
+        auth.clone(),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": {
+                "name": "bib_manage_collection",
+                "arguments": { "collection_id": col_id, "action": "trash" }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(trashed["result"]["isError"], false, "{trashed}");
+
+    let blocked_erase = mcp_call(
+        mcp_url.clone(),
+        auth.clone(),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 8,
+            "method": "tools/call",
+            "params": {
+                "name": "bib_manage_collection",
+                "arguments": { "collection_id": col_id, "action": "erase" }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(blocked_erase["result"]["isError"], true);
+    assert!(
+        blocked_erase["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("full")
+    );
+
+    // 2c. bib_export works inline over MCP and blocks VFS output_path writes.
+    let inline_export = mcp_call(
+        mcp_url.clone(),
+        auth.clone(),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "tools/call",
+            "params": {
+                "name": "bib_export",
+                "arguments": { "format": "bibtex" }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(inline_export["result"]["isError"], false, "{inline_export}");
+    let blocked_vfs_export = mcp_call(
+        mcp_url.clone(),
+        auth.clone(),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": {
+                "name": "bib_export",
+                "arguments": { "output_path": "/escape.bib" }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(blocked_vfs_export["result"]["isError"], true);
+
+    // 3. Domain toggle: disable Wiki writes while keeping Bib writes enabled.
+    http.put(format!("{base}/config/runtime.mcp"))
+        .header("Authorization", &auth)
+        .json(&json!({ "enable_wiki_write": false }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let wiki_disabled_call = mcp_call(
+        mcp_url.clone(),
+        auth.clone(),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "tools/call",
+            "params": {
+                "name": "wiki_create",
+                "arguments": { "title": "Should Fail", "content": "x" }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(wiki_disabled_call["result"]["isError"], true);
+
+    // 4. Full mode unlocks permanent cleanup (wiki_purge & collection erase).
+    http.put(format!("{base}/config/runtime.mcp"))
+        .header("Authorization", &auth)
+        .json(&json!({ "access_mode": "full", "enable_wiki_write": true }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let erased = mcp_call(
+        mcp_url.clone(),
+        auth.clone(),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 12,
+            "method": "tools/call",
+            "params": {
+                "name": "bib_manage_collection",
+                "arguments": { "collection_id": col_id, "action": "erase" }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(erased["result"]["isError"], false, "{erased}");
+
+    let purged = mcp_call(
+        mcp_url.clone(),
+        auth.clone(),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 13,
+            "method": "tools/call",
+            "params": {
+                "name": "wiki_purge",
+                "arguments": { "id": created_id }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(purged["result"]["isError"], false, "{purged}");
+
+    // 5. Per-session ACP relay isolation: reset direct /mcp back to read_only,
+    //    then verify one ACP session with `curate` can write while another
+    //    `read_only` session on the same gateway cannot.
+    http.put(format!("{base}/config/runtime.mcp"))
+        .header("Authorization", &auth)
+        .json(&json!({ "access_mode": "read_only" }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+
+    let harness: Value = http
+        .post(format!("{base}/acp/harnesses"))
+        .header("Authorization", &auth)
+        .json(&json!({
+            "name": "MCP Policy Harness",
+            "command": "sh",
+            "args": ["-c", "cat"],
+            "attach_mcp": true,
+            "mcp_access": "read_only"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let harness_id = harness["id"].as_str().unwrap();
+
+    let sess_ro: Value = http
+        .post(format!("{base}/acp/sessions"))
+        .header("Authorization", &auth)
+        .json(&json!({
+            "harness_id": harness_id,
+            "title": "RO Session",
+            "attach_mcp": true,
+            "mcp_access": "read_only",
+            "auto_start": false
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let sess_ro_id = sess_ro["id"].as_str().unwrap().to_string();
+
+    let sess_curate: Value = http
+        .post(format!("{base}/acp/sessions"))
+        .header("Authorization", &auth)
+        .json(&json!({
+            "harness_id": harness_id,
+            "title": "Curate Session",
+            "attach_mcp": true,
+            "mcp_access": "curate",
+            "auto_start": false
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let sess_curate_id = sess_curate["id"].as_str().unwrap().to_string();
+
+    let target = std::collections::BTreeSet::from([acp::mcp::relay::RelayTarget::Builtin(
+        acp::mcp::relay::BUILTIN_RESEARCH.to_string(),
+    )]);
+    let tok_ro = daemon
+        .acp
+        .relay()
+        .grants
+        .grant(&sess_ro_id, target.clone())
+        .await
+        .unwrap();
+    let tok_curate = daemon
+        .acp
+        .relay()
+        .grants
+        .grant(&sess_curate_id, target)
+        .await
+        .unwrap();
+
+    // RO session cannot call wiki_create via relay.
+    let ro_create = mcp_call(
+        relay_url.clone(),
+        format!("Bearer {tok_ro}"),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 20,
+            "method": "tools/call",
+            "params": {
+                "name": "wiki_create",
+                "arguments": { "title": "RO Relay Attempt", "content": "nope" }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(ro_create["result"]["isError"], true);
+
+    // Curate session CAN call wiki_create via relay even while direct /mcp is read_only.
+    let curate_create = mcp_call(
+        relay_url.clone(),
+        format!("Bearer {tok_curate}"),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 21,
+            "method": "tools/call",
+            "params": {
+                "name": "wiki_create",
+                "arguments": { "title": "Curate Relay Note", "content": "allowed" }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(curate_create["result"]["isError"], false, "{curate_create}");
+
+    // Upgrading RO session via PATCH immediately grants curate access on the relay.
+    http.patch(format!("{base}/acp/sessions/{sess_ro_id}"))
+        .header("Authorization", &auth)
+        .json(&json!({ "mcp_access": "curate" }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let upgraded_create = mcp_call(
+        relay_url.clone(),
+        format!("Bearer {tok_ro}"),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 22,
+            "method": "tools/call",
+            "params": {
+                "name": "wiki_create",
+                "arguments": { "title": "Upgraded Relay Note", "content": "now allowed" }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(
+        upgraded_create["result"]["isError"], false,
+        "{upgraded_create}"
+    );
+
+    tokio::time::timeout(Duration::from_secs(10), daemon.stop())
+        .await
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn acp_dispatch_packs_context_refs_and_auto_attaches_wiki_canvas_cell() {
     let daemon = start_mock_gateway("unused").await;
     let base = format!("http://{}/api/v1", daemon.addr);

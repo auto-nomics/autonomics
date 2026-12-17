@@ -166,11 +166,18 @@ impl RelayGrants {
 
     /// Whether `token` may reach `target`.
     pub async fn allows(&self, token: &str, target: &RelayTarget) -> bool {
+        self.session_for_target(token, target).await.is_some()
+    }
+
+    /// Return the `session_id` that owns `token` when it is allowed to reach
+    /// `target`, or `None` otherwise.
+    pub async fn session_for_target(&self, token: &str, target: &RelayTarget) -> Option<String> {
         self.grants
             .lock()
             .await
             .get(&hash_token(token))
-            .is_some_and(|grant| grant.reach.contains(target))
+            .filter(|grant| grant.reach.contains(target))
+            .map(|grant| grant.session_id.clone())
     }
 
     /// Every token of `session_id` stops working.
@@ -590,7 +597,9 @@ pub trait CredentialSource: Send + Sync {
 #[async_trait::async_trait]
 pub trait BuiltinMcp: Send + Sync {
     /// Answer one JSON-RPC message; `None` for a notification.
-    async fn dispatch(&self, request: &Value) -> Option<Value>;
+    /// `session_id` identifies the granted ACP session (or `"probe:..."`
+    /// during a health check).
+    async fn dispatch(&self, session_id: Option<&str>, request: &Value) -> Option<Value>;
 }
 
 // ─── Admission ─────────────────────────────────────────────────────────────
@@ -974,16 +983,16 @@ impl Relay {
         let Some(token) = request.token.as_deref().filter(|token| !token.is_empty()) else {
             return RelayReply::refused(401, "This tool needs the session's Autonomics MCP token.");
         };
-        if !self.grants.allows(token, &request.target).await {
+        let Some(session_id) = self.grants.session_for_target(token, &request.target).await else {
             // Every token is a hash here, so an unknown one and one that
             // reaches no such server are told apart by nothing it could use.
             return RelayReply::refused(401, "This tool needs the session's Autonomics MCP token.");
-        }
+        };
         let Some(_slot) = self.admit(request.method) else {
             return RelayReply::refused(429, "Too many tool calls at once.");
         };
         match &request.target {
-            RelayTarget::Builtin(id) => self.dispatch_builtin(id, &request).await,
+            RelayTarget::Builtin(id) => self.dispatch_builtin(id, &session_id, &request).await,
             RelayTarget::Process(id) => {
                 // Read the server once per request: an edit made anywhere
                 // applies on the next one.
@@ -1116,7 +1125,12 @@ impl Relay {
     }
 
     /// A server Autonomics serves itself: no upstream, the same session rules.
-    async fn dispatch_builtin(&self, id: &str, request: &RelayRequest) -> RelayReply {
+    async fn dispatch_builtin(
+        &self,
+        id: &str,
+        session_id: &str,
+        request: &RelayRequest,
+    ) -> RelayReply {
         let Some(builtin) = self.builtins.read().await.get(id).cloned() else {
             return RelayReply::not_found("Autonomics serves no such server.");
         };
@@ -1134,7 +1148,7 @@ impl Relay {
         let is_batch = parsed.is_array();
         let mut responses = Vec::new();
         for message in messages_of(&parsed) {
-            if let Some(response) = builtin.dispatch(&message).await {
+            if let Some(response) = builtin.dispatch(Some(session_id), &message).await {
                 responses.push(response);
             }
         }
@@ -1580,7 +1594,7 @@ mod tests {
 
     #[async_trait::async_trait]
     impl BuiltinMcp for Builtin {
-        async fn dispatch(&self, request: &Value) -> Option<Value> {
+        async fn dispatch(&self, _session_id: Option<&str>, request: &Value) -> Option<Value> {
             self.0.fetch_add(1, Ordering::SeqCst);
             let id = request.get("id")?;
             Some(rpc_ok(

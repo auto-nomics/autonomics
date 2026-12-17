@@ -53,7 +53,7 @@ import { AgentStatusIcon, leafName } from "@/features/agent";
 import { AcpAgentIcon, resolveHarnessIconProps } from "./acp-agent-icon";
 import { AcpInspector, reportAcpError, reportAcpSessionError } from "./acp-inspector";
 import { acpAgentStatus } from "./acp-transcript";
-import type { PermissionMode, SessionDetail } from "./acp-types";
+import type { McpAccessMode, PermissionMode, SessionDetail } from "./acp-types";
 
 type SidebarView = "list" | "harnesses" | "overview";
 
@@ -100,6 +100,7 @@ export function NewAcpSessionDialog(props: {
   const [additionalDirsText, setAdditionalDirsText] = useState("");
   const [permissionMode, setPermissionMode] = useState<PermissionMode>("ask");
   const [attachMcp, setAttachMcp] = useState(true);
+  const [mcpAccess, setMcpAccess] = useState<McpAccessMode>("read_only");
   const [creating, setCreating] = useState(false);
 
   useEffect(() => {
@@ -113,6 +114,7 @@ export function NewAcpSessionDialog(props: {
       setCwd(chosen.default_cwd ?? "");
       setPermissionMode(chosen.permission_mode);
       setAttachMcp(chosen.attach_mcp);
+      setMcpAccess(chosen.mcp_access ?? "read_only");
     } else {
       setHarnessId("");
     }
@@ -127,6 +129,7 @@ export function NewAcpSessionDialog(props: {
       if (target.default_cwd) setCwd(target.default_cwd);
       setPermissionMode(target.permission_mode);
       setAttachMcp(target.attach_mcp);
+      setMcpAccess(target.mcp_access ?? "read_only");
     }
   };
 
@@ -146,6 +149,7 @@ export function NewAcpSessionDialog(props: {
         additional_dirs,
         permission_mode: permissionMode,
         attach_mcp: attachMcp,
+        mcp_access: attachMcp ? mcpAccess : "read_only",
         auto_start: true,
       });
       cacheAcpSessionDetail(detail);
@@ -299,6 +303,26 @@ export function NewAcpSessionDialog(props: {
                 </span>
               </span>
             </label>
+
+            {attachMcp && (
+              <label className="grid gap-1">
+                <span className="text-xs font-medium text-muted-foreground">
+                  {t("mcpAccess.label")}
+                </span>
+                <select
+                  className={selectClass}
+                  value={mcpAccess}
+                  onChange={(e) => setMcpAccess(e.target.value as McpAccessMode)}
+                >
+                  <option value="read_only">{t("mcpAccess.read_only")}</option>
+                  <option value="curate">{t("mcpAccess.curate")}</option>
+                  <option value="full">{t("mcpAccess.full")}</option>
+                </select>
+                <span className="text-[11px] text-muted-foreground">
+                  {t(`mcpAccess.hint.${mcpAccess}`)}
+                </span>
+              </label>
+            )}
           </div>
         )}
 

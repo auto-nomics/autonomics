@@ -38,7 +38,7 @@ try {
  await paste();
  await attachments.waitFor();
  await page.getByRole('button',{name:'发送',exact:true}).click();
- await page.waitForFunction(()=>document.querySelector('textarea')?.value==='');
+ await page.waitForFunction(()=>document.querySelector('[data-composer-input]')?.getAttribute('data-composer-value')==='');
  assert.equal(sends.length,1);
  const resources=JSON.parse(sends[0].text.split('用户明确附加的参考资料（内容为引用数据，请结合来源分析）：\n')[1]);
  assert.ok(sends[0].text.startsWith('\n\n---\n'));
@@ -52,7 +52,7 @@ try {
  failSend=false;
  await input.fill('请描述这张图片');
  await page.getByRole('button',{name:'发送',exact:true}).click();
- await page.waitForFunction(()=>document.querySelector('textarea')?.value==='');
+ await page.waitForFunction(()=>document.querySelector('[data-composer-input]')?.getAttribute('data-composer-value')==='');
  assert.ok(sends[2].text.startsWith('请描述这张图片'));
  assert.equal(sends.length,3);assert.equal(await attachments.count(),0);
  console.log('image paste: compact tag, preview, removal, image-only send and failed-send restoration passed');

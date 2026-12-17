@@ -1617,18 +1617,23 @@ impl ToolFunction for BibDeleteTool {
 // bib_export — export articles in citation format
 // ===========================================================================
 
+/// Upper bound on inline `bib_export` payloads returned directly in tool JSON.
+const MAX_INLINE_EXPORT_BYTES: usize = 2 * 1024 * 1024;
+
 #[tool(
     name = "bib_export",
     description = "Export articles from a collection (or the entire library) in a standard \
                   citation format: BibTeX, RIS, Markdown, or CSL-JSON. \
-                  The rendered output is written directly to `output_path` in the \
-                  agent-visible VFS. Existing files are replaced."
+                  When `output_path` is provided (and VFS write access is enabled), the \
+                  rendered output is written directly to `output_path` in the agent-visible \
+                  VFS (replacing existing files). When `output_path` is omitted, the \
+                  rendered citation text is returned inline (up to 2 MiB)."
 )]
 pub struct BibExportInput {
     #[desc = "Include subcollection articles; default false"]
     pub include_descendants: Option<bool>,
-    #[desc = "Destination path in the agent VFS, e.g. \"/outputs/references.bib\""]
-    pub output_path: String,
+    #[desc = "Optional destination path in the agent VFS, e.g. \"/outputs/references.bib\". Omit to receive inline citation text."]
+    pub output_path: Option<String>,
     #[desc = "Collection ID to export. If omitted, exports entire library."]
     pub collection_id: Option<String>,
     #[desc = "Output format: \"bibtex\", \"ris\", \"markdown\", or \"csl_json\". Default: bibtex"]
@@ -1639,7 +1644,9 @@ pub struct BibExportInput {
 
 pub struct BibExportTool {
     pub bib: Arc<BibBase>,
-    pub storage: Arc<LiteratureFiles>,
+    /// VFS storage for `output_path` writes; `None` restricts the tool to
+    /// inline citation text output (used on the external MCP surface).
+    pub storage: Option<Arc<LiteratureFiles>>,
 }
 
 #[async_trait]
@@ -1647,12 +1654,25 @@ impl ToolFunction for BibExportTool {
     type Input = BibExportInput;
 
     async fn run(&self, input: Self::Input) -> Result<AgentToolResult, ToolError> {
-        let output_path = input.output_path.trim().to_string();
-        if output_path.is_empty() {
-            return Err(ToolError::ExecutionFailed {
-                source: "output_path must not be empty".into(),
-            });
-        }
+        let output_path = match input.output_path {
+            Some(raw) => {
+                let trimmed = raw.trim().to_string();
+                if trimmed.is_empty() {
+                    return Err(ToolError::ExecutionFailed {
+                        source: "output_path must not be empty".into(),
+                    });
+                }
+                if self.storage.is_none() {
+                    return Err(ToolError::ValidationFailed {
+                        message: "output_path is not supported over MCP; omit output_path to \
+                                  receive inline citation text"
+                            .into(),
+                    });
+                }
+                Some(trimmed)
+            }
+            None => None,
+        };
 
         let format = parse_export_format(input.format.as_deref());
         let limit = input.limit.unwrap_or(i64::MAX as usize).max(1);
@@ -1672,20 +1692,41 @@ impl ToolFunction for BibExportTool {
 
         let rendered = crate::export::render_all(&articles, format);
         let count = articles.len();
-        let bytes = rendered.into_bytes();
-        let size = bytes.len() as u64;
+        let size = rendered.len() as u64;
 
-        self.storage
-            .write_bytes(&output_path, bytes)
-            .await
-            .map_err(box_error)?;
+        if let Some(path) = output_path {
+            let storage = self
+                .storage
+                .as_deref()
+                .expect("checked storage.is_some() above");
+            storage
+                .write_bytes(&path, rendered.into_bytes())
+                .await
+                .map_err(box_error)?;
 
-        Ok(AgentToolResult::success_json(serde_json::json!({
-            "format": format_extension(format),
-            "count": count,
-            "path": output_path,
-            "size": size,
-        })))
+            Ok(AgentToolResult::success_json(serde_json::json!({
+                "format": format_extension(format),
+                "count": count,
+                "path": path,
+                "size": size,
+            })))
+        } else {
+            if rendered.len() > MAX_INLINE_EXPORT_BYTES {
+                return Err(ToolError::ExecutionFailed {
+                    source: format!(
+                        "inline export is {size} bytes, exceeding the {MAX_INLINE_EXPORT_BYTES} \
+                         byte limit; narrow the scope with `collection_id` or `limit`"
+                    )
+                    .into(),
+                });
+            }
+            Ok(AgentToolResult::success_json(serde_json::json!({
+                "format": format_extension(format),
+                "count": count,
+                "size": size,
+                "content": rendered,
+            })))
+        }
     }
 }
 
@@ -1882,7 +1923,7 @@ pub fn bib_library_registrations(
         }),
         R::from(BibExportTool {
             bib,
-            storage: file_storage.clone(),
+            storage: Some(file_storage),
         }),
     ]
 }
@@ -1928,6 +1969,66 @@ pub fn bib_read_registrations(shared: Arc<BibShared>) -> Vec<ToolRegistration> {
             storage: file_storage,
         }),
     ]
+}
+
+/// Bibliography curation and discovery tools for the MCP `curate` tier.
+///
+/// Includes external literature discovery/import (without browser page capture),
+/// collection management, notes, full-text requests, soft-delete (`bib_delete`),
+/// and inline-only `bib_export` (disabling direct workspace VFS overwrites).
+///
+/// Note: `bib_manage_collection`'s permanent `erase` action is guarded at the
+/// MCP policy layer so `curate` callers can only `rename`/`move`/`trash`/`restore`.
+pub fn bib_curate_registrations(shared: Arc<BibShared>) -> Vec<ToolRegistration> {
+    use agentik_core::tools::ToolRegistration as R;
+    let file_storage = shared.file_storage.clone();
+    vec![
+        R::from(crate::unified_tools::LiteratureSearchTool {
+            shared: shared.clone(),
+        }),
+        R::from(crate::unified_tools::LiteratureImportTool {
+            shared: shared.clone(),
+        }),
+        R::from(LiteratureImportManualTool {
+            shared: shared.clone(),
+            page: None,
+        }),
+        R::from(BibCreateCollectionTool {
+            bib: shared.bib.clone(),
+        }),
+        R::from(BibManageCollectionTool {
+            bib: shared.bib.clone(),
+        }),
+        R::from(BibAddToCollectionTool {
+            bib: shared.bib.clone(),
+        }),
+        R::from(BibRemoveFromCollectionTool {
+            bib: shared.bib.clone(),
+        }),
+        R::from(BibRequestFulltextTool {
+            bib: shared.bib.clone(),
+        }),
+        R::from(BibAddNoteTool {
+            bib: shared.bib.clone(),
+            storage: file_storage,
+        }),
+        R::from(BibDeleteTool {
+            bib: shared.bib.clone(),
+        }),
+        R::from(BibExportTool {
+            bib: shared.bib.clone(),
+            storage: None,
+        }),
+    ]
+}
+
+/// Irreversible Bibliography cleanup tools (`bib_empty_trash`), gated behind
+/// MCP `full` access mode.
+pub fn bib_destructive_registrations(shared: Arc<BibShared>) -> Vec<ToolRegistration> {
+    use agentik_core::tools::ToolRegistration as R;
+    vec![R::from(BibEmptyTrashTool {
+        bib: shared.bib.clone(),
+    })]
 }
 
 pub fn bib_all_registrations(shared: Arc<BibShared>) -> Vec<ToolRegistration> {
@@ -2490,12 +2591,12 @@ mod tests {
         let storage = Arc::new(LiteratureFiles::new_temp());
         let tool = BibExportTool {
             bib,
-            storage: storage.clone(),
+            storage: Some(storage.clone()),
         };
 
         let input = BibExportInput {
             include_descendants: None,
-            output_path: "/references.bib".into(),
+            output_path: Some("/references.bib".into()),
             collection_id: None,
             format: Some("bibtex".into()),
             limit: Some(100),
@@ -2524,16 +2625,55 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_export_inline_and_mcp_blocks_output_path() {
+        let (bib, _) = seed_one_article().await;
+        let tool = BibExportTool { bib, storage: None };
+
+        // Inline export without output_path succeeds and returns rendered BibTeX.
+        let result = tool
+            .run(BibExportInput {
+                include_descendants: None,
+                output_path: None,
+                collection_id: None,
+                format: Some("bibtex".into()),
+                limit: Some(10),
+            })
+            .await
+            .unwrap();
+        let json = match result.content {
+            ToolResultContent::Json(v) => v,
+            _ => panic!("expected JSON"),
+        };
+        assert_eq!(json["count"].as_u64(), Some(1));
+        assert_eq!(json["format"].as_str(), Some("bib"));
+        let content = json["content"].as_str().expect("inline content");
+        assert!(content.contains("Test paper"));
+
+        // Passing output_path when storage is None is rejected.
+        let err = tool
+            .run(BibExportInput {
+                include_descendants: None,
+                output_path: Some("/should_not_write.bib".into()),
+                collection_id: None,
+                format: None,
+                limit: None,
+            })
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("output_path is not supported"));
+    }
+
+    #[tokio::test]
     async fn test_export_rejects_blank_output_path() {
         let bib = Arc::new(BibBase::open_in_memory().await.unwrap());
         let tool = BibExportTool {
             bib,
-            storage: Arc::new(LiteratureFiles::new_temp()),
+            storage: Some(Arc::new(LiteratureFiles::new_temp())),
         };
 
         let input = BibExportInput {
             include_descendants: None,
-            output_path: "   ".into(),
+            output_path: Some("   ".into()),
             collection_id: None,
             format: None,
             limit: None,

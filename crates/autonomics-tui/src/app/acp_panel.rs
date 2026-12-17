@@ -94,6 +94,7 @@ impl App {
                             description: h.description,
                             tags: h.tags,
                             attach_mcp: h.attach_mcp,
+                            mcp_access: h.mcp_access,
                             enabled: !h.enabled,
                         };
                         client
@@ -141,6 +142,7 @@ impl App {
                     description: h.description,
                     tags: h.tags,
                     attach_mcp: h.attach_mcp,
+                    mcp_access: h.mcp_access,
                     enabled: h.enabled,
                 };
                 let client = self.client.clone();
@@ -193,6 +195,7 @@ impl App {
                         additional_dirs: Vec::new(),
                         permission_mode: None,
                         attach_mcp: None,
+                        mcp_access: None,
                         created_by_agent: None,
                         wiki_entry_id: None,
                         linked_skill_roots: Vec::new(),

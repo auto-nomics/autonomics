@@ -160,7 +160,7 @@ try {
   await page.getByRole('button', { name: '发送', exact: true }).click();
   await page.getByText('Send failed', { exact: false }).waitFor();
   assert.equal(await queue.count(), 0);
-  assert.equal(await composer.inputValue(), 'Failed message');
+  assert.equal(await composer.getAttribute('data-composer-value'), 'Failed message');
 
   // Pasted image messages are rewritten by the runtime before UserMessageAcknowledged
   // (base64 data URL replaced with a placeholder and JSON serialized compactly).

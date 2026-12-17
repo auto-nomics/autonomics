@@ -58,6 +58,7 @@ import type {
   HarnessConfig,
   HarnessInput,
   HarnessPreset,
+  McpAccessMode,
   PermissionMode,
   ProbeResult,
   RegistryAgentEntry,
@@ -78,6 +79,7 @@ type HarnessDraft = {
   authMethod: string;
   permissionMode: PermissionMode;
   attachMcp: boolean;
+  mcpAccess: McpAccessMode;
   enabled: boolean;
 };
 
@@ -110,6 +112,7 @@ function emptyDraft(): HarnessDraft {
     authMethod: "",
     permissionMode: "ask",
     attachMcp: true,
+    mcpAccess: "read_only",
     enabled: true,
   };
 }
@@ -131,6 +134,7 @@ function draftFromPreset(preset: HarnessPreset, useFallback: boolean): HarnessDr
     authMethod: "",
     permissionMode: "ask",
     attachMcp: true,
+    mcpAccess: "read_only",
     enabled: true,
   };
 }
@@ -148,6 +152,7 @@ function draftFromRegistry(entry: RegistryAgentEntry): HarnessDraft {
     authMethod: "",
     permissionMode: "ask",
     attachMcp: true,
+    mcpAccess: "read_only",
     enabled: true,
   };
 }
@@ -165,6 +170,7 @@ function draftFromHarness(h: HarnessConfig): HarnessDraft {
     authMethod: h.auth_method ?? "",
     permissionMode: h.permission_mode,
     attachMcp: h.attach_mcp,
+    mcpAccess: h.mcp_access ?? "read_only",
     enabled: h.enabled,
   };
 }
@@ -194,6 +200,7 @@ function draftToInput(draft: HarnessDraft): HarnessInput {
     auth_method: draft.authMethod.trim() || null,
     permission_mode: draft.permissionMode,
     attach_mcp: draft.attachMcp,
+    mcp_access: draft.mcpAccess,
     enabled: draft.enabled,
   };
 }
@@ -210,6 +217,7 @@ function harnessToInput(h: HarnessConfig, enabled: boolean): HarnessInput {
     auth_method: h.auth_method ?? null,
     permission_mode: h.permission_mode,
     attach_mcp: h.attach_mcp,
+    mcp_access: h.mcp_access ?? "read_only",
     enabled,
   };
 }
@@ -534,20 +542,49 @@ function HarnessInlineForm({
       </div>
 
       {/* Attach local ARE MCP */}
-      <div className="flex items-center justify-between gap-4 rounded-lg border border-border/60 bg-background/50 px-3 py-2">
-        <div className="min-w-0">
-          <p className="text-xs font-medium">{t("harnesses.attachMcp")}</p>
-          <p className="text-[11px] text-muted-foreground">
-            {t("harnesses.attachMcpHint")}
-          </p>
+      <div className="space-y-2.5 rounded-lg border border-border/60 bg-background/50 px-3 py-2">
+        <div className="flex items-center justify-between gap-4">
+          <div className="min-w-0">
+            <p className="text-xs font-medium">{t("harnesses.attachMcp")}</p>
+            <p className="text-[11px] text-muted-foreground">
+              {t("harnesses.attachMcpHint")}
+            </p>
+          </div>
+          <Switch
+            size="sm"
+            checked={draft.attachMcp}
+            onCheckedChange={(checked) =>
+              onChange({ ...draft, attachMcp: Boolean(checked) })
+            }
+          />
         </div>
-        <Switch
-          size="sm"
-          checked={draft.attachMcp}
-          onCheckedChange={(checked) =>
-            onChange({ ...draft, attachMcp: Boolean(checked) })
-          }
-        />
+        {draft.attachMcp && (
+          <div className="flex items-center justify-between gap-4 border-t border-border/50 pt-2">
+            <div className="min-w-0">
+              <p className="text-xs font-medium">{t("mcpAccess.label")}</p>
+              <p className="text-[11px] text-muted-foreground">
+                {t("mcpAccess.harnessHint")}
+              </p>
+            </div>
+            <NativeSelect
+              size="sm"
+              value={draft.mcpAccess}
+              onChange={(e) =>
+                onChange({ ...draft, mcpAccess: e.target.value as McpAccessMode })
+              }
+            >
+              <NativeSelectOption value="read_only">
+                {t("mcpAccess.read_only")}
+              </NativeSelectOption>
+              <NativeSelectOption value="curate">
+                {t("mcpAccess.curate")}
+              </NativeSelectOption>
+              <NativeSelectOption value="full">
+                {t("mcpAccess.full")}
+              </NativeSelectOption>
+            </NativeSelect>
+          </div>
+        )}
       </div>
 
       {/* Collapsible Environment Variables */}

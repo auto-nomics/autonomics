@@ -546,7 +546,7 @@ try {
 
   // 5. Failed ACP prompt renders the error directly in that session's message
   //    list (not only as a toast notification) and restores the user draft.
-  const composer = sessionView.locator('textarea');
+  const composer = sessionView.locator('[data-composer-input]');
   await composer.fill('Trigger startup error');
   await composer.press('Control+Enter');
   await sessionView
@@ -554,7 +554,7 @@ try {
       'protocol error: Internal error: mcp-client(autonomics): initial connection failed (code -32603)',
     )
     .waitFor();
-  assert.equal(await composer.inputValue(), 'Trigger startup error');
+  assert.equal(await composer.getAttribute('data-composer-value'), 'Trigger startup error');
 
   assert.equal(errors.length, 0, `unexpected page errors: ${errors.join('; ')}`);
   console.log('PASS: acp-workspace.mjs');

@@ -10,6 +10,7 @@ import type {
   HarnessPreset,
   InstallSkillScope,
   ManagedSkillInstall,
+  McpAccessMode,
   McpHostList,
   McpProbeReport,
   McpServerDetails,
@@ -20,6 +21,7 @@ import type {
   PermissionDecision,
   ProbeResult,
   RegistryAgentEntry,
+  RuntimeMcpConfig,
   SessionDetail,
   SessionMcpView,
   SessionModelsState,
@@ -172,6 +174,28 @@ export function fetchAcpSessionCommands(
 
 export function fetchAcpMcpServers(): Promise<McpHostList> {
   return gatewayRequest("GET", "/acp/mcp/servers");
+}
+
+export async function fetchRuntimeMcpConfig(): Promise<RuntimeMcpConfig> {
+  const section = (await gatewayRequest("GET", "/config/runtime.mcp")) as {
+    values: Record<string, unknown>;
+  };
+  const rawMode = section.values.access_mode;
+  const access_mode: McpAccessMode =
+    rawMode === "curate" || rawMode === "full" ? rawMode : "read_only";
+  return {
+    access_mode,
+    enable_wiki_write: Boolean(section.values.enable_wiki_write ?? true),
+    enable_bib_write: Boolean(section.values.enable_bib_write ?? true),
+    max_body_mb: Number(section.values.max_body_mb ?? 64),
+  };
+}
+
+export async function updateRuntimeMcpConfig(
+  patch: Partial<RuntimeMcpConfig>,
+): Promise<RuntimeMcpConfig> {
+  await gatewayRequest("PUT", "/config/runtime.mcp", patch);
+  return fetchRuntimeMcpConfig();
 }
 
 export function addAcpMcpServers(req: {

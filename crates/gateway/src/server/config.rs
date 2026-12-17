@@ -153,6 +153,12 @@ fn apply_live(state: &GatewayState, namespace: &str) -> Result<(), autonomics_co
                 .section_typed::<autonomics_config::ExternalResourcesConfig>()?;
             state.infra.apply_external_resources(&ext);
         }
+        "runtime.mcp" => {
+            let mcp = state
+                .config
+                .section_typed::<autonomics_config::RuntimeMcpConfig>()?;
+            state.mcp.apply_config(mcp);
+        }
         _ => {}
     }
     Ok(())

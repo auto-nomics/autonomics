@@ -36,3 +36,9 @@ export {
   type ActiveWikiLinkQuery,
   type WikiSuggestEntry,
 } from "./wikilink-suggest";
+export { attachWikilinkHoverCards } from "./wikilink-hover-card";
+export { chineseBracketConversionExtension } from "./markdown-editor/editor-extensions";
+export {
+  refreshWikiLinksEffect,
+  wikiLinkPreviewExtension,
+} from "./markdown-editor/wikilink-preview";

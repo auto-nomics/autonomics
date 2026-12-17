@@ -11,8 +11,8 @@ use turso::{Connection, Value as SqlValue};
 use crate::error::{AcpError, Result};
 use crate::mcp::types::{HostServerDef, McpTransport, McpWorkspaces};
 use crate::types::{
-    AgentCapabilitiesView, AgentInfo, ConfigOption, HarnessConfig, HarnessInput, PermissionMode,
-    SessionModelsState, SessionModesState, SessionStatus, StoredSessionEvent,
+    AgentCapabilitiesView, AgentInfo, ConfigOption, HarnessConfig, HarnessInput, McpAccessMode,
+    PermissionMode, SessionModelsState, SessionModesState, SessionStatus, StoredSessionEvent,
 };
 use crate::usage::types::{AccountUsagePreferences, ProviderUsageSnapshot, UsageProviderId};
 
@@ -72,6 +72,7 @@ CREATE TABLE IF NOT EXISTS acp_harnesses (
     description     TEXT,
     tags_json       TEXT NOT NULL DEFAULT '[]',
     attach_mcp      INTEGER NOT NULL DEFAULT 1,
+    mcp_access      TEXT NOT NULL DEFAULT 'read_only',
     enabled         INTEGER NOT NULL DEFAULT 1,
     created_at      INTEGER NOT NULL,
     updated_at      INTEGER NOT NULL
@@ -87,6 +88,7 @@ CREATE TABLE IF NOT EXISTS acp_sessions (
     external_session_id  TEXT,
     permission_mode      TEXT NOT NULL DEFAULT 'ask',
     attach_mcp           INTEGER NOT NULL DEFAULT 1,
+    mcp_access           TEXT NOT NULL DEFAULT 'read_only',
     status               TEXT NOT NULL DEFAULT 'stopped',
     agent_info_json      TEXT,
     capabilities_json    TEXT,
@@ -176,6 +178,8 @@ const MIGRATION_ALTERS: &[&str] = &[
     "ALTER TABLE acp_sessions ADD COLUMN mcp_resume_cursor TEXT",
     "ALTER TABLE acp_sessions ADD COLUMN linked_skill_roots_json TEXT NOT NULL DEFAULT '[]'",
     "ALTER TABLE acp_sessions ADD COLUMN standing_instructions TEXT",
+    "ALTER TABLE acp_harnesses ADD COLUMN mcp_access TEXT NOT NULL DEFAULT 'read_only'",
+    "ALTER TABLE acp_sessions ADD COLUMN mcp_access TEXT NOT NULL DEFAULT 'read_only'",
 ];
 
 /// Stored row for `acp_sessions`.
@@ -190,6 +194,7 @@ pub struct StoredSessionRow {
     pub external_session_id: Option<String>,
     pub permission_mode: PermissionMode,
     pub attach_mcp: bool,
+    pub mcp_access: McpAccessMode,
     pub status: SessionStatus,
     pub agent_info: Option<AgentInfo>,
     pub capabilities: Option<AgentCapabilitiesView>,
@@ -305,7 +310,7 @@ impl AcpStorage {
             .query(
                 "SELECT id, name, preset, command, args_json, env_json, env_remove_json,
                         default_cwd, auth_method, permission_mode, description, tags_json,
-                        attach_mcp, enabled, created_at, updated_at
+                        attach_mcp, enabled, created_at, updated_at, mcp_access
                  FROM acp_harnesses
                  ORDER BY created_at ASC, name ASC",
                 (),
@@ -325,7 +330,7 @@ impl AcpStorage {
             .query(
                 "SELECT id, name, preset, command, args_json, env_json, env_remove_json,
                         default_cwd, auth_method, permission_mode, description, tags_json,
-                        attach_mcp, enabled, created_at, updated_at
+                        attach_mcp, enabled, created_at, updated_at, mcp_access
                  FROM acp_harnesses WHERE id = ?1",
                 [id],
             )
@@ -355,6 +360,7 @@ impl AcpStorage {
             description: validated.description,
             tags: validated.tags,
             attach_mcp: validated.attach_mcp,
+            mcp_access: validated.mcp_access,
             enabled: validated.enabled,
             created_at: now,
             updated_at: now,
@@ -382,13 +388,14 @@ impl AcpStorage {
             SqlValue::Integer(bool_i64(config.enabled)),
             SqlValue::Integer(config.created_at),
             SqlValue::Integer(config.updated_at),
+            SqlValue::Text(config.mcp_access.as_str().to_string()),
         ];
         conn.execute(
             "INSERT INTO acp_harnesses (
                 id, name, preset, command, args_json, env_json, env_remove_json,
                 default_cwd, auth_method, permission_mode, description, tags_json,
-                attach_mcp, enabled, created_at, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                attach_mcp, enabled, created_at, updated_at, mcp_access
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
             params,
         )
         .await
@@ -418,6 +425,7 @@ impl AcpStorage {
             opt_sql_text(validated.description.as_deref()),
             SqlValue::Text(tags_json),
             SqlValue::Integer(bool_i64(validated.attach_mcp)),
+            SqlValue::Text(validated.mcp_access.as_str().to_string()),
             SqlValue::Integer(bool_i64(validated.enabled)),
             SqlValue::Integer(now),
             SqlValue::Text(id.to_string()),
@@ -428,8 +436,8 @@ impl AcpStorage {
                  SET name = ?1, preset = ?2, command = ?3, args_json = ?4, env_json = ?5,
                      env_remove_json = ?6, default_cwd = ?7, auth_method = ?8,
                      permission_mode = ?9, description = ?10, tags_json = ?11,
-                     attach_mcp = ?12, enabled = ?13, updated_at = ?14
-                 WHERE id = ?15",
+                     attach_mcp = ?12, mcp_access = ?13, enabled = ?14, updated_at = ?15
+                 WHERE id = ?16",
                 params,
             )
             .await
@@ -447,7 +455,7 @@ impl AcpStorage {
             .query(
                 "SELECT id, name, preset, command, args_json, env_json, env_remove_json,
                         default_cwd, auth_method, permission_mode, description, tags_json,
-                        attach_mcp, enabled, created_at, updated_at
+                        attach_mcp, enabled, created_at, updated_at, mcp_access
                  FROM acp_harnesses WHERE id = ?1",
                 [id],
             )
@@ -485,7 +493,7 @@ impl AcpStorage {
                         modes_json, models_json, last_error, created_by_agent,
                         wiki_entry_id, created_at, updated_at,
                         mcp_delivered_json, mcp_resume_cursor, linked_skill_roots_json,
-                        standing_instructions
+                        standing_instructions, mcp_access
                  FROM acp_sessions
                  ORDER BY updated_at DESC, created_at DESC",
                 (),
@@ -509,7 +517,7 @@ impl AcpStorage {
                         modes_json, models_json, last_error, created_by_agent,
                         wiki_entry_id, created_at, updated_at,
                         mcp_delivered_json, mcp_resume_cursor, linked_skill_roots_json,
-                        standing_instructions
+                        standing_instructions, mcp_access
                  FROM acp_sessions WHERE id = ?1",
                 [id],
             )
@@ -585,6 +593,7 @@ impl AcpStorage {
             opt_sql_text(row.mcp_resume_cursor.as_deref()),
             SqlValue::Text(linked_skill_roots_json),
             opt_sql_text(row.standing_instructions.as_deref()),
+            SqlValue::Text(row.mcp_access.as_str().to_string()),
         ];
         conn.execute(
             "INSERT INTO acp_sessions (
@@ -594,8 +603,8 @@ impl AcpStorage {
                 modes_json, models_json, last_error, created_by_agent,
                 wiki_entry_id, created_at, updated_at,
                 mcp_delivered_json, mcp_resume_cursor, linked_skill_roots_json,
-                standing_instructions
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
+                standing_instructions, mcp_access
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)",
             params,
         )
         .await
@@ -609,6 +618,7 @@ impl AcpStorage {
         title: Option<&str>,
         permission_mode: Option<PermissionMode>,
         attach_mcp: Option<bool>,
+        mcp_access: Option<McpAccessMode>,
     ) -> Result<StoredSessionRow> {
         let mut current = self
             .get_session(id)
@@ -629,16 +639,20 @@ impl AcpStorage {
         if let Some(mcp) = attach_mcp {
             current.attach_mcp = mcp;
         }
+        if let Some(access) = mcp_access {
+            current.mcp_access = access;
+        }
         current.updated_at = now_ms();
         let conn = self.conn.lock().await;
         conn.execute(
             "UPDATE acp_sessions
-             SET title = ?1, permission_mode = ?2, attach_mcp = ?3, updated_at = ?4
-             WHERE id = ?5",
+             SET title = ?1, permission_mode = ?2, attach_mcp = ?3, mcp_access = ?4, updated_at = ?5
+             WHERE id = ?6",
             (
                 current.title.as_str(),
                 current.permission_mode.as_str(),
                 bool_i64(current.attach_mcp),
+                current.mcp_access.as_str(),
                 current.updated_at,
                 id,
             ),
@@ -1217,6 +1231,7 @@ pub fn validate_harness_input(input: &HarnessInput) -> Result<HarnessInput> {
         description,
         tags,
         attach_mcp: input.attach_mcp,
+        mcp_access: input.mcp_access,
         enabled: input.enabled,
     })
 }
@@ -1243,6 +1258,9 @@ fn decode_harness(row: &turso::Row) -> Result<HarnessConfig> {
         description: col_opt_text(row, 10)?,
         tags,
         attach_mcp: col_i64(row, 12)? != 0,
+        mcp_access: col_opt_text(row, 16)?
+            .map(|s| McpAccessMode::parse(&s))
+            .unwrap_or_default(),
         enabled: col_i64(row, 13)? != 0,
         created_at: col_i64(row, 14)?,
         updated_at: col_i64(row, 15)?,
@@ -1268,6 +1286,9 @@ fn decode_session(row: &turso::Row) -> Result<StoredSessionRow> {
         external_session_id: col_opt_text(row, 6)?,
         permission_mode: PermissionMode::parse(&col_text(row, 7)?),
         attach_mcp: col_i64(row, 8)? != 0,
+        mcp_access: col_opt_text(row, 24)?
+            .map(|s| McpAccessMode::parse(&s))
+            .unwrap_or_default(),
         status: SessionStatus::parse(&col_text(row, 9)?),
         agent_info,
         capabilities,
@@ -1421,11 +1442,13 @@ mod tests {
                 description: Some("Local Antigravity harness".into()),
                 tags: vec!["flagship".into(), "research".into()],
                 attach_mcp: true,
+                mcp_access: McpAccessMode::Curate,
                 enabled: true,
             })
             .await
             .unwrap();
         assert_eq!(created.auth_method.as_deref(), Some("oauth-personal"));
+        assert_eq!(created.mcp_access, McpAccessMode::Curate);
         assert_eq!(store.list_harnesses().await.unwrap().len(), 1);
 
         let now = now_ms();
@@ -1439,6 +1462,7 @@ mod tests {
             external_session_id: Some("ext-42".into()),
             permission_mode: PermissionMode::Ask,
             attach_mcp: true,
+            mcp_access: McpAccessMode::Curate,
             status: SessionStatus::Running,
             agent_info: None,
             capabilities: None,

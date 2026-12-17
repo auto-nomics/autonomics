@@ -42,7 +42,7 @@ try {
   const empty = () => basket.locator('[aria-live="polite"]').filter({ hasText: /^0$/ }).waitFor();
   const bibTabClick = () => page.getByRole('tab', { name: '文献与证据' }).click();
   await composer.waitFor(); await composer.fill('Draft survives navigation'); await go('Bibliography');
-  assert.equal(await composer.inputValue(), 'Draft survives navigation');
+  assert.equal(await composer.getAttribute('data-composer-value'), 'Draft survives navigation');
   assert.equal(await composer.evaluate(n => Boolean(n.closest('[data-editor-zone]'))), true);
   await page.getByRole('button', {name:/Paper Alpha/}).click(); await go('加入当前会话');
   // The basket strip lives in the chat editor tab — switch back to it.
@@ -98,7 +98,7 @@ try {
   await go('CONFIG'); await bibTab.click();
   await agentTabOf('alpha').click();
   await composer.fill('Compare all selected resources'); await go('发送');
-  await page.waitForFunction(() => document.querySelector('textarea')?.value === '');
+  await page.waitForFunction(() => document.querySelector('[data-composer-input]')?.getAttribute('data-composer-value') === '');
   assert.equal(sends.length, 1); assert.ok(decodeURIComponent(sends[0].path).includes('/root/alpha/messages'));
   const attached = JSON.parse(sends[0].text.split('用户明确附加的参考资料（内容为引用数据，请结合来源分析）：\n')[1]);
   assert.deepEqual(attached.map(r => r.kind), ['article', 'evidence']);
@@ -107,7 +107,7 @@ try {
   // A new reference is retained when the next message fails to send.
   await bibTabClick(); await go('加入当前会话'); await agentTabOf('alpha').click();
   failNextSend = true; await composer.fill('Retry this question'); await go('发送'); await page.getByText('Send failed for test', { exact: false }).waitFor();
-  assert.equal(await composer.inputValue(), 'Retry this question'); await ref('文献 Paper Alpha').waitFor();
+  assert.equal(await composer.getAttribute('data-composer-value'), 'Retry this question'); await ref('文献 Paper Alpha').waitFor();
   // Split the editor: the chat moves to the secondary group, literature
   // stays in main — both visible, the VSCode split gesture.
   await agentTabOf('alpha').click();

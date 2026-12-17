@@ -1,7 +1,6 @@
 import { DraftContextAttachments, parseContextMessage, resourceKey, serializeContext } from "@/features/context";
 import {
   applyWikiLinkCompletion,
-  convertChineseBracketsInText,
   findActiveWikiLinkQuery,
   queryWikiSuggestions,
   warmWikiEntryCache,
@@ -32,10 +31,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { Textarea } from "@/components/ui/textarea";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { agentStatusTone, statusLabel } from "./agent";
+import { ComposerEditor, type ComposerEditorHandle } from "./composer-editor";
 import { ModelPicker } from "./model-picker";
 
 /** Reasoning-effort ladder; mirrors `ReasoningEffort` in
@@ -177,9 +176,7 @@ export function AgentComposer(props: AgentComposerProps) {
   // instead of an empty-state that would read as "no models exist".
   const [modelPickerError, setModelPickerError] = useState<string | null>(null);
 
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const composingRef = useRef(false);
-  const pendingCaretRef = useRef<number | null>(null);
+  const editorRef = useRef<ComposerEditorHandle | null>(null);
   const [wikiQuery, setWikiQuery] = useState<ActiveWikiLinkQuery | null>(null);
   const [wikiItems, setWikiItems] = useState<WikiSuggestEntry[]>([]);
   const [wikiLoading, setWikiLoading] = useState(false);
@@ -238,17 +235,6 @@ export function AgentComposer(props: AgentComposerProps) {
     setWikiQuery(null);
   }, [activeAgent]);
 
-  // Restore caret after `【【` → `[[` conversion or wikilink insertion.
-  useEffect(() => {
-    const caret = pendingCaretRef.current;
-    if (caret === null) return;
-    pendingCaretRef.current = null;
-    const el = textareaRef.current;
-    if (el && document.activeElement === el) {
-      el.setSelectionRange(caret, caret);
-    }
-  }, [visibleDraft]);
-
   // Stream wiki entry suggestions for the active `[[query` token.
   useEffect(() => {
     if (!wikiQuery) {
@@ -276,9 +262,88 @@ export function AgentComposer(props: AgentComposerProps) {
   const selectWikiSuggestion = (title: string) => {
     if (!wikiQuery) return;
     const applied = applyWikiLinkCompletion(visibleDraft, wikiQuery, title);
-    pendingCaretRef.current = applied.caret;
+    const consumeEnd =
+      visibleDraft.slice(wikiQuery.end, wikiQuery.end + 2) === "]]"
+        ? wikiQuery.end + 2
+        : wikiQuery.end;
     setWikiQuery(null);
-    props.onDraftChange(applied.value + serializeContext(attachedDraft?.resources ?? []));
+    if (editorRef.current) {
+      editorRef.current.replaceRange(wikiQuery.start, consumeEnd, `[[${title}]]`, applied.caret);
+    } else {
+      props.onDraftChange(applied.value + serializeContext(attachedDraft?.resources ?? []));
+    }
+  };
+
+  const handlePasteImages = async (files: File[], pastedText: string) => {
+    if (!files.length || !imagePaste || pasting) return;
+    const agent = activeAgent;
+    setPasting(true);
+    setImageError(null);
+    try {
+      const images = await Promise.all(
+        files.map(async (file) => {
+          if (!["image/png", "image/jpeg", "image/webp", "image/gif"].includes(file.type)) {
+            throw new Error(t("image.unsupported"));
+          }
+          if (file.size > 1300000) throw new Error(t("image.tooLarge"));
+          const content = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result));
+            reader.onerror = () => reject(new Error(t("image.readFailed")));
+            reader.readAsDataURL(file);
+          });
+          return {
+            kind: "image" as const,
+            id: crypto.randomUUID(),
+            title: file.name || t("image.pastedTitle"),
+            scope: t("image.scope"),
+            source: "clipboard",
+            content,
+          };
+        }),
+      );
+      if (latestDraft.current.activeAgent !== agent) return;
+      const current = parseContextMessage(latestDraft.current.draft);
+      const resources = [...(current?.resources ?? []), ...images];
+      const next = (current?.text ?? latestDraft.current.draft) + pastedText + serializeContext(resources);
+      if (new TextEncoder().encode(next).length > 1800000) throw new Error(t("image.totalTooLarge"));
+      props.onDraftChange(next);
+    } catch (cause) {
+      setImageError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setPasting(false);
+    }
+  };
+
+  const handleWikiKeyDown = (event: KeyboardEvent): boolean => {
+    if (!wikiOpen) return false;
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      if (wikiItems.length > 0) setWikiActiveIndex((i) => (i + 1) % wikiItems.length);
+      return true;
+    }
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      if (wikiItems.length > 0) setWikiActiveIndex((i) => (i - 1 + wikiItems.length) % wikiItems.length);
+      return true;
+    }
+    if (
+      (event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) ||
+      event.key === "Tab"
+    ) {
+      if (wikiItems.length > 0) {
+        event.preventDefault();
+        selectWikiSuggestion(wikiItems[wikiActiveIndex]?.title ?? wikiItems[0].title);
+        return true;
+      }
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      setWikiQuery(null);
+      return true;
+    }
+    return false;
   };
 
   // Re-read the effective effort whenever the active agent changes; the
@@ -431,133 +496,44 @@ export function AgentComposer(props: AgentComposerProps) {
           )}
         </div>
       )}
-      <div className="rounded-2xl border border-border bg-card shadow-xs transition-colors focus-within:border-muted-foreground/50">
+      <div
+        className="agent-composer-card rounded-2xl border border-border bg-card shadow-xs transition-[border-color,box-shadow]"
+        onMouseDown={(event) => {
+          if (event.button !== 0 || !(event.target instanceof Element)) return;
+          if (
+            event.target.closest(
+              "button, a, input, select, textarea, summary, [role='button'], [data-composer-input], .cm-editor",
+            )
+          ) {
+            return;
+          }
+          event.preventDefault();
+          editorRef.current?.focus();
+        }}
+      >
         {imageError && <p role="alert" className="px-3 pt-2 text-xs text-destructive">{imageError}</p>}
         {pasting && <p role="status" className="px-3 pt-2 text-xs text-muted-foreground">{t("image.reading")}</p>}
         <DraftContextAttachments resources={attachedDraft?.resources ?? []} onRemove={resource => props.onDraftChange(visibleDraft + serializeContext((attachedDraft?.resources ?? []).filter(item => resourceKey(item) !== resourceKey(resource))))}>
           {props.contextAttachments}
         </DraftContextAttachments>
         <div className="flex items-end gap-2 px-2.5 pt-2">
-          <Textarea
-            ref={textareaRef}
+          <ComposerEditor
+            ref={editorRef}
             value={visibleDraft}
-            rows={1}
-            onCompositionStart={() => {
-              composingRef.current = true;
-            }}
-            onCompositionEnd={(event) => {
-              composingRef.current = false;
-              const el = event.currentTarget;
-              const selStart = el.selectionStart ?? el.value.length;
-              const selEnd = el.selectionEnd ?? selStart;
-              const converted = convertChineseBracketsInText(el.value, selStart, selEnd);
-              if (converted) {
-                pendingCaretRef.current = converted.caret;
-                syncWikiQuery(converted.value, converted.caret, converted.caret);
-                props.onDraftChange(converted.value + serializeContext(attachedDraft?.resources ?? []));
-              } else {
-                syncWikiQuery(el.value, selStart, selEnd);
-              }
-            }}
-            onChange={(event) => {
-              const el = event.currentTarget;
-              let nextValue = el.value;
-              let selStart = el.selectionStart ?? nextValue.length;
-              let selEnd = el.selectionEnd ?? selStart;
-              if (!composingRef.current) {
-                const converted = convertChineseBracketsInText(nextValue, selStart, selEnd);
-                if (converted) {
-                  nextValue = converted.value;
-                  selStart = converted.caret;
-                  selEnd = converted.caret;
-                  pendingCaretRef.current = converted.caret;
-                }
-                syncWikiQuery(nextValue, selStart, selEnd);
-              }
+            ariaLabel={t("composer.placeholder")}
+            placeholder={t("composer.inputPlaceholder", { prompt: t("composer.placeholder") })}
+            onChange={(nextValue) => {
               props.onDraftChange(nextValue + serializeContext(attachedDraft?.resources ?? []));
             }}
-            onClick={(event) => {
-              const el = event.currentTarget;
-              syncWikiQuery(el.value, el.selectionStart ?? 0, el.selectionEnd ?? 0);
-            }}
-            onKeyUp={(event) => {
-              if (composingRef.current) return;
-              if (event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "Home" || event.key === "End") {
-                const el = event.currentTarget;
-                syncWikiQuery(el.value, el.selectionStart ?? 0, el.selectionEnd ?? 0);
-              }
-            }}
-            onPaste={async event => {
-              const files = Array.from(event.clipboardData.items).filter(item => item.kind === "file" && item.type.startsWith("image/")).map(item => item.getAsFile()).filter((file): file is File => Boolean(file));
-              if (!files.length || !imagePaste) return;
-              event.preventDefault();
-              if (pasting) return;
-              const agent = activeAgent;
-              const pastedText = event.clipboardData.getData("text/plain");
-              setPasting(true);
-              setImageError(null);
-              try {
-                const images = await Promise.all(files.map(async file => {
-                  if (!["image/png", "image/jpeg", "image/webp", "image/gif"].includes(file.type)) throw new Error(t("image.unsupported"));
-                  if (file.size > 1300000) throw new Error(t("image.tooLarge"));
-                  const content = await new Promise<string>((resolve, reject) => {
-                    const reader = new FileReader();
-                    reader.onload = () => resolve(String(reader.result));
-                    reader.onerror = () => reject(new Error(t("image.readFailed")));
-                    reader.readAsDataURL(file);
-                  });
-                  return { kind: "image" as const, id: crypto.randomUUID(), title: file.name || t("image.pastedTitle"), scope: t("image.scope"), source: "clipboard", content };
-                }));
-                if (latestDraft.current.activeAgent !== agent) return;
-                const current = parseContextMessage(latestDraft.current.draft);
-                const resources = [...(current?.resources ?? []), ...images];
-                const next = (current?.text ?? latestDraft.current.draft) + pastedText + serializeContext(resources);
-                if (new TextEncoder().encode(next).length > 1800000) throw new Error(t("image.totalTooLarge"));
-                props.onDraftChange(next);
-              } catch (cause) { setImageError(cause instanceof Error ? cause.message : String(cause)); }
-              finally { setPasting(false); }
-            }}
-            onKeyDown={(event) => {
-              if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && hasContent && !pasting && busy !== "send") {
-                event.preventDefault();
+            onSelectionChange={syncWikiQuery}
+            onPasteImages={imagePaste ? (files, pastedText) => void handlePasteImages(files, pastedText) : undefined}
+            onSubmitShortcut={() => {
+              if (hasContent && !pasting && busy !== "send") {
                 setWikiQuery(null);
                 props.onSend();
-                return;
-              }
-              if (wikiOpen && !composingRef.current) {
-                if (event.key === "ArrowDown") {
-                  event.preventDefault();
-                  if (wikiItems.length > 0) setWikiActiveIndex((i) => (i + 1) % wikiItems.length);
-                  return;
-                }
-                if (event.key === "ArrowUp") {
-                  event.preventDefault();
-                  if (wikiItems.length > 0) setWikiActiveIndex((i) => (i - 1 + wikiItems.length) % wikiItems.length);
-                  return;
-                }
-                if (
-                  (event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) ||
-                  event.key === "Tab"
-                ) {
-                  if (wikiItems.length > 0) {
-                    event.preventDefault();
-                    selectWikiSuggestion(wikiItems[wikiActiveIndex]?.title ?? wikiItems[0].title);
-                    return;
-                  }
-                }
-                if (event.key === "Escape") {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  setWikiQuery(null);
-                  return;
-                }
               }
             }}
-            enterKeyHint="enter"
-            autoCapitalize="sentences"
-            aria-label={t("composer.placeholder")}
-            placeholder={t("composer.inputPlaceholder", { prompt: t("composer.placeholder") })}
-            className="max-h-36 min-h-9 resize-none overflow-y-auto border-0 bg-transparent px-0 py-1 focus-visible:ring-0 md:max-h-48 md:text-sm dark:bg-transparent"
+            onWikiKeyDown={handleWikiKeyDown}
           />
           {turnActive ? (
             /* 回合进行中:保留终止键(外圈虚线环旋转,颜色跟随生命周期状态);

@@ -246,7 +246,8 @@ body {
 
 @media (pointer: coarse) {
   /* iOS zooms into any focused field under 16px; keep editing text at 16px. */
-  :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea, select) {
+  :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea, select),
+  .agent-composer-editor .cm-editor {
     font-size: max(16px, 1em);
   }
 }
@@ -431,11 +432,68 @@ body {
 :is(.md, .wiki-md-editor .cm-content) .md-wikilink--missing:hover {
   color: var(--foreground);
 }
-/* Active wikilink source while caret is inside `[[...]]` in live editor */
-.wiki-md-editor .cm-md-wikilink-source {
+/* Active wikilink source while caret is inside `[[...]]` in live editors */
+:is(.wiki-md-editor, .agent-composer-editor) .cm-md-wikilink-source {
   color: var(--primary);
   border-bottom: 1px dashed color-mix(in oklab, var(--primary) 45%, transparent);
   border-radius: 2px;
+}
+
+/* ── agent composer CodeMirror input ── */
+.agent-composer-card:focus-within {
+  border-color: color-mix(in oklab, var(--ring) 70%, var(--border));
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 18%, transparent);
+}
+.agent-composer-editor {
+  cursor: text;
+}
+.agent-composer-editor .cm-editor {
+  background: transparent;
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: 1rem;
+  line-height: 1.5;
+}
+@media (min-width: 768px) {
+  .agent-composer-editor .cm-editor {
+    font-size: 0.875rem;
+  }
+}
+.agent-composer-editor .cm-editor.cm-focused {
+  outline: none;
+}
+.agent-composer-editor .cm-scroller {
+  font-family: inherit;
+  line-height: 1.5;
+  max-height: 9rem;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+@media (min-width: 768px) {
+  .agent-composer-editor .cm-scroller {
+    max-height: 12rem;
+  }
+}
+.agent-composer-editor .cm-content {
+  caret-color: var(--primary);
+  min-height: 2.25rem;
+  padding: 0.25rem 0;
+}
+.agent-composer-editor .cm-line {
+  padding: 0 2px;
+}
+.agent-composer-editor .cm-placeholder {
+  color: var(--muted-foreground);
+}
+.agent-composer-editor .cm-editor.cm-focused > .cm-scroller > .cm-cursorLayer .cm-cursor,
+.agent-composer-editor .cm-cursor,
+.agent-composer-editor .cm-dropCursor {
+  border-left-color: var(--primary);
+  border-left-width: 2px;
+}
+.agent-composer-editor .cm-selectionBackground,
+.agent-composer-editor .cm-content ::selection {
+  background-color: color-mix(in oklab, var(--primary) 24%, transparent);
 }
 
 /* ── wiki hover preview card typography ── */
@@ -994,7 +1052,7 @@ body {
   padding: 0 !important;
 }
 
-.wiki-md-editor .cm-md-marker {
+:is(.wiki-md-editor, .agent-composer-editor) .cm-md-marker {
   color: var(--muted-foreground);
   opacity: 0.65;
 }

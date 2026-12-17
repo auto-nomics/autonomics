@@ -54,7 +54,7 @@ try {
   await beta.getByPlaceholder('输入消息…').fill('beta unsent draft');
   await alphaTab.click();
   await alpha.getByText('alpha tail').waitFor();
-  assert.equal(await alpha.getByPlaceholder('输入消息…').inputValue(), 'alpha unsent draft');
+  assert.equal(await alpha.getByPlaceholder('输入消息…').getAttribute('data-composer-value'), 'alpha unsent draft');
   assert.equal(await alpha.locator('[data-slot="command-input"]').inputValue(), 'alpha', 'picker state must survive a tab switch');
   await alpha.locator('[data-slot="command-input"]').press('Escape');
   assert.equal(await thinking.getAttribute('aria-expanded'), 'false', 'trace expansion must survive a tab switch');
@@ -62,7 +62,7 @@ try {
   assert.ok(Math.abs((await viewport.evaluate(el => el.scrollTop)) - position) < 3, 'scroll position must survive a tab switch');
   assert.equal(requests.alpha, 1, 'revisiting the tab must not refetch its history');
   await betaTab.click();
-  assert.equal(await beta.getByPlaceholder('输入消息…').inputValue(), 'beta unsent draft');
+  assert.equal(await beta.getByPlaceholder('输入消息…').getAttribute('data-composer-value'), 'beta unsent draft');
   assert.equal(requests.beta, 1);
   await alphaTab.click();
   await page.getByRole('button', { name: '拆分编辑器' }).click();

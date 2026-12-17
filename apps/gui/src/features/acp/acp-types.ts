@@ -1,5 +1,14 @@
 export type PermissionMode = "ask" | "auto_allow_workspace" | "auto_allow_all";
 
+export type McpAccessMode = "read_only" | "curate" | "full";
+
+export type RuntimeMcpConfig = {
+  access_mode: McpAccessMode;
+  enable_wiki_write: boolean;
+  enable_bib_write: boolean;
+  max_body_mb: number;
+};
+
 export type PresetCategory = "flagship" | "coding" | "ecosystem";
 
 export type PresetAvailability = "native" | "fallback" | "unavailable";
@@ -24,6 +33,7 @@ export type HarnessConfig = {
   auth_method?: string | null;
   permission_mode: PermissionMode;
   attach_mcp: boolean;
+  mcp_access: McpAccessMode;
   enabled: boolean;
   created_at: number;
   updated_at: number;
@@ -40,6 +50,7 @@ export type HarnessInput = {
   auth_method?: string | null;
   permission_mode: PermissionMode;
   attach_mcp: boolean;
+  mcp_access?: McpAccessMode;
   enabled: boolean;
 };
 
@@ -221,6 +232,7 @@ export type SessionSummary = {
   external_session_id?: string | null;
   permission_mode: PermissionMode;
   attach_mcp: boolean;
+  mcp_access: McpAccessMode;
   mcp_attached: boolean;
   status: SessionStatus;
   live: boolean;
@@ -270,6 +282,7 @@ export type CreateSessionRequest = {
   additional_dirs?: string[];
   permission_mode?: PermissionMode;
   attach_mcp?: boolean;
+  mcp_access?: McpAccessMode;
   linked_skill_roots?: string[];
   standing_instructions?: string;
   auto_start?: boolean;
@@ -279,6 +292,7 @@ export type UpdateSessionRequest = {
   title?: string;
   permission_mode?: PermissionMode;
   attach_mcp?: boolean;
+  mcp_access?: McpAccessMode;
   linked_skill_roots?: string[];
   standing_instructions?: string;
 };

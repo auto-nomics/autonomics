@@ -100,6 +100,7 @@ async fn acp_list_harnesses_filters_disabled_and_never_leaks_env() {
             description: Some("Fast statistical scripting".into()),
             tags: vec!["python".into(), "stats".into()],
             attach_mcp: true,
+            mcp_access: acp::McpAccessMode::ReadOnly,
             enabled: true,
         })
         .await
@@ -118,6 +119,7 @@ async fn acp_list_harnesses_filters_disabled_and_never_leaks_env() {
             description: None,
             tags: vec![],
             attach_mcp: false,
+            mcp_access: acp::McpAccessMode::ReadOnly,
             enabled: false,
         })
         .await
@@ -189,6 +191,7 @@ async fn acp_dispatch_full_lifecycle_workspace_clamping_followup_and_control() {
             description: Some("Runs DESeq2 and R scripts".into()),
             tags: vec!["bioinformatics".into()],
             attach_mcp: false,
+            mcp_access: acp::McpAccessMode::ReadOnly,
             enabled: true,
         })
         .await
@@ -372,6 +375,7 @@ async fn acp_dispatch_abort_cancels_inflight_external_turn() {
             description: None,
             tags: vec![],
             attach_mcp: false,
+            mcp_access: acp::McpAccessMode::ReadOnly,
             enabled: true,
         })
         .await
@@ -385,6 +389,7 @@ async fn acp_dispatch_abort_cancels_inflight_external_turn() {
             additional_dirs: vec![],
             permission_mode: Some(acp::PermissionMode::Ask),
             attach_mcp: Some(false),
+            mcp_access: None,
             created_by_agent: Some("/root/researcher".into()),
             wiki_entry_id: None,
             linked_skill_roots: vec![],

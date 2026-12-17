@@ -191,13 +191,23 @@ pub async fn run_daemon(
     )
     .await
     .map_err(|error| DaemonError::Message(format!("init ACP manager: {error}")))?;
+    let config_store = Arc::new(autonomics_config::ConfigStore::open(&config.app_db_path)?);
+    let initial_mcp_config = config_store
+        .section_typed::<autonomics_config::RuntimeMcpConfig>()
+        .unwrap_or_default();
+    let mcp_server = crate::server::mcp::McpServer::from_infra(
+        &host.infra(),
+        initial_mcp_config,
+        GATEWAY_VERSION,
+    );
     acp_manager
         .relay()
         .register_builtin(
             acp::mcp::relay::BUILTIN_RESEARCH,
-            Arc::new(crate::server::mcp_relay::BuiltinResearchMcp(
-                crate::server::mcp::McpServer::from_infra(&host.infra(), GATEWAY_VERSION),
-            )),
+            Arc::new(crate::server::mcp_relay::BuiltinResearchMcp {
+                mcp: mcp_server.clone(),
+                acp: acp_manager.clone(),
+            }),
         )
         .await;
     host.set_acp(acp_manager.clone());
@@ -210,8 +220,9 @@ pub async fn run_daemon(
         control: host.control(),
         infra: host.infra(),
         acp: acp_manager.clone(),
+        mcp: mcp_server,
         models: models.clone(),
-        config: Arc::new(autonomics_config::ConfigStore::open(&config.app_db_path)?),
+        config: config_store,
         model_slot: model_slot.clone(),
         addr: addr_slot.clone(),
         started: std::time::Instant::now(),

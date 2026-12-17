@@ -231,6 +231,58 @@ try {
     1,
     'persisted thought must appear exactly once after streaming finishes',
   );
+
+  // 4. A stray chunk without a turn_id while idle must not resurrect streaming
+  //    or leave the composer stuck showing both Send and Cancel buttons.
+  const composer = sessionView.getByRole('textbox');
+  sendFrame({
+    id: 9,
+    event: 'acp',
+    data: { kind: 'message_chunk', session_id: 'sess-stream', turn_id: '', text: 'Stale replay chunk' },
+  });
+  await composer.fill('Follow-up while idle');
+  await page.waitForTimeout(150);
+  assert.equal(
+    await sessionView.locator('.md-streaming').count(),
+    0,
+    'idle session must ignore turn-less replay chunks',
+  );
+  assert.equal(
+    await sessionView.getByRole('button', { name: 'Cancel' }).count(),
+    0,
+    'idle composer must not show a stuck cancel button alongside send',
+  );
+  assert.equal(
+    await sessionView.getByRole('button', { name: 'Send' }).count(),
+    1,
+    'idle composer must show only a single send button',
+  );
+
+  // 5. Transitioning to idle via session_updated clears any lingering stream
+  //    even if turn_finished was missed (e.g. reconnect / stopped process).
+  sendFrame({
+    id: 10,
+    event: 'acp',
+    data: { kind: 'session_updated', session: { ...sessionSummary, status: 'running' } },
+  });
+  sendFrame({
+    id: 11,
+    event: 'acp',
+    data: { kind: 'message_chunk', session_id: 'sess-stream', turn_id: 't2', text: 'Interrupted stream' },
+  });
+  await sessionView.locator('.md-streaming').getByText('Interrupted stream').waitFor({ state: 'visible' });
+  sendFrame({
+    id: 12,
+    event: 'acp',
+    data: { kind: 'session_updated', session: { ...sessionSummary, status: 'idle' } },
+  });
+  await sessionView.locator('.md-streaming').waitFor({ state: 'detached' });
+  assert.equal(
+    await sessionView.getByRole('button', { name: 'Cancel' }).count(),
+    0,
+    'session_updated(idle) must clear streaming and remove the cancel button',
+  );
+
   assert.equal(errors.length, 0, `unexpected page errors: ${errors.join('; ')}`);
   console.log('PASS: acp-streaming.mjs');
 } finally {

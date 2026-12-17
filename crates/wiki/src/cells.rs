@@ -1515,7 +1515,11 @@ pub fn auto_place_layout(
         width: Some(def_w),
         height: if matches!(
             kind,
-            GroupCell::NAME | DemoCell::NAME | ExcalidrawCell::NAME | AgentCell::NAME | AcpCell::NAME
+            GroupCell::NAME
+                | DemoCell::NAME
+                | ExcalidrawCell::NAME
+                | AgentCell::NAME
+                | AcpCell::NAME
         ) {
             Some(def_h)
         } else {

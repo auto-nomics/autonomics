@@ -73,7 +73,10 @@ async fn gui_stylesheet() -> impl IntoResponse {
 async fn gui_manifest() -> impl IntoResponse {
     (
         [
-            (header::CONTENT_TYPE, "application/manifest+json; charset=utf-8"),
+            (
+                header::CONTENT_TYPE,
+                "application/manifest+json; charset=utf-8",
+            ),
             (header::CACHE_CONTROL, "no-cache"),
         ],
         GUI_MANIFEST,

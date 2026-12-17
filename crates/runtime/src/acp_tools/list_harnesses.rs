@@ -73,6 +73,7 @@ impl ToolFunction for AcpListHarnessesTool {
                     "default_cwd": h.default_cwd,
                     "permission_mode": h.permission_mode,
                     "attach_mcp": h.attach_mcp,
+                    "mcp_access": h.mcp_access,
                     "mcp_supported": policy.bot_tools_off.is_none(),
                     "visible_skills": visible_skills,
                     "enabled": h.enabled,

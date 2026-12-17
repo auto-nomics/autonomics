@@ -21,6 +21,7 @@ import type {
   AccountUsageState,
   HarnessPreset,
   SessionDetail,
+  SessionStatus,
   SessionSummary,
 } from "./acp-types";
 
@@ -85,6 +86,26 @@ let state: AcpStoreState = {
 let nextLocalErrorId = -1000;
 let nextPendingPromptSeq = 1;
 const promptSendChains = new Map<string, Promise<unknown>>();
+
+function isTerminalSessionStatus(status: SessionStatus): boolean {
+  return status === "idle" || status === "stopped" || status === "error";
+}
+
+function withoutStreaming(
+  streaming: Record<string, AcpStreamingBuffer>,
+  sessionId: string,
+): Record<string, AcpStreamingBuffer> {
+  if (!(sessionId in streaming)) return streaming;
+  const { [sessionId]: _removed, ...rest } = streaming;
+  return rest;
+}
+
+function knownSessionStatus(sessionId: string): SessionStatus | undefined {
+  return (
+    state.details[sessionId]?.status ??
+    state.sessions.find((session) => session.id === sessionId)?.status
+  );
+}
 
 function hasTrailingPersistedError(
   events: SessionDetail["events"],
@@ -369,10 +390,14 @@ export async function loadAcpSessionDetail(sessionId: string): Promise<SessionDe
         else delete nextLocalErrors[sessionId];
       }
     }
+    const nextStreaming = isTerminalSessionStatus(detail.status)
+      ? withoutStreaming(state.streaming, sessionId)
+      : state.streaming;
     emit({
       sessions: nextSessions,
       details: { ...state.details, [sessionId]: detail },
       detailLoading: { ...state.detailLoading, [sessionId]: false },
+      streaming: nextStreaming,
       localErrors: nextLocalErrors,
     });
     return detail;
@@ -383,9 +408,13 @@ export async function loadAcpSessionDetail(sessionId: string): Promise<SessionDe
 }
 
 export function cacheAcpSessionDetail(detail: SessionDetail): void {
+  const nextStreaming = isTerminalSessionStatus(detail.status)
+    ? withoutStreaming(state.streaming, detail.id)
+    : state.streaming;
   emit({
     sessions: upsertSummary(state.sessions, extractSummary(detail)),
     details: { ...state.details, [detail.id]: detail },
+    streaming: nextStreaming,
   });
 }
 
@@ -438,7 +467,10 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
       const details = existing
         ? { ...state.details, [summary.id]: { ...existing, ...summary } }
         : state.details;
-      emit({ sessions, details });
+      const streaming = isTerminalSessionStatus(summary.status)
+        ? withoutStreaming(state.streaming, summary.id)
+        : state.streaming;
+      emit({ sessions, details, streaming });
       return;
     }
     case "session_deleted": {
@@ -458,7 +490,13 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
     }
     case "session_event": {
       const existing = state.details[event.session_id];
-      if (!existing) return;
+      if (!existing) {
+        if (event.event.kind === "turn_end" || event.event.kind === "error") {
+          const nextStreaming = withoutStreaming(state.streaming, event.session_id);
+          if (nextStreaming !== state.streaming) emit({ streaming: nextStreaming });
+        }
+        return;
+      }
       const already = existing.events.some((item) => item.seq === event.event.seq);
       const nextEvents = already ? existing.events : [...existing.events, event.event];
       let nextQueuedPrompts = existing.queued_prompts;
@@ -478,15 +516,21 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
       }
       let nextStreaming = state.streaming;
       const buf = state.streaming[event.session_id];
-      if (buf && (event.event.kind === "assistant_message" || event.event.kind === "thought")) {
-        nextStreaming = {
-          ...state.streaming,
-          [event.session_id]: {
-            ...buf,
-            text: event.event.kind === "assistant_message" ? "" : buf.text,
-            thought: event.event.kind === "thought" ? "" : buf.thought,
-          },
-        };
+      if (buf && (event.event.kind === "turn_end" || event.event.kind === "error")) {
+        nextStreaming = withoutStreaming(state.streaming, event.session_id);
+      } else if (buf && (event.event.kind === "assistant_message" || event.event.kind === "thought")) {
+        const nextText = event.event.kind === "assistant_message" ? "" : buf.text;
+        const nextThought = event.event.kind === "thought" ? "" : buf.thought;
+        nextStreaming = !nextText && !nextThought
+          ? withoutStreaming(state.streaming, event.session_id)
+          : {
+              ...state.streaming,
+              [event.session_id]: {
+                ...buf,
+                text: nextText,
+                thought: nextThought,
+              },
+            };
       }
       let nextLocalErrors = state.localErrors;
       if (event.event.kind === "error") {
@@ -521,6 +565,10 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
       return;
     }
     case "message_chunk": {
+      if (!event.turn_id) {
+        const status = knownSessionStatus(event.session_id);
+        if (status && isTerminalSessionStatus(status)) return;
+      }
       const existing = state.streaming[event.session_id];
       const sameTurn =
         existing &&
@@ -547,6 +595,10 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
       return;
     }
     case "thought_chunk": {
+      if (!event.turn_id) {
+        const status = knownSessionStatus(event.session_id);
+        if (status && isTerminalSessionStatus(status)) return;
+      }
       const existing = state.streaming[event.session_id];
       const sameTurn =
         existing &&
@@ -759,6 +811,7 @@ function extractSummary(detail: SessionDetail): SessionSummary {
     external_session_id: detail.external_session_id,
     permission_mode: detail.permission_mode,
     attach_mcp: detail.attach_mcp,
+    mcp_access: detail.mcp_access ?? "read_only",
     mcp_attached: detail.mcp_attached,
     status: detail.status,
     live: detail.live,

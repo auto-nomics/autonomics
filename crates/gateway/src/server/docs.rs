@@ -127,6 +127,7 @@ use crate::proto::*;
         PutSettingRequest,
         acp_routes::PromptAcceptedResponse,
         acp::PermissionMode,
+        acp::McpAccessMode,
         acp::PresetCategory,
         acp::PresetAvailability,
         acp::HarnessConfig,

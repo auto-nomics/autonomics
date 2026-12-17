@@ -63,7 +63,7 @@ try {
   const mounted = await page.evaluate(() => [...window.mountedHistoryRows]);
   assert.equal(mounted.length, 60, 'the first commit must mount only the tail, never the entire history');
   assert.ok(mounted.every(index => index >= count - 60));
-  assert.equal(await composer.inputValue(), 'draft while loading');
+  assert.equal(await composer.getAttribute('data-composer-value'), 'draft while loading');
 
   const viewport = workspace.locator('[data-slot="scroll-area-viewport"]').first();
   await viewport.evaluate(el => { el.scrollTop = 250; });

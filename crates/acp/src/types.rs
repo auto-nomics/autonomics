@@ -60,6 +60,61 @@ impl PermissionMode {
     }
 }
 
+/// Access level granted to an external ACP harness or session on Autonomics's
+/// built-in Research Information Layer MCP server (`autonomics-research`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub enum McpAccessMode {
+    /// Read-only Wiki & Bibliography queries plus append-only `wiki_attach_artifact`.
+    #[default]
+    ReadOnly,
+    /// Reversible/versioned Wiki & Bibliography curation and maintenance
+    /// (create, edit, patch, soft-delete/restore, literature search/import,
+    /// collection management without `erase`, inline citation export).
+    Curate,
+    /// Full knowledge-base maintenance including irreversible cleanup
+    /// (`wiki_purge`, `wiki_detach`, `bib_empty_trash`, `bib_manage_collection(erase)`).
+    Full,
+}
+
+impl McpAccessMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::ReadOnly => "read_only",
+            Self::Curate => "curate",
+            Self::Full => "full",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "curate" => Self::Curate,
+            "full" => Self::Full,
+            _ => Self::ReadOnly,
+        }
+    }
+
+    /// Numeric permissiveness rank (`ReadOnly < Curate < Full`).
+    pub const fn rank(self) -> u8 {
+        match self {
+            Self::ReadOnly => 0,
+            Self::Curate => 1,
+            Self::Full => 2,
+        }
+    }
+
+    /// Enforce downgrade-only capping so an orchestrator agent can never
+    /// escalate a spawned session beyond the harness's configured MCP access.
+    pub const fn clamp_to_max(self, max_allowed: Self) -> Self {
+        if self.rank() <= max_allowed.rank() {
+            self
+        } else {
+            max_allowed
+        }
+    }
+}
+
 /// Grouping for built-in harness presets in the UI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -122,6 +177,10 @@ pub struct HarnessConfig {
     /// endpoint when the harness advertises `mcpCapabilities.http`.
     #[serde(default = "default_true")]
     pub attach_mcp: bool,
+    /// Default (and agent-spawn ceiling) access tier on the built-in research
+    /// MCP server when `attach_mcp` is enabled.
+    #[serde(default)]
+    pub mcp_access: McpAccessMode,
     #[serde(default = "default_true")]
     pub enabled: bool,
     pub created_at: i64,
@@ -158,6 +217,8 @@ pub struct HarnessInput {
     pub tags: Vec<String>,
     #[serde(default = "default_true")]
     pub attach_mcp: bool,
+    #[serde(default)]
+    pub mcp_access: McpAccessMode,
     #[serde(default = "default_true")]
     pub enabled: bool,
 }
@@ -539,6 +600,8 @@ pub struct SessionSummary {
     pub external_session_id: Option<String>,
     pub permission_mode: PermissionMode,
     pub attach_mcp: bool,
+    #[serde(default)]
+    pub mcp_access: McpAccessMode,
     pub mcp_attached: bool,
     pub status: SessionStatus,
     pub live: bool,
@@ -634,6 +697,8 @@ pub struct CreateSessionRequest {
     #[serde(default)]
     pub attach_mcp: Option<bool>,
     #[serde(default)]
+    pub mcp_access: Option<McpAccessMode>,
+    #[serde(default)]
     pub created_by_agent: Option<String>,
     #[serde(default)]
     pub wiki_entry_id: Option<String>,
@@ -657,6 +722,8 @@ pub struct UpdateSessionRequest {
     pub permission_mode: Option<PermissionMode>,
     #[serde(default)]
     pub attach_mcp: Option<bool>,
+    #[serde(default)]
+    pub mcp_access: Option<McpAccessMode>,
     #[serde(default)]
     pub linked_skill_roots: Option<Vec<String>>,
     #[serde(default)]

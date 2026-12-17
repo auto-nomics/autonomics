@@ -147,6 +147,7 @@ async fn config_sections_report_sources_and_apply_what_can_be_applied() {
         "runtime.oauth",
         "external.resources",
         "wiki.preferences",
+        "runtime.mcp",
     ] {
         assert!(namespaces.contains(&wanted), "{wanted}: {namespaces:?}");
     }
@@ -192,6 +193,8 @@ async fn config_sections_report_sources_and_apply_what_can_be_applied() {
     for (namespace, body, status) in [
         ("runtime.http", json!({"connect_timeout_secs": "soon"}), 400),
         ("runtime.agent", json!({"tool_images": "sometimes"}), 400),
+        ("runtime.mcp", json!({"access_mode": "root"}), 400),
+        ("runtime.mcp", json!({"max_body_mb": 0}), 400),
         ("runtime.http", json!({"not_a_field": 1}), 400),
         ("runtime.nope", json!({"x": 1}), 404),
     ] {

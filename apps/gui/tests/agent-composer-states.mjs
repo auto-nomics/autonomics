@@ -135,7 +135,7 @@ try {
   await cancel.click();
   await page.waitForTimeout(300);
   assert.equal(posted.cancel, 1, 'cancel POSTed to /agents/{path}/cancel');
-  assert.equal(await composer.inputValue(), '未完成的草稿', 'cancel must not clear the draft');
+  assert.equal(await composer.getAttribute('data-composer-value'), '未完成的草稿', 'cancel must not clear the draft');
 
   // ── CANCELLED: cancel disappears and send stays ready. ──
   sendFrame({ id: 3, event: 'agent', data: { agent: '/root/alpha', event: { LifecycleChanged: 'CANCELLED' } } });

@@ -1,36 +1,48 @@
-//! Research Information Layer MCP (Model Context Protocol) server surface at `/mcp`.
+//! Research Information Layer MCP (Model Context Protocol) server surface at
+//! `/mcp` and `/mcp-relay/builtin/autonomics-research/mcp`.
 //!
-//! Exposes a strictly curated, read-first tool surface over Streamable HTTP
-//! JSON-RPC 2.0 so external ACP harnesses (Claude Code, Codex, Antigravity,
-//! Gemini CLI, OpenCode, ...) injected with `http://127.0.0.1:<port>/mcp` can
-//! query Autonomics's Wiki and Bibliography without being able to mutate or
-//! delete curated knowledge, spawn agents, or recurse into ACP:
+//! Exposes a policy-gated Knowledge System tool surface (Wiki + Bibliography)
+//! over Streamable HTTP JSON-RPC 2.0 with standard MCP `2025-03-26`
+//! `ToolAnnotations` so external clients and ACP harnesses can apply their own
+//! read vs. write/destructive permission prompts:
 //!
-//! - **Wiki (read-only)**: `wiki_search`, `wiki_list`, `wiki_get`, `wiki_links`,
-//!   `wiki_mentions`, `wiki_citations`, `wiki_versions`, `wiki_attachments`,
-//!   `wiki_get_attachment`, `wiki_get_demo`.
-//! - **Wiki Artifact Provenance (append-only)**: `wiki_attach_artifact` so
-//!   external harnesses can formally register generated figures, tables, or
-//!   scripts back against a Wiki entry / plan step.
-//! - **Bibliography (read-only)**: `bib_list_collection`, `bib_search_library`,
-//!   `bib_get_article`, `bib_resolve_citekeys`, `bib_read_figure`.
+//! - **`read_only` (default)**: Read-only Wiki & Bibliography queries plus
+//!   append-only `wiki_attach_artifact`.
+//! - **`curate`**: Adds reversible/versioned Wiki curation (`wiki_create`,
+//!   `wiki_update`, `wiki_edit`, `wiki_patch`, `wiki_delete`/`wiki_restore`,
+//!   `wiki_restore_version`, 2D canvas cell/edge/layout tools, image/demo/
+//!   excalidraw attachments) and Bibliography discovery/curation
+//!   (`literature_search`, `literature_import`, `literature_import_manual`,
+//!   collections without `erase`, notes, full-text requests, soft-delete
+//!   `bib_delete`, and inline-only `bib_export`).
+//! - **`full`**: Adds irreversible cleanup (`wiki_detach`, `wiki_purge`,
+//!   `bib_empty_trash`, and `bib_manage_collection(action="erase")`).
+//!
+//! Orchestration, execution, and internal task-lease tools (`acp_*`,
+//! `spawn_agent`, `bash`, `browser_*`, `fs_*`, `wiki_task_claim`,
+//! `wiki_task_complete`) are never registered on this surface.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use acp::McpAccessMode;
 use agentik_core::tools::{
     ProgressBuffer, ProgressLog, ToolContext, ToolRegistration, ToolRegistry,
 };
 use agentik_types::tools::{ToolInputSchema, ToolResult, ToolResultBlock, ToolResultContent};
+use arc_swap::ArcSwap;
+use autonomics_config::RuntimeMcpConfig;
 use axum::Router;
-use axum::extract::State;
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use runtime::SharedInfra;
 use serde_json::{Value, json};
+use wiki::task_board::TaskBoard;
 
-/// Agent attribution recorded when external MCP callers attach artifacts.
+/// Default agent attribution recorded when direct `/mcp` callers attach artifacts.
 pub const MCP_AGENT_ID: &str = "acp-mcp";
 
 /// Latest MCP protocol version advertised by this server.
@@ -39,35 +51,253 @@ const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
 /// Older MCP protocol versions accepted transparently during `initialize`.
 const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &["2025-03-26", "2024-11-05"];
 
+/// Hard upper bound enforced by Axum before the live `runtime.mcp.max_body_mb`
+/// check runs in the handler.
+pub const MCP_MAX_BODY_HARD_LIMIT_BYTES: usize = 128 * 1024 * 1024;
+
+/// Knowledge subsystem domain owning a tool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McpDomain {
+    Wiki,
+    Bibliography,
+}
+
+/// Minimum access tier required to list and invoke a tool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McpTier {
+    ReadOnly,
+    Curate,
+    Full,
+}
+
+/// MCP `2025-03-26` `ToolAnnotations` hints surfaced in `tools/list`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct McpToolAnnotations {
+    pub read_only_hint: bool,
+    pub destructive_hint: bool,
+    pub idempotent_hint: bool,
+    pub open_world_hint: bool,
+}
+
+impl McpToolAnnotations {
+    const fn read_only() -> Self {
+        Self {
+            read_only_hint: true,
+            destructive_hint: false,
+            idempotent_hint: true,
+            open_world_hint: false,
+        }
+    }
+
+    const fn new(
+        read_only_hint: bool,
+        destructive_hint: bool,
+        idempotent_hint: bool,
+        open_world_hint: bool,
+    ) -> Self {
+        Self {
+            read_only_hint,
+            destructive_hint,
+            idempotent_hint,
+            open_world_hint,
+        }
+    }
+
+    fn to_json(self) -> Value {
+        json!({
+            "readOnlyHint": self.read_only_hint,
+            "destructiveHint": self.destructive_hint,
+            "idempotentHint": self.idempotent_hint,
+            "openWorldHint": self.open_world_hint,
+        })
+    }
+}
+
+/// Policy and annotation metadata attached to every registered MCP tool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct McpToolMeta {
+    pub domain: McpDomain,
+    pub tier: McpTier,
+    pub annotations: McpToolAnnotations,
+}
+
+/// Resolved per-request authorization policy governing `tools/list`,
+/// `tools/call`, and `initialize.instructions`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EffectiveMcpPolicy {
+    pub mode: McpAccessMode,
+    pub enable_wiki_write: bool,
+    pub enable_bib_write: bool,
+}
+
+impl EffectiveMcpPolicy {
+    pub fn from_config(cfg: &RuntimeMcpConfig) -> Self {
+        Self {
+            mode: McpAccessMode::parse(&cfg.access_mode),
+            enable_wiki_write: cfg.enable_wiki_write,
+            enable_bib_write: cfg.enable_bib_write,
+        }
+    }
+
+    pub fn for_session(session_mode: McpAccessMode, cfg: &RuntimeMcpConfig) -> Self {
+        Self {
+            mode: session_mode,
+            enable_wiki_write: cfg.enable_wiki_write,
+            enable_bib_write: cfg.enable_bib_write,
+        }
+    }
+
+    pub fn domain_write_enabled(self, domain: McpDomain) -> bool {
+        match domain {
+            McpDomain::Wiki => self.enable_wiki_write,
+            McpDomain::Bibliography => self.enable_bib_write,
+        }
+    }
+
+    pub fn allows_tool(self, meta: McpToolMeta) -> bool {
+        match meta.tier {
+            McpTier::ReadOnly => true,
+            McpTier::Curate => {
+                self.mode.rank() >= McpAccessMode::Curate.rank()
+                    && self.domain_write_enabled(meta.domain)
+            }
+            McpTier::Full => {
+                self.mode == McpAccessMode::Full && self.domain_write_enabled(meta.domain)
+            }
+        }
+    }
+
+    pub fn allows_destructive(self, domain: McpDomain) -> bool {
+        self.mode == McpAccessMode::Full && self.domain_write_enabled(domain)
+    }
+
+    pub fn any_write_enabled(self) -> bool {
+        self.mode.rank() >= McpAccessMode::Curate.rank()
+            && (self.enable_wiki_write || self.enable_bib_write)
+    }
+}
+
 /// Shared MCP handler state built once at gateway startup from [`SharedInfra`].
 #[derive(Clone)]
 pub struct McpServer {
     registry: Arc<ToolRegistry>,
+    meta: Arc<HashMap<String, McpToolMeta>>,
+    task_board: Option<TaskBoard>,
+    config: Arc<ArcSwap<RuntimeMcpConfig>>,
     version: &'static str,
 }
 
 impl McpServer {
-    /// Assemble the curated Research Information Layer MCP surface from
-    /// daemon-wide shared infrastructure.
-    pub fn from_infra(infra: &SharedInfra, version: &'static str) -> Self {
+    /// Assemble the Knowledge System MCP surface from daemon-wide shared
+    /// infrastructure and initial `runtime.mcp` configuration.
+    pub fn from_infra(
+        infra: &SharedInfra,
+        initial_config: RuntimeMcpConfig,
+        version: &'static str,
+    ) -> Self {
         let mut registrations: Vec<ToolRegistration> = Vec::new();
-        registrations.extend(wiki::tools::wiki_read_registrations(Arc::clone(
-            &infra.wiki,
-        )));
-        if let Some(board) = infra.wiki.task_board() {
-            registrations.push(wiki::tools::artifact_registration(board, MCP_AGENT_ID));
+        let mut meta: HashMap<String, McpToolMeta> = HashMap::new();
+
+        let mut push_group = |tools: Vec<ToolRegistration>, domain: McpDomain, tier: McpTier| {
+            for tool in tools {
+                let name = tool.definition.name.clone();
+                let annotations = annotations_for_tool(&name, tier);
+                meta.insert(
+                    name,
+                    McpToolMeta {
+                        domain,
+                        tier,
+                        annotations,
+                    },
+                );
+                registrations.push(tool);
+            }
+        };
+
+        // Wiki read-only + append-only artifact provenance.
+        push_group(
+            wiki::tools::wiki_read_registrations(Arc::clone(&infra.wiki)),
+            McpDomain::Wiki,
+            McpTier::ReadOnly,
+        );
+        let task_board = infra.wiki.task_board().cloned();
+        if let Some(board) = task_board.as_ref() {
+            push_group(
+                vec![wiki::tools::artifact_registration(board, MCP_AGENT_ID)],
+                McpDomain::Wiki,
+                McpTier::ReadOnly,
+            );
         }
-        registrations.extend(bib_base::bib_read_registrations(Arc::clone(&infra.bib)));
+        // Wiki curation & irreversible cleanup.
+        push_group(
+            wiki::tools::wiki_curate_registrations(Arc::clone(&infra.wiki)),
+            McpDomain::Wiki,
+            McpTier::Curate,
+        );
+        push_group(
+            wiki::tools::wiki_destructive_registrations(Arc::clone(&infra.wiki)),
+            McpDomain::Wiki,
+            McpTier::Full,
+        );
+
+        // Bibliography read-only, curation, & irreversible cleanup.
+        push_group(
+            bib_base::bib_read_registrations(Arc::clone(&infra.bib)),
+            McpDomain::Bibliography,
+            McpTier::ReadOnly,
+        );
+        push_group(
+            bib_base::bib_curate_registrations(Arc::clone(&infra.bib)),
+            McpDomain::Bibliography,
+            McpTier::Curate,
+        );
+        push_group(
+            bib_base::bib_destructive_registrations(Arc::clone(&infra.bib)),
+            McpDomain::Bibliography,
+            McpTier::Full,
+        );
 
         let mut registry = ToolRegistry::new();
         registry
             .register_all(registrations)
             .expect("MCP research information-layer tool names must be unique");
 
+        debug_assert!(
+            registry
+                .definitions()
+                .iter()
+                .all(|def| meta.contains_key(&def.name)),
+            "every MCP tool must have policy & annotation metadata"
+        );
+
         Self {
             registry: Arc::new(registry),
+            meta: Arc::new(meta),
+            task_board,
+            config: Arc::new(ArcSwap::from_pointee(initial_config)),
             version,
         }
+    }
+
+    /// Hot-reload the live `runtime.mcp` policy without restarting the daemon.
+    pub fn apply_config(&self, next: RuntimeMcpConfig) {
+        self.config.store(Arc::new(next));
+    }
+
+    /// Snapshot of the current live `runtime.mcp` configuration.
+    pub fn config_snapshot(&self) -> Arc<RuntimeMcpConfig> {
+        self.config.load_full()
+    }
+
+    /// Current effective payload limit in bytes.
+    pub fn max_body_bytes(&self) -> usize {
+        let mb = self.config.load().max_body_mb.clamp(1, 128) as usize;
+        mb * 1024 * 1024
+    }
+
+    /// Effective policy for direct `/mcp` callers.
+    pub fn direct_policy(&self) -> EffectiveMcpPolicy {
+        EffectiveMcpPolicy::from_config(&self.config.load())
     }
 
     /// Build the axum router mounted at `/mcp`.
@@ -84,16 +314,30 @@ impl McpServer {
                     .delete(handle_delete)
                     .get(handle_get_unsupported),
             )
+            .layer(DefaultBodyLimit::max(MCP_MAX_BODY_HARD_LIMIT_BYTES))
             .with_state(self)
     }
 
     /// Dispatch a single JSON-RPC message for in-process callers (such as the
-    /// loopback MCP relay serving `builtin/autonomics-research`).
-    pub async fn dispatch_rpc(&self, msg: Value) -> Option<Value> {
-        self.dispatch_single(msg).await.map(|(resp, _)| resp)
+    /// loopback MCP relay serving `builtin/autonomics-research`) under an
+    /// explicit per-session policy.
+    pub async fn dispatch_rpc_with_policy(
+        &self,
+        msg: Value,
+        policy: EffectiveMcpPolicy,
+        caller_session_id: Option<&str>,
+    ) -> Option<Value> {
+        self.dispatch_single(msg, policy, caller_session_id)
+            .await
+            .map(|(resp, _)| resp)
     }
 
-    async fn dispatch_single(&self, msg: Value) -> Option<(Value, Option<String>)> {
+    async fn dispatch_single(
+        &self,
+        msg: Value,
+        policy: EffectiveMcpPolicy,
+        caller_session_id: Option<&str>,
+    ) -> Option<(Value, Option<String>)> {
         let Some(obj) = msg.as_object() else {
             return Some((
                 rpc_error(Value::Null, -32600, "Invalid Request: expected JSON object"),
@@ -136,11 +380,7 @@ impl McpServer {
                         "name": "autonomics-research-mcp",
                         "version": self.version,
                     },
-                    "instructions": "Autonomics Research Information Layer MCP server. \
-                        Use wiki_* tools to search and read curated Wiki entries/canvases, \
-                        bib_* tools to search local literature and resolve citekeys, \
-                        and wiki_attach_artifact to register generated figures, tables, \
-                        or scripts back into a Wiki entry."
+                    "instructions": instructions_for_policy(policy),
                 });
                 Some((rpc_ok(req_id, result), Some(session_id)))
             }
@@ -150,12 +390,17 @@ impl McpServer {
                     .registry
                     .definitions()
                     .into_iter()
-                    .map(|def| {
-                        json!({
+                    .filter_map(|def| {
+                        let tool_meta = self.meta.get(&def.name).copied()?;
+                        if !policy.allows_tool(tool_meta) {
+                            return None;
+                        }
+                        Some(json!({
                             "name": def.name,
                             "description": def.description,
                             "inputSchema": tool_input_schema_to_json(&def.input_schema),
-                        })
+                            "annotations": tool_meta.annotations.to_json(),
+                        }))
                     })
                     .collect();
                 Some((rpc_ok(req_id, json!({ "tools": tools })), None))
@@ -172,7 +417,9 @@ impl McpServer {
                     .cloned()
                     .filter(|v| !v.is_null())
                     .unwrap_or_else(|| json!({}));
-                let call_result = self.call_tool(name, arguments).await;
+                let call_result = self
+                    .call_tool(name, arguments, policy, caller_session_id)
+                    .await;
                 Some((rpc_ok(req_id, call_result), None))
             }
             other => Some((
@@ -182,21 +429,59 @@ impl McpServer {
         }
     }
 
-    async fn call_tool(&self, name: &str, arguments: Value) -> Value {
+    async fn call_tool(
+        &self,
+        name: &str,
+        arguments: Value,
+        policy: EffectiveMcpPolicy,
+        caller_session_id: Option<&str>,
+    ) -> Value {
         let Some(registration) = self.registry.get(name) else {
-            let available: Vec<String> = self
-                .registry
-                .definitions()
-                .into_iter()
-                .map(|d| d.name)
-                .collect();
+            let available = self.allowed_tool_names(policy);
             return mcp_tool_error(format!(
                 "Unknown tool '{name}'. Available tools: {}",
                 available.join(", ")
             ));
         };
 
-        if let Err(error) = registration.implementation.validate_input(&arguments) {
+        let Some(tool_meta) = self.meta.get(name).copied() else {
+            return mcp_tool_error(format!(
+                "Tool '{name}' is not authorized on this MCP surface."
+            ));
+        };
+
+        if !policy.allows_tool(tool_meta) {
+            return mcp_tool_error(denial_message(name, tool_meta, policy));
+        }
+
+        // Guard irreversible `bib_manage_collection(action="erase")` in curate mode.
+        if name == "bib_manage_collection"
+            && arguments
+                .get("action")
+                .and_then(Value::as_str)
+                .is_some_and(|a| a.trim().eq_ignore_ascii_case("erase"))
+            && !policy.allows_destructive(McpDomain::Bibliography)
+        {
+            return mcp_tool_error(
+                "bib_manage_collection(action=\"erase\") permanently erases collections and \
+                 requires MCP access mode `full`. Use action=\"trash\" for reversible soft-delete \
+                 in `curate` mode."
+                    .to_string(),
+            );
+        }
+
+        // Attribute `wiki_attach_artifact` to the calling ACP session when known.
+        let implementation = if name == "wiki_attach_artifact"
+            && let Some(sid) =
+                caller_session_id.filter(|s| !s.is_empty() && !s.starts_with("probe:"))
+            && let Some(board) = self.task_board.as_ref()
+        {
+            wiki::tools::artifact_registration(board, &format!("acp:{sid}")).implementation
+        } else {
+            Arc::clone(&registration.implementation)
+        };
+
+        if let Err(error) = implementation.validate_input(&arguments) {
             return mcp_tool_error(format!("validation failed: {error}"));
         }
 
@@ -208,22 +493,167 @@ impl McpServer {
             invoker: None,
         };
 
-        let implementation = Arc::clone(&registration.implementation);
         let timeout = Duration::from_secs(implementation.timeout_seconds().clamp(5, 300));
-        match tokio::time::timeout(
+        let outcome = match tokio::time::timeout(
             timeout,
             implementation.execute_with_context(arguments, &ctx),
         )
         .await
         {
-            Ok(Ok(result)) => tool_result_to_mcp(result),
-            Ok(Err(error)) => mcp_tool_error(format!("tool '{name}' failed: {error}")),
-            Err(_) => mcp_tool_error(format!(
-                "tool '{name}' timed out after {}s",
-                timeout.as_secs()
-            )),
+            Ok(Ok(result)) => {
+                let is_err = result.is_error.unwrap_or(false);
+                (tool_result_to_mcp(result), !is_err)
+            }
+            Ok(Err(error)) => (
+                mcp_tool_error(format!("tool '{name}' failed: {error}")),
+                false,
+            ),
+            Err(_) => (
+                mcp_tool_error(format!(
+                    "tool '{name}' timed out after {}s",
+                    timeout.as_secs()
+                )),
+                false,
+            ),
+        };
+
+        if !tool_meta.annotations.read_only_hint {
+            tracing::info!(
+                tool = name,
+                domain = ?tool_meta.domain,
+                tier = ?tool_meta.tier,
+                session = caller_session_id.unwrap_or("direct"),
+                ok = outcome.1,
+                "mcp knowledge write tool executed"
+            );
         }
+
+        outcome.0
     }
+
+    fn allowed_tool_names(&self, policy: EffectiveMcpPolicy) -> Vec<String> {
+        self.registry
+            .definitions()
+            .into_iter()
+            .filter(|def| {
+                self.meta
+                    .get(&def.name)
+                    .copied()
+                    .is_some_and(|m| policy.allows_tool(m))
+            })
+            .map(|d| d.name)
+            .collect()
+    }
+}
+
+fn annotations_for_tool(name: &str, tier: McpTier) -> McpToolAnnotations {
+    match name {
+        // Wiki append-only provenance
+        "wiki_attach_artifact" => McpToolAnnotations::new(false, false, false, false),
+        // Wiki curation
+        "wiki_create"
+        | "wiki_restore_version"
+        | "wiki_edit"
+        | "wiki_patch"
+        | "wiki_attach_image"
+        | "wiki_attach_demo"
+        | "wiki_patch_demo"
+        | "wiki_attach_excalidraw"
+        | "wiki_patch_excalidraw" => McpToolAnnotations::new(false, false, false, false),
+        "wiki_update" | "wiki_restore" | "wiki_write_edge" | "wiki_layout_canvas" => {
+            McpToolAnnotations::new(false, false, true, false)
+        }
+        "wiki_delete" => McpToolAnnotations::new(false, true, true, false),
+        "wiki_write_cell" => McpToolAnnotations::new(false, true, false, false),
+        // Wiki destructive
+        "wiki_detach" | "wiki_purge" => McpToolAnnotations::new(false, true, true, false),
+        // Bibliography curation & discovery
+        "literature_search" => McpToolAnnotations::new(true, false, true, true),
+        "literature_import" => McpToolAnnotations::new(false, false, true, true),
+        "literature_import_manual"
+        | "bib_add_to_collection"
+        | "bib_remove_from_collection"
+        | "bib_request_fulltext" => McpToolAnnotations::new(false, false, true, false),
+        "bib_create_collection" | "bib_add_note" => {
+            McpToolAnnotations::new(false, false, false, false)
+        }
+        "bib_manage_collection" => McpToolAnnotations::new(false, true, false, false),
+        "bib_delete" => McpToolAnnotations::new(false, true, true, false),
+        "bib_export" => McpToolAnnotations::new(true, false, true, false),
+        // Bibliography destructive
+        "bib_empty_trash" => McpToolAnnotations::new(false, true, true, false),
+        // Default for all ReadOnly tools
+        _ if tier == McpTier::ReadOnly => McpToolAnnotations::read_only(),
+        _ if tier == McpTier::Full => McpToolAnnotations::new(false, true, true, false),
+        _ => McpToolAnnotations::new(false, false, false, false),
+    }
+}
+
+fn denial_message(name: &str, meta: McpToolMeta, policy: EffectiveMcpPolicy) -> String {
+    let required_tier = match meta.tier {
+        McpTier::ReadOnly => "read_only",
+        McpTier::Curate => "curate",
+        McpTier::Full => "full",
+    };
+    let domain_label = match meta.domain {
+        McpDomain::Wiki => ("Wiki", "runtime.mcp.enable_wiki_write"),
+        McpDomain::Bibliography => ("Bibliography", "runtime.mcp.enable_bib_write"),
+    };
+    if !policy.domain_write_enabled(meta.domain) && meta.tier != McpTier::ReadOnly {
+        format!(
+            "Tool '{name}' is disabled because {} MCP writes are turned off ({}).",
+            domain_label.0, domain_label.1
+        )
+    } else {
+        format!(
+            "Tool '{name}' requires MCP access mode `{required_tier}` (current mode: `{}`). \
+             Enable `{required_tier}` in MCP Settings (runtime.mcp.access_mode) or on the ACP \
+             session/harness to allow knowledge writes.",
+            policy.mode.as_str()
+        )
+    }
+}
+
+fn instructions_for_policy(policy: EffectiveMcpPolicy) -> String {
+    if !policy.any_write_enabled() {
+        return "Autonomics Research Information Layer MCP server (read-only mode). \
+                Use wiki_* tools to search and read curated Wiki entries/canvases, \
+                bib_* tools to search local literature and resolve citekeys, \
+                and wiki_attach_artifact to register generated figures, tables, \
+                or scripts back into a Wiki entry."
+            .to_string();
+    }
+
+    let mut parts = vec![format!(
+        "Autonomics Research Information Layer MCP server ({} mode).",
+        policy.mode.as_str()
+    )];
+    if policy.enable_wiki_write {
+        parts.push(
+            "Wiki curation is enabled: read entries with wiki_get first, pass expected_revision \
+             when editing (wiki_edit/wiki_patch/wiki_write_cell), and prefer reversible \
+             wiki_delete over permanent purge."
+                .to_string(),
+        );
+    }
+    if policy.enable_bib_write {
+        parts.push(
+            "Bibliography curation is enabled: use literature_search + literature_import (or \
+             literature_import_manual) to add articles and obtain stable [@citekey] handles, \
+             organize via bib_*_collection/bib_add_note, and omit output_path on bib_export for \
+             inline citation output."
+                .to_string(),
+        );
+    }
+    if policy.mode == McpAccessMode::Full {
+        parts.push(
+            "Full maintenance mode is active: destructive cleanup tools (wiki_purge, wiki_detach, \
+             bib_empty_trash, bib_manage_collection erase) are unlocked — double-check scope \
+             before invoking them."
+                .to_string(),
+        );
+    }
+    parts.join(" ")
 }
 
 async fn handle_post(
@@ -231,6 +661,22 @@ async fn handle_post(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
+    let limit = server.max_body_bytes();
+    if body.len() > limit {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            axum::Json(rpc_error(
+                Value::Null,
+                -32600,
+                &format!(
+                    "Request payload ({} bytes) exceeds runtime.mcp.max_body_mb limit ({limit} bytes)",
+                    body.len()
+                ),
+            )),
+        )
+            .into_response();
+    }
+
     let payload: Value = match serde_json::from_slice(&body) {
         Ok(val) => val,
         Err(err) => {
@@ -246,6 +692,7 @@ async fn handle_post(
         }
     };
 
+    let policy = server.direct_policy();
     let mut session_header = headers
         .get("mcp-session-id")
         .and_then(|v| v.to_str().ok())
@@ -266,7 +713,7 @@ async fn handle_post(
             }
             let mut responses = Vec::new();
             for item in items {
-                if let Some((resp, new_sid)) = server.dispatch_single(item).await {
+                if let Some((resp, new_sid)) = server.dispatch_single(item, policy, None).await {
                     if let Some(sid) = new_sid {
                         session_header = Some(sid);
                     }
@@ -278,7 +725,7 @@ async fn handle_post(
             }
             build_json_response(Value::Array(responses), session_header)
         }
-        single => match server.dispatch_single(single).await {
+        single => match server.dispatch_single(single, policy, None).await {
             Some((resp, new_sid)) => {
                 if let Some(sid) = new_sid {
                     session_header = Some(sid);
