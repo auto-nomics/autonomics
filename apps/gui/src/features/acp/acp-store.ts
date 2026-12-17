@@ -15,8 +15,10 @@ import {
   fetchAcpSessionCommands,
   fetchAcpSessions,
   sendAcpPrompt,
+  updateAcpUsagePreferences,
 } from "./acp-api";
 import type {
+  AccountUsagePreferences,
   AcpGatewayEvent,
   AvailableCommand,
   HarnessConfig,
@@ -25,6 +27,8 @@ import type {
   SessionDetail,
   SessionStatus,
   SessionSummary,
+  UpdateUsagePreferencesRequest,
+  UsageProviderId,
 } from "./acp-types";
 
 export type AcpStreamingBuffer = {
@@ -260,6 +264,7 @@ export function submitAcpPrompt(sessionId: string, text: string): Promise<void> 
 type AcpOpeners = {
   openSession: (sessionId: string, title?: string) => void;
   openHarnesses: () => void;
+  openUsage?: () => void;
   closeSession: (sessionId: string) => void;
 };
 
@@ -271,6 +276,11 @@ export function registerAcpOpeners(impl: AcpOpeners): void {
 
 export function openAcpSessionTab(sessionId: string, title?: string): void {
   openers?.openSession(sessionId, title);
+}
+
+/** Open Settings at the account usage section. */
+export function openAcpUsageSettings(): void {
+  openers?.openUsage?.();
 }
 
 export function openAcpHarnessesTab(): void {
@@ -473,13 +483,64 @@ export function bumpAcpRevision(): void {
 // ---------------------------------------------------------------------------
 
 let accountUsageLoad: Promise<void> | null = null;
+let usagePatchSeq = 0;
+const pendingUsagePatches = new Map<number, UpdateUsagePreferencesRequest>();
+
+function mergeUsagePreferences(
+  current: AccountUsagePreferences,
+  patch: UpdateUsagePreferencesRequest,
+): AccountUsagePreferences {
+  const next: AccountUsagePreferences = {
+    ...current,
+    enabled_providers: patch.enabled_providers
+      ? { ...current.enabled_providers, ...patch.enabled_providers }
+      : current.enabled_providers,
+    status_bar_windows: patch.status_bar_windows
+      ? { ...current.status_bar_windows }
+      : current.status_bar_windows,
+  };
+  if (patch.pinned_providers !== undefined) next.pinned_providers = patch.pinned_providers;
+  if (patch.percentage_display !== undefined) next.percentage_display = patch.percentage_display;
+  if (patch.status_bar_mode !== undefined) next.status_bar_mode = patch.status_bar_mode;
+  if (patch.status_bar_windows) {
+    for (const [id, value] of Object.entries(patch.status_bar_windows)) {
+      const key = id as UsageProviderId;
+      if (value === "auto" || value === undefined) delete next.status_bar_windows[key];
+      else next.status_bar_windows[key] = value;
+    }
+  }
+  if (patch.poll_interval_secs !== undefined) next.poll_interval_secs = patch.poll_interval_secs;
+  if (patch.gemini_cli_oauth_enabled !== undefined) {
+    next.gemini_cli_oauth_enabled = patch.gemini_cli_oauth_enabled;
+  }
+  if (
+    patch.minimax_endpoint_mode === "overseas" ||
+    patch.minimax_endpoint_mode === "cn" ||
+    patch.minimax_endpoint_mode === "cn-platform"
+  ) {
+    next.minimax_endpoint_mode = patch.minimax_endpoint_mode;
+  }
+  if (patch.zcode_site === "zai" || patch.zcode_site === "bigmodel") {
+    next.zcode_site = patch.zcode_site;
+  }
+  return next;
+}
+
+function applyPendingUsagePatches(usage: AccountUsageState): AccountUsageState {
+  if (pendingUsagePatches.size === 0) return usage;
+  let preferences = usage.preferences;
+  for (const patch of pendingUsagePatches.values()) {
+    preferences = mergeUsagePreferences(preferences, patch);
+  }
+  return { ...usage, preferences };
+}
 
 /** Read the account usage state once; later changes arrive as SSE events. */
 export function ensureAcpAccountUsageLoaded(): void {
   if (state.accountUsage || accountUsageLoad) return;
   accountUsageLoad = fetchAcpAccountUsage()
     .then((accountUsage) => {
-      emit({ accountUsage });
+      emit({ accountUsage: applyPendingUsagePatches(accountUsage) });
     })
     .catch(() => {})
     .finally(() => {
@@ -489,7 +550,44 @@ export function ensureAcpAccountUsageLoaded(): void {
 
 /** Replace the account usage state with a fresher one (a REST answer). */
 export function setAcpAccountUsage(accountUsage: AccountUsageState): void {
-  emit({ accountUsage });
+  emit({ accountUsage: applyPendingUsagePatches(accountUsage) });
+}
+
+/**
+ * Optimistically apply a preference patch so controlled controls update
+ * immediately, then reconcile with the gateway response (or roll back on error).
+ */
+export async function patchAcpAccountUsagePreferences(
+  changes: UpdateUsagePreferencesRequest,
+): Promise<AccountUsageState> {
+  const id = ++usagePatchSeq;
+  const previous = state.accountUsage;
+  pendingUsagePatches.set(id, changes);
+  if (previous) {
+    emit({
+      accountUsage: {
+        ...previous,
+        preferences: mergeUsagePreferences(previous.preferences, changes),
+      },
+    });
+  }
+  try {
+    const fresh = await updateAcpUsagePreferences(changes);
+    pendingUsagePatches.delete(id);
+    emit({ accountUsage: applyPendingUsagePatches(fresh) });
+    return fresh;
+  } catch (error) {
+    pendingUsagePatches.delete(id);
+    if (previous) {
+      emit({ accountUsage: applyPendingUsagePatches(previous) });
+    }
+    void fetchAcpAccountUsage()
+      .then((fresh) => {
+        emit({ accountUsage: applyPendingUsagePatches(fresh) });
+      })
+      .catch(() => {});
+    throw error;
+  }
 }
 
 export function applyAcpEvent(event: AcpGatewayEvent): void {
@@ -837,7 +935,7 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
       return;
     case "account_usage_updated":
       if (event.state && typeof event.state === "object") {
-        emit({ accountUsage: event.state });
+        emit({ accountUsage: applyPendingUsagePatches(event.state) });
       }
       return;
   }

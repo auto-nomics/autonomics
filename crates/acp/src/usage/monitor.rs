@@ -187,13 +187,19 @@ impl AccountUsageMonitor {
             .iter()
             .filter(|id| id.supports_vault_credentials())
             .map(|id| {
-                let fields = self.vault.usage_secret_fields(id.as_str());
+                let secret = self.vault.usage_secret(id.as_str()).unwrap_or_default();
+                let fields: Vec<String> = secret.keys().cloned().collect();
+                let masked_fields: BTreeMap<String, String> = secret
+                    .iter()
+                    .map(|(k, v)| (k.clone(), mask_credential_value(v)))
+                    .collect();
                 (
                     *id,
                     ProviderCredentialStatus {
                         provider: *id,
                         configured_in_vault: !fields.is_empty(),
                         saved_fields: fields,
+                        masked_fields,
                         supports_vault_credentials: true,
                     },
                 )
@@ -267,6 +273,17 @@ impl AccountUsageMonitor {
             }
         };
         let all = provider.is_none();
+        self.refresh_targets(targets, force, all).await;
+        self.state()
+    }
+
+    /// Read a set of providers concurrently, then broadcast the updated state.
+    async fn refresh_targets(
+        self: &Arc<Self>,
+        targets: Vec<UsageProviderId>,
+        force: bool,
+        mark_full: bool,
+    ) {
         let mut reads = tokio::task::JoinSet::new();
         for provider in targets {
             let monitor = Arc::clone(self);
@@ -275,12 +292,11 @@ impl AccountUsageMonitor {
             });
         }
         while reads.join_next().await.is_some() {}
-        if all {
+        if mark_full {
             self.last_full_refresh
                 .store(now_ms().max(1) as u64, Ordering::SeqCst);
         }
         self.emit();
-        self.state()
     }
 
     /// A harness turn finished: read that provider's quota again, unless
@@ -443,6 +459,15 @@ impl AccountUsageMonitor {
             if let Some(mode) = patch.status_bar_mode {
                 prefs.status_bar_mode = mode;
             }
+            if let Some(windows) = patch.status_bar_windows {
+                for (provider, window) in windows {
+                    if window == UsageWindowPreference::Auto {
+                        prefs.status_bar_windows.remove(&provider);
+                    } else {
+                        prefs.status_bar_windows.insert(provider, window);
+                    }
+                }
+            }
             if let Some(secs) = patch.poll_interval_secs {
                 prefs.poll_interval_secs = secs;
             }
@@ -479,6 +504,7 @@ impl AccountUsageMonitor {
             ),
         ] {
             if changed {
+                self.drop_reading(provider).await;
                 reread.push(provider);
             }
         }
@@ -488,16 +514,25 @@ impl AccountUsageMonitor {
             let turned_off =
                 before.provider_enabled(*provider) && !after.provider_enabled(*provider);
             if turned_on {
+                self.invalidate(*provider);
                 reread.push(*provider);
             }
             if turned_off {
                 self.drop_reading(*provider).await;
             }
         }
-        if !reread.is_empty() {
-            self.refresh(None, false).await;
-        } else {
-            self.emit();
+        reread.retain(|provider| after.provider_enabled(*provider));
+        reread.sort_unstable();
+        reread.dedup();
+        self.emit();
+        // Re-read only the affected providers in the background so the
+        // preferences update returns immediately instead of waiting on
+        // external network calls.
+        if !reread.is_empty() && self.started.load(Ordering::SeqCst) {
+            let monitor = Arc::clone(self);
+            tokio::spawn(async move {
+                monitor.refresh_targets(reread, true, false).await;
+            });
         }
         Ok(self.state())
     }
@@ -553,16 +588,18 @@ impl AccountUsageMonitor {
     }
 
     /// After a credential changed, the previous reading is someone else's:
-    /// drop it and read again.
+    /// drop it and read again in the background.
     async fn credential_changed(
         self: &Arc<Self>,
         provider: UsageProviderId,
     ) -> Result<AccountUsageState> {
         self.drop_reading(provider).await;
+        self.emit();
         if self.started.load(Ordering::SeqCst) {
-            self.refresh(Some(provider), true).await;
-        } else {
-            self.emit();
+            let monitor = Arc::clone(self);
+            tokio::spawn(async move {
+                monitor.refresh_targets(vec![provider], true, false).await;
+            });
         }
         Ok(self.state())
     }
@@ -831,6 +868,10 @@ mod tests {
         let status = &state.credentials[&UsageProviderId::Deepseek];
         assert!(status.configured_in_vault);
         assert_eq!(status.saved_fields, vec!["api_key"]);
+        assert_eq!(
+            status.masked_fields.get("api_key").map(String::as_str),
+            Some("sk-\u{2022}\u{2022}\u{2022}\u{2022}alue")
+        );
         assert!(
             !serde_json::to_string(&state)
                 .unwrap()
@@ -871,6 +912,14 @@ mod tests {
             .update_preferences(UpdateUsagePreferencesRequest {
                 percentage_display: Some(UsagePercentageDisplay::Remaining),
                 status_bar_mode: Some(StatusBarUsageMode::Verbose),
+                status_bar_windows: Some(BTreeMap::from([
+                    (UsageProviderId::Codex, UsageWindowPreference::Weekly),
+                    (
+                        UsageProviderId::Gemini,
+                        UsageWindowPreference::Bucket("Pro".into()),
+                    ),
+                    (UsageProviderId::Claude, UsageWindowPreference::Auto),
+                ])),
                 pinned_providers: Some(vec![UsageProviderId::Codex, UsageProviderId::Codex]),
                 enabled_providers: Some(BTreeMap::from([(UsageProviderId::Claude, false)])),
                 gemini_cli_oauth_enabled: Some(true),
@@ -887,6 +936,26 @@ mod tests {
             StatusBarUsageMode::Verbose
         );
         assert_eq!(
+            state
+                .preferences
+                .status_bar_windows
+                .get(&UsageProviderId::Codex),
+            Some(&UsageWindowPreference::Weekly)
+        );
+        assert_eq!(
+            state
+                .preferences
+                .status_bar_windows
+                .get(&UsageProviderId::Gemini),
+            Some(&UsageWindowPreference::Bucket("Pro".into()))
+        );
+        assert!(
+            !state
+                .preferences
+                .status_bar_windows
+                .contains_key(&UsageProviderId::Claude)
+        );
+        assert_eq!(
             state.preferences.pinned_providers,
             vec![UsageProviderId::Codex]
         );
@@ -900,5 +969,48 @@ mod tests {
         };
         assert!(prefs.gemini_cli_oauth_enabled);
         assert_eq!(prefs.percentage_display, UsagePercentageDisplay::Remaining);
+    }
+
+    #[tokio::test]
+    async fn changing_provider_site_drops_its_old_reading_and_clears_backoff() {
+        let (_dir, monitor) = monitor().await;
+        {
+            let mut state = monitor.state.write().unwrap();
+            state.insert(UsageProviderId::Minimax, good(UsageProviderId::Minimax, 10));
+            state.insert(UsageProviderId::Claude, good(UsageProviderId::Claude, 10));
+        }
+        {
+            let mut book = monitor.book();
+            book.schedule.insert(
+                UsageProviderId::Minimax,
+                Schedule {
+                    last_attempt_at: Some(now_ms()),
+                    failures: 2,
+                },
+            );
+        }
+        let state = monitor
+            .update_preferences(UpdateUsagePreferencesRequest {
+                minimax_endpoint_mode: Some("cn-platform".into()),
+                ..UpdateUsagePreferencesRequest::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(state.preferences.minimax_endpoint_mode, "cn-platform");
+        assert!(
+            !state.providers.contains_key(&UsageProviderId::Minimax),
+            "old site's reading is cleared"
+        );
+        assert!(
+            state.providers.contains_key(&UsageProviderId::Claude),
+            "other providers keep their readings"
+        );
+        assert!(
+            !monitor
+                .book()
+                .schedule
+                .contains_key(&UsageProviderId::Minimax),
+            "failure backoff is lifted so the new site can be queried immediately"
+        );
     }
 }

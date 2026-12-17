@@ -678,6 +678,9 @@ export function registerWorkbenchEditorKinds(): void {
     openHarnesses: () => {
       openConfigEditor("acp");
     },
+    openUsage: () => {
+      openConfigEditor("acp-usage");
+    },
     closeSession: (sessionId) => {
       closeEditor(`acp-session:${editorKey({ sessionId })}`);
     },

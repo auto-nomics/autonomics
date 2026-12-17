@@ -27,7 +27,8 @@
       "acpHarnesses": "ACP Harness",
       "acpMcp": "MCP 服务",
       "acpSkills": "Skills 技能",
-      "settings": "设置"
+      "settings": "设置",
+      "acpUsage": "账户用量"
     },
     "language": "语言",
     "languageHint": "切换界面的显示语言。",
@@ -342,6 +343,7 @@
       "hoverPreviewHint": "鼠标悬停在 [[双链]] 上时弹出目标词条的富文本预览卡片。",
       "showProperties": "默认展开词条属性",
       "showPropertiesHint": "在词条信息栏中默认展开标签与别名区域。"
-    }
+    },
+    "acpUsageHint": "本机外部 harness 账户的额度：追踪哪些账户、状态栏显示什么、刷新间隔，以及可选凭证。"
   }
 }

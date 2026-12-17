@@ -118,6 +118,19 @@ async fn account_usage_readings_and_preferences_round_trip() {
         .unwrap();
     assert_eq!(clamped["preferences"]["poll_interval_secs"], 60);
     assert_eq!(clamped["preferences"]["minimax_endpoint_mode"], "overseas");
+    let platform: Value = client
+        .put(format!("{base}/preferences"))
+        .json(&json!({"minimax_endpoint_mode": "cn-platform"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        platform["preferences"]["minimax_endpoint_mode"],
+        "cn-platform"
+    );
     assert_eq!(
         client
             .put(format!("{base}/preferences"))
@@ -153,6 +166,10 @@ async fn saved_credentials_are_sealed_and_never_echoed() {
         saved["credentials"]["deepseek"]["saved_fields"],
         json!(["api_key"])
     );
+    assert_eq!(
+        saved["credentials"]["deepseek"]["masked_fields"]["api_key"],
+        json!("sk-\u{2022}\u{2022}\u{2022}\u{2022}cdef")
+    );
     assert!(
         !saved.to_string().contains(secret),
         "the key must never come back in a response"
@@ -184,6 +201,14 @@ async fn saved_credentials_are_sealed_and_never_echoed() {
     assert_eq!(
         shown["credentials"]["minimax"]["saved_fields"],
         json!(["cookie", "group_id"])
+    );
+    assert_eq!(
+        shown["credentials"]["minimax"]["masked_fields"]["cookie"],
+        json!("\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}")
+    );
+    assert_eq!(
+        shown["credentials"]["minimax"]["masked_fields"]["group_id"],
+        json!("\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}")
     );
 
     // The sealed store holds no plaintext, and the session store holds

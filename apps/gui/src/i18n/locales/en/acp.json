@@ -381,6 +381,9 @@
       "grok": "Grok",
       "zcode": "GLM Coding Plan",
       "muse": "Muse"
-    }
+    },
+    "showWindow": "Show this limit in the status bar (click again to go back to the shortest)",
+    "showInStatusBar": "→ show in status bar",
+    "shownInStatusBar": "✓ shown in status bar"
   }
 }

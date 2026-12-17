@@ -165,6 +165,7 @@ use crate::proto::*;
         acp::usage::ProviderUsageSnapshot,
         acp::usage::UsagePercentageDisplay,
         acp::usage::StatusBarUsageMode,
+        acp::usage::UsageWindowPreference,
         acp::usage::AccountUsagePreferences,
         acp::usage::ProviderCredentialStatus,
         acp::usage::AccountUsageState,

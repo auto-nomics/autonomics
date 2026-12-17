@@ -3,7 +3,13 @@
  * `rate-limit-reset-format`, `prepaid-balance-format`).
  */
 
-import type { PrepaidBalance, RateLimitWindow, UsagePercentageDisplay } from "./acp-types";
+import type {
+  AccountUsageState,
+  PrepaidBalance,
+  RateLimitWindow,
+  UsagePercentageDisplay,
+  UsageWindowPreference,
+} from "./acp-types";
 
 /** A percentage into `0..100`. */
 export function clampUsedPercent(usedPercent: number): number {
@@ -160,4 +166,59 @@ export function headlineUsagePercent(snapshot: {
     snapshot.monthly ??
     snapshot.buckets?.[0];
   return first ? clampUsedPercent(first.used_percent) : null;
+}
+
+/** The window a status bar chip shows: the one the user picked for this
+ *  account when it reports it, otherwise the shortest. */
+export function preferredUsageWindow(
+  snapshot: Parameters<typeof usageWindows>[0],
+  preference: UsageWindowPreference | undefined,
+): { label: string; window: RateLimitWindow } | null {
+  return sortUsageWindows(snapshot, preference)[0] ?? null;
+}
+
+/** Whether a window is the one the user picked. */
+function isPicked(
+  entry: { label: string },
+  preference: UsageWindowPreference | undefined,
+): boolean {
+  if (!preference || preference === "auto") return false;
+  return typeof preference === "string"
+    ? entry.label === preference
+    : entry.label === preference.bucket;
+}
+
+/** The windows with the picked one first. */
+export function sortUsageWindows(
+  snapshot: Parameters<typeof usageWindows>[0],
+  preference: UsageWindowPreference | undefined,
+): { label: string; window: RateLimitWindow; picked: boolean }[] {
+  const windows = usageWindows(snapshot);
+  const picked = windows.findIndex((entry) => isPicked(entry, preference));
+  if (picked < 0) return windows.map((entry) => ({ ...entry, picked: false }));
+  const ordered = [windows[picked], ...windows.filter((_, i) => i !== picked)];
+  return ordered.map((entry, i) => ({ ...entry, picked: i === 0 }));
+}
+
+/** The preference that shows `label` for an account; `auto` resets it. */
+export function windowPreferenceFor(
+  snapshot: Parameters<typeof usageWindows>[0],
+  label: string | undefined,
+): UsageWindowPreference {
+  const windows = usageWindows(snapshot);
+  const shortest = windows[0]?.label;
+  if (!label || label === shortest) return "auto";
+  return label === "session" || label === "weekly" || label === "monthly"
+    ? label
+    : { bucket: label };
+}
+
+/** The translation key of a provider's display name. */
+export function providerUsageKey(provider: string): string {
+  return `usage.providers.${provider}`;
+}
+
+/** Whether tracking is on for a provider. Missing entries mean on. */
+export function usageTracked(state: AccountUsageState, provider: string): boolean {
+  return state.preferences.enabled_providers?.[provider] !== false;
 }

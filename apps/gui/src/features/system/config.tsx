@@ -12,6 +12,7 @@ import {
   RefreshCw,
   Server,
   SlidersHorizontal,
+  Gauge,
   Sparkles,
   Terminal,
 } from "lucide-react";
@@ -42,7 +43,7 @@ import { setThemeMode, type ThemeMode } from "@/lib/theme";
 import { setLanguage } from "@/i18n";
 import { languages } from "@/i18n/languages";
 import { openPalette } from "@/app/workbench/command-registry";
-import { AcpHarnessesView, AcpMcpPanel, AcpSkillsPanel } from "@/features/acp";
+import { AcpHarnessesView, AcpMcpPanel, AcpSkillsPanel, AcpUsageSettings } from "@/features/acp";
 import { ExternalResourcesPanel } from "./external-resources-panel";
 import { GeminiOAuthPanel } from "./gemini-oauth-panel";
 import { WikiPreferencesPanel } from "./wiki-preferences-panel";
@@ -73,7 +74,8 @@ type SettingsTabId =
   | "embedding"
   | "acp"
   | "acp-mcp"
-  | "acp-skills";
+  | "acp-skills"
+  | "acp-usage";
 
 function normalizeSettingsTab(tab?: string): SettingsTabId {
   switch (tab) {
@@ -87,6 +89,7 @@ function normalizeSettingsTab(tab?: string): SettingsTabId {
     case "acp":
     case "acp-mcp":
     case "acp-skills":
+    case "acp-usage":
       return tab;
     case "wiki-preferences":
       return "wiki";
@@ -97,6 +100,8 @@ function normalizeSettingsTab(tab?: string): SettingsTabId {
       return "acp-mcp";
     case "skills":
       return "acp-skills";
+    case "usage":
+      return "acp-usage";
     case "settings":
       return "appearance";
     default:
@@ -737,6 +742,15 @@ export function ConfigView({
         description: t("config.acpSkillsHint"),
         keywords: "acp skill skills github install harness 技能 安装",
       },
+      {
+        id: "acp.usage",
+        tab: "acp-usage",
+        tabLabel: t("config.tabs.acpUsage"),
+        sectionLabel: t("config.tabs.acpUsage"),
+        title: t("config.tabs.acpUsage"),
+        description: t("config.acpUsageHint"),
+        keywords: "acp usage quota rate limit status bar claude codex 用量 额度 限流",
+      },
     ];
 
     for (const provider of catalog.providers) {
@@ -871,6 +885,12 @@ export function ConfigView({
             icon: <Sparkles />,
             keywords: tabKeywords("acp-skills", "acp skills skill github install 技能"),
           },
+          {
+            id: "acp-usage",
+            label: t("config.tabs.acpUsage"),
+            icon: <Gauge />,
+            keywords: tabKeywords("acp-usage", "acp usage quota rate limit 用量 额度"),
+          },
         ],
       },
     ];
@@ -928,7 +948,10 @@ export function ConfigView({
   const searching = searchQuery.trim().length > 0;
   const isWideTab =
     !searching &&
-    (activeTab === "acp" || activeTab === "acp-mcp" || activeTab === "acp-skills");
+    (activeTab === "acp" ||
+      activeTab === "acp-mcp" ||
+      activeTab === "acp-skills" ||
+      activeTab === "acp-usage");
 
   return (
     <SettingsShell
@@ -1847,6 +1870,17 @@ export function ConfigView({
             description={t("config.acpSkillsHint")}
           >
             <AcpSkillsPanel />
+          </SettingsSection>
+        </div>
+      )}
+
+      {!loading && !error && !searching && activeTab === "acp-usage" && (
+        <div data-settings-block="acp-usage">
+          <SettingsSection
+            heading={t("config.tabs.acpUsage")}
+            description={t("config.acpUsageHint")}
+          >
+            <AcpUsageSettings />
           </SettingsSection>
         </div>
       )}

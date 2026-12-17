@@ -22,11 +22,28 @@ const errors = [];
 server.stdout.on('data', (chunk) => { output += chunk; });
 server.stderr.on('data', (chunk) => { output += chunk; });
 
+const until = async (check) => {
+  for (let n = 0; n < 300; n++) {
+    if (check()) return;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error('timed out waiting for the gateway call');
+};
+
 const emptyCredentials = {
-  deepseek: { provider: 'deepseek', configured_in_vault: false, saved_fields: [], supports_vault_credentials: true },
-  minimax: { provider: 'minimax', configured_in_vault: false, saved_fields: [], supports_vault_credentials: true },
-  'opencode-go': { provider: 'opencode-go', configured_in_vault: false, saved_fields: [], supports_vault_credentials: true },
-  zcode: { provider: 'zcode', configured_in_vault: false, saved_fields: [], supports_vault_credentials: true },
+  deepseek: { provider: 'deepseek', configured_in_vault: false, saved_fields: [], masked_fields: {}, supports_vault_credentials: true },
+  minimax: { provider: 'minimax', configured_in_vault: false, saved_fields: [], masked_fields: {}, supports_vault_credentials: true },
+  'opencode-go': { provider: 'opencode-go', configured_in_vault: false, saved_fields: [], masked_fields: {}, supports_vault_credentials: true },
+  zcode: { provider: 'zcode', configured_in_vault: false, saved_fields: [], masked_fields: {}, supports_vault_credentials: true },
+};
+
+const maskCredential = (raw) => {
+  const trimmed = String(raw).trim();
+  const chars = Array.from(trimmed);
+  if (chars.length >= 10) {
+    return `${chars.slice(0, 3).join('')}••••${chars.slice(-4).join('')}`;
+  }
+  return '••••••••';
 };
 
 try {
@@ -132,6 +149,7 @@ try {
       pinned_providers: [],
       percentage_display: 'used',
       status_bar_mode: 'compact',
+      status_bar_windows: {},
       poll_interval_secs: 300,
       gemini_cli_oauth_enabled: false,
       minimax_endpoint_mode: 'overseas',
@@ -201,6 +219,10 @@ try {
     if (path === '/acp/usage/preferences' && method === 'PUT') {
       const body = req.postDataJSON();
       calls.push({ method, path, body });
+      // Simulate a slow gateway response on site switch so we prove the UI updates immediately.
+      if (body.minimax_endpoint_mode) {
+        await new Promise((r) => setTimeout(r, 250));
+      }
       if (body.percentage_display) usage.preferences.percentage_display = body.percentage_display;
       if (body.status_bar_mode) usage.preferences.status_bar_mode = body.status_bar_mode;
       if (body.pinned_providers) usage.preferences.pinned_providers = body.pinned_providers;
@@ -211,6 +233,13 @@ try {
         usage.preferences.gemini_cli_oauth_enabled = body.gemini_cli_oauth_enabled;
       }
       if (body.zcode_site) usage.preferences.zcode_site = body.zcode_site;
+      if (body.poll_interval_secs) usage.preferences.poll_interval_secs = body.poll_interval_secs;
+      if (body.status_bar_windows) {
+        for (const [id, value] of Object.entries(body.status_bar_windows)) {
+          if (value === 'auto') delete usage.preferences.status_bar_windows[id];
+          else usage.preferences.status_bar_windows[id] = value;
+        }
+      }
       if (body.minimax_endpoint_mode) usage.preferences.minimax_endpoint_mode = body.minimax_endpoint_mode;
       return route.fulfill({ json: { ...usage, refreshing } });
     }
@@ -220,14 +249,21 @@ try {
       calls.push({ method, path, body });
       const provider = credential[1];
       const kept = new Set(usage.credentials[provider].saved_fields);
+      const masked = { ...(usage.credentials[provider].masked_fields ?? {}) };
       for (const [field, value] of Object.entries(body.fields)) {
-        if (String(value).trim()) kept.add(field);
-        else kept.delete(field);
+        if (String(value).trim()) {
+          kept.add(field);
+          masked[field] = maskCredential(value);
+        } else {
+          kept.delete(field);
+          delete masked[field];
+        }
       }
       usage.credentials[provider] = {
         ...usage.credentials[provider],
         configured_in_vault: kept.size > 0,
         saved_fields: [...kept],
+        masked_fields: masked,
       };
       return route.fulfill({ json: { ...usage, refreshing } });
     }
@@ -287,6 +323,31 @@ try {
   await away.locator('summary').click();
   assert.match(await away.innerText(), /Kimi Code — Not signed in to Kimi Code/);
 
+  // 2b. Clicking a limit makes it the one the status bar shows — per account,
+  //     including per-model allowances. Clicking the shown one again resets to the shortest.
+  assert.equal(await claudeChip.getAttribute('data-window'), 'session', 'the shortest window by default');
+  await page.getByTestId('acp-usage-window-claude-weekly').click();
+  await claudeChip.getByText(/18%/).waitFor();
+  assert.equal(await claudeChip.getAttribute('data-window'), 'weekly');
+  assert.deepEqual(calls.filter((c) => c.body && c.body.status_bar_windows).pop().body, {
+    status_bar_windows: { claude: 'weekly' },
+  });
+  assert.match(await geminiChip.innerText(), /75%/, 'another account keeps its own choice');
+  // Hovering a row says what clicking it does, in place of the countdown.
+  const flashRow = page.getByTestId('acp-usage-window-gemini-Flash');
+  await flashRow.hover();
+  await page.getByText('→ show in status bar', { exact: true }).first().waitFor();
+  assert.equal(await page.getByText('42m', { exact: true }).first().isVisible().catch(() => false), false);
+  await page.getByTestId('acp-usage-window-gemini-Flash').click();
+  await geminiChip.getByText(/10%/).waitFor();
+  await page.getByText('✓ shown in status bar', { exact: true }).first().waitFor();
+  assert.deepEqual(calls.filter((c) => c.body && c.body.status_bar_windows).pop().body, {
+    status_bar_windows: { gemini: { bucket: 'Flash' } },
+  });
+  await page.getByTestId('acp-usage-window-claude-weekly').click();
+  await claudeChip.getByText(/42%/).waitFor();
+  assert.equal(await claudeChip.getAttribute('data-window'), 'session');
+
   // 3. Used -> Remaining is one preference patch, and the chips follow.
   await page.getByTestId('acp-usage-display-remaining').click();
   await page.getByText('58%', { exact: true }).first().waitFor();
@@ -308,22 +369,45 @@ try {
   const before = calls.filter((c) => c.path === '/acp/usage/refresh').length;
   await page.getByTestId('acp-usage-refresh-claude').click();
   await page.getByTestId('acp-usage-refresh').click();
-  await page.waitForResponse((r) => r.url().endsWith('/acp/usage/refresh') && r.request().method() === 'POST');
+  await until(() => calls.filter((c) => c.path === '/acp/usage/refresh').length === before + 2);
   const refreshes = calls.filter((c) => c.path === '/acp/usage/refresh').slice(before);
   assert.equal(refreshes.length, 2);
   assert.deepEqual(refreshes[0].body, { provider: 'claude', force: true });
   assert.deepEqual(refreshes[1].body, {});
 
-  // 6. Configure: pin DeepSeek (a balance, so a currency chip), stop tracking Kimi.
+  // 6. The gear opens the unified Settings at "Account Usage"; nothing is configured inside the popover.
+  assert.equal(await popover.getByTestId('acp-usage-configure-view').count(), 0);
   await page.getByTestId('acp-usage-configure').click();
-  const configure = page.getByTestId('acp-usage-configure-view');
+  const block = page.locator('[data-settings-block="acp-usage"]');
+  await block.waitFor();
+  assert.equal(await block.getByRole('heading', { name: 'Account Usage' }).count(), 1);
+  const configure = block.getByTestId('acp-usage-configure-view');
   await configure.waitFor();
-  await page.getByTestId('acp-usage-config-pin-deepseek').click();
+  // The limit to show is picked by clicking it in the popover, not here.
+  // MiniMax can read from three sites, platform.minimax.cn included, via shadcn Select.
+  const minimaxSite = block.getByTestId('acp-usage-credential-minimax-site');
+  assert.equal(await minimaxSite.getAttribute('data-slot'), 'select-trigger');
+  assert.match(await minimaxSite.innerText(), /platform\.minimax\.io/);
+  await minimaxSite.click();
+  const sitePopup = page.locator('[data-slot="select-content"][data-open]');
+  await sitePopup.waitFor();
+  assert.deepEqual(await sitePopup.locator('[role="option"]').allInnerTexts(), [
+    'platform.minimax.io',
+    'www.minimaxi.com',
+    'platform.minimax.cn',
+  ]);
+  await sitePopup.getByRole('option', { name: 'platform.minimax.cn' }).click();
+  // Even while the PUT is still in flight, the trigger immediately reflects the chosen site.
+  assert.match(await minimaxSite.innerText(), /platform\.minimax\.cn/);
+  await until(() => calls.some((c) => c.body && c.body.minimax_endpoint_mode === 'cn-platform'));
+  assert.match(await minimaxSite.innerText(), /platform\.minimax\.cn/);
+  assert.equal(await block.getByTestId('acp-usage-window').count(), 0);
+  await block.getByTestId('acp-usage-config-pin-deepseek').click();
   await page.getByTestId('acp-usage-chip-deepseek').waitFor();
   assert.match(await page.getByTestId('acp-usage-chip-deepseek').innerText(), /\$12\.40/);
   const pinCall = calls.filter((c) => c.body && c.body.pinned_providers).pop();
   assert.deepEqual(pinCall.body, { pinned_providers: ['deepseek'] });
-  await page.getByTestId('acp-usage-config-track-kimi').click();
+  await block.getByTestId('acp-usage-config-track-kimi').click();
   await page.waitForFunction(
     () => document.querySelector('[data-testid="acp-usage-config-track-kimi"]')?.getAttribute('aria-checked') === 'false',
   );
@@ -331,7 +415,7 @@ try {
   assert.deepEqual(trackCall.body, { enabled_providers: { kimi: false } });
 
   // 7. The Gemini CLI OAuth switch is off until turned on.
-  const oauth = page.getByTestId('acp-usage-gemini-oauth');
+  const oauth = block.getByTestId('acp-usage-gemini-oauth');
   assert.equal(await oauth.getAttribute('aria-checked'), 'false');
   await oauth.click();
   await page.waitForFunction(
@@ -342,29 +426,46 @@ try {
     { gemini_cli_oauth_enabled: true },
   );
 
-  // 8. Credentials: only typed fields are sent, the value never comes back, clearing removes it.
-  const deepseekStatus = page.getByTestId('acp-usage-credential-deepseek-status');
+  // 8. Credentials: only typed fields are sent, the value never comes back, a masked preview is shown, and clearing removes it.
+  const deepseekStatus = block.getByTestId('acp-usage-credential-deepseek-status');
+  const deepseekInput = block.getByTestId('acp-usage-credential-deepseek-api_key');
   assert.match(await deepseekStatus.innerText(), /Not configured/);
-  const saveButton = page.getByTestId('acp-usage-credential-deepseek-save');
+  assert.equal(await deepseekInput.inputValue(), '');
+  const saveButton = block.getByTestId('acp-usage-credential-deepseek-save');
   assert.equal(await saveButton.isDisabled(), true, 'nothing to save while blank');
-  await page.getByTestId('acp-usage-credential-deepseek-api_key').fill('sk-typed-secret-value');
+  await deepseekInput.fill('sk-typed-secret-value');
   await saveButton.click();
   await deepseekStatus.getByText(/Saved: api_key/).waitFor();
   const saveCall = calls.filter((c) => c.path === '/acp/usage/credentials/deepseek' && c.method === 'PUT').pop();
   assert.deepEqual(saveCall.body, { fields: { api_key: 'sk-typed-secret-value' } });
-  assert.equal(await page.getByTestId('acp-usage-credential-deepseek-api_key').inputValue(), '', 'the typed secret is not kept in the form');
+  assert.equal(await deepseekInput.inputValue(), 'sk-••••alue', 'saved credentials render as a masked preview');
+  assert.equal(await deepseekInput.getAttribute('data-masked'), 'true');
+  assert.equal(await saveButton.isDisabled(), true, 'masked preview alone does not enable Save');
   assert.equal(
     (await page.content()).includes('sk-typed-secret-value'),
     false,
     'the saved secret is never rendered',
   );
-  await page.getByTestId('acp-usage-credential-deepseek-clear').click();
+  // Focusing clears the mask so a replacement can be typed; blurring without typing restores the mask.
+  await deepseekInput.focus();
+  assert.equal(await deepseekInput.inputValue(), '');
+  assert.equal(await deepseekInput.getAttribute('data-masked'), null);
+  await deepseekInput.blur();
+  assert.equal(await deepseekInput.inputValue(), 'sk-••••alue');
+  await block.getByTestId('acp-usage-credential-deepseek-clear').click();
   await deepseekStatus.getByText(/Not configured/).waitFor();
+  assert.equal(await deepseekInput.inputValue(), '');
   assert.ok(calls.some((c) => c.method === 'DELETE' && c.path === '/acp/usage/credentials/deepseek'));
 
-  // 9. The poll interval is a preference too.
-  await page.getByTestId('acp-usage-poll').selectOption('900');
-  await page.waitForResponse((r) => r.url().endsWith('/acp/usage/preferences') && r.request().method() === 'PUT');
+  // 9. The poll interval is a preference too (also rendered with shadcn Select).
+  const pollSelect = block.getByTestId('acp-usage-poll');
+  assert.equal(await pollSelect.getAttribute('data-slot'), 'select-trigger');
+  await pollSelect.click();
+  const pollPopup = page.locator('[data-slot="select-content"][data-open]');
+  await pollPopup.waitFor();
+  await pollPopup.getByRole('option', { name: /15/ }).click();
+  assert.match(await pollSelect.innerText(), /15/);
+  await until(() => calls.some((c) => c.body && c.body.poll_interval_secs === 900));
   assert.deepEqual(calls.filter((c) => c.body && c.body.poll_interval_secs).pop().body, { poll_interval_secs: 900 });
 
   assert.deepEqual(errors, [], 'no page errors');

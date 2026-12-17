@@ -381,6 +381,9 @@
       "grok": "Grok",
       "zcode": "GLM Coding Plan",
       "muse": "Muse"
-    }
+    },
+    "showWindow": "在状态栏显示此额度（再点一次恢复为最短窗口）",
+    "showInStatusBar": "→ 在状态栏显示",
+    "shownInStatusBar": "✓ 状态栏显示中"
   }
 }

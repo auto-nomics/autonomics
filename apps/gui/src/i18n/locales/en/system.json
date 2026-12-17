@@ -27,7 +27,8 @@
       "acpHarnesses": "ACP Harnesses",
       "acpMcp": "MCP Servers",
       "acpSkills": "Skills",
-      "settings": "Settings"
+      "settings": "Settings",
+      "acpUsage": "Account Usage"
     },
     "language": "Language",
     "languageHint": "Change the display language of the interface.",
@@ -342,6 +343,7 @@
       "hoverPreviewHint": "Show a rich preview popover when hovering over [[wikilinks]].",
       "showProperties": "Expand entry properties by default",
       "showPropertiesHint": "Show tags and aliases expanded in the entry info panel."
-    }
+    },
+    "acpUsageHint": "Quota of the external harness accounts on this machine: which to track, what the status bar shows, how often it refreshes, and optional credentials."
   }
 }

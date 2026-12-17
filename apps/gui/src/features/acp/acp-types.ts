@@ -673,6 +673,13 @@ export type ProviderUsageSnapshot = {
 
 export type UsagePercentageDisplay = "used" | "remaining";
 export type StatusBarUsageMode = "compact" | "verbose";
+export type UsageWindowPreference =
+  | "auto"
+  | "session"
+  | "weekly"
+  | "monthly"
+  // A named per-model allowance (Gemini, Antigravity, Copilot buckets).
+  | { bucket: string };
 
 export type AccountUsagePreferences = {
   /** A missing entry means "track if the account is found on this machine". */
@@ -680,17 +687,20 @@ export type AccountUsagePreferences = {
   pinned_providers: UsageProviderId[];
   percentage_display: UsagePercentageDisplay;
   status_bar_mode: StatusBarUsageMode;
+  /** Per account: which quota window its chip shows. A missing entry is the shortest window. */
+  status_bar_windows: Partial<Record<UsageProviderId, UsageWindowPreference>>;
   poll_interval_secs: number;
   gemini_cli_oauth_enabled: boolean;
-  minimax_endpoint_mode: "overseas" | "cn";
+  minimax_endpoint_mode: "overseas" | "cn" | "cn-platform";
   zcode_site: "zai" | "bigmodel";
 };
 
-/** Which optional credential fields are saved. Values never reach the browser. */
+/** Which optional credential fields are saved, with masked previews. Full values never reach the browser. */
 export type ProviderCredentialStatus = {
   provider: UsageProviderId;
   configured_in_vault: boolean;
   saved_fields: string[];
+  masked_fields?: Record<string, string>;
   supports_vault_credentials: boolean;
 };
 
@@ -710,6 +720,7 @@ export type UpdateUsagePreferencesRequest = {
   pinned_providers?: UsageProviderId[];
   percentage_display?: UsagePercentageDisplay;
   status_bar_mode?: StatusBarUsageMode;
+  status_bar_windows?: Partial<Record<UsageProviderId, UsageWindowPreference>>;
   poll_interval_secs?: number;
   gemini_cli_oauth_enabled?: boolean;
   minimax_endpoint_mode?: string;

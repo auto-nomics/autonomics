@@ -13,6 +13,10 @@ use crate::usage::types::{
 const REMAINS_PATH: &str = "/v1/api/openplatform/coding_plan/remains";
 const OVERSEAS_ORIGIN: &str = "https://platform.minimax.io";
 const CN_ORIGIN: &str = "https://www.minimaxi.com";
+/// The China platform console (`platform.minimax.cn`) sends its API calls to
+/// `www.minimax.cn`; `platform.minimax.cn` itself only serves the Next.js UI.
+const CN_PLATFORM_API_ORIGIN: &str = "https://www.minimax.cn";
+const CN_PLATFORM_REFERER_ORIGIN: &str = "https://platform.minimax.cn";
 const CONSOLE_PATH: &str = "/console/usage";
 const SESSION_MINUTES: u32 = 300;
 const WEEK_MINUTES: u32 = 10080;
@@ -24,10 +28,18 @@ const GROUP_COOKIE: &str = "minimax_group_id_v2";
 const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:152.0) Gecko/20100101 Firefox/152.0";
 
 fn origin(mode: &str) -> &'static str {
-    if mode == "cn" {
-        CN_ORIGIN
-    } else {
-        OVERSEAS_ORIGIN
+    match mode {
+        "cn" => CN_ORIGIN,
+        "cn-platform" => CN_PLATFORM_API_ORIGIN,
+        _ => OVERSEAS_ORIGIN,
+    }
+}
+
+fn referer_origin(mode: &str) -> &'static str {
+    match mode {
+        "cn" => CN_ORIGIN,
+        "cn-platform" => CN_PLATFORM_REFERER_ORIGIN,
+        _ => OVERSEAS_ORIGIN,
     }
 }
 
@@ -184,7 +196,7 @@ pub(super) async fn fetch(ctx: &FetchContext<'_>) -> ProviderUsageSnapshot {
         .map(str::to_string)
         .or_else(|| cookie_value(&cookies, GROUP_COOKIE).map(str::to_string));
     let mut request = ctx.client.get(&endpoint).header("Cookie", &cookie);
-    let referer = format!("{}{CONSOLE_PATH}", origin(mode));
+    let referer = format!("{}{CONSOLE_PATH}", referer_origin(mode));
     request = request
         .header("Accept", "application/json, text/plain, */*")
         .header("Accept-Language", "en-US,en;q=0.9")
@@ -284,6 +296,15 @@ mod tests {
             {"model_name": "general", "current_interval_remaining_percent": 10,
              "start_time": 1, "end_time": 2}
         ]})
+    }
+
+    #[test]
+    fn every_site_resolves_to_its_own_origin() {
+        assert_eq!(origin("overseas"), OVERSEAS_ORIGIN);
+        assert_eq!(origin("cn"), CN_ORIGIN);
+        assert_eq!(origin("cn-platform"), CN_PLATFORM_API_ORIGIN);
+        assert_eq!(referer_origin("cn-platform"), CN_PLATFORM_REFERER_ORIGIN);
+        assert_eq!(origin("unknown"), OVERSEAS_ORIGIN);
     }
 
     #[test]

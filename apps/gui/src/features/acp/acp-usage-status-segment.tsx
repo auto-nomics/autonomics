@@ -1,7 +1,7 @@
 /**
  * External harness account usage in the status bar (Orca `StatusBar` usage
- * segment and `UsagePopover`): one chip per tracked account showing its
- * shortest quota window, opening a popover with every window, the reset
+ * segment and `UsagePopover`): one chip per tracked account showing the quota
+ * window the user picked (the shortest one by default), opening a popover with every window, the reset
  * countdowns, and the tracking preferences.
  */
 
@@ -14,22 +14,18 @@ import {
   PinOff,
   RefreshCw,
   Settings2,
-  Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { AcpAgentIcon } from "./acp-agent-icon";
 import {
-  clearAcpUsageCredential,
   refreshAcpAccountUsage,
-  saveAcpUsageCredential,
   updateAcpUsagePreferences,
 } from "./acp-api";
 import {
   ensureAcpAccountUsageLoaded,
+  openAcpUsageSettings,
   setAcpAccountUsage,
   useAcpState,
 } from "./acp-store";
@@ -42,8 +38,12 @@ import {
   formatResetCountdown,
   getDisplayedUsagePercentage,
   getUsageTone,
-  headlineUsagePercent,
+  preferredUsageWindow,
+  windowPreferenceFor,
+  sortUsageWindows,
+  usageTracked,
   providerToIconPreset,
+  providerUsageKey,
   usageHasData,
   usageWindows,
 } from "./acp-usage-format";
@@ -52,58 +52,23 @@ import {
   type AccountUsageState,
   type ProviderUsageSnapshot,
   type UsagePercentageDisplay,
+  type UsageWindowPreference,
   type UsageProviderId,
-  type UpdateUsagePreferencesRequest,
 } from "./acp-types";
 
 /** How many accounts the status bar shows when none is pinned. */
 const AUTO_CHIP_LIMIT = 3;
 
-/** The credential fields each provider takes, and what they mean. */
-const CREDENTIAL_FIELDS: Record<UsageProviderId, { field: string; kind: "password" | "text" }[]> = {
-  claude: [],
-  codex: [],
-  gemini: [],
-  antigravity: [],
-  copilot: [],
-  cursor: [],
-  kimi: [],
-  grok: [],
-  muse: [],
-  deepseek: [{ field: "api_key", kind: "password" }],
-  minimax: [
-    { field: "api_key", kind: "password" },
-    { field: "cookie", kind: "password" },
-    { field: "group_id", kind: "text" },
-  ],
-  "opencode-go": [
-    { field: "api_key", kind: "password" },
-    { field: "cookie", kind: "password" },
-    { field: "workspace_id", kind: "text" },
-  ],
-  zcode: [{ field: "api_key", kind: "password" }],
-};
-
-const POLL_CHOICES = [60, 300, 900, 1800];
-
-function providerKey(provider: UsageProviderId): string {
-  return `usage.providers.${provider}`;
-}
-
-/** Whether tracking is on for a provider. Missing entries mean on. */
-function tracked(state: AccountUsageState, provider: UsageProviderId): boolean {
-  return state.preferences.enabled_providers?.[provider] !== false;
-}
 
 /** The accounts the status bar shows. */
 function chipProviders(state: AccountUsageState | null): UsageProviderId[] {
   if (!state) return [];
   const pinned = state.preferences.pinned_providers.filter(
-    (id) => tracked(state, id) && state.providers[id]?.status !== "idle",
+    (id) => usageTracked(state, id) && state.providers[id]?.status !== "idle",
   );
   if (pinned.length) return pinned.slice(0, AUTO_CHIP_LIMIT + 2);
   return USAGE_PROVIDERS.filter(
-    (id) => tracked(state, id) && state.providers[id] && usageHasData(state.providers[id]!),
+    (id) => usageTracked(state, id) && state.providers[id] && usageHasData(state.providers[id]!),
   ).slice(0, AUTO_CHIP_LIMIT);
 }
 
@@ -128,13 +93,15 @@ function chipText(
   snapshot: ProviderUsageSnapshot,
   mode: "compact" | "verbose",
   display: UsagePercentageDisplay,
+  windowPreference: UsageWindowPreference | undefined,
 ): string | null {
-  if (snapshot.prepaid_balance && headlineUsagePercent(snapshot) === null) {
+  const windows = usageWindows(snapshot);
+  if (!windows.length && snapshot.prepaid_balance) {
     return formatPrepaidBalance(snapshot.prepaid_balance);
   }
-  const windows = usageWindows(snapshot);
   if (!windows.length) return null;
-  const shown = mode === "verbose" ? windows.slice(0, 2) : windows.slice(0, 1);
+  const ordered = sortUsageWindows(snapshot, windowPreference);
+  const shown = mode === "verbose" ? ordered.slice(0, 2) : ordered.slice(0, 1);
   return shown
     .map(({ label, window }) => {
       const percent = getDisplayedUsagePercentage(window.used_percent, display);
@@ -148,7 +115,6 @@ export function AcpUsageStatusSegment() {
   const state = useAcpState();
   const usage = state.accountUsage;
   const [open, setOpen] = useState(false);
-  const [view, setView] = useState<"overview" | "configure">("overview");
 
   useEffect(() => {
     ensureAcpAccountUsageLoaded();
@@ -175,7 +141,11 @@ export function AcpUsageStatusSegment() {
           chips.map((id) => {
             const snapshot = usage?.providers[id];
             if (!snapshot) return null;
-            const percent = headlineUsagePercent(snapshot);
+            const chosen = preferredUsageWindow(
+              snapshot,
+              usage?.preferences.status_bar_windows?.[id],
+            );
+            const percent = chosen ? chosen.window.used_percent : null;
             const tone = percent === null ? "normal" : getUsageTone(percent);
             const troubled =
               snapshot.status === "error" || snapshot.metadata?.stale === true;
@@ -186,16 +156,17 @@ export function AcpUsageStatusSegment() {
                 className="inline-flex items-center gap-0.5"
                 data-testid={`acp-usage-chip-${id}`}
                 data-tone={tone}
+                data-window={chosen?.label ?? undefined}
                 data-troubled={troubled ? "true" : undefined}
-                title={`${t(providerKey(id))}${snapshot.error ? ` — ${snapshot.error}` : ""}`}
+                title={`${t(providerUsageKey(id))}${snapshot.error ? ` — ${snapshot.error}` : ""}`}
               >
                 <AcpAgentIcon
                   preset={providerToIconPreset(id)}
-                  name={t(providerKey(id))}
+                  name={t(providerUsageKey(id))}
                   variant="inline"
                   size={12}
                 />
-                {chipText(snapshot, mode, display) ?? (shown !== null ? `${shown}%` : "—")}
+                {chipText(snapshot, mode, display, usage?.preferences.status_bar_windows?.[id]) ?? (shown !== null ? `${shown}%` : "—")}
                 {troubled ? (
                   <span
                     aria-hidden
@@ -226,9 +197,11 @@ export function AcpUsageStatusSegment() {
       >
         <UsagePopoverBody
           usage={usage}
-          view={view}
-          onViewChange={setView}
           onRefreshed={setAcpAccountUsage}
+          onOpenSettings={() => {
+            setOpen(false);
+            openAcpUsageSettings();
+          }}
         />
       </PopoverContent>
     </Popover>
@@ -247,13 +220,11 @@ function GaugeIcon() {
 
 function UsagePopoverBody({
   usage,
-  view,
-  onViewChange,
   onRefreshed,
+  onOpenSettings,
 }: {
   usage: AccountUsageState | null;
-  view: "overview" | "configure";
-  onViewChange: (view: "overview" | "configure") => void;
+  onOpenSettings: () => void;
   onRefreshed: (state: AccountUsageState) => void;
 }) {
   const { t } = useTranslation("acp");
@@ -326,10 +297,10 @@ function UsagePopoverBody({
           )}
         </Button>
         <Button
-          variant={view === "configure" ? "secondary" : "ghost"}
+          variant="ghost"
           size="icon-sm"
           className="shrink-0"
-          onClick={() => onViewChange(view === "configure" ? "overview" : "configure")}
+          onClick={onOpenSettings}
           aria-label={t("usage.configure")}
           title={t("usage.configure")}
           data-testid="acp-usage-configure"
@@ -346,11 +317,7 @@ function UsagePopoverBody({
           {notice}
         </p>
       ) : null}
-      {view === "configure" ? (
-        <ConfigureView usage={usage} onPatch={patch} />
-      ) : (
-        <OverviewView usage={usage} display={display} onRefresh={refresh} onPatch={patch} />
-      )}
+      <OverviewView usage={usage} display={display} onRefresh={refresh} onPatch={patch} />
     </div>
   );
 }
@@ -410,7 +377,7 @@ function OverviewView({
         const snapshot = usage?.providers[id];
         return (
           !!usage &&
-          tracked(usage, id) &&
+          usageTracked(usage, id) &&
           !!snapshot &&
           snapshot.status !== "unavailable" &&
           snapshot.status !== "idle"
@@ -422,25 +389,29 @@ function OverviewView({
     () =>
       USAGE_PROVIDERS.filter((id) => {
         const snapshot = usage?.providers[id];
-        return !!usage && tracked(usage, id) && snapshot?.status === "unavailable";
+        return !!usage && usageTracked(usage, id) && snapshot?.status === "unavailable";
       }),
     [usage],
   );
 
   return (
-    <div className="flex max-h-[60vh] flex-col gap-2 overflow-y-auto px-3 pb-3" data-testid="acp-usage-overview">
-      {active.map((id) => (
-        <ProviderCard
-          key={id}
-          usage={usage!}
-          provider={id}
-          display={display}
-          onRefresh={onRefresh}
-          onPatch={onPatch}
-        />
-      ))}
+    <div className="flex max-h-[60vh] flex-col overflow-y-auto px-3 pb-2.5" data-testid="acp-usage-overview">
+      {active.length ? (
+        <div className="divide-y divide-border/40">
+          {active.map((id) => (
+            <ProviderCard
+              key={id}
+              usage={usage!}
+              provider={id}
+              display={display}
+              onRefresh={onRefresh}
+              onPatch={onPatch}
+            />
+          ))}
+        </div>
+      ) : null}
       {away.length ? (
-        <details className="rounded-md border border-border/60 px-2 py-1.5" data-testid="acp-usage-away">
+        <details className="border-t border-border/40 pt-2" data-testid="acp-usage-away">
           <summary className="cursor-pointer select-none text-[11px] text-muted-foreground">
             {t("usage.away", { count: away.length })}
           </summary>
@@ -449,13 +420,13 @@ function OverviewView({
               <li key={id} className="flex items-start gap-2 text-[11px]">
                 <AcpAgentIcon
                   preset={providerToIconPreset(id)}
-                  name={t(providerKey(id))}
+                  name={t(providerUsageKey(id))}
                   variant="inline"
                   size={12}
                   dimmed
                 />
                 <span className="min-w-0 flex-1">
-                  <span className="font-medium">{t(providerKey(id))}</span>
+                  <span className="font-medium">{t(providerUsageKey(id))}</span>
                   <span className="text-muted-foreground"> — {usage?.providers[id]?.error}</span>
                 </span>
               </li>
@@ -469,7 +440,7 @@ function OverviewView({
           {t("usage.none")}
         </p>
       ) : null}
-      <p className="text-[11px] text-muted-foreground">
+      <p className="pt-2 text-[11px] text-muted-foreground">
         {t("usage.updatedAt", {
           value: usage?.last_full_refresh_at
             ? new Date(usage.last_full_refresh_at).toLocaleTimeString()
@@ -495,7 +466,11 @@ function ProviderCard({
 }) {
   const { t } = useTranslation("acp");
   const snapshot = usage.providers[provider]!;
-  const windows = usageWindows(snapshot);
+  const windowPreference = usage.preferences.status_bar_windows?.[provider];
+  const windows = useMemo(
+    () => sortUsageWindows(snapshot, windowPreference),
+    [snapshot, windowPreference],
+  );
   const pinned = usage.preferences.pinned_providers.includes(provider);
   const stale = snapshot.metadata?.stale === true;
   const toneOf = (used: number) => getUsageTone(used);
@@ -509,18 +484,18 @@ function ProviderCard({
 
   return (
     <section
-      className="flex flex-col gap-1.5 rounded-md border border-border/60 p-2"
+      className="flex flex-col gap-1 py-2.5 first:pt-1 last:pb-2"
       data-testid={`acp-usage-card-${provider}`}
       data-status={snapshot.status}
     >
       <header className="flex items-center gap-1.5">
         <AcpAgentIcon
           preset={providerToIconPreset(provider)}
-          name={t(providerKey(provider))}
+          name={t(providerUsageKey(provider))}
           variant="inline"
           size={14}
         />
-        <span className="truncate font-medium">{t(providerKey(provider))}</span>
+        <span className="truncate font-medium">{t(providerUsageKey(provider))}</span>
         {snapshot.plan_type ? (
           <span className="shrink-0 rounded bg-muted px-1 py-px text-[10px] text-muted-foreground">
             {snapshot.plan_type}
@@ -547,7 +522,7 @@ function ProviderCard({
           variant="ghost"
           size="icon-sm"
           className="shrink-0"
-          aria-label={t("usage.refreshOne", { provider: t(providerKey(provider)) })}
+          aria-label={t("usage.refreshOne", { provider: t(providerUsageKey(provider)) })}
           title={t("usage.refresh")}
           onClick={() => void onRefresh(provider)}
           data-testid={`acp-usage-refresh-${provider}`}
@@ -556,19 +531,39 @@ function ProviderCard({
         </Button>
       </header>
 
-      {windows.map(({ label, window }) => {
+      {windows.map(({ label, window, picked }) => {
         const used = window.used_percent;
         const shown = getDisplayedUsagePercentage(used, display);
         const tone = toneOf(used);
         const countdown = formatResetCountdown(window.resets_at) ?? window.reset_description;
+        const name = windowLabel(label);
         return (
-          <div
+          <button
             key={label}
-            className="flex items-center gap-2"
+            type="button"
+            className={cn(
+              "group -mx-1.5 flex w-[calc(100%+0.75rem)] cursor-pointer items-center gap-2 rounded-md border-0 px-1.5 py-1 text-left outline-hidden transition-colors hover:bg-muted/80 focus-visible:ring-1 focus-visible:ring-ring",
+              picked && "bg-muted/50",
+            )}
+            title={t("usage.showWindow", { window: name })}
+            aria-label={t("usage.showWindow", { window: name })}
+            aria-pressed={picked}
+            onClick={() =>
+              void onPatch({
+                status_bar_windows: {
+                  [provider]: windowPreferenceFor(snapshot, picked ? undefined : label),
+                },
+              })
+            }
             data-testid={`acp-usage-window-${provider}-${label}`}
           >
-            <span className="w-20 shrink-0 truncate text-[11px] text-muted-foreground">
-              {windowLabel(label)}
+            <span
+              className={cn(
+                "w-24 shrink-0 truncate text-[11px] transition-colors group-hover:text-foreground",
+                picked ? "font-semibold text-foreground" : "text-muted-foreground",
+              )}
+            >
+              {name}
             </span>
             <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
               <span
@@ -579,10 +574,22 @@ function ProviderCard({
             <span className={cn("w-9 shrink-0 text-right font-medium tabular-nums", USAGE_TONE_TEXT_CLASS[tone])}>
               {shown}%
             </span>
-            <span className="w-14 shrink-0 text-right text-[10px] text-muted-foreground">
-              {countdown ?? ""}
+            <span className="relative h-3.5 w-14 shrink-0 text-right text-[10px] text-muted-foreground">
+              <span className="absolute inset-0 truncate transition-opacity group-hover:opacity-0">
+                {countdown ?? ""}
+              </span>
+              {/* Hover feedback: what clicking this row does. */}
+              <span
+                aria-hidden
+                className={cn(
+                  "absolute inset-0 truncate font-medium text-foreground opacity-0 transition-opacity group-hover:opacity-100",
+                  picked && "text-primary",
+                )}
+              >
+                {picked ? t("usage.shownInStatusBar") : t("usage.showInStatusBar")}
+              </span>
             </span>
-          </div>
+          </button>
         );
       })}
 
@@ -619,258 +626,5 @@ function ProviderCard({
         </p>
       ) : null}
     </section>
-  );
-}
-
-function ConfigureView({
-  usage,
-  onPatch,
-}: {
-  usage: AccountUsageState | null;
-  onPatch: (changes: Parameters<typeof updateAcpUsagePreferences>[0]) => Promise<void>;
-}) {
-  const { t } = useTranslation("acp");
-  const prefs = usage?.preferences;
-  const toggle = (id: UsageProviderId, value: boolean) =>
-    onPatch({ enabled_providers: { [id]: value } });
-  const togglePin = (id: UsageProviderId) => {
-    const current = prefs?.pinned_providers ?? [];
-    return onPatch({
-      pinned_providers: current.includes(id) ? current.filter((p) => p !== id) : [...current, id],
-    });
-  };
-
-  return (
-    <div className="flex max-h-[60vh] flex-col gap-3 overflow-y-auto px-3 pb-3" data-testid="acp-usage-configure-view">
-      <section className="flex flex-col gap-1">
-        <h4 className="text-[11px] font-medium text-muted-foreground">{t("usage.configure.providers")}</h4>
-        <ul className="flex flex-col">
-          {USAGE_PROVIDERS.map((id) => {
-            const pinned = prefs?.pinned_providers.includes(id) ?? false;
-            return (
-              <li key={id} className="flex h-7 items-center gap-2" data-testid={`acp-usage-config-${id}`}>
-                <AcpAgentIcon
-                  preset={providerToIconPreset(id)}
-                  name={t(providerKey(id))}
-                  variant="inline"
-                  size={13}
-                />
-                <span className="flex-1 truncate">{t(providerKey(id))}</span>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-pressed={pinned}
-                  aria-label={pinned ? t("usage.unpin") : t("usage.pin")}
-                  title={pinned ? t("usage.unpin") : t("usage.pin")}
-                  onClick={() => void togglePin(id)}
-                  data-testid={`acp-usage-config-pin-${id}`}
-                >
-                  {pinned ? <PinOff /> : <Pin />}
-                </Button>
-                <Switch
-                  size="sm"
-                  checked={usage ? tracked(usage, id) : true}
-                  disabled={!usage}
-                  onCheckedChange={(value) => void toggle(id, value === true)}
-                  aria-label={t("usage.track", { provider: t(providerKey(id)) })}
-                  data-testid={`acp-usage-config-track-${id}`}
-                />
-              </li>
-            );
-          })}
-        </ul>
-      </section>
-
-      <section className="flex items-center gap-2">
-        <label htmlFor="acp-usage-poll" className="flex-1 text-[11px] text-muted-foreground">
-          {t("usage.configure.poll")}
-        </label>
-        <select
-          id="acp-usage-poll"
-          className="h-6 rounded-md border border-input bg-background px-1.5 text-[11px]"
-          value={String(prefs?.poll_interval_secs ?? 300)}
-          onChange={(event) => void onPatch({ poll_interval_secs: Number(event.target.value) })}
-          data-testid="acp-usage-poll"
-        >
-          {[...POLL_CHOICES, prefs?.poll_interval_secs ?? 300]
-            .filter((value, index, all) => all.indexOf(value) === index)
-            .sort((a, b) => a - b)
-            .map((seconds) => (
-              <option key={seconds} value={seconds}>
-                {t("usage.configure.pollMinutes", { value: Math.round(seconds / 60) })}
-              </option>
-            ))}
-        </select>
-      </section>
-
-      <label className="flex items-start gap-2">
-        <span className="flex-1">
-          <span className="block text-[11px]">{t("usage.configure.geminiOauth")}</span>
-          <span className="block text-[11px] text-muted-foreground">{t("usage.configure.geminiOauthHint")}</span>
-        </span>
-        <Switch
-          size="sm"
-          checked={prefs?.gemini_cli_oauth_enabled === true}
-          disabled={!usage}
-          onCheckedChange={(value) => void onPatch({ gemini_cli_oauth_enabled: value === true })}
-          aria-label={t("usage.configure.geminiOauth")}
-          data-testid="acp-usage-gemini-oauth"
-        />
-      </label>
-
-      <section className="flex flex-col gap-2">
-        <h4 className="text-[11px] font-medium text-muted-foreground">{t("usage.configure.credentials")}</h4>
-        {USAGE_PROVIDERS.filter((id) => CREDENTIAL_FIELDS[id].length).map((id) => (
-          <CredentialForm key={id} usage={usage} provider={id} onPatch={onPatch} />
-        ))}
-      </section>
-    </div>
-  );
-}
-
-const SITE_CHOICES: Partial<Record<UsageProviderId, { field: "minimax_endpoint_mode" | "zcode_site"; choices: { value: string; label: string }[] }>> = {
-  minimax: {
-    field: "minimax_endpoint_mode",
-    choices: [
-      { value: "overseas", label: "platform.minimax.io" },
-      { value: "cn", label: "www.minimaxi.com" },
-    ],
-  },
-  zcode: {
-    field: "zcode_site",
-    choices: [
-      { value: "zai", label: "api.z.ai" },
-      { value: "bigmodel", label: "open.bigmodel.cn" },
-    ],
-  },
-};
-
-function CredentialForm({
-  usage,
-  provider,
-  onPatch,
-}: {
-  usage: AccountUsageState | null;
-  provider: UsageProviderId;
-  onPatch: (changes: Parameters<typeof updateAcpUsagePreferences>[0]) => Promise<void>;
-}) {
-  const { t } = useTranslation("acp");
-  const fields = CREDENTIAL_FIELDS[provider];
-  const saved = usage?.credentials?.[provider];
-  const [draft, setDraft] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const site = SITE_CHOICES[provider];
-  const dirty = fields.some(({ field }) => (draft[field] ?? "") !== "");
-
-  const submit = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      const fieldsToSend: Record<string, string> = {};
-      for (const { field } of fields) {
-        const value = draft[field];
-        if (value !== undefined) fieldsToSend[field] = value;
-      }
-      setAcpAccountUsage(await saveAcpUsageCredential(provider, fieldsToSend));
-      setDraft({});
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const clear = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      setAcpAccountUsage(await clearAcpUsageCredential(provider));
-      setDraft({});
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div
-      className="flex flex-col gap-1.5 rounded-md border border-border/60 p-2"
-      data-testid={`acp-usage-credential-${provider}`}
-    >
-      <header className="flex items-center gap-1.5">
-        <AcpAgentIcon
-          preset={providerToIconPreset(provider)}
-          name={t(providerKey(provider))}
-          variant="inline"
-          size={13}
-        />
-        <span className="flex-1 font-medium">{t(providerKey(provider))}</span>
-        <span className="text-[11px] text-muted-foreground" data-testid={`acp-usage-credential-${provider}-status`}>
-          {saved?.configured_in_vault
-            ? t("usage.configure.savedFields", { fields: saved.saved_fields.join(", ") })
-            : t("usage.configure.notSaved")}
-        </span>
-      </header>
-      {site ? (
-        <label className="flex items-center gap-2">
-          <span className="flex-1 text-[11px] text-muted-foreground">{t("usage.configure.site")}</span>
-          <select
-            className="h-6 rounded-md border border-input bg-background px-1.5 text-[11px]"
-            value={String(usage?.preferences[site.field] ?? site.choices[0].value)}
-            onChange={(event) =>
-              void onPatch({ [site.field]: event.target.value } as UpdateUsagePreferencesRequest)
-            }
-            data-testid={`acp-usage-credential-${provider}-site`}
-          >
-            {site.choices.map((choice) => (
-              <option key={choice.value} value={choice.value}>
-                {choice.label}
-              </option>
-            ))}
-          </select>
-        </label>
-      ) : null}
-      {fields.map(({ field, kind }) => (
-        <label key={field} className="flex items-center gap-2">
-          <span className="w-24 shrink-0 text-[11px] text-muted-foreground">
-            {t(`usage.configure.fields.${field}`)}
-          </span>
-          <Input
-            type={kind === "password" ? "password" : "text"}
-            autoComplete="off"
-            spellCheck={false}
-            className="h-6 flex-1 text-[11px]"
-            placeholder={
-              saved?.saved_fields.includes(field) ? t("usage.configure.kept") : t("usage.configure.enter")
-            }
-            value={draft[field] ?? ""}
-            onChange={(event) => setDraft((prev) => ({ ...prev, [field]: event.target.value }))}
-            data-testid={`acp-usage-credential-${provider}-${field}`}
-          />
-        </label>
-      ))}
-      <div className="flex items-center gap-1.5">
-        <Button size="sm" className="h-6 px-2 text-[11px]" disabled={busy || !dirty} onClick={() => void submit()} data-testid={`acp-usage-credential-${provider}-save`}>
-          {t("usage.configure.save")}
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          className="h-6 px-2 text-[11px]"
-          disabled={busy || !saved?.configured_in_vault}
-          onClick={() => void clear()}
-          data-testid={`acp-usage-credential-${provider}-clear`}
-        >
-          <Trash2 /> {t("usage.configure.clear")}
-        </Button>
-        {error ? (
-          <span role="alert" className="text-[11px] text-destructive">
-            {error}
-          </span>
-        ) : null}
-      </div>
-    </div>
   );
 }

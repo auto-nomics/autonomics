@@ -252,7 +252,7 @@ pub struct PrepaidBalance {
     pub entries: Vec<PrepaidBalanceEntry>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub enum UsageStatus {
@@ -336,7 +336,7 @@ pub struct ProviderUsageSnapshot {
     pub metadata: UsageMetadata,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub enum UsagePercentageDisplay {
@@ -345,13 +345,29 @@ pub enum UsagePercentageDisplay {
     Remaining,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub enum StatusBarUsageMode {
     #[default]
     Compact,
     Verbose,
+}
+
+/// Which quota window an account's status bar chip shows. Chosen per
+/// account by clicking that window in the usage popover.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub enum UsageWindowPreference {
+    /// The shortest window the account reports.
+    #[default]
+    Auto,
+    Session,
+    Weekly,
+    Monthly,
+    /// A named per-model allowance (Gemini, Antigravity, Copilot buckets).
+    Bucket(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -367,11 +383,15 @@ pub struct AccountUsagePreferences {
     pub percentage_display: UsagePercentageDisplay,
     #[serde(default)]
     pub status_bar_mode: StatusBarUsageMode,
+    /// Per account; a missing entry means the shortest window.
+    #[serde(default)]
+    pub status_bar_windows: BTreeMap<UsageProviderId, UsageWindowPreference>,
     #[serde(default = "default_poll_interval")]
     pub poll_interval_secs: u64,
     #[serde(default)]
     pub gemini_cli_oauth_enabled: bool,
-    /// `overseas` (platform.minimax.io) or `cn` (www.minimaxi.com).
+    /// `overseas` (platform.minimax.io), `cn` (www.minimaxi.com) or
+    /// `cn-platform` (platform.minimax.cn).
     #[serde(default = "default_minimax_endpoint_mode")]
     pub minimax_endpoint_mode: String,
     /// `zai` (api.z.ai) or `bigmodel` (open.bigmodel.cn).
@@ -399,6 +419,7 @@ impl Default for AccountUsagePreferences {
             pinned_providers: Vec::new(),
             percentage_display: UsagePercentageDisplay::Used,
             status_bar_mode: StatusBarUsageMode::Compact,
+            status_bar_windows: BTreeMap::new(),
             poll_interval_secs: default_poll_interval(),
             gemini_cli_oauth_enabled: false,
             minimax_endpoint_mode: default_minimax_endpoint_mode(),
@@ -420,7 +441,7 @@ impl AccountUsagePreferences {
         self.poll_interval_secs = self
             .poll_interval_secs
             .clamp(MIN_POLL_INTERVAL_SECS, MAX_POLL_INTERVAL_SECS);
-        if self.minimax_endpoint_mode != "cn" {
+        if !matches!(self.minimax_endpoint_mode.as_str(), "cn" | "cn-platform") {
             self.minimax_endpoint_mode = "overseas".into();
         }
         if self.zcode_site != "bigmodel" {
@@ -445,6 +466,9 @@ pub struct UpdateUsagePreferencesRequest {
     #[serde(default)]
     pub status_bar_mode: Option<StatusBarUsageMode>,
     #[serde(default)]
+    /// Merged into the saved choices; `auto` drops an account's entry.
+    pub status_bar_windows: Option<BTreeMap<UsageProviderId, UsageWindowPreference>>,
+    #[serde(default)]
     pub poll_interval_secs: Option<u64>,
     #[serde(default)]
     pub gemini_cli_oauth_enabled: Option<bool>,
@@ -463,14 +487,30 @@ pub struct SaveUsageCredentialRequest {
     pub fields: BTreeMap<String, String>,
 }
 
-/// Which optional credential fields are saved. Values never leave the daemon.
+/// Which optional credential fields are saved, plus masked previews for display.
+/// Full values never leave the daemon.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct ProviderCredentialStatus {
     pub provider: UsageProviderId,
     pub configured_in_vault: bool,
     pub saved_fields: Vec<String>,
+    #[serde(default)]
+    pub masked_fields: BTreeMap<String, String>,
     pub supports_vault_credentials: bool,
+}
+
+/// Produce a non-reversible masked preview of a saved credential value
+/// (e.g. `sk-••••cdef`), or fixed bullets for short secrets.
+pub fn mask_credential_value(value: &str) -> String {
+    let chars: Vec<char> = value.trim().chars().collect();
+    if chars.len() >= 10 {
+        let head: String = chars[..3].iter().collect();
+        let tail: String = chars[chars.len() - 4..].iter().collect();
+        format!("{head}\u{2022}\u{2022}\u{2022}\u{2022}{tail}")
+    } else {
+        "\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}".to_string()
+    }
 }
 
 /// Everything the status bar and its popover need.
@@ -584,6 +624,12 @@ mod tests {
         .unwrap();
         assert!(!prefs.gemini_cli_oauth_enabled);
         assert_eq!(prefs.minimax_endpoint_mode, "cn");
+        for mode in ["cn-platform", "overseas"] {
+            let mut prefs = AccountUsagePreferences::default();
+            prefs.minimax_endpoint_mode = mode.into();
+            prefs.normalize();
+            assert_eq!(prefs.minimax_endpoint_mode, mode);
+        }
         // Stored values are clamped into range when they are used.
         prefs.normalize();
         assert_eq!(prefs.poll_interval_secs, MIN_POLL_INTERVAL_SECS);
