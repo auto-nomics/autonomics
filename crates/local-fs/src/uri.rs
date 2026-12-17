@@ -105,8 +105,7 @@ pub fn valid_domain_name(name: &str) -> bool {
 
 /// Split any `<scheme>://rest` address into its scheme and the rest.
 /// `None` when the string carries no scheme separator. This is the
-/// admission point for domain addresses (`hpc-b://…`): the scheme names
-/// a mount-declared domain and the mount table resolves it.
+/// admission point for domain addresses (`local://…`).
 pub fn split_scheme(uri: &str) -> Option<(&str, &str)> {
     let (scheme, rest) = uri.split_once("://")?;
     if scheme.is_empty() || scheme.starts_with('-') {
@@ -214,11 +213,11 @@ mod scheme_tests {
 
     #[test]
     fn domain_names_are_unambiguous_uri_schemes() {
-        for name in ["local", "ht", "hpc-b", "hpc.2", "hpc+archive"] {
+        for name in ["local", "ht", "store-b", "store.2", "store+archive"] {
             assert!(valid_domain_name(name), "{name}");
         }
         for name in [
-            "", "vfs", "file", "http", "https", "HT", "1ht", "hpc_b", "../ht", "ht://",
+            "", "vfs", "file", "http", "https", "HT", "1ht", "store_b", "../ht", "ht://",
         ] {
             assert!(!valid_domain_name(name), "{name}");
         }
@@ -227,8 +226,8 @@ mod scheme_tests {
     #[test]
     fn split_scheme_extracts_any_domain_address() {
         assert_eq!(
-            split_scheme("hpc-b://share/x.vcf"),
-            Some(("hpc-b", "share/x.vcf"))
+            split_scheme("store-b://share/x.vcf"),
+            Some(("store-b", "share/x.vcf"))
         );
         assert_eq!(
             split_scheme("vfs:///input.tsv"),

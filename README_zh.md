@@ -211,7 +211,6 @@ cargo clippy --workspace --all-targets -- -D warnings
 - [工具编写](docs/tool-authoring_zh.md)：类型化 `ToolFunction` 输入与生成的 schema。
 - [Gateway 架构设计](docs/design/gateway-architecture.md)：常驻守护进程、线协议与多前端设计。
 - [Headless 运行模式设计](docs/headless-run-design.md)：`autonomics run`、`RunEvent` 契约与退出码。
-- [VFS 设计](docs/vfs.md)：域地址、挂载与并发写。
 - [模型策略组](docs/design/model-strategy-groups.md)：顺序主备与加权分流。
 - [以知识为核心的词条](docs/design/knowledge-centric-entries_zh.md)与 [wiki 作为信息索引](docs/design/wiki-information-index_zh.md)。
 - [本地基础设施](infra/README.md)：Garage 对象存储测试环境。

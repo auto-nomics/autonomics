@@ -304,7 +304,8 @@ export type AcpGatewayEvent =
   | { kind: "turn_finished"; session_id: string; turn_id: string; stop_reason: string; error?: string | null }
   | { kind: "queue_updated"; session_id: string; queued_prompts: QueuedPrompt[] }
   | { kind: "mcp_servers_changed" }
-  | { kind: "skills_changed" };
+  | { kind: "skills_changed" }
+  | { kind: "account_usage_updated"; state: AccountUsageState };
 
 // ---------------------------------------------------------------------------
 // Host MCP Registry & Session `/mcp` View
@@ -545,4 +546,158 @@ export type SkillInstallOutcome = {
   }[];
   rolled_back: string[];
   skipped: { provider: string; reason: string }[];
+};
+
+// ---------------------------------------------------------------------------
+// External Harness Account Usage
+// ---------------------------------------------------------------------------
+
+export const USAGE_PROVIDERS = [
+  "claude",
+  "codex",
+  "gemini",
+  "antigravity",
+  "copilot",
+  "cursor",
+  "opencode-go",
+  "kimi",
+  "minimax",
+  "deepseek",
+  "grok",
+  "zcode",
+  "muse",
+] as const;
+
+/** One external harness whose account quota Autonomics can read. */
+export type UsageProviderId = (typeof USAGE_PROVIDERS)[number];
+
+/** A quota window: 300 minutes is the 5-hour session, 10080 the week. */
+export type RateLimitWindow = {
+  used_percent: number;
+  window_minutes: number;
+  resets_at?: number | null;
+  reset_description?: string | null;
+};
+
+/** One model or plan allowance inside a provider's quota. */
+export type RateLimitBucket = RateLimitWindow & {
+  id?: string | null;
+  name: string;
+  group?: string | null;
+  window_name?: string | null;
+};
+
+/** A money-denominated allowance (Claude's extra usage, OpenCode Go prepaid). */
+export type ExtraUsageInfo = {
+  enabled: boolean;
+  disabled_reason?: string | null;
+  currency_code?: string | null;
+  spent?: number | null;
+  spend_limit?: number | null;
+  spent_percent?: number | null;
+  balance?: number | null;
+  resets_at?: number | null;
+};
+
+export type PrepaidBalanceEntry = {
+  currency_code: string;
+  total: number;
+  granted: number;
+  topped_up: number;
+};
+
+export type PrepaidBalance = {
+  available: boolean;
+  entries: PrepaidBalanceEntry[];
+};
+
+/** `fetching` is transient; `unavailable` means the account is not usable here. */
+export type UsageStatus = "idle" | "fetching" | "ok" | "error" | "unavailable";
+
+export type UsageFailureKind =
+  | "missing-credentials"
+  | "stale-token"
+  | "delegated-refresh-required"
+  | "missing-scope"
+  | "no-subscription"
+  | "rate-limited"
+  | "cli-unavailable"
+  | "keychain-unavailable"
+  | "network"
+  | "server"
+  | "parse"
+  | "usage-unavailable"
+  | "unknown";
+
+export type UsageMetadata = {
+  source?: string | null;
+  last_successful_source?: string | null;
+  credential_source?: string | null;
+  auth_provenance?: string | null;
+  account_label?: string | null;
+  failure_kind?: UsageFailureKind | null;
+  retry_at_ms?: number | null;
+  /** The reading is the last good one, kept through a failure. */
+  stale?: boolean;
+};
+
+export type ProviderUsageSnapshot = {
+  provider: UsageProviderId;
+  status: UsageStatus;
+  session?: RateLimitWindow | null;
+  weekly?: RateLimitWindow | null;
+  fable_weekly?: RateLimitWindow | null;
+  monthly?: RateLimitWindow | null;
+  buckets: RateLimitBucket[];
+  extra_usage?: ExtraUsageInfo | null;
+  prepaid_balance?: PrepaidBalance | null;
+  plan_type?: string | null;
+  updated_at: number;
+  error?: string | null;
+  metadata: UsageMetadata;
+};
+
+export type UsagePercentageDisplay = "used" | "remaining";
+export type StatusBarUsageMode = "compact" | "verbose";
+
+export type AccountUsagePreferences = {
+  /** A missing entry means "track if the account is found on this machine". */
+  enabled_providers: Record<string, boolean>;
+  pinned_providers: UsageProviderId[];
+  percentage_display: UsagePercentageDisplay;
+  status_bar_mode: StatusBarUsageMode;
+  poll_interval_secs: number;
+  gemini_cli_oauth_enabled: boolean;
+  minimax_endpoint_mode: "overseas" | "cn";
+  zcode_site: "zai" | "bigmodel";
+};
+
+/** Which optional credential fields are saved. Values never reach the browser. */
+export type ProviderCredentialStatus = {
+  provider: UsageProviderId;
+  configured_in_vault: boolean;
+  saved_fields: string[];
+  supports_vault_credentials: boolean;
+};
+
+export type AccountUsageState = {
+  providers: Partial<Record<UsageProviderId, ProviderUsageSnapshot>>;
+  preferences: AccountUsagePreferences;
+  credentials: Partial<Record<UsageProviderId, ProviderCredentialStatus>>;
+  refreshing: boolean;
+  last_full_refresh_at?: number | null;
+};
+
+/** Credential fields to seal for a provider: a blank value clears its field. */
+export type SaveUsageCredentialFields = Record<string, string>;
+
+export type UpdateUsagePreferencesRequest = {
+  enabled_providers?: Record<string, boolean>;
+  pinned_providers?: UsageProviderId[];
+  percentage_display?: UsagePercentageDisplay;
+  status_bar_mode?: StatusBarUsageMode;
+  poll_interval_secs?: number;
+  gemini_cli_oauth_enabled?: boolean;
+  minimax_endpoint_mode?: string;
+  zcode_site?: string;
 };

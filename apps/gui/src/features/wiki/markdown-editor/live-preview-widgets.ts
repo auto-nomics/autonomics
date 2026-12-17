@@ -151,15 +151,21 @@ export class CheckboxWidget extends WidgetType {
 // ── Bullet Marker ─────────────────────────────────────────────────────
 
 export class BulletWidget extends WidgetType {
-  eq(): boolean {
-    return true;
+  constructor(readonly depth = 0) {
+    super();
+  }
+
+  eq(other: BulletWidget): boolean {
+    return this.depth === other.depth;
   }
 
   toDOM(): HTMLElement {
     const span = document.createElement("span");
     span.className = "cm-md-bullet";
+    const level = this.depth % 3;
+    span.dataset.depth = String(level);
     span.setAttribute("aria-hidden", "true");
-    span.textContent = "•";
+    span.textContent = level === 0 ? "•" : level === 1 ? "◦" : "▪";
     return span;
   }
 }

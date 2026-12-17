@@ -101,6 +101,13 @@ try {
     if (record) return route.fulfill({ json: { article: { id: `art-${record.citekey}`, ...record }, annotations: [], fulltext: null } });
     return route.fulfill(path.includes('/articles/') ? { status: 404, json: { error: 'not found' } } : { json: {} });
   });
+  let savedPrefs = {};
+  await page.route('**/api/v1/config/wiki.preferences', async route => {
+    if (route.request().method() === 'PUT') {
+      savedPrefs = { ...savedPrefs, ...(route.request().postDataJSON() ?? {}) };
+    }
+    return route.fulfill({ json: { namespace: 'wiki.preferences', restart_required: false, values: savedPrefs } });
+  });
   await page.route('**/api/v1/wiki/**', async route => {
     const url = new URL(route.request().url());
     const path = url.pathname;
@@ -229,7 +236,7 @@ try {
   await pane().getByRole('button', { name: '大纲', exact: true }).click();
   await outline.waitFor({ state: 'detached' });
 
-  // 5. Toolbar actions (bold, table, undo/redo) & smart Enter list continuation
+  // 5. Toolbar actions (bold, table, undo/redo), smart Enter & Tab list indentation
   await editor().click();
   await editor().press('Control+End');
   await page.keyboard.press('Enter');
@@ -237,10 +244,57 @@ try {
   await page.keyboard.press('Enter');
   await page.keyboard.type('条目二');
   await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('子条目');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Enter'); // exits list cleanly
   await page.keyboard.type('普通段落');
   const afterList = await draft();
-  assert.ok(afterList.includes('- 条目一\n- 条目二\n普通段落'), `smart list continuation/exit: ${JSON.stringify(afterList)}`);
+  assert.ok(afterList.includes('- 条目一\n- 条目二\n  - 子条目\n普通段落'), `smart list continuation/indent/exit: ${JSON.stringify(afterList)}`);
+
+  // Verify visual indentation & nested bullet glyph in Live Preview (IR)
+  const parentBulletPad = await editor().locator('.cm-line', { hasText: '条目二' }).evaluate(el => parseFloat(getComputedStyle(el).paddingLeft));
+  const nestedBulletInfo = await editor().locator('.cm-line', { hasText: '子条目' }).evaluate(el => ({
+    pad: parseFloat(getComputedStyle(el).paddingLeft),
+    depth: el.getAttribute('data-list-depth'),
+    bullet: el.querySelector('.cm-md-bullet')?.textContent,
+  }));
+  assert.ok(nestedBulletInfo.pad - parentBulletPad >= 18, `nested bullet must visually indent in live preview: ${JSON.stringify({ parentBulletPad, nestedBulletInfo })}`);
+  assert.equal(nestedBulletInfo.depth, '1');
+  assert.equal(nestedBulletInfo.bullet, '◦');
+
+  // Ordered list Tab indents to CommonMark child column (3 spaces) and resets sublist numbering; Shift+Tab restores parent numbering
+  await editor().press('Control+End');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('1. 有序一');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('有序列子项');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.type('有序二');
+  const afterOrdered = await draft();
+  assert.ok(afterOrdered.includes('1. 有序一\n   1. 有序列子项\n2. 有序二'), `ordered list Tab/Shift+Tab nesting: ${JSON.stringify(afterOrdered)}`);
+
+  // Task list Tab / Shift+Tab indentation
+  await editor().press('Control+End');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('- [ ] 主任务');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('子任务');
+  assert.ok((await draft()).includes('- [ ] 主任务\n  - [ ] 子任务'), `task list Tab indent: ${await draft()}`);
+  await page.keyboard.press('Shift+Tab');
+  assert.ok((await draft()).includes('- [ ] 主任务\n- [ ] 子任务'), `task list Shift+Tab outdent: ${await draft()}`);
+  await page.keyboard.press('Tab');
+  assert.ok((await draft()).includes('- [ ] 主任务\n  - [ ] 子任务'), `task list re-indent: ${await draft()}`);
+  await editor().press('Control+End');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
 
   // Toolbar bold + undo + redo
   const toolbar = pane().locator('.wiki-editor-toolbar');
@@ -251,18 +305,28 @@ try {
   await toolbar.getByRole('button', { name: '重做', exact: true }).click();
   assert.ok((await draft()).includes('**粗体**'), 'toolbar redo restores bold');
 
-  // Switching to Source mode and back preserves undo history and citations
+  // Switching to Source mode and back preserves undo history and citations, and Tab indents in Source mode too
   await switchMode(pane(), '源码');
+  await editor().locator('.cm-line', { hasText: '子条目' }).click();
+  await page.keyboard.press('Shift+Tab');
+  assert.ok((await draft()).includes('- 条目一\n- 条目二\n- 子条目'), 'Source mode Shift+Tab outdents list');
+  await page.keyboard.press('Tab');
+  assert.ok((await draft()).includes('- 条目一\n- 条目二\n  - 子条目'), 'Source mode Tab indents list');
   await switchMode(pane(), '实时渲染');
   assert.ok((await draft()).includes('[@alpha2020; @beta2021; @gamma2022; @smith2024a-k3x9]'));
 
-  // 6. Shift+Enter saves cell cleanly
+  // 6. Shift+Enter saves cell cleanly and renders real nested lists in reading view
   await editor().click();
   await page.keyboard.press('Shift+Enter');
   await pane().locator('.wiki-md-editor').waitFor({ state: 'detached' });
   assert.ok(entry.content.includes('- [x] 第一项任务'));
-  assert.ok(entry.content.includes('- 条目一\n- 条目二'));
+  assert.ok(entry.content.includes('- 条目一\n- 条目二\n  - 子条目'));
+  assert.ok(entry.content.includes('1. 有序一\n   1. 有序列子项\n2. 有序二'));
   assert.ok(entry.content.includes('[@smith2024a-k3x9]'));
+  const readingMd = pane().locator('.wiki-md');
+  await readingMd.waitFor();
+  assert.equal(await readingMd.locator('ul > li > ul > li', { hasText: '子条目' }).count(), 1, 'saved nested bullet list renders nested <ul>');
+  assert.equal(await readingMd.locator('ol > li > ol > li', { hasText: '有序列子项' }).count(), 1, 'saved nested ordered list renders nested <ol>');
 
   assert.deepEqual(errors, []);
   assert.deepEqual(external, []);

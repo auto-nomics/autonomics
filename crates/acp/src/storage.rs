@@ -14,6 +14,7 @@ use crate::types::{
     AgentCapabilitiesView, AgentInfo, ConfigOption, HarnessConfig, HarnessInput, PermissionMode,
     SessionModelsState, SessionModesState, SessionStatus, StoredSessionEvent,
 };
+use crate::usage::types::{AccountUsagePreferences, ProviderUsageSnapshot, UsageProviderId};
 
 /// One row of `acp_mcp_servers`: a host-list server as it is stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,6 +146,21 @@ CREATE TABLE IF NOT EXISTS acp_mcp_file_sync_consent (
 CREATE TABLE IF NOT EXISTS acp_meta_counters (
     key   TEXT PRIMARY KEY NOT NULL,
     value INTEGER NOT NULL
+);
+
+-- Account-usage tracking: the user's display preferences, and each
+-- provider's last reading so the status bar has something to show before
+-- the first refresh of a daemon run.
+CREATE TABLE IF NOT EXISTS acp_usage_preferences (
+    id         INTEGER PRIMARY KEY CHECK (id = 1),
+    value_json TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS acp_usage_cache (
+    provider      TEXT PRIMARY KEY NOT NULL,
+    snapshot_json TEXT NOT NULL,
+    updated_at    INTEGER NOT NULL
 );
 ";
 
@@ -971,6 +987,80 @@ impl AcpStorage {
         }
     }
 
+    // ── Account usage ───────────────────────────────────────────────
+
+    /// The saved display preferences, or `None` before the first change.
+    pub async fn load_usage_preferences(&self) -> Result<Option<AccountUsagePreferences>> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT value_json FROM acp_usage_preferences WHERE id = 1",
+                (),
+            )
+            .await
+            .map_err(storage_err)?;
+        match rows.next().await.map_err(storage_err)? {
+            Some(row) => {
+                let mut prefs: AccountUsagePreferences = serde_json::from_str(&col_text(&row, 0)?)
+                    .map_err(|e| AcpError::Storage(format!("decode usage preferences: {e}")))?;
+                prefs.normalize();
+                Ok(Some(prefs))
+            }
+            None => Ok(None),
+        }
+    }
+
+    pub async fn save_usage_preferences(&self, prefs: &AccountUsagePreferences) -> Result<()> {
+        let json = serde_json::to_string(prefs)
+            .map_err(|e| AcpError::Storage(format!("encode usage preferences: {e}")))?;
+        let conn = self.conn.lock().await;
+        conn.execute(
+            "INSERT INTO acp_usage_preferences (id, value_json, updated_at) VALUES (1, ?1, ?2)
+             ON CONFLICT(id) DO UPDATE SET value_json = ?1, updated_at = ?2",
+            (json, now_ms()),
+        )
+        .await
+        .map_err(storage_err)?;
+        Ok(())
+    }
+
+    /// Every provider's last reading. A row that no longer decodes (an
+    /// older schema) is skipped rather than failing the whole load.
+    pub async fn load_usage_cache(
+        &self,
+    ) -> Result<BTreeMap<UsageProviderId, ProviderUsageSnapshot>> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query("SELECT provider, snapshot_json FROM acp_usage_cache", ())
+            .await
+            .map_err(storage_err)?;
+        let mut out = BTreeMap::new();
+        while let Some(row) = rows.next().await.map_err(storage_err)? {
+            let provider = col_text(&row, 0)?;
+            if let Ok(snapshot) = serde_json::from_str::<ProviderUsageSnapshot>(&col_text(&row, 1)?)
+                && snapshot.provider.as_str() == provider
+                && UsageProviderId::parse(&provider).is_some()
+            {
+                out.insert(snapshot.provider, snapshot);
+            }
+        }
+        Ok(out)
+    }
+
+    pub async fn save_usage_snapshot(&self, snapshot: &ProviderUsageSnapshot) -> Result<()> {
+        let json = serde_json::to_string(snapshot)
+            .map_err(|e| AcpError::Storage(format!("encode usage snapshot: {e}")))?;
+        let conn = self.conn.lock().await;
+        conn.execute(
+            "INSERT INTO acp_usage_cache (provider, snapshot_json, updated_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(provider) DO UPDATE SET snapshot_json = ?2, updated_at = ?3",
+            (snapshot.provider.as_str(), json, now_ms()),
+        )
+        .await
+        .map_err(storage_err)?;
+        Ok(())
+    }
+
     // ── Events ───────────────────────────────────────────────────────
 
     pub async fn append_event(
@@ -1434,5 +1524,41 @@ mod tests {
 
         store.delete_session("sess-1").await.unwrap();
         assert!(store.get_session("sess-1").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn usage_preferences_and_snapshots_round_trip() {
+        let store = AcpStorage::open_in_memory().await.unwrap();
+        assert!(store.load_usage_preferences().await.unwrap().is_none());
+        let mut prefs = AccountUsagePreferences {
+            gemini_cli_oauth_enabled: true,
+            poll_interval_secs: 999_999,
+            pinned_providers: vec![UsageProviderId::Claude],
+            ..AccountUsagePreferences::default()
+        };
+        store.save_usage_preferences(&prefs).await.unwrap();
+        let loaded = store.load_usage_preferences().await.unwrap().unwrap();
+        assert!(loaded.gemini_cli_oauth_enabled);
+        assert_eq!(loaded.poll_interval_secs, 3600, "clamped on load");
+        prefs.poll_interval_secs = 60;
+        store.save_usage_preferences(&prefs).await.unwrap();
+        assert_eq!(
+            store
+                .load_usage_preferences()
+                .await
+                .unwrap()
+                .unwrap()
+                .poll_interval_secs,
+            60
+        );
+
+        let mut snapshot = ProviderUsageSnapshot::empty(UsageProviderId::Codex, 5);
+        snapshot.plan_type = Some("pro".into());
+        store.save_usage_snapshot(&snapshot).await.unwrap();
+        snapshot.updated_at = 9;
+        store.save_usage_snapshot(&snapshot).await.unwrap();
+        let cache = store.load_usage_cache().await.unwrap();
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache[&UsageProviderId::Codex].updated_at, 9);
     }
 }

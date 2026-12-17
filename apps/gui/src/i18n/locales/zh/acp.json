@@ -299,5 +299,67 @@
       "changed": "已变更",
       "removed": "已移除"
     }
+  },
+  "usage": {
+    "title": "账户用量",
+    "ariaLabel": "外部 harness 账户用量",
+    "empty": "用量",
+    "away": "{{count}} 个账户不可用",
+    "awayHint": "用对应 CLI 登录后即可在此查看额度；API Key 可在「配置」中添加。",
+    "none": "尚未在本机发现可追踪的 harness 账户。",
+    "updatedAt": "上次刷新 {{value}}",
+    "never": "从未",
+    "pin": "固定到状态栏",
+    "unpin": "从状态栏移除",
+    "refresh": "刷新用量",
+    "refreshOne": "刷新 {{provider}} 用量",
+    "configure": {
+      "providers": "Provider",
+      "poll": "刷新间隔",
+      "pollMinutes": "{{value}} 分钟",
+      "geminiOauth": "Gemini CLI OAuth",
+      "geminiOauthHint": "读取 ~/.gemini/oauth_creds.json，过期时会刷新其 Token。默认关闭。",
+      "credentials": "可选凭证",
+      "site": "站点",
+      "savedFields": "已保存：{{fields}}",
+      "notSaved": "未配置",
+      "kept": "已保存 — 留空则保持不变",
+      "enter": "未设置",
+      "save": "保存",
+      "clear": "清除",
+      "fields": {
+        "api_key": "API Key",
+        "cookie": "Session Cookie",
+        "group_id": "Group ID",
+        "workspace_id": "Workspace ID"
+      }
+    },
+    "track": "追踪 {{provider}}",
+    "extraUsage": "额外用量",
+    "balance": "余额",
+    "stale": "显示的是上次读数 — {{error}}",
+    "display": {
+      "used": "已用",
+      "remaining": "剩余"
+    },
+    "mode": {
+      "compact": "紧凑",
+      "verbose": "详细"
+    },
+    "providers": {
+      "claude": "Claude",
+      "codex": "Codex",
+      "gemini": "Gemini",
+      "antigravity": "Antigravity",
+      "copilot": "GitHub Copilot",
+      "cursor": "Cursor",
+      "opencode-go": "OpenCode Go",
+      "kimi": "Kimi Code",
+      "minimax": "MiniMax",
+      "deepseek": "DeepSeek",
+      "grok": "Grok",
+      "zcode": "GLM Coding Plan",
+      "muse": "Muse"
+    }
   }
 }

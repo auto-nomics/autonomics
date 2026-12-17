@@ -211,7 +211,6 @@ Many topic guides have Chinese editions (`*_zh.md`) alongside the English origin
 - [Tool authoring](docs/tool-authoring.md): typed `ToolFunction` inputs and generated schemas.
 - [Gateway architecture](docs/design/gateway-architecture.md): the resident daemon, wire protocol, and multi-frontend design (Chinese).
 - [Headless run design](docs/headless-run-design.md): `autonomics run`, the `RunEvent` contract, and exit codes (Chinese).
-- [VFS design](docs/vfs.md): domain addresses, mounts, and concurrent writes.
 - [Model strategy groups](docs/design/model-strategy-groups.md): ordered and weighted model selection (Chinese).
 - [Knowledge-centric entries](docs/design/knowledge-centric-entries_zh.md) and [wiki as information index](docs/design/wiki-information-index_zh.md) (Chinese).
 - [Local infrastructure](infra/README.md): the Garage object-storage test stack.

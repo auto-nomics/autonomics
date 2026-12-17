@@ -24,7 +24,10 @@ CREATE TABLE IF NOT EXISTS wiki_tasks (
     claim_token TEXT,
     lease_until INTEGER,
     result TEXT,
-    completed_at INTEGER
+    completed_at INTEGER,
+    step_id TEXT,
+    cell_id TEXT,
+    run_id TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_wiki_tasks_entry ON wiki_tasks(entry_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_wiki_tasks_queue ON wiki_tasks(status, created_at);
@@ -46,12 +49,125 @@ CREATE TABLE IF NOT EXISTS wiki_artifacts (
 CREATE INDEX IF NOT EXISTS idx_wiki_artifacts_entry ON wiki_artifacts(entry_id, created_at);
 ";
 
-/// Columns added after the first prototype; each is ignored when already present.
-pub(crate) const MIGRATIONS: &[&str] = &[
-    "ALTER TABLE wiki_tasks ADD COLUMN step_id TEXT",
-    "ALTER TABLE wiki_tasks ADD COLUMN cell_id TEXT",
-    "ALTER TABLE wiki_tasks ADD COLUMN run_id TEXT",
-];
+/// Idempotent legacy-table migration for `wiki_tasks` and `wiki_artifacts`.
+/// Must run on the disposable init connection in `TursoWikiStorage::open` after
+/// `SCHEMA` has been executed, so `pragma_table_info` reads do not pin an MVCC
+/// snapshot on the long-lived connection.
+pub(crate) async fn migrate_schema(conn: &Connection) -> Result<()> {
+    migrate_wiki_tasks(conn).await?;
+    migrate_wiki_artifacts(conn).await?;
+    Ok(())
+}
+
+async fn migrate_wiki_tasks(conn: &Connection) -> Result<()> {
+    let mut existing = std::collections::HashSet::new();
+    let mut rows = conn
+        .query("SELECT name FROM pragma_table_info('wiki_tasks')", ())
+        .await?;
+    while let Some(row) = rows.next().await? {
+        existing.insert(row.get::<String>(0)?);
+    }
+    drop(rows);
+
+    for (col, ddl) in [
+        ("step_id", "ALTER TABLE wiki_tasks ADD COLUMN step_id TEXT"),
+        ("cell_id", "ALTER TABLE wiki_tasks ADD COLUMN cell_id TEXT"),
+        ("run_id", "ALTER TABLE wiki_tasks ADD COLUMN run_id TEXT"),
+    ] {
+        if !existing.contains(col) {
+            conn.execute(ddl, ()).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Upgrade pre-cell `wiki_artifacts` tables (which lacked `cell_id`, had a
+/// `plan_id` column, and constrained `step_id` as `NOT NULL`).
+async fn migrate_wiki_artifacts(conn: &Connection) -> Result<()> {
+    let mut existing = std::collections::HashMap::new();
+    let mut rows = conn
+        .query(
+            "SELECT name, \"notnull\" FROM pragma_table_info('wiki_artifacts')",
+            (),
+        )
+        .await?;
+    while let Some(row) = rows.next().await? {
+        let name: String = row.get(0)?;
+        let notnull: i64 = row.get(1)?;
+        existing.insert(name, notnull != 0);
+    }
+    drop(rows);
+
+    let has_cell_id = existing.contains_key("cell_id");
+    let step_id_notnull = existing.get("step_id").copied().unwrap_or(false);
+    if has_cell_id && !step_id_notnull {
+        return Ok(());
+    }
+
+    let opt_col = |name: &'static str| -> &'static str {
+        if existing.contains_key(name) {
+            name
+        } else {
+            "NULL"
+        }
+    };
+    let select_sql = format!(
+        "INSERT INTO wiki_artifacts_new
+           (id, entry_id, cell_id, step_id, task_id, kind, label, uri, run_id, flow_json, agent, superseded_by, created_at)
+         SELECT id, entry_id, {}, {}, {}, kind, label, {}, {}, {}, agent, {}, created_at
+         FROM wiki_artifacts",
+        opt_col("cell_id"),
+        opt_col("step_id"),
+        opt_col("task_id"),
+        opt_col("uri"),
+        opt_col("run_id"),
+        opt_col("flow_json"),
+        opt_col("superseded_by"),
+    );
+
+    conn.execute("BEGIN", ()).await?;
+    let rebuild = async {
+        conn.execute_batch(
+            "DROP TABLE IF EXISTS wiki_artifacts_new;
+             CREATE TABLE wiki_artifacts_new (
+                 id TEXT PRIMARY KEY,
+                 entry_id TEXT NOT NULL,
+                 cell_id TEXT,
+                 step_id TEXT,
+                 task_id TEXT,
+                 kind TEXT NOT NULL,
+                 label TEXT NOT NULL,
+                 uri TEXT,
+                 run_id TEXT,
+                 flow_json TEXT,
+                 agent TEXT NOT NULL,
+                 superseded_by TEXT,
+                 created_at INTEGER NOT NULL
+             );",
+        )
+        .await?;
+        conn.execute(&select_sql, ()).await?;
+        conn.execute_batch(
+            "DROP TABLE wiki_artifacts;
+             ALTER TABLE wiki_artifacts_new RENAME TO wiki_artifacts;
+             CREATE INDEX IF NOT EXISTS idx_wiki_artifacts_entry ON wiki_artifacts(entry_id, created_at);",
+        )
+        .await?;
+        Ok(())
+    }
+    .await;
+
+    match rebuild {
+        Ok(()) => {
+            conn.execute("COMMIT", ()).await?;
+            Ok(())
+        }
+        Err(err) => {
+            let _ = conn.execute("ROLLBACK", ()).await;
+            Err(err)
+        }
+    }
+}
 
 const FIELDS: &str = "id, entry_id, entry_mtime, quote, instruction, status, claimant, result, completed_at, step_id, cell_id, run_id";
 
@@ -623,5 +739,272 @@ mod tests {
                 .len(),
             2
         );
+    }
+
+    #[tokio::test]
+    async fn migrates_legacy_wiki_artifacts_without_cell_id_and_with_not_null_step_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("legacy-wiki.db");
+        let db_str = db_path.to_str().unwrap();
+
+        let entry_id = Uuid::new_v4();
+        let legacy_artifact_id = Uuid::new_v4();
+        let legacy_plan_id = Uuid::new_v4();
+
+        // Seed a database matching commit 8fa1d6ca3: wiki_artifacts lacks
+        // `cell_id`, has `plan_id`, and constrains `step_id` as NOT NULL;
+        // wiki_tasks also lacks `cell_id`.
+        {
+            let db = turso::Builder::new_local(db_str).build().await.unwrap();
+            let conn = db.connect().unwrap();
+            conn.execute_batch(
+                "CREATE TABLE wiki_tasks (
+                     id TEXT PRIMARY KEY,
+                     entry_id TEXT NOT NULL,
+                     entry_mtime INTEGER NOT NULL,
+                     quote TEXT NOT NULL,
+                     instruction TEXT NOT NULL,
+                     created_at INTEGER NOT NULL,
+                     status TEXT NOT NULL DEFAULT 'pending',
+                     claimant TEXT,
+                     claim_token TEXT,
+                     lease_until INTEGER,
+                     result TEXT,
+                     completed_at INTEGER,
+                     step_id TEXT,
+                     kind TEXT NOT NULL DEFAULT 'note',
+                     run_id TEXT,
+                     plan_id TEXT
+                 );
+                 CREATE TABLE wiki_artifacts (
+                     id TEXT PRIMARY KEY,
+                     entry_id TEXT NOT NULL,
+                     step_id TEXT NOT NULL,
+                     task_id TEXT,
+                     kind TEXT NOT NULL,
+                     label TEXT NOT NULL,
+                     uri TEXT,
+                     run_id TEXT,
+                     flow_json TEXT,
+                     agent TEXT NOT NULL,
+                     superseded_by TEXT,
+                     created_at INTEGER NOT NULL,
+                     plan_id TEXT
+                 );",
+            )
+            .await
+            .unwrap();
+            conn.execute(
+                "INSERT INTO wiki_artifacts
+                   (id, entry_id, step_id, kind, label, uri, agent, created_at, plan_id)
+                 VALUES (?1, ?2, ?3, 'file', 'legacy-table', 'file:///legacy.tsv', 'worker', 123, ?4)",
+                (
+                    legacy_artifact_id.to_string(),
+                    entry_id.to_string(),
+                    "Legacy step",
+                    legacy_plan_id.to_string(),
+                ),
+            )
+            .await
+            .unwrap();
+        }
+
+        // Opening TursoWikiStorage must migrate both tables automatically.
+        let storage = TursoWikiStorage::open(db_str).await.unwrap();
+        let board = storage.task_board().await.unwrap();
+
+        // Creating an entry and filing a task on the migrated `wiki_tasks` table works.
+        storage
+            .create_entry(KnowledgeEntryData {
+                id: entry_id.to_string(),
+                title: "Migrated note".into(),
+                content: "Body".into(),
+                alias: vec![],
+                tags: vec![],
+                ctime: 1,
+                mtime: 1,
+            })
+            .await
+            .unwrap();
+        let task_id = board
+            .create(NewTask {
+                entry_id,
+                entry_mtime: 1,
+                quote: "Body".into(),
+                instruction: "Check migrated wiki_tasks".into(),
+                step_id: None,
+                cell_id: None,
+            })
+            .await
+            .unwrap();
+        assert!(task_id.is_some());
+
+        // Entry-level artifact (cell_id = None, step_id = None) works after migration.
+        let new_id = board
+            .add_artifact(
+                "acp-mcp",
+                NewArtifact {
+                    entry_id,
+                    cell_id: None,
+                    step_id: None,
+                    task_id: None,
+                    kind: "file".into(),
+                    label: "manuscript.docx".into(),
+                    uri: Some("/workspace/manuscript.docx".into()),
+                    run_id: None,
+                    flow_json: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        // Superseding an entry-level artifact with the same label works.
+        let newer_id = board
+            .add_artifact(
+                "user",
+                NewArtifact {
+                    entry_id,
+                    cell_id: None,
+                    step_id: None,
+                    task_id: None,
+                    kind: "file".into(),
+                    label: "manuscript.docx".into(),
+                    uri: Some("/workspace/manuscript_v2.docx".into()),
+                    run_id: None,
+                    flow_json: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        // Cell-scoped artifact also works.
+        let cell_id = Uuid::new_v4();
+        let cell_art_id = board
+            .add_artifact(
+                "acp-mcp",
+                NewArtifact {
+                    entry_id,
+                    cell_id: Some(cell_id),
+                    step_id: Some("Step 1".into()),
+                    task_id: None,
+                    kind: "file".into(),
+                    label: "supp-table.csv".into(),
+                    uri: Some("/workspace/supp.csv".into()),
+                    run_id: None,
+                    flow_json: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        let all = board.list_artifacts(Some(entry_id), None).await.unwrap();
+        assert_eq!(all.len(), 4);
+
+        let legacy = all
+            .iter()
+            .find(|a| a.id == legacy_artifact_id.to_string())
+            .expect("legacy row preserved");
+        assert_eq!(legacy.cell_id, None);
+        assert_eq!(legacy.step_id.as_deref(), Some("Legacy step"));
+        assert_eq!(legacy.uri.as_deref(), Some("file:///legacy.tsv"));
+
+        let first = all.iter().find(|a| a.id == new_id).unwrap();
+        assert_eq!(first.superseded_by.as_deref(), Some(newer_id.as_str()));
+        assert_eq!(first.step_id, None);
+        assert_eq!(first.cell_id, None);
+
+        let by_cell = board.list_artifacts(None, Some(cell_id)).await.unwrap();
+        assert_eq!(by_cell.len(), 1);
+        assert_eq!(by_cell[0].id, cell_art_id);
+
+        // Re-opening is idempotent and keeps all rows intact.
+        drop(board);
+        drop(storage);
+        let reopened = TursoWikiStorage::open(db_str).await.unwrap();
+        let reopened_board = reopened.task_board().await.unwrap();
+        assert_eq!(
+            reopened_board
+                .list_artifacts(Some(entry_id), None)
+                .await
+                .unwrap()
+                .len(),
+            4
+        );
+    }
+
+    #[tokio::test]
+    async fn migrates_partially_patched_wiki_artifacts_preserving_cell_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("partial-wiki.db");
+        let db_str = db_path.to_str().unwrap();
+
+        let entry_id = Uuid::new_v4();
+        let cell_id = Uuid::new_v4();
+        let existing_id = Uuid::new_v4();
+
+        // Simulate a database where `cell_id` was added manually, but `step_id`
+        // still carries the legacy NOT NULL constraint.
+        {
+            let db = turso::Builder::new_local(db_str).build().await.unwrap();
+            let conn = db.connect().unwrap();
+            conn.execute_batch(
+                "CREATE TABLE wiki_artifacts (
+                     id TEXT PRIMARY KEY,
+                     entry_id TEXT NOT NULL,
+                     step_id TEXT NOT NULL,
+                     task_id TEXT,
+                     kind TEXT NOT NULL,
+                     label TEXT NOT NULL,
+                     uri TEXT,
+                     run_id TEXT,
+                     flow_json TEXT,
+                     agent TEXT NOT NULL,
+                     superseded_by TEXT,
+                     created_at INTEGER NOT NULL,
+                     cell_id TEXT
+                 );",
+            )
+            .await
+            .unwrap();
+            conn.execute(
+                "INSERT INTO wiki_artifacts
+                   (id, entry_id, step_id, kind, label, agent, created_at, cell_id)
+                 VALUES (?1, ?2, 'Step A', 'note', 'pinned', 'user', 456, ?3)",
+                (
+                    existing_id.to_string(),
+                    entry_id.to_string(),
+                    cell_id.to_string(),
+                ),
+            )
+            .await
+            .unwrap();
+        }
+
+        let storage = TursoWikiStorage::open(db_str).await.unwrap();
+        let board = storage.task_board().await.unwrap();
+
+        // Nullable step_id insert now succeeds.
+        board
+            .add_artifact(
+                "user",
+                NewArtifact {
+                    entry_id,
+                    cell_id: None,
+                    step_id: None,
+                    task_id: None,
+                    kind: "file".into(),
+                    label: "pipeline".into(),
+                    uri: Some("/pipeline/main.nf".into()),
+                    run_id: None,
+                    flow_json: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        // Pre-existing cell_id value is preserved.
+        let by_cell = board.list_artifacts(None, Some(cell_id)).await.unwrap();
+        assert_eq!(by_cell.len(), 1);
+        assert_eq!(by_cell[0].id, existing_id.to_string());
     }
 }

@@ -747,6 +747,10 @@ pub enum AcpGatewayEvent {
         session_id: String,
         usage: UsageInfo,
     },
+    /// An external harness account's quota reading changed (`account_usage_updated`).
+    AccountUsageUpdated {
+        state: crate::usage::AccountUsageState,
+    },
     PermissionRequested {
         session_id: String,
         permission: PendingPermission,

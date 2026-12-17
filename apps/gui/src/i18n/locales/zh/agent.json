@@ -107,7 +107,13 @@
     "placeholder": "搜索模型，Enter 切换，Esc 关闭",
     "loadFailed": "模型目录加载失败: {{error}}",
     "empty": "模型目录为空，请先在「设置 → 模型」中添加",
-    "groupsLabel": "策略组"
+    "noMatches": "没有匹配的模型",
+    "groupsLabel": "策略组",
+    "modelCount_one": "{{count}} 个模型",
+    "modelCount_other": "{{count}} 个模型",
+    "filteredCount": "{{matched}} / {{total}}",
+    "expandAll": "展开全部服务商",
+    "collapseAll": "折叠全部服务商"
   },
   "composer": {
     "placeholder": "输入消息…",

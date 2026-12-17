@@ -119,7 +119,13 @@
     "placeholder": "Search models, Enter to switch, Esc to close",
     "loadFailed": "Failed to load model catalog: {{error}}",
     "empty": "The model catalog is empty — add models in Settings → Models first",
-    "groupsLabel": "Strategy groups"
+    "noMatches": "No matching models",
+    "groupsLabel": "Strategy groups",
+    "modelCount_one": "{{count}} model",
+    "modelCount_other": "{{count}} models",
+    "filteredCount": "{{matched}} / {{total}}",
+    "expandAll": "Expand all providers",
+    "collapseAll": "Collapse all providers"
   },
   "composer": {
     "placeholder": "Type a message…",

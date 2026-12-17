@@ -109,7 +109,16 @@ pub enum VaultEntry {
         headers: BTreeMap<String, String>,
     },
     Oauth(OAuthEntry),
+    /// Optional credentials for account-usage tracking (an API key, a
+    /// pasted session cookie). Managed through the `usage_secret*` methods.
+    UsageSecret {
+        fields: BTreeMap<String, String>,
+    },
 }
+
+/// Vault ids holding account-usage secrets start with this; they are never
+/// handed to a harness.
+pub const USAGE_CREDENTIAL_PREFIX: &str = "usage:";
 
 /// The vault as read: the entries that opened, and the ids of those that did not.
 #[derive(Debug, Default)]
@@ -122,7 +131,7 @@ impl VaultSnapshot {
     pub fn oauth(&self, id: &str) -> Option<OAuthEntry> {
         match self.entries.get(id)? {
             VaultEntry::Oauth(entry) => Some(entry.clone()),
-            VaultEntry::Headers { .. } => None,
+            _ => None,
         }
     }
 
@@ -132,7 +141,7 @@ impl VaultSnapshot {
                 url: url.clone(),
                 headers: headers.clone(),
             }),
-            VaultEntry::Oauth(_) => None,
+            _ => None,
         }
     }
 
@@ -166,7 +175,7 @@ impl VaultSnapshot {
                     Some(VaultEntry::Headers { url, headers }) => {
                         serde_json::json!(["headers", url, headers])
                     }
-                    None => Value::Null,
+                    _ => Value::Null,
                 };
                 (id.clone(), print)
             })
@@ -503,6 +512,70 @@ impl CredentialVault {
         Ok(Some(outcome))
     }
 
+    // ── Account-usage secrets ───────────────────────────────────────
+
+    fn usage_id(provider: &str) -> String {
+        format!("{USAGE_CREDENTIAL_PREFIX}{provider}")
+    }
+
+    /// Save `fields` for a usage provider. A field left out keeps its saved
+    /// value; a blank one is dropped. No fields left: the entry is removed.
+    pub fn put_usage_secret(
+        &self,
+        provider: &str,
+        fields: &BTreeMap<String, String>,
+    ) -> Result<()> {
+        let id = Self::usage_id(provider);
+        self.publish(|stored| {
+            let mut next = match stored.open(&id) {
+                Some(VaultEntry::UsageSecret { fields }) => fields,
+                _ => BTreeMap::new(),
+            };
+            for (field, value) in fields {
+                if value.trim().is_empty() {
+                    next.remove(field);
+                } else {
+                    next.insert(field.clone(), value.trim().to_string());
+                }
+            }
+            if next.is_empty() {
+                stored.entries.remove(&id);
+            } else {
+                stored.put(&id, &VaultEntry::UsageSecret { fields: next })?;
+            }
+            Ok(Some(()))
+        })?;
+        Ok(())
+    }
+
+    /// The saved fields of a usage provider, values included. Daemon-side
+    /// use only: they never go to a browser, a harness or a log.
+    pub fn usage_secret(&self, provider: &str) -> Result<BTreeMap<String, String>> {
+        Ok(self
+            .snapshot()?
+            .entries
+            .get(&Self::usage_id(provider))
+            .and_then(|entry| match entry {
+                VaultEntry::UsageSecret { fields } => Some(fields.clone()),
+                _ => None,
+            })
+            .unwrap_or_default())
+    }
+
+    /// The names of the fields saved for a usage provider.
+    pub fn usage_secret_fields(&self, provider: &str) -> Vec<String> {
+        self.usage_secret(provider)
+            .map(|fields| fields.keys().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// Forget a usage provider's saved fields. Whether anything was saved.
+    pub fn remove_usage_secret(&self, provider: &str) -> Result<bool> {
+        let id = Self::usage_id(provider);
+        let removed = self.publish(|stored| Ok(Some(stored.entries.remove(&id).is_some())))?;
+        Ok(removed.unwrap_or(false))
+    }
+
     /// Add saved-header credentials and drop removed ones. Saved headers
     /// never replace a sign-in. Answers the sign-ins it dropped, for the
     /// caller to revoke.
@@ -524,7 +597,7 @@ impl CredentialVault {
                         dropped.push(oauth);
                         stored.entries.remove(id);
                     }
-                    Some(VaultEntry::Headers { .. }) => {
+                    Some(_) => {
                         stored.entries.remove(id);
                     }
                     None => {}
@@ -572,7 +645,7 @@ impl CredentialVault {
             }
             let current = match stored.open(id) {
                 Some(VaultEntry::Oauth(entry)) => Some(entry),
-                Some(VaultEntry::Headers { .. }) => {
+                Some(_) => {
                     // Saved headers never replace a sign-in, nor the reverse.
                     return Ok(None);
                 }
@@ -822,5 +895,76 @@ mod tests {
             .unwrap();
         assert!(removed.entry.is_none());
         assert_eq!(removed.ended.unwrap().grant, 0);
+    }
+
+    #[test]
+    fn usage_secrets_are_sealed_apart_from_mcp_entries() {
+        let (_dir, vault) = vault();
+        let provider = "deepseek";
+        vault
+            .put_usage_secret(
+                provider,
+                &BTreeMap::from([("api_key".to_string(), " sk-test ".to_string())]),
+            )
+            .unwrap();
+        vault
+            .change(
+                &BTreeMap::from([(
+                    "srv".to_string(),
+                    HeadersCredential {
+                        url: "https://example.com".into(),
+                        headers: BTreeMap::from([(
+                            "Authorization".to_string(),
+                            "Bearer x".to_string(),
+                        )]),
+                    },
+                )]),
+                &std::collections::BTreeSet::new(),
+            )
+            .unwrap();
+        assert_eq!(vault.usage_secret_fields(provider), vec!["api_key"]);
+        assert_eq!(
+            vault
+                .usage_secret(provider)
+                .unwrap()
+                .get("api_key")
+                .map(String::as_str),
+            Some("sk-test")
+        );
+        // The sealed file holds no plaintext, and usage ids are no MCP ids.
+        let sealed = std::fs::read_to_string(vault.path()).unwrap();
+        assert!(!sealed.contains("sk-test"));
+        let snapshot = vault.snapshot().unwrap();
+        assert!(snapshot.oauth(&format!("usage:{provider}")).is_none());
+        assert!(snapshot.credential(&format!("usage:{provider}")).is_none());
+        assert!(snapshot.credential("srv").is_some());
+        assert!(
+            snapshot
+                .fingerprints(&std::collections::BTreeSet::from([format!(
+                    "usage:{provider}"
+                )]))
+                .values()
+                .all(|print| print.is_null())
+        );
+        // A blank value drops its field; the last one gone drops the entry.
+        vault
+            .put_usage_secret(
+                provider,
+                &BTreeMap::from([("api_key".to_string(), String::new())]),
+            )
+            .unwrap();
+        assert!(vault.usage_secret_fields(provider).is_empty());
+        vault
+            .put_usage_secret(
+                provider,
+                &BTreeMap::from([("api_key".to_string(), "k".to_string())]),
+            )
+            .unwrap();
+        assert!(vault.remove_usage_secret(provider).unwrap());
+        assert!(!vault.remove_usage_secret(provider).unwrap());
+        assert!(
+            vault.credential("srv").is_some(),
+            "MCP entries are untouched"
+        );
     }
 }

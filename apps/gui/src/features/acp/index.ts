@@ -16,12 +16,14 @@ export { AcpMcpPanel } from "./acp-mcp-panel";
 export { AcpSkillsPanel } from "./acp-skills-panel";
 export { AcpSessionBody, AcpSessionTabIcon, AcpSessionView } from "./acp-session-view";
 export { acpAgentStatus } from "./acp-transcript";
+export { AcpUsageStatusSegment } from "./acp-usage-status-segment";
 export { createAcpSession } from "./acp-api";
 export { reportAcpError, reportAcpSessionError } from "./acp-inspector";
 export {
   applyAcpEvent,
   bumpAcpRevision,
   cacheAcpSessionDetail,
+  ensureAcpAccountUsageLoaded,
   ensureAcpLoaded,
   loadAcpSessionDetail,
   openAcpHarnessesTab,

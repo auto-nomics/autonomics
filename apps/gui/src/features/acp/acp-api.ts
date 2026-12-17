@@ -30,6 +30,10 @@ import type {
   SkillInstallSource,
   SkillProviderView,
   UpdateSessionRequest,
+  AccountUsageState,
+  SaveUsageCredentialFields,
+  UpdateUsagePreferencesRequest,
+  UsageProviderId,
 } from "./acp-types";
 
 export function fetchAcpPresets(): Promise<HarnessPreset[]> {
@@ -319,4 +323,37 @@ export function uninstallAcpSkill(req: {
   conflict_resolution?: "replace_unmodified" | "replace_and_discard_local" | "cancel";
 }): Promise<{ removed_paths: string[] }> {
   return gatewayRequest("POST", "/acp/skills/uninstall", req);
+}
+
+// ---------------------------------------------------------------------------
+// External Harness Account Usage
+// ---------------------------------------------------------------------------
+
+export function fetchAcpAccountUsage(): Promise<AccountUsageState> {
+  return gatewayRequest("GET", "/acp/usage");
+}
+
+/** Re-read one provider's quota (every enabled one when `provider` is unset). */
+export function refreshAcpAccountUsage(provider?: UsageProviderId): Promise<AccountUsageState> {
+  return gatewayRequest("POST", "/acp/usage/refresh", provider ? { provider, force: true } : {});
+}
+
+export function updateAcpUsagePreferences(
+  patch: UpdateUsagePreferencesRequest,
+): Promise<AccountUsageState> {
+  return gatewayRequest("PUT", "/acp/usage/preferences", patch);
+}
+
+/** Save optional credential fields; they are sealed in the vault on the host. */
+export function saveAcpUsageCredential(
+  provider: UsageProviderId,
+  fields: SaveUsageCredentialFields,
+): Promise<AccountUsageState> {
+  return gatewayRequest("PUT", `/acp/usage/credentials/${encodeURIComponent(provider)}`, {
+    fields,
+  });
+}
+
+export function clearAcpUsageCredential(provider: UsageProviderId): Promise<AccountUsageState> {
+  return gatewayRequest("DELETE", `/acp/usage/credentials/${encodeURIComponent(provider)}`);
 }

@@ -2,6 +2,7 @@ import { EditorState, Prec, type Extension } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { convertChineseBracketsInText, isInsideSourceCode } from "../wikilink-suggest";
 import { insertLink, toggleInlineWrap } from "./editor-commands";
+import { computeListIndentTransaction } from "./list-indent";
 import type { EditingMode } from "./types";
 
 /**
@@ -55,7 +56,7 @@ function smartMarkdownEnter(view: EditorView): boolean {
   }
 
   // Ordered list
-  const orderedMatch = /^(\s*)(\d+)(\.\s+)(.*)$/.exec(text);
+  const orderedMatch = /^(\s*)(\d+)([.)]\s+)(.*)$/.exec(text);
   if (orderedMatch && cursorCol >= orderedMatch[1].length + orderedMatch[2].length + orderedMatch[3].length) {
     if (!orderedMatch[4].trim() && cursorCol === text.length) {
       view.dispatch({ changes: { from: line.from, to: line.to, insert: "" } });
@@ -92,34 +93,8 @@ function smartMarkdownEnter(view: EditorView): boolean {
 
 /** Tab / Shift+Tab indents or outdents list items seamlessly. */
 function smartIndentList(view: EditorView, outdent: boolean): boolean {
-  const { from, to } = view.state.selection.main;
-  const startLine = view.state.doc.lineAt(from);
-  const endLine = view.state.doc.lineAt(to);
-
-  const lines = [];
-  for (let n = startLine.number; n <= endLine.number; n++) {
-    lines.push(view.state.doc.line(n));
-  }
-  const isList = lines.some((line) => /^\s*(?:[-*+]|\d+\.)\s/.test(line.text));
-  if (!isList) {
-    if (outdent) return false;
-    view.dispatch({
-      changes: { from, to, insert: "  " },
-      selection: { anchor: from + 2 },
-    });
-    return true;
-  }
-
-  const changes: Array<{ from: number; to: number; insert: string }> = [];
-  for (const line of lines) {
-    if (outdent) {
-      const m = /^ {1,2}|\t/.exec(line.text);
-      if (m) changes.push({ from: line.from, to: line.from + m[0].length, insert: "" });
-    } else {
-      changes.push({ from: line.from, to: line.from, insert: "  " });
-    }
-  }
-  if (changes.length > 0) view.dispatch({ changes });
+  const tr = computeListIndentTransaction(view.state, outdent);
+  if (tr) view.dispatch(tr);
   return true;
 }
 
@@ -247,6 +222,22 @@ export function wikiKeymapExtension(callbacks: {
         },
       }),
     ),
+    Prec.highest(
+      keymap.of([
+        {
+          key: "Tab",
+          preventDefault: true,
+          run(view) {
+            if (callbacks.isPopupOpen()) return false;
+            return smartIndentList(view, false);
+          },
+          shift(view) {
+            if (callbacks.isPopupOpen()) return false;
+            return smartIndentList(view, true);
+          },
+        },
+      ]),
+    ),
     Prec.high(
       keymap.of([
         {
@@ -254,19 +245,6 @@ export function wikiKeymapExtension(callbacks: {
           run(view) {
             if (callbacks.isPopupOpen()) return false;
             return smartMarkdownEnter(view);
-          },
-        },
-        {
-          key: "Tab",
-          run(view) {
-            if (callbacks.isPopupOpen()) return false;
-            return smartIndentList(view, false);
-          },
-        },
-        {
-          key: "Shift-Tab",
-          run(view) {
-            return smartIndentList(view, true);
           },
         },
         { key: "Mod-b", run: (view) => toggleInlineWrap(view, "**", "粗体") },

@@ -202,6 +202,8 @@ pub async fn run_daemon(
         .await;
     host.set_acp(acp_manager.clone());
     crate::hub::spawn_acp_event_bridge(hub.clone(), acp_manager.clone());
+    // Poll external harness account quotas until the daemon stops.
+    acp_manager.start_usage_monitor(shutdown.clone());
     let state = GatewayState {
         hub: hub.clone(),
         contexts: contexts.clone(),

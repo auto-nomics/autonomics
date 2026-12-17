@@ -4,8 +4,8 @@ use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityRequirement
 use utoipa::{Modify, OpenApi};
 
 use super::{
-    acp as acp_routes, agents, config, context, events, hydration, lifecycle, model_config,
-    settings, storage,
+    acp as acp_routes, acp_usage as acp_usage_routes, agents, config, context, events, hydration,
+    lifecycle, model_config, settings, storage,
 };
 use crate::proto::*;
 
@@ -81,6 +81,11 @@ use crate::proto::*;
         acp_routes::set_config_option,
         acp_routes::set_mode,
         acp_routes::set_model,
+        acp_usage_routes::get_usage,
+        acp_usage_routes::refresh_usage,
+        acp_usage_routes::update_preferences,
+        acp_usage_routes::save_credential,
+        acp_usage_routes::clear_credential,
     ),
     components(schemas(
         GatewayStatus,
@@ -147,6 +152,24 @@ use crate::proto::*;
         acp::PermissionDecision,
         acp::QueuedPrompt,
         acp::UsageInfo,
+        acp::usage::UsageProviderId,
+        acp::usage::UsageStatus,
+        acp::usage::UsageFailureKind,
+        acp::usage::RateLimitWindow,
+        acp::usage::RateLimitBucket,
+        acp::usage::ExtraUsageInfo,
+        acp::usage::PrepaidBalance,
+        acp::usage::PrepaidBalanceEntry,
+        acp::usage::UsageMetadata,
+        acp::usage::ProviderUsageSnapshot,
+        acp::usage::UsagePercentageDisplay,
+        acp::usage::StatusBarUsageMode,
+        acp::usage::AccountUsagePreferences,
+        acp::usage::ProviderCredentialStatus,
+        acp::usage::AccountUsageState,
+        acp::usage::RefreshUsageRequest,
+        acp::usage::UpdateUsagePreferencesRequest,
+        acp::usage::SaveUsageCredentialRequest,
         acp::SessionStatus,
         acp::SessionSummary,
         acp::StoredSessionEvent,

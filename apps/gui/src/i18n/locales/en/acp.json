@@ -299,5 +299,67 @@
       "changed": "Changed",
       "removed": "Removed"
     }
+  },
+  "usage": {
+    "title": "Account usage",
+    "ariaLabel": "External harness account usage",
+    "empty": "Usage",
+    "away": "{{count}} account(s) not available",
+    "awayHint": "Sign in with the CLI named for an account to see its quota here. API keys can be added under Configure.",
+    "none": "No harness account found on this computer yet.",
+    "updatedAt": "Last refreshed {{value}}",
+    "never": "never",
+    "pin": "Show in status bar",
+    "unpin": "Remove from status bar",
+    "refresh": "Refresh usage",
+    "refreshOne": "Refresh {{provider}} usage",
+    "configure": {
+      "providers": "Providers",
+      "poll": "Refresh every",
+      "pollMinutes": "{{value}} min",
+      "geminiOauth": "Gemini CLI OAuth",
+      "geminiOauthHint": "Reads ~/.gemini/oauth_creds.json and refreshes its token when expired. Off by default.",
+      "credentials": "Optional credentials",
+      "site": "Site",
+      "savedFields": "Saved: {{fields}}",
+      "notSaved": "Not configured",
+      "kept": "saved — leave blank to keep",
+      "enter": "Not set",
+      "save": "Save",
+      "clear": "Clear",
+      "fields": {
+        "api_key": "API key",
+        "cookie": "Session cookie",
+        "group_id": "Group ID",
+        "workspace_id": "Workspace ID"
+      }
+    },
+    "track": "Track {{provider}}",
+    "extraUsage": "Extra usage",
+    "balance": "Balance",
+    "stale": "Showing the last reading — {{error}}",
+    "display": {
+      "used": "Used",
+      "remaining": "Left"
+    },
+    "mode": {
+      "compact": "Compact",
+      "verbose": "Detailed"
+    },
+    "providers": {
+      "claude": "Claude",
+      "codex": "Codex",
+      "gemini": "Gemini",
+      "antigravity": "Antigravity",
+      "copilot": "GitHub Copilot",
+      "cursor": "Cursor",
+      "opencode-go": "OpenCode Go",
+      "kimi": "Kimi Code",
+      "minimax": "MiniMax",
+      "deepseek": "DeepSeek",
+      "grok": "Grok",
+      "zcode": "GLM Coding Plan",
+      "muse": "Muse"
+    }
   }
 }

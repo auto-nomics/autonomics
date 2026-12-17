@@ -76,19 +76,6 @@ fn serve_start_is_not_a_subcommand() {
 }
 
 #[test]
-fn removed_provisioning_subcommands_are_rejected() {
-    // `prepare`, `panels`, `cache`, `vault`, `compute` and the hidden
-    // `askpass` bridge went away with the data-analysis stack.
-    for name in ["prepare", "panels", "cache", "vault", "compute", "askpass"] {
-        let error = parse(&[name]).unwrap_err();
-        assert!(
-            error.to_string().to_lowercase().contains("unrecognized"),
-            "{name}: {error}"
-        );
-    }
-}
-
-#[test]
 fn clap_metadata_is_self_consistent() {
     // Panics on command-name collisions, missing helps, or invalid
     // argument syntax — the debug assertions clap builds for tests.

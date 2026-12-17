@@ -21,7 +21,6 @@ import {
   Cpu,
   Shield,
   Square,
-  Layers,
 } from "lucide-react";
 import type { AgentModelInfo, ModelGroup, ModelRow } from "@/types";
 import { Button } from "@/components/ui/button";
@@ -32,18 +31,12 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-  Command,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@/components/ui/command";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { agentStatusTone, statusLabel } from "./agent";
+import { ModelPicker } from "./model-picker";
 
 /** Reasoning-effort ladder; mirrors `ReasoningEffort` in
  *  crates/agentik-types/src/reasoning.rs — every variant must appear.
@@ -141,6 +134,9 @@ export type AgentComposerProps = {
   onCancel: () => void;
   /** 压缩对话(POST /agents/{id}/compact)——composer 内的 Archive 图标。 */
   onCompact: () => void;
+  /** Group catalog rows under collapsible provider headers. Defaults to true
+   *  for internal agents; external sessions with a flat list pass false. */
+  groupModelsByProvider?: boolean;
   /** Show the reasoning-effort pill. Off for backends with no effort ladder. */
   showEffort?: boolean;
   /** Custom effort choices for backends that advertise their own ladder
@@ -311,84 +307,17 @@ export function AgentComposer(props: AgentComposerProps) {
   }, [modelPickerOpen, effortPickerOpen, wikiOpen]);
 
   const modelPickerBody = (
-    <Command
-      loop
-      onKeyDown={(event) => {
-        if (event.key === "Escape") {
-          event.stopPropagation();
-          setModelPickerOpen(false);
-        }
-      }}
-    >
-      <div className="flex h-10 items-center gap-1.5 border-b px-2 md:h-9 md:px-1.5">
-        <Cpu className="size-3.5 shrink-0 text-muted-foreground" />
-        <div className="min-w-0 flex-1 [&>div]:p-0">
-          <CommandInput autoFocus={!isMobile} placeholder={t("modelPicker.placeholder")} />
-        </div>
-      </div>
-      <CommandList className="max-h-[55dvh] md:max-h-64">
-        {modelPickerError ? (
-          <div className="p-4 text-xs text-destructive">{t("modelPicker.loadFailed", { error: modelPickerError })}</div>
-        ) : (
-          <>
-            {!props.modelCatalog.length && (
-              <div className="p-4 text-center text-sm text-muted-foreground">
-                {t("modelPicker.empty")}
-              </div>
-            )}
-            {props.modelGroups.length > 0 && <CommandGroup heading={t("modelPicker.groupsLabel")}>
-              {props.modelGroups.map((group) => {
-                const spec = `group:${group.id}`;
-                const active = group.name === props.modelInfo?.group;
-                return (
-                  <CommandItem
-                    key={spec}
-                    value={`${t("modelPicker.groupsLabel")} ${group.name}`}
-                    data-checked={active ? "true" : undefined}
-                    data-model-option={spec}
-                    className="py-2.5 md:py-1.5"
-                    onSelect={() => {
-                      setModelPickerOpen(false);
-                      if (!active) void props.onChangeModel(activeAgent, spec);
-                    }}
-                  >
-                    <Layers className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="min-w-0 flex-1 truncate">{group.name}</span>
-                    <span className="shrink-0 pl-2 text-xs text-muted-foreground">
-                      {t("modelGroup.groupMembers", { count: group.members.length })}
-                    </span>
-                  </CommandItem>
-                );
-              })}
-            </CommandGroup>}
-            <CommandGroup>
-              {props.modelCatalog.map((model) => {
-                const spec = `${model.provider_name}:${model.model_name}`;
-                const active = spec === props.currentModelSpec;
-                return (
-                  <CommandItem
-                    key={spec}
-                    value={`${model.model_name} ${model.provider_name}`}
-                    data-model-option={spec}
-                    data-checked={active ? "true" : undefined}
-                    className="py-2.5 md:py-1.5"
-                    onSelect={() => {
-                      setModelPickerOpen(false);
-                      if (!active) void props.onChangeModel(activeAgent, spec);
-                    }}
-                  >
-                    <span className="min-w-0 flex-1 truncate">{model.model_name}</span>
-                    <span className="shrink-0 pl-2 text-xs text-muted-foreground">
-                      {model.provider_name}
-                    </span>
-                  </CommandItem>
-                );
-              })}
-            </CommandGroup>
-          </>
-        )}
-      </CommandList>
-    </Command>
+    <ModelPicker
+      modelCatalog={props.modelCatalog}
+      modelGroups={props.modelGroups}
+      modelInfo={props.modelInfo}
+      currentModelSpec={props.currentModelSpec}
+      error={modelPickerError}
+      autoFocus={!isMobile}
+      groupByProvider={props.groupModelsByProvider !== false}
+      onSelect={(spec) => void props.onChangeModel(activeAgent, spec)}
+      onClose={() => setModelPickerOpen(false)}
+    />
   );
 
   const effortPickerBody = props.agentEffort === null ? (
@@ -435,7 +364,7 @@ export function AgentComposer(props: AgentComposerProps) {
             <SheetHeader className="px-4 pb-2 pt-3">
               <SheetTitle className="text-sm">{t("composer.switchModel")}</SheetTitle>
             </SheetHeader>
-            {modelPickerBody}
+            {modelPickerOpen && modelPickerBody}
           </SheetContent>
         </Sheet>
       ) : modelPickerOpen && (

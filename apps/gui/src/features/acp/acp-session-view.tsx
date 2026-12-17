@@ -220,6 +220,7 @@ export function AcpSessionBody({
       currentModelSpec={currentModelName ? `${ACP_MODEL_SPEC}:${currentModelName}` : null}
       modelCatalog={models ? models.choices.map((choice) => toModelRow(choice.name)) : []}
       modelGroups={[]}
+      groupModelsByProvider={false}
       onLoadModelCatalog={async () => {
         if (models || (detail.live && detail.status !== "starting")) return;
         try {

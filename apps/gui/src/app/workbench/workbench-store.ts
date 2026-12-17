@@ -1,6 +1,6 @@
 /**
  * Workbench layout store: editor groups/tabs and the bottom panel. Every
- * workspace (agent chat, wiki, bibliography, VFS, ACP, config) is an editor
+ * workspace (agent chat, wiki, bibliography, ACP, config) is an editor
  * tab and independently manages its own sidebar on demand.
  *
  * Module-level external store in the theme.ts pattern: plain state, a
@@ -53,9 +53,6 @@ const PANEL_HEIGHT_DEFAULT = 30;
 function clampPercent(value: number, min: number, max: number, fallback: number) {
   return Number.isFinite(value) && value >= min && value <= max ? value : fallback;
 }
-
-/** Editor kinds removed with the analysis capability. */
-const RETIRED_KINDS = new Set(["canvas", "flow", "hpc-compute", "hpc-jobs", "plugin-projects", "plugin-manager", "plugin-dev", "projects", "canvases"]);
 
 /** A wiki editor's per-instance state (history stack + cursor + mode). */
 export type WikiEntryEditorState = {
@@ -181,14 +178,6 @@ function reviveState(raw: unknown): WorkbenchState | null {
     lastContextEditorId: typeof source.lastContextEditorId === "string" ? source.lastContextEditorId : null,
     splitRatio: clampPercent(source.splitRatio ?? NaN, 25, 75, 50),
   };
-  // Editors of retired kinds (analysis) may still be present in a saved
-  // layout; drop them instead of rendering tab bodies that no longer exist.
-  for (const [groupId, group] of allGroups(state.groups)) {
-    const editors = group.editors.filter(editor => !RETIRED_KINDS.has(editor.kind));
-    if (editors.length === group.editors.length) continue;
-    const activeId = editors.some(editor => editor.id === group.activeId) ? group.activeId : editors[0]?.id ?? null;
-    state.groups = putGroup(state.groups, groupId, { editors, activeId });
-  }
   const ids = new Set(allGroups(state.groups).map(([id]) => id));
   state.editorLayout = validLayout(source.editorLayout, ids) ? source.editorLayout : [...ids].slice(1).reduce<EditorLayout>((layout, id) => ({ axis: "horizontal", ratio: state.splitRatio, first: layout, second: { group: id } }), { group: "main" });
   if (!getGroup(state.groups, state.groups.active)) state.groups.active = "main";
@@ -272,6 +261,20 @@ export function getWorkbenchState(): WorkbenchState {
 
 export function useWorkbenchState(): WorkbenchState {
   return useSyncExternalStore(subscribeWorkbench, getWorkbenchState);
+}
+
+/** Drop restored tabs whose editor kind is no longer registered. */
+export function pruneUnknownEditors(): void {
+  let groups = state.groups;
+  let changed = false;
+  for (const [groupId, group] of allGroups(groups)) {
+    const editors = group.editors.filter(editor => Boolean(editorKind(editor.kind)));
+    if (editors.length === group.editors.length) continue;
+    changed = true;
+    const activeId = editors.some(editor => editor.id === group.activeId) ? group.activeId : editors[0]?.id ?? null;
+    groups = putGroup(groups, groupId, { editors, activeId });
+  }
+  if (changed) commit({ ...state, groups });
 }
 
 export function allGroups(groups: WorkbenchState["groups"]): Array<[GroupId, EditorGroup]> {

@@ -415,13 +415,6 @@ impl TursoWikiStorage {
     }
 
     pub async fn task_board(&self) -> Result<crate::task_board::TaskBoard> {
-        let conn = self.locked().await;
-        conn.execute_batch(crate::task_board::SCHEMA).await?;
-        for migration in crate::task_board::MIGRATIONS {
-            // Fails only when the column already exists.
-            let _ = conn.execute(migration, ()).await;
-        }
-        drop(conn);
         Ok(crate::task_board::TaskBoard(self.conn.clone()))
     }
 
@@ -1665,6 +1658,9 @@ impl WikiSearchStorage for TursoWikiStorage {
 /// 执行,理由见 [`TursoWikiStorage::open`]。
 async fn init_schema_on(conn: &Connection) -> Result<()> {
     conn.execute_batch(SCHEMA_SQL).await?;
+    // Create task-board tables before any `pragma_table_info` read so new
+    // tables propagate to subsequent connections (including `:memory:`).
+    conn.execute_batch(crate::task_board::SCHEMA).await?;
     let mut columns = conn
         .query(
             "SELECT name FROM pragma_table_info('entries') WHERE name = 'deleted_at'",
@@ -1672,6 +1668,7 @@ async fn init_schema_on(conn: &Connection) -> Result<()> {
         )
         .await?;
     let has_deleted_at = columns.next().await?.is_some();
+    while columns.next().await?.is_some() {}
     drop(columns);
     if !has_deleted_at {
         conn.execute_batch("ALTER TABLE entries ADD COLUMN deleted_at INTEGER;")
@@ -1706,11 +1703,13 @@ async fn init_schema_on(conn: &Connection) -> Result<()> {
             )
             .await?;
         let exists = columns.next().await?.is_some();
+        while columns.next().await?.is_some() {}
         drop(columns);
         if !exists {
             conn.execute_batch(ddl).await?;
         }
     }
+    crate::task_board::migrate_schema(conn).await?;
     migrate_attachment_cells(conn).await?;
     migrate_wiki_uri_links(conn).await
 }

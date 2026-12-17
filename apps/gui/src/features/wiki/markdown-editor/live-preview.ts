@@ -9,6 +9,12 @@ import {
 import { Decoration, EditorView, type DecorationSet } from "@codemirror/view";
 import { CITATION_GROUP, createCitationNumbering } from "../citations";
 import {
+  measureIndentCols,
+  parseListLine,
+  pushListStack,
+  type ListStackEntry,
+} from "./list-indent";
+import {
   BulletWidget,
   CheckboxWidget,
   CitationWidget,
@@ -99,9 +105,9 @@ const ATX_HEADING_RE = /^( {0,3})(#{1,6})([ \t]+)(.*)$/;
 const SETEXT_UNDERLINE_RE = /^ {0,3}(=+|-+)[ \t]*$/;
 const HR_RE = /^ {0,3}(?:(\*[ \t]*){3,}|(-[ \t]*){3,}|(_[ \t]*){3,})$/;
 const BLOCKQUOTE_RE = /^( {0,3}> ?)/;
-const TASK_LIST_RE = /^(\s*)([-*+])(\s+)(\[([ xX])\])(\s+)/;
-const BULLET_LIST_RE = /^(\s*)([-*+])(\s+)/;
-const ORDERED_LIST_RE = /^(\s*)(\d+\.)(\s+)/;
+const TASK_LIST_RE = /^([ \t]*)([-*+])([ \t]+)(\[([ xX])\])([ \t]+)/;
+const BULLET_LIST_RE = /^([ \t]*)([-*+])([ \t]+)/;
+const ORDERED_LIST_RE = /^([ \t]*)(\d+[.)])([ \t]+)/;
 const UPLOAD_MARKER_RE = /^<!--wiki-image-upload:([0-9a-f-]{36})-->[ \t]*$/i;
 
 const SINGLE_LINE_DISPLAY_DOLLAR_RE = /^ {0,3}\$\$(.+?)\$\$[ \t]*$/;
@@ -398,8 +404,16 @@ function buildLivePreviewDecorations(state: EditorState): DecorationSet {
   }
 
   // ── Pass 2: Line-level & inline syntax ──────────────────────────────
+  const listStack: ListStackEntry[] = [];
   for (let lineNo = 1; lineNo <= doc.lines; lineNo++) {
-    if (skipLine.has(lineNo)) continue;
+    if (skipLine.has(lineNo)) {
+      const skippedText = doc.line(lineNo).text;
+      const skippedIndent = measureIndentCols(/^[ \t]*/.exec(skippedText)?.[0] ?? "");
+      if (skippedIndent === 0 || (listStack.length > 0 && skippedIndent < listStack[0].contentCol)) {
+        listStack.length = 0;
+      }
+      continue;
+    }
     const line = doc.line(lineNo);
     const text = line.text;
     const lineFrom = line.from;
@@ -407,6 +421,7 @@ function buildLivePreviewDecorations(state: EditorState): DecorationSet {
 
     // Horizontal rule
     if (HR_RE.test(text)) {
+      listStack.length = 0;
       if (!selectionTouches(state, lineFrom, lineTo)) {
         if (replaced.add(lineFrom, lineTo)) {
           decos.push(Decoration.replace({ widget: new HrWidget(lineFrom) }).range(lineFrom, lineTo));
@@ -417,9 +432,40 @@ function buildLivePreviewDecorations(state: EditorState): DecorationSet {
       continue;
     }
 
+    const applyListLine = (lineClass: string): { depth: number; indentLen: number } => {
+      const parsed = parseListLine(text);
+      if (!parsed) {
+        decos.push(Decoration.line({ class: lineClass }).range(lineFrom));
+        return { depth: 0, indentLen: 0 };
+      }
+      const hadPrior = listStack.length > 0;
+      const structuralDepth = pushListStack(listStack, parsed);
+      const depth =
+        structuralDepth > 0
+          ? structuralDepth
+          : parsed.indentCols > 0 && !hadPrior
+            ? Math.max(1, Math.floor(parsed.indentCols / 2))
+            : 0;
+      decos.push(
+        Decoration.line({
+          class: lineClass,
+          attributes:
+            depth > 0
+              ? { "data-list-depth": String(depth), style: `--cm-list-depth: ${depth}` }
+              : undefined,
+        }).range(lineFrom),
+      );
+      const indentLen = parsed.indentRaw.length;
+      if (depth > 0 && indentLen > 0 && replaced.add(lineFrom, lineFrom + indentLen)) {
+        decos.push(Decoration.replace({}).range(lineFrom, lineFrom + indentLen));
+      }
+      return { depth, indentLen };
+    };
+
     // ATX Heading (# .. ######)
     const headingMatch = ATX_HEADING_RE.exec(text);
     if (headingMatch) {
+      listStack.length = 0;
       const level = headingMatch[2].length;
       const markerFrom = lineFrom + headingMatch[1].length;
       const markerTo = markerFrom + headingMatch[2].length + headingMatch[3].length;
@@ -437,6 +483,7 @@ function buildLivePreviewDecorations(state: EditorState): DecorationSet {
         decos.push(Decoration.mark({ class: "cm-md-marker" }).range(markerFrom, markerTo));
       }
     } else if (BLOCKQUOTE_RE.test(text)) {
+      listStack.length = 0;
       const qMatch = BLOCKQUOTE_RE.exec(text)!;
       const markerTo = lineFrom + qMatch[1].length;
       decos.push(Decoration.line({ class: "cm-md-blockquote" }).range(lineFrom));
@@ -450,15 +497,12 @@ function buildLivePreviewDecorations(state: EditorState): DecorationSet {
     } else if (TASK_LIST_RE.test(text)) {
       const tMatch = TASK_LIST_RE.exec(text)!;
       const checked = tMatch[5].toLowerCase() === "x";
-      const indentLen = tMatch[1].length;
+      const { indentLen } = applyListLine(
+        checked ? "cm-md-list-line cm-md-task-done" : "cm-md-list-line",
+      );
       const markerFrom = lineFrom + indentLen;
       const bracketFrom = markerFrom + tMatch[2].length + tMatch[3].length;
       const bracketTo = bracketFrom + tMatch[4].length;
-      decos.push(
-        Decoration.line({
-          class: checked ? "cm-md-list-line cm-md-task-done" : "cm-md-list-line",
-        }).range(lineFrom),
-      );
       if (!selectionTouches(state, markerFrom, bracketTo)) {
         if (replaced.add(markerFrom, bracketTo)) {
           decos.push(
@@ -472,22 +516,27 @@ function buildLivePreviewDecorations(state: EditorState): DecorationSet {
       }
     } else if (BULLET_LIST_RE.test(text)) {
       const bMatch = BULLET_LIST_RE.exec(text)!;
-      const bulletFrom = lineFrom + bMatch[1].length;
+      const { depth, indentLen } = applyListLine("cm-md-list-line");
+      const bulletFrom = lineFrom + indentLen;
       const bulletTo = bulletFrom + bMatch[2].length;
-      decos.push(Decoration.line({ class: "cm-md-list-line" }).range(lineFrom));
       if (!selectionTouches(state, bulletFrom, bulletTo + bMatch[3].length)) {
         if (replaced.add(bulletFrom, bulletTo)) {
-          decos.push(Decoration.replace({ widget: new BulletWidget() }).range(bulletFrom, bulletTo));
+          decos.push(Decoration.replace({ widget: new BulletWidget(depth) }).range(bulletFrom, bulletTo));
         }
       } else {
         decos.push(Decoration.mark({ class: "cm-md-marker" }).range(bulletFrom, bulletTo));
       }
     } else if (ORDERED_LIST_RE.test(text)) {
       const oMatch = ORDERED_LIST_RE.exec(text)!;
-      const numFrom = lineFrom + oMatch[1].length;
+      const { indentLen } = applyListLine("cm-md-list-line");
+      const numFrom = lineFrom + indentLen;
       const numTo = numFrom + oMatch[2].length;
-      decos.push(Decoration.line({ class: "cm-md-list-line" }).range(lineFrom));
       decos.push(Decoration.mark({ class: "cm-md-list-marker" }).range(numFrom, numTo));
+    } else if (text.trim().length > 0) {
+      const leadingCols = measureIndentCols(/^[ \t]*/.exec(text)?.[0] ?? "");
+      if (leadingCols === 0 || (listStack.length > 0 && leadingCols < listStack[0].contentCol)) {
+        listStack.length = 0;
+      }
     }
 
     // Inline code spans (protect contents from all other inline rules)

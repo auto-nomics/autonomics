@@ -68,6 +68,7 @@ import {
   openEditor,
   openWikiEntryEditor,
   patchEditorState,
+  pruneUnknownEditors,
   useWorkbenchState,
   type WikiEntryEditorState,
 } from "./workbench-store";
@@ -713,4 +714,6 @@ export function registerWorkbenchEditorKinds(): void {
     body: AcpSessionEditorBody,
     mount: "keep-alive",
   });
+
+  pruneUnknownEditors();
 }

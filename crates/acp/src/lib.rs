@@ -20,6 +20,7 @@ pub mod registry;
 pub mod skills;
 pub mod storage;
 pub mod types;
+pub mod usage;
 pub mod version;
 
 pub use error::{AcpError, Result};

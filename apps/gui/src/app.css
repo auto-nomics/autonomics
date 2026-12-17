@@ -1033,7 +1033,7 @@ body {
   color: var(--muted-foreground);
 }
 .wiki-md-editor .cm-md-list-line {
-  padding-left: 0.4em !important;
+  padding-left: calc(0.4em + var(--cm-list-depth, 0) * 1.5em) !important;
 }
 .wiki-md-editor .cm-md-bullet {
   display: inline-block;
@@ -1041,6 +1041,12 @@ body {
   text-align: center;
   color: var(--muted-foreground);
   font-weight: 700;
+}
+.wiki-md-editor .cm-md-bullet[data-depth="1"] {
+  font-weight: 500;
+}
+.wiki-md-editor .cm-md-bullet[data-depth="2"] {
+  font-size: 0.85em;
 }
 .wiki-md-editor .cm-md-list-marker {
   color: var(--muted-foreground);

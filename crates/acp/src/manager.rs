@@ -70,6 +70,7 @@ use crate::types::{
     SessionModesState, SessionStatus, SessionSummary, ToolCallDigest, TurnOutcome, TurnProgress,
     UpdateSessionRequest, UsageInfo,
 };
+use crate::usage::AccountUsageMonitor;
 use crate::version::VersionCache;
 
 const EVENT_CHANNEL_CAPACITY: usize = 1024;
@@ -235,6 +236,8 @@ pub struct AcpManager {
     live: RwLock<HashMap<String, Arc<LiveSession>>>,
     starting: std::sync::Mutex<HashMap<String, watch::Receiver<Option<Result<()>>>>>,
     events: broadcast::Sender<AcpGatewayEvent>,
+    /// Account quota of the external harnesses on this machine.
+    usage_monitor: Arc<AccountUsageMonitor>,
 }
 
 impl AcpManager {
@@ -286,6 +289,16 @@ impl AcpManager {
         }
 
         let (events, _) = broadcast::channel(EVENT_CHANNEL_CAPACITY);
+        let usage_events = events.clone();
+        let usage_monitor = AccountUsageMonitor::new(
+            Arc::clone(&storage),
+            Arc::clone(host_mcp.vault()),
+            home_dir.clone(),
+            move |state| {
+                let _ = usage_events.send(AcpGatewayEvent::AccountUsageUpdated { state });
+            },
+        )?;
+        usage_monitor.load().await?;
         Ok(Arc::new(Self {
             storage,
             registry: AcpRegistryClient::default(),
@@ -299,6 +312,7 @@ impl AcpManager {
             live: RwLock::new(HashMap::new()),
             starting: std::sync::Mutex::new(HashMap::new()),
             events,
+            usage_monitor,
         }))
     }
 
@@ -330,6 +344,81 @@ impl AcpManager {
     /// Broadcast a `McpServersChanged` event to SSE subscribers.
     pub fn emit_mcp_servers_changed(&self) {
         self.emit(AcpGatewayEvent::McpServersChanged);
+    }
+
+    /// Account quota monitor for the external harnesses on this machine.
+    /// It reads nothing until [`AcpManager::start_usage_monitor`].
+    pub fn usage_monitor(&self) -> &Arc<AccountUsageMonitor> {
+        &self.usage_monitor
+    }
+
+    /// Begin polling account usage until `shutdown` fires.
+    pub fn start_usage_monitor(&self, shutdown: CancellationToken) {
+        self.usage_monitor.start(shutdown);
+    }
+
+    /// Account usage as the status bar shows it.
+    pub fn account_usage_state(&self) -> crate::usage::AccountUsageState {
+        self.usage_monitor.state()
+    }
+
+    /// Re-read one provider's account usage (every enabled one when
+    /// `provider` is `None`).
+    pub async fn refresh_account_usage(
+        &self,
+        provider: Option<crate::usage::UsageProviderId>,
+        force: bool,
+    ) -> crate::usage::AccountUsageState {
+        self.usage_monitor.refresh(provider, force).await
+    }
+
+    pub async fn update_usage_preferences(
+        &self,
+        patch: crate::usage::UpdateUsagePreferencesRequest,
+    ) -> Result<crate::usage::AccountUsageState> {
+        self.usage_monitor.update_preferences(patch).await
+    }
+
+    /// Save optional credential fields for a provider. They are sealed in
+    /// the vault and never leave the daemon again.
+    pub async fn save_usage_credential(
+        &self,
+        provider: crate::usage::UsageProviderId,
+        fields: &BTreeMap<String, String>,
+    ) -> Result<crate::usage::AccountUsageState> {
+        self.usage_monitor.save_credential(provider, fields).await
+    }
+
+    pub async fn clear_usage_credential(
+        &self,
+        provider: crate::usage::UsageProviderId,
+    ) -> Result<crate::usage::AccountUsageState> {
+        self.usage_monitor.clear_credential(provider).await
+    }
+
+    /// A turn finished in `session_id`: that harness just spent quota, so
+    /// read its account again (without holding up the turn's bookkeeping).
+    fn refresh_usage_for_session(&self, session_id: &str) {
+        let storage = Arc::clone(&self.storage);
+        let monitor = Arc::clone(&self.usage_monitor);
+        let session_id = session_id.to_string();
+        tokio::spawn(async move {
+            let Some(session) = storage.get_session(&session_id).await.ok().flatten() else {
+                return;
+            };
+            let harness = storage
+                .get_harness(&session.harness_id)
+                .await
+                .ok()
+                .flatten();
+            let (preset, command) = match &harness {
+                Some(harness) => (harness.preset.as_deref(), harness.command.clone()),
+                None => (None, session.harness_name.clone()),
+            };
+            if let Some(provider) = crate::usage::UsageProviderId::from_harness(preset, &command) {
+                monitor.notify_harness_activity(provider);
+            }
+        });
     }
 
     /// Broadcast a `SkillsChanged` event to SSE subscribers.
@@ -1160,6 +1249,7 @@ impl AcpManager {
                 stop_reason,
                 error: error_msg.clone(),
             });
+            self.refresh_usage_for_session(&session_id);
 
             if let Some(queued_prompts) = queued_update {
                 self.emit(AcpGatewayEvent::QueueUpdated {

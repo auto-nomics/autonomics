@@ -8,6 +8,7 @@
 
 import { useSyncExternalStore } from "react";
 import {
+  fetchAcpAccountUsage,
   fetchAcpHarnesses,
   fetchAcpPresets,
   fetchAcpSession,
@@ -17,6 +18,7 @@ import {
 import type {
   AcpGatewayEvent,
   HarnessConfig,
+  AccountUsageState,
   HarnessPreset,
   SessionDetail,
   SessionSummary,
@@ -58,6 +60,8 @@ export type AcpStoreState = {
   streaming: Record<string, AcpStreamingBuffer>;
   localErrors: Record<string, AcpLocalError[]>;
   pendingPrompts: Record<string, AcpPendingPrompt[]>;
+  /** Quota of the external harness accounts on this machine; `null` until read. */
+  accountUsage: AccountUsageState | null;
 };
 
 let state: AcpStoreState = {
@@ -75,6 +79,7 @@ let state: AcpStoreState = {
   streaming: {},
   localErrors: {},
   pendingPrompts: {},
+  accountUsage: null,
 };
 
 let nextLocalErrorId = -1000;
@@ -395,6 +400,26 @@ export function bumpAcpRevision(): void {
 // Live SSE `acp` frame reducer
 // ---------------------------------------------------------------------------
 
+let accountUsageLoad: Promise<void> | null = null;
+
+/** Read the account usage state once; later changes arrive as SSE events. */
+export function ensureAcpAccountUsageLoaded(): void {
+  if (state.accountUsage || accountUsageLoad) return;
+  accountUsageLoad = fetchAcpAccountUsage()
+    .then((accountUsage) => {
+      emit({ accountUsage });
+    })
+    .catch(() => {})
+    .finally(() => {
+      accountUsageLoad = null;
+    });
+}
+
+/** Replace the account usage state with a fresher one (a REST answer). */
+export function setAcpAccountUsage(accountUsage: AccountUsageState): void {
+  emit({ accountUsage });
+}
+
 export function applyAcpEvent(event: AcpGatewayEvent): void {
   if (!event || typeof event !== "object" || !("kind" in event)) return;
 
@@ -714,6 +739,11 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
       return;
     case "skills_changed":
       emit({ skillsRevision: state.skillsRevision + 1 });
+      return;
+    case "account_usage_updated":
+      if (event.state && typeof event.state === "object") {
+        emit({ accountUsage: event.state });
+      }
       return;
   }
 }
