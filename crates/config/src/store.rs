@@ -1,12 +1,13 @@
 //! [`ConfigStore`] — the single persistent configuration source
-//! (`<state_dir>/config.db`, SQLite in WAL mode).
+//! (`<state_dir>/config.db`, a turso database in WAL mode).
 
+use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-use rusqlite::Connection;
-use serde_json::{Map, Value};
+use turso::{Connection, IntoParams, Row};
 
+use crate::db::{Db, DbHandle};
 use crate::secret::{SecretBox, is_sealed};
 use crate::sections::{self, Resolved, Section, SectionSpec, spec};
 use crate::{ConfigError, REDACTED, Result};
@@ -35,12 +36,13 @@ pub fn scope(namespace: &str, entity: &str, field: &str) -> String {
     }
 }
 
-/// The unified configuration store. Cheap to share behind an `Arc`; one
-/// connection behind a mutex, WAL + `busy_timeout` so the gateway daemon
-/// and the `autonomics config` CLI write the same file safely.
+/// The unified configuration store. Cheap to share behind an `Arc`; a
+/// background thread owns the database and serializes all access, with
+/// WAL + `busy_timeout` so the gateway daemon and the `autonomics config`
+/// CLI write the same file safely.
 pub struct ConfigStore {
-    conn: Mutex<Connection>,
-    secrets: Arc<SecretBox>,
+    db: Db,
+    pub(crate) secrets: Arc<SecretBox>,
 }
 
 impl std::fmt::Debug for ConfigStore {
@@ -106,104 +108,86 @@ impl ConfigStore {
     /// A handle over a connection opened elsewhere. `key_path` is `None`
     /// for an in-memory key.
     pub fn open_inner(db_path: &Path, key_path: Option<PathBuf>) -> Result<Self> {
-        let conn = Connection::open(db_path)?;
-        conn.busy_timeout(std::time::Duration::from_secs(5))?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "foreign_keys", "ON")?;
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS config_meta (
-                key             TEXT PRIMARY KEY,
-                value           TEXT NOT NULL
-            )",
-            (),
-        )?;
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS config_sections (
-                namespace       TEXT PRIMARY KEY,
-                schema_version  INTEGER NOT NULL,
-                payload_json    TEXT NOT NULL,
-                revision        INTEGER NOT NULL DEFAULT 1,
-                updated_at      INTEGER NOT NULL
-            )",
-            (),
-        )?;
+        let db = Db::spawn(db_path)?;
+        db.run(|handle| async move {
+            let conn = handle.connect().await?;
+            conn.execute_batch(
+                "CREATE TABLE IF NOT EXISTS config_meta (
+                    key             TEXT PRIMARY KEY,
+                    value           TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS config_sections (
+                    namespace       TEXT PRIMARY KEY,
+                    schema_version  INTEGER NOT NULL,
+                    payload_json    TEXT NOT NULL,
+                    revision        INTEGER NOT NULL DEFAULT 1,
+                    updated_at      INTEGER NOT NULL
+                );",
+            )
+            .await?;
+            Ok::<(), ConfigError>(())
+        })?;
 
         // A sealed value with no key to open it is a hard stop: quietly
         // minting a new key would make every stored secret unreadable.
         let secrets = match key_path {
-            Some(path) if !path.exists() && has_sealed_values(&conn)? => {
-                return Err(ConfigError::KeyMissing {
-                    key_path: path,
-                    db_path: db_path.to_path_buf(),
-                });
+            Some(path) if !path.exists() => {
+                let has_sealed = db.run(|handle| async move {
+                    let conn = handle.connect().await?;
+                    has_sealed_values(&conn).await
+                })?;
+                if has_sealed {
+                    return Err(ConfigError::KeyMissing {
+                        key_path: path,
+                        db_path: db_path.to_path_buf(),
+                    });
+                }
+                Arc::new(SecretBox::load_or_create(&path)?)
             }
             Some(path) => Arc::new(SecretBox::load_or_create(&path)?),
             None => Arc::new(SecretBox::ephemeral()),
         };
-        Ok(Self {
-            conn: Mutex::new(conn),
-            secrets,
-        })
+        Ok(Self { db, secrets })
     }
 
     pub fn secrets(&self) -> &SecretBox {
         &self.secrets
     }
 
-    /// Run `f` on the connection.
-    pub fn with_conn<T>(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Result<T> {
-        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        f(&conn).map_err(ConfigError::Db)
+    /// Run `f` on the database thread; `f` opens a connection for the job
+    /// and reports a raw turso error.
+    pub fn with_conn<T, F, Fut>(&self, f: F) -> Result<T>
+    where
+        F: FnOnce(DbHandle) -> Fut + Send + 'static,
+        Fut: Future<Output = std::result::Result<T, turso::Error>> + Send + 'static,
+        T: Send + 'static,
+    {
+        self.db
+            .run(|handle| async move { f(handle).await.map_err(ConfigError::Db) })
     }
 
-    /// Run `f` on the connection, where `f` itself reports a
+    /// Run `f` on the database thread, where `f` itself reports a
     /// [`ConfigError`]. `f` must not call back into this store.
-    pub fn with_conn_cfg<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
-        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        f(&conn)
+    pub fn with_conn_cfg<T, F, Fut>(&self, f: F) -> Result<T>
+    where
+        F: FnOnce(DbHandle) -> Fut + Send + 'static,
+        Fut: Future<Output = Result<T>> + Send + 'static,
+        T: Send + 'static,
+    {
+        self.db.run(f)
     }
 
-    /// Run `f` on the connection with write access (transactions), where
-    /// `f` itself reports a [`ConfigError`]. `f` must not call back into
-    /// this store.
-    pub fn with_conn_mut_cfg<T>(&self, f: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
-        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        f(&mut conn)
-    }
-
-    /// Run `f` on the connection where `f` has its own error type that
+    /// Run `f` on the database thread where `f` has its own error type that
     /// a [`ConfigError`] converts into.
-    pub fn with_conn_res<T, E>(
-        &self,
-        f: impl FnOnce(&Connection) -> std::result::Result<T, E>,
-    ) -> std::result::Result<T, E>
+    pub fn with_conn_res<T, E, F, Fut>(&self, f: F) -> std::result::Result<T, E>
     where
+        E: Send + 'static,
         ConfigError: Into<E>,
+        F: FnOnce(DbHandle) -> Fut + Send + 'static,
+        Fut: Future<Output = std::result::Result<T, E>> + Send + 'static,
+        T: Send + 'static,
     {
-        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        f(&conn)
-    }
-
-    /// Run `f` on the connection with write access (transactions), where
-    /// `f` has its own error type that a [`ConfigError`] converts into.
-    pub fn with_conn_mut_res<T, E>(
-        &self,
-        f: impl FnOnce(&mut Connection) -> std::result::Result<T, E>,
-    ) -> std::result::Result<T, E>
-    where
-        ConfigError: Into<E>,
-    {
-        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        f(&mut conn)
-    }
-
-    /// Run `f` on the connection with write access (transactions).
-    pub fn with_conn_mut<T>(
-        &self,
-        f: impl FnOnce(&mut Connection) -> rusqlite::Result<T>,
-    ) -> Result<T> {
-        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        f(&mut conn).map_err(ConfigError::Db)
+        self.db.run(f)
     }
 
     /// Seal a plaintext for storage under `scope`.
@@ -218,51 +202,63 @@ impl ConfigStore {
 
     /// The `config_meta` value under `key`.
     pub fn meta(&self, key: &str) -> Result<Option<String>> {
-        self.with_conn(|conn| {
-            Ok(conn
-                .query_row("SELECT value FROM config_meta WHERE key = ?1", [key], |r| {
-                    r.get::<_, String>(0)
-                })
-                .ok())
+        let key = key.to_string();
+        self.with_conn(move |handle| async move {
+            let conn = handle.connect().await?;
+            let row = query_one(
+                &conn,
+                "SELECT value FROM config_meta WHERE key = ?1",
+                (key,),
+            )
+            .await?;
+            Ok(row.and_then(|row| row.get::<String>(0).ok()))
         })
     }
 
-    fn set_meta(conn: &Connection, key: &str, value: &str) -> rusqlite::Result<()> {
+    async fn set_meta(conn: &Connection, key: &str, value: &str) -> turso::Result<()> {
         conn.execute(
             "INSERT OR REPLACE INTO config_meta (key, value) VALUES (?1, ?2)",
-            [key, value],
-        )?;
+            turso::params![key, value],
+        )
+        .await?;
         Ok(())
     }
 
     /// Seal every provider `api_key` that is still stored as plaintext, in
     /// one transaction. Idempotent; empty keys stay empty.
     pub fn migrate_plaintext_provider_keys(&self) -> Result<usize> {
-        self.with_conn_mut(|conn| {
-            if !table_exists(conn, "providers")? {
+        let secrets = Arc::clone(&self.secrets);
+        self.with_conn_cfg(move |handle| async move {
+            let mut conn = handle.connect().await?;
+            if !table_exists(&conn, "providers").await? {
                 return Ok(0);
             }
-            let plaintext: Vec<(String, String)> = conn
-                .prepare(
-                    "SELECT name, api_key FROM providers
-                     WHERE api_key <> '' AND api_key NOT LIKE 'enc:v1:%'",
-                )?
-                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-                .collect::<rusqlite::Result<_>>()?;
+            let rows = query_rows(
+                &conn,
+                "SELECT name, api_key FROM providers
+                 WHERE api_key <> '' AND api_key NOT LIKE 'enc:v1:%'",
+                (),
+            )
+            .await?;
+            let mut plaintext = Vec::with_capacity(rows.len());
+            for row in rows {
+                plaintext.push((row.get::<String>(0)?, row.get::<String>(1)?));
+            }
             if plaintext.is_empty() {
-                Self::set_meta(conn, PROVIDERS_ENCRYPTED_META, "1")?;
+                Self::set_meta(&conn, PROVIDERS_ENCRYPTED_META, "1").await?;
                 return Ok(0);
             }
-            let tx = conn.transaction()?;
+            let tx = conn.transaction().await?;
             for (name, key) in &plaintext {
-                let sealed = self.seal(&scope("providers", name, "api_key"), key);
+                let sealed = secrets.protect(&scope("providers", name, "api_key"), key);
                 tx.execute(
                     "UPDATE providers SET api_key = ?1 WHERE name = ?2",
-                    [sealed, name.to_string()],
-                )?;
+                    turso::params![sealed, name.as_str()],
+                )
+                .await?;
             }
-            Self::set_meta(&tx, PROVIDERS_ENCRYPTED_META, "1")?;
-            tx.commit()?;
+            Self::set_meta(&tx, PROVIDERS_ENCRYPTED_META, "1").await?;
+            tx.commit().await?;
             Ok(plaintext.len())
         })
     }
@@ -270,31 +266,30 @@ impl ConfigStore {
     /// Move the four display keys from the legacy `settings` table into
     /// `runtime.display`, without overwriting a value already there.
     pub fn migrate_legacy_display_settings(&self) -> Result<usize> {
-        self.with_conn_mut(|conn| {
-            if !table_exists(conn, "settings")? {
+        self.with_conn_cfg(|handle| async move {
+            let conn = handle.connect().await?;
+            if !table_exists(&conn, "settings").await? {
                 return Ok(0);
             }
-            let mut section = read_section(conn, "runtime.display")?;
+            let mut section = read_section(&conn, "runtime.display").await?;
             let mut moved = 0;
             for key in DISPLAY_KEYS {
                 if section.contains_key(key) {
                     continue;
                 }
-                let legacy: Option<String> = conn
-                    .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
-                        r.get::<_, String>(0)
-                    })
-                    .ok();
+                let legacy = query_one(&conn, "SELECT value FROM settings WHERE key = ?1", (key,))
+                    .await?
+                    .and_then(|row| row.get::<String>(0).ok());
                 if let Some(value) = legacy {
                     section.insert(
                         key.to_string(),
-                        Value::Bool(matches!(value.as_str(), "1" | "true")),
+                        serde_json::Value::Bool(matches!(value.as_str(), "1" | "true")),
                     );
                     moved += 1;
                 }
             }
             if moved > 0 {
-                write_section(conn, "runtime.display", &section)?;
+                write_section(&conn, "runtime.display", &section).await?;
             }
             Ok(moved)
         })
@@ -304,14 +299,22 @@ impl ConfigStore {
 
     /// The fields explicitly stored for `namespace`, secrets opened.
     /// Empty when the section was never written.
-    pub fn section(&self, namespace: &str) -> Result<Map<String, Value>> {
+    pub fn section(&self, namespace: &str) -> Result<serde_json::Map<String, serde_json::Value>> {
         let s = spec(namespace)?;
-        let raw = self.with_conn(|conn| read_section(conn, namespace))?;
+        let namespace = namespace.to_string();
+        let raw = self.with_conn(move |handle| async move {
+            let conn = handle.connect().await?;
+            read_section(&conn, &namespace).await
+        })?;
         open_section(self.secrets(), s, raw)
     }
 
     /// Resolve `namespace` against the database, the environment and `cli`.
-    pub fn resolve(&self, namespace: &str, cli: Option<&Map<String, Value>>) -> Result<Resolved> {
+    pub fn resolve(
+        &self,
+        namespace: &str,
+        cli: Option<&serde_json::Map<String, serde_json::Value>>,
+    ) -> Result<Resolved> {
         resolve_namespace(namespace, Some(&self.section(namespace)?), cli)
     }
 
@@ -335,7 +338,7 @@ impl ConfigStore {
         &self,
         namespace: &str,
         field: &str,
-        value: Value,
+        value: serde_json::Value,
     ) -> Result<Option<&'static str>> {
         let s = spec(namespace)?;
         let f = s
@@ -354,14 +357,20 @@ impl ConfigStore {
                 }
             )));
         }
-        self.with_conn_mut_cfg(|conn| {
-            let mut section = read_section(conn, namespace)?;
-            section.insert(field.to_string(), value.clone());
-            validate_namespace(namespace, &section)?;
-            let sealed = seal_section(self.secrets(), s, &section);
-            write_section(conn, namespace, &sealed).map_err(ConfigError::Db)
+        let override_env = s.overriding_env(field);
+        let namespace = namespace.to_string();
+        let field = field.to_string();
+        let secrets = Arc::clone(&self.secrets);
+        self.with_conn_cfg(move |handle| async move {
+            let conn = handle.connect().await?;
+            let mut section = read_section(&conn, &namespace).await?;
+            section.insert(field, value);
+            validate_namespace(&namespace, &section)?;
+            let sealed = seal_section(&secrets, s, &section);
+            write_section(&conn, &namespace, &sealed).await?;
+            Ok(())
         })?;
-        Ok(s.overriding_env(field))
+        Ok(override_env)
     }
 
     /// Remove a stored field so the environment or the default applies.
@@ -373,75 +382,125 @@ impl ConfigStore {
                 field.to_string(),
             ));
         }
-        self.with_conn_mut_cfg(|conn| {
-            let mut section = read_section(conn, namespace)?;
-            let removed = section.remove(field).is_some();
+        let namespace = namespace.to_string();
+        let field = field.to_string();
+        self.with_conn_cfg(move |handle| async move {
+            let conn = handle.connect().await?;
+            let mut section = read_section(&conn, &namespace).await?;
+            let removed = section.remove(&field).is_some();
             if removed {
-                write_section(conn, namespace, &section)?;
+                write_section(&conn, &namespace, &section).await?;
             }
             Ok(removed)
         })
     }
 
     /// Replace a whole section after validating it.
-    pub fn put_section(&self, namespace: &str, values: &Map<String, Value>) -> Result<()> {
+    pub fn put_section(
+        &self,
+        namespace: &str,
+        values: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<()> {
         validate_namespace(namespace, values)?;
         let s = spec(namespace)?;
         let sealed = seal_section(self.secrets(), s, values);
-        self.with_conn_mut_cfg(|conn| {
-            write_section(conn, namespace, &sealed).map_err(ConfigError::Db)
+        let namespace = namespace.to_string();
+        self.with_conn_cfg(move |handle| async move {
+            let conn = handle.connect().await?;
+            write_section(&conn, &namespace, &sealed).await?;
+            Ok(())
         })
     }
 }
 
-pub(crate) fn table_exists(conn: &Connection, name: &str) -> rusqlite::Result<bool> {
-    Ok(conn.query_row(
-        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
-        [name],
-        |r| r.get::<_, i64>(0),
-    )? != 0)
+/// The first row of `sql`, after stepping the whole result set to
+/// completion (a turso cursor holds the connection until it is finished).
+pub(crate) async fn query_rows(
+    conn: &Connection,
+    sql: &str,
+    params: impl IntoParams,
+) -> turso::Result<Vec<Row>> {
+    let mut rows = conn.query(sql, params).await?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next().await? {
+        out.push(row);
+    }
+    Ok(out)
 }
 
-fn has_sealed_values(conn: &Connection) -> Result<bool> {
-    let providers = table_exists(conn, "providers")?
-        && conn.query_row(
+pub(crate) async fn query_one(
+    conn: &Connection,
+    sql: &str,
+    params: impl IntoParams,
+) -> turso::Result<Option<Row>> {
+    Ok(query_rows(conn, sql, params).await?.into_iter().next())
+}
+
+pub(crate) async fn table_exists(conn: &Connection, name: &str) -> turso::Result<bool> {
+    let count: i64 = query_one(
+        conn,
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+        (name,),
+    )
+    .await?
+    .map(|row| row.get::<i64>(0))
+    .transpose()?
+    .unwrap_or(0);
+    Ok(count != 0)
+}
+
+async fn has_sealed_values(conn: &Connection) -> Result<bool> {
+    let providers = table_exists(conn, "providers").await?
+        && count_where(
+            conn,
             "SELECT COUNT(*) FROM providers WHERE api_key LIKE 'enc:v1:%'",
-            [],
-            |r| r.get::<_, i64>(0),
-        )? > 0;
+        )
+        .await?
+            > 0;
     if providers {
         return Ok(true);
     }
-    Ok(table_exists(conn, "config_sections")?
-        && conn.query_row(
+    Ok(table_exists(conn, "config_sections").await?
+        && count_where(
+            conn,
             "SELECT COUNT(*) FROM config_sections WHERE payload_json LIKE '%enc:v1:%'",
-            [],
-            |r| r.get::<_, i64>(0),
-        )? > 0)
+        )
+        .await?
+            > 0)
 }
 
-pub(crate) fn read_section(
+async fn count_where(conn: &Connection, sql: &str) -> turso::Result<i64> {
+    Ok(query_one(conn, sql, ())
+        .await?
+        .map(|row| row.get::<i64>(0))
+        .transpose()?
+        .unwrap_or(0))
+}
+
+pub(crate) async fn read_section(
     conn: &Connection,
     namespace: &str,
-) -> rusqlite::Result<Map<String, Value>> {
-    let raw: Option<String> = conn
-        .query_row(
-            "SELECT payload_json FROM config_sections WHERE namespace = ?1",
-            [namespace],
-            |r| r.get(0),
-        )
-        .ok();
+) -> turso::Result<serde_json::Map<String, serde_json::Value>> {
+    let raw: Option<String> = query_one(
+        conn,
+        "SELECT payload_json FROM config_sections WHERE namespace = ?1",
+        (namespace,),
+    )
+    .await
+    .ok()
+    .flatten()
+    .and_then(|row| row.get::<String>(0).ok());
     Ok(raw
-        .and_then(|json| serde_json::from_str::<Value>(&json).ok())
+        .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok())
         .and_then(|v| v.as_object().cloned())
         .unwrap_or_default())
 }
 
-pub(crate) fn write_section(
+pub(crate) async fn write_section(
     conn: &Connection,
     namespace: &str,
-    values: &Map<String, Value>,
-) -> rusqlite::Result<()> {
+    values: &serde_json::Map<String, serde_json::Value>,
+) -> turso::Result<()> {
     conn.execute(
         "INSERT INTO config_sections (namespace, schema_version, payload_json, revision, updated_at)
          VALUES (?1, 1, ?2, 1, ?3)
@@ -450,12 +509,13 @@ pub(crate) fn write_section(
             payload_json    = excluded.payload_json,
             revision        = config_sections.revision + 1,
             updated_at      = excluded.updated_at",
-        rusqlite::params![
+        turso::params![
             namespace,
-            Value::Object(values.clone()).to_string(),
+            serde_json::Value::Object(values.clone()).to_string(),
             chrono_now_secs(),
         ],
-    )?;
+    )
+    .await?;
     Ok(())
 }
 
@@ -470,15 +530,17 @@ fn chrono_now_secs() -> i64 {
 fn open_section(
     secrets: &SecretBox,
     spec: &SectionSpec,
-    mut raw: Map<String, Value>,
-) -> Result<Map<String, Value>> {
+    mut raw: serde_json::Map<String, serde_json::Value>,
+) -> Result<serde_json::Map<String, serde_json::Value>> {
     let known: Vec<&str> = spec.fields.iter().map(|f| f.name).collect();
     raw.retain(|key, _| known.contains(&key.as_str()));
     for field in spec.fields.iter().filter(|f| f.secret) {
-        if let Some(Value::String(stored)) = raw.get(field.name).cloned() {
+        if let Some(serde_json::Value::String(stored)) = raw.get(field.name).cloned() {
             raw.insert(
                 field.name.to_string(),
-                Value::String(secrets.reveal(&scope(spec.namespace, "", field.name), &stored)?),
+                serde_json::Value::String(
+                    secrets.reveal(&scope(spec.namespace, "", field.name), &stored)?,
+                ),
             );
         }
     }
@@ -488,14 +550,16 @@ fn open_section(
 fn seal_section(
     secrets: &SecretBox,
     spec: &SectionSpec,
-    values: &Map<String, Value>,
-) -> Map<String, Value> {
+    values: &serde_json::Map<String, serde_json::Value>,
+) -> serde_json::Map<String, serde_json::Value> {
     values
         .iter()
         .map(|(key, value)| {
             let sealed = match (spec.field(key), value) {
-                (Some(f), Value::String(text)) if f.secret && !is_sealed(text) => {
-                    Value::String(secrets.protect(&scope(spec.namespace, "", key), text))
+                (Some(f), serde_json::Value::String(text)) if f.secret && !is_sealed(text) => {
+                    serde_json::Value::String(
+                        secrets.protect(&scope(spec.namespace, "", key), text),
+                    )
                 }
                 _ => value.clone(),
             };
@@ -505,43 +569,73 @@ fn seal_section(
 }
 
 /// Validate a section given by namespace rather than type.
-fn validate_namespace(namespace: &str, values: &Map<String, Value>) -> Result<()> {
+fn validate_namespace(
+    namespace: &str,
+    values: &serde_json::Map<String, serde_json::Value>,
+) -> Result<()> {
     sections::validate_values(namespace, values)
 }
 
 fn resolve_namespace(
     namespace: &str,
-    db: Option<&Map<String, Value>>,
-    cli: Option<&Map<String, Value>>,
+    db: Option<&serde_json::Map<String, serde_json::Value>>,
+    cli: Option<&serde_json::Map<String, serde_json::Value>>,
 ) -> Result<Resolved> {
     sections::resolve_values(namespace, db, cli)
 }
 
 /// Whether a value is the redaction placeholder written by an export.
-pub fn is_redacted(value: &Value) -> bool {
-    matches!(value, Value::String(s) if s == REDACTED)
+pub fn is_redacted(value: &serde_json::Value) -> bool {
+    matches!(value, serde_json::Value::String(s) if s == REDACTED)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ConfigSource;
+    use serde_json::Value;
 
     fn store() -> ConfigStore {
         ConfigStore::open_in_memory().unwrap()
     }
 
-    fn provider_table(store: &ConfigStore) {
+    fn run_sql(store: &ConfigStore, sql: &'static str) {
         store
-            .with_conn(|conn| {
-                conn.execute(
-                    "CREATE TABLE providers (
-                        name TEXT PRIMARY KEY, provider_type TEXT, base_url TEXT,
-                        api_key TEXT NOT NULL, auth_method TEXT)",
-                    (),
-                )
+            .with_conn(move |handle| async move {
+                let conn = handle.connect().await?;
+                conn.execute(sql, ()).await?;
+                Ok(())
             })
             .unwrap();
+    }
+
+    fn query_text(store: &ConfigStore, sql: &'static str) -> String {
+        store
+            .with_conn(move |handle| async move {
+                let conn = handle.connect().await?;
+                let row = query_one(&conn, sql, ()).await?.expect("a row");
+                row.get::<String>(0)
+            })
+            .unwrap()
+    }
+
+    fn query_i64(store: &ConfigStore, sql: &'static str) -> i64 {
+        store
+            .with_conn(move |handle| async move {
+                let conn = handle.connect().await?;
+                let row = query_one(&conn, sql, ()).await?.expect("a row");
+                row.get::<i64>(0)
+            })
+            .unwrap()
+    }
+
+    fn provider_table(store: &ConfigStore) {
+        run_sql(
+            store,
+            "CREATE TABLE providers (
+                name TEXT PRIMARY KEY, provider_type TEXT, base_url TEXT,
+                api_key TEXT NOT NULL, auth_method TEXT)",
+        );
     }
 
     #[test]
@@ -612,15 +706,10 @@ mod tests {
                 Value::String("s3cr3t".into()),
             )
             .unwrap();
-        let on_disk: String = store
-            .with_conn(|conn| {
-                Ok(conn.query_row(
-                    "SELECT payload_json FROM config_sections WHERE namespace = 'runtime.oauth'",
-                    [],
-                    |r| r.get(0),
-                )?)
-            })
-            .unwrap();
+        let on_disk = query_text(
+            &store,
+            "SELECT payload_json FROM config_sections WHERE namespace = 'runtime.oauth'",
+        );
         assert!(on_disk.contains("enc:v1:"), "{on_disk}");
         assert!(!on_disk.contains("s3cr3t"));
         assert_eq!(
@@ -633,34 +722,34 @@ mod tests {
     fn plaintext_provider_keys_are_sealed_once_and_idempotently() {
         let store = store();
         provider_table(&store);
-        store
-            .with_conn(|conn| {
-                conn.execute(
-                    "INSERT INTO providers (name, provider_type, base_url, api_key, auth_method)
-                     VALUES ('openai', 'openai', 'u', 'sk-plain', 'api_key')",
-                    (),
-                )?;
-                conn.execute(
-                    "INSERT INTO providers (name, provider_type, base_url, api_key, auth_method)
-                     VALUES ('ollama', 'ollama', 'u', '', 'none')",
-                    (),
-                )
-            })
-            .unwrap();
+        run_sql(
+            &store,
+            "INSERT INTO providers (name, provider_type, base_url, api_key, auth_method)
+             VALUES ('openai', 'openai', 'u', 'sk-plain', 'api_key')",
+        );
+        run_sql(
+            &store,
+            "INSERT INTO providers (name, provider_type, base_url, api_key, auth_method)
+             VALUES ('ollama', 'ollama', 'u', '', 'none')",
+        );
         assert_eq!(store.migrate_plaintext_provider_keys().unwrap(), 1);
         assert_eq!(store.migrate_plaintext_provider_keys().unwrap(), 0);
         assert_eq!(
             store.meta(PROVIDERS_ENCRYPTED_META).unwrap().as_deref(),
             Some("1")
         );
-        let (sealed, empty): (String, String) = store
-            .with_conn(|conn| {
-                Ok(conn.query_row(
+        let (sealed, empty) = store
+            .with_conn(|handle| async move {
+                let conn = handle.connect().await?;
+                let row = query_one(
+                    &conn,
                     "SELECT (SELECT api_key FROM providers WHERE name = 'openai'),
                               (SELECT api_key FROM providers WHERE name = 'ollama')",
-                    [],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )?)
+                    (),
+                )
+                .await?
+                .expect("a row");
+                Ok((row.get::<String>(0)?, row.get::<String>(1)?))
             })
             .unwrap();
         assert!(is_sealed(&sealed));
@@ -686,17 +775,19 @@ mod tests {
     #[test]
     fn legacy_display_settings_move_into_the_section() {
         let store = store();
-        store
-            .with_conn(|conn| {
-                conn.execute(
-                    "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
-                    (),
-                )?;
-                conn.execute("INSERT INTO settings VALUES ('chat_only', '1')", ())?;
-                conn.execute("INSERT INTO settings VALUES ('collapse_thinking', '0')", ())?;
-                conn.execute("INSERT INTO settings VALUES ('active_model', 'x:y')", ())
-            })
-            .unwrap();
+        run_sql(
+            &store,
+            "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+        );
+        run_sql(&store, "INSERT INTO settings VALUES ('chat_only', '1')");
+        run_sql(
+            &store,
+            "INSERT INTO settings VALUES ('collapse_thinking', '0')",
+        );
+        run_sql(
+            &store,
+            "INSERT INTO settings VALUES ('active_model', 'x:y')",
+        );
         assert_eq!(store.migrate_legacy_display_settings().unwrap(), 2);
         assert_eq!(store.migrate_legacy_display_settings().unwrap(), 0);
         let display = store.section("runtime.display").unwrap();
@@ -714,15 +805,10 @@ mod tests {
         store
             .set_field("runtime.display", "chat_only", Value::Bool(false))
             .unwrap();
-        let revision: i64 = store
-            .with_conn(|conn| {
-                Ok(conn.query_row(
-                    "SELECT revision FROM config_sections WHERE namespace = 'runtime.display'",
-                    [],
-                    |r| r.get(0),
-                )?)
-            })
-            .unwrap();
+        let revision = query_i64(
+            &store,
+            "SELECT revision FROM config_sections WHERE namespace = 'runtime.display'",
+        );
         assert_eq!(revision, 2);
     }
 
@@ -792,30 +878,18 @@ mod tests {
             let writer = ConfigStore::open(&db).unwrap();
             provider_table(&writer);
             // A legacy row written by something other than this store.
-            writer
-                .with_conn(|conn| {
-                    conn.execute(
-                        "INSERT INTO providers (name, provider_type, base_url, api_key, auth_method)
-                         VALUES ('openai', 'openai', 'u', 'sk-legacy', 'api_key')",
-                        (),
-                    )
-                })
-                .unwrap();
+            run_sql(
+                &writer,
+                "INSERT INTO providers (name, provider_type, base_url, api_key, auth_method)
+                 VALUES ('openai', 'openai', 'u', 'sk-legacy', 'api_key')",
+            );
         }
         std::fs::remove_file(dir.path().join(KEY_FILE)).unwrap();
         let key_path = dir.path().join(KEY_FILE);
 
         let reader = ConfigStore::open_existing_readonly(&db).unwrap().unwrap();
         assert!(!key_path.exists(), "a reader must not create the key");
-        let stored: String = reader
-            .with_conn(|conn| {
-                Ok(conn.query_row(
-                    "SELECT api_key FROM providers WHERE name = 'openai'",
-                    [],
-                    |r| r.get(0),
-                )?)
-            })
-            .unwrap();
+        let stored = stored_api_key(&reader, "openai");
         assert_eq!(stored, "sk-legacy", "a reader must not migrate");
         // Legacy plaintext still reads.
         assert_eq!(
@@ -856,15 +930,10 @@ mod tests {
             )
             .unwrap();
 
-        let raw: String = store
-            .with_conn(|conn| {
-                conn.query_row(
-                    "SELECT payload_json FROM config_sections WHERE namespace = 'external.resources'",
-                    [],
-                    |r| r.get(0),
-                )
-            })
-            .unwrap();
+        let raw = query_text(
+            &store,
+            "SELECT payload_json FROM config_sections WHERE namespace = 'external.resources'",
+        );
         assert!(!raw.contains("ncbi-123"), "secret must be sealed: {raw}");
         assert!(raw.contains("enc:v1:"), "expected sealed payload: {raw}");
 
@@ -874,13 +943,18 @@ mod tests {
     }
 
     fn stored_api_key(store: &ConfigStore, provider: &str) -> String {
+        let provider = provider.to_string();
         store
-            .with_conn(|conn| {
-                Ok(conn.query_row(
+            .with_conn(move |handle| async move {
+                let conn = handle.connect().await?;
+                let row = query_one(
+                    &conn,
                     "SELECT api_key FROM providers WHERE name = ?1",
-                    [provider],
-                    |r| r.get(0),
-                )?)
+                    (provider,),
+                )
+                .await?
+                .expect("a row");
+                row.get::<String>(0)
             })
             .unwrap()
     }

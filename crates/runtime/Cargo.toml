@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 description = "Sync-to-async bridge for running an agentik agent from a sync context"
 [dependencies]
+turso.workspace = true
 acp = { path = "../acp" }
 autonomics-config = { path = "../config" }
 chrono = { version = "0.4", features = ["serde"] }
@@ -43,7 +44,6 @@ tokio-util = "0.7"
 thiserror = { workspace = true }
 toml = "0.8"
 tracing = { workspace = true }
-rusqlite = "0.40.1"
 arc-swap.workspace = true
 serde_json = { workspace = true }
 uuid = { version = "1.12", features = ["v4", "serde"] }

@@ -359,5 +359,5 @@ fn a_database_without_its_key_is_reported_and_skipped() {
     // refuses such a database outright.
     let cfg = RuntimeConfig::builder().app_db_path(db.clone()).build();
     assert!(cfg.oauth.gemini_client_secret.is_none());
-    assert!(crate::model_bootstrap::SqliteModelStorage::open(&db).is_err());
+    assert!(crate::model_bootstrap::ConfigModelStorage::open(&db).is_err());
 }

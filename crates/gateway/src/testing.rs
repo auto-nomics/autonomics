@@ -284,7 +284,7 @@ async fn start_model_gateway(
     let shutdown = CancellationToken::new();
 
     let storage =
-        Arc::new(runtime::model_bootstrap::SqliteModelStorage::open(&config.app_db_path).unwrap());
+        Arc::new(runtime::model_bootstrap::ConfigModelStorage::open(&config.app_db_path).unwrap());
     let (model_events, model_event_rx) = tokio::sync::mpsc::unbounded_channel();
     let models = runtime::model_actor::start(storage, model_events);
     crate::hub::spawn_model_event_bridge(model_event_rx, hub.clone());

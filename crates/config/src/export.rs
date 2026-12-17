@@ -2,10 +2,13 @@
 //! (TOML or JSON), so a configuration can be versioned, reviewed and
 //! moved between machines.
 
-use rusqlite::Connection;
+use std::sync::Arc;
+
 use serde_json::{Map, Value};
 
-use crate::store::{is_redacted, read_section, scope, table_exists, write_section};
+use crate::store::{
+    is_redacted, query_one, query_rows, read_section, scope, table_exists, write_section,
+};
 use crate::{ConfigError, ConfigStore, REDACTED, Result};
 
 impl ConfigStore {
@@ -15,49 +18,49 @@ impl ConfigStore {
     pub fn export(&self, include_secrets: bool) -> Result<Value> {
         let mut sections = Map::new();
         for spec in crate::sections::SECTIONS {
-            {
-                let values = self.section(spec.namespace)?;
-                let values: Map<String, Value> = if include_secrets {
-                    values
-                } else {
-                    values
-                        .into_iter()
-                        .map(|(key, value)| {
-                            let secret = spec.field(&key).is_some_and(|f| f.secret);
-                            let value = if secret && !value.is_null() {
-                                Value::String(REDACTED.to_string())
-                            } else {
-                                value
-                            };
-                            (key, value)
-                        })
-                        .collect()
-                };
-                sections.insert(spec.namespace.to_string(), Value::Object(values));
-            }
+            let values = self.section(spec.namespace)?;
+            let values: Map<String, Value> = if include_secrets {
+                values
+            } else {
+                values
+                    .into_iter()
+                    .map(|(key, value)| {
+                        let secret = spec.field(&key).is_some_and(|f| f.secret);
+                        let value = if secret && !value.is_null() {
+                            Value::String(REDACTED.to_string())
+                        } else {
+                            value
+                        };
+                        (key, value)
+                    })
+                    .collect()
+            };
+            sections.insert(spec.namespace.to_string(), Value::Object(values));
         }
-        self.with_conn_cfg(|conn| {
+        let secrets = Arc::clone(&self.secrets);
+        self.with_conn_cfg(move |handle| async move {
+            let conn = handle.connect().await?;
             let mut providers = Vec::new();
-            if table_exists(conn, "providers")? {
-                let mut stmt = conn.prepare(
+            if table_exists(&conn, "providers").await? {
+                let rows = query_rows(
+                    &conn,
                     "SELECT name, provider_type, base_url, auth_method, api_key FROM providers
                      ORDER BY name",
-                )?;
-                let rows = stmt.query_map([], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, String>(3)?,
-                        row.get::<_, String>(4)?,
-                    ))
-                })?;
+                    (),
+                )
+                .await?;
                 for row in rows {
-                    let (name, provider_type, base_url, auth_method, api_key) = row?;
+                    let name: String = row.get(0)?;
+                    let provider_type: String = row.get(1)?;
+                    let base_url: String = row.get(2)?;
+                    let auth_method: String = row.get(3)?;
+                    let api_key: String = row.get(4)?;
                     let key = if api_key.is_empty() {
                         Value::String(String::new())
                     } else if include_secrets {
-                        Value::String(self.reveal(&scope("providers", &name, "api_key"), &api_key)?)
+                        Value::String(
+                            secrets.reveal(&scope("providers", &name, "api_key"), &api_key)?,
+                        )
                     } else {
                         Value::String(REDACTED.to_string())
                     };
@@ -71,38 +74,39 @@ impl ConfigStore {
                 }
             }
             let mut groups = Vec::new();
-            if table_exists(conn, "model_groups")? {
-                let mut stmt = conn.prepare(
+            if table_exists(&conn, "model_groups").await? {
+                let group_rows = query_rows(
+                    &conn,
                     "SELECT id, name, strategy, created_at, updated_at FROM model_groups
                      ORDER BY name",
-                )?;
-                let rows = stmt
-                    .query_map([], |row| {
-                        Ok(serde_json::json!({
-                            "id": row.get::<_, String>(0)?,
-                            "name": row.get::<_, String>(1)?,
-                            "strategy": row.get::<_, String>(2)?,
-                            "created_at": row.get::<_, i64>(3)?,
-                            "updated_at": row.get::<_, i64>(4)?,
-                        }))
-                    })?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                for mut group in rows {
-                    let id = group["id"].as_str().unwrap_or_default().to_string();
-                    let mut members = conn.prepare(
+                    (),
+                )
+                .await?;
+                for row in group_rows {
+                    let id: String = row.get(0)?;
+                    let mut group = serde_json::json!({
+                        "id": id,
+                        "name": row.get::<String>(1)?,
+                        "strategy": row.get::<String>(2)?,
+                        "created_at": row.get::<i64>(3)?,
+                        "updated_at": row.get::<i64>(4)?,
+                    });
+                    let member_rows = query_rows(
+                        &conn,
                         "SELECT position, provider_name, model_name, weight
                          FROM model_group_members WHERE group_id = ?1 ORDER BY position",
-                    )?;
-                    let members = members
-                        .query_map([&id], |row| {
-                            Ok(serde_json::json!({
-                                "position": row.get::<_, i64>(0)?,
-                                "provider_name": row.get::<_, String>(1)?,
-                                "model_name": row.get::<_, String>(2)?,
-                                "weight": row.get::<_, i64>(3)?,
-                            }))
-                        })?
-                        .collect::<rusqlite::Result<Vec<_>>>()?;
+                        (id.as_str(),),
+                    )
+                    .await?;
+                    let mut members = Vec::with_capacity(member_rows.len());
+                    for row in member_rows {
+                        members.push(serde_json::json!({
+                            "position": row.get::<i64>(0)?,
+                            "provider_name": row.get::<String>(1)?,
+                            "model_name": row.get::<String>(2)?,
+                            "weight": row.get::<i64>(3)?,
+                        }));
+                    }
                     group["members"] = Value::Array(members);
                     groups.push(group);
                 }
@@ -122,12 +126,15 @@ impl ConfigStore {
     /// groups are read back by the model actor from the same tables, so
     /// they need no import of their own.
     pub fn import(&self, document: &Value, replace: bool) -> Result<ImportReport> {
-        let object = document
-            .as_object()
-            .ok_or_else(|| ConfigError::Invalid("configuration must be a table".into()))?;
-        let mut report = ImportReport::default();
-        self.with_conn_mut_cfg(|conn| {
-            let tx = conn.transaction()?;
+        let document = document.clone();
+        let secrets = Arc::clone(&self.secrets);
+        self.with_conn_cfg(move |handle| async move {
+            let object = document
+                .as_object()
+                .ok_or_else(|| ConfigError::Invalid("configuration must be a table".into()))?;
+            let mut report = ImportReport::default();
+            let mut conn = handle.connect().await?;
+            let tx = conn.transaction().await?;
             if let Some(Value::Object(sections)) = object.get("sections") {
                 for (namespace, values) in sections {
                     let values = values
@@ -139,7 +146,7 @@ impl ConfigStore {
                     let mut stored = if replace {
                         Map::new()
                     } else {
-                        read_section(&tx, namespace)?
+                        read_section(&tx, namespace).await?
                     };
                     let mut writes: Vec<(String, Value)> = Vec::new();
                     for (key, value) in values {
@@ -163,16 +170,19 @@ impl ConfigStore {
                         if spec.field(&key).is_some_and(|f| f.secret) {
                             stored.insert(
                                 key.clone(),
-                                Value::String(self.seal(&scope(namespace, "", &key), value.as_str().unwrap_or(""))),
+                                Value::String(secrets.protect(
+                                    &scope(namespace, "", &key),
+                                    value.as_str().unwrap_or(""),
+                                )),
                             );
                         }
                     }
-                    write_section(&tx, namespace, &stored)?;
+                    write_section(&tx, namespace, &stored).await?;
                     report.sections.push(namespace.clone());
                 }
             }
             if let Some(Value::Array(providers)) = object.get("providers") {
-                if table_exists(&tx, "providers")? {
+                if table_exists(&tx, "providers").await? {
                     for provider in providers {
                         let name = provider["name"].as_str().unwrap_or_default();
                         if name.is_empty() {
@@ -186,55 +196,61 @@ impl ConfigStore {
                         let base_url = provider["base_url"].as_str().unwrap_or_default().to_string();
                         let auth_method = provider["auth_method"].as_str().unwrap_or_default().to_string();
                         let api_key = provider["api_key"].as_str().unwrap_or_default();
-                        let sealed = self.seal(&scope("providers", name, "api_key"), api_key);
-                        let existing: Option<i64> = tx
-                            .query_row("SELECT id FROM providers WHERE name = ?1", [name], |r| {
-                                r.get(0)
-                            })
-                            .ok();
+                        let sealed = secrets.protect(&scope("providers", name, "api_key"), api_key);
+                        let existing: Option<i64> = query_one(
+                            &tx,
+                            "SELECT id FROM providers WHERE name = ?1",
+                            (name,),
+                        )
+                        .await
+                        .ok()
+                        .flatten()
+                        .and_then(|row| row.get::<i64>(0).ok());
                         match existing {
                             Some(id) if keep_key => {
                                 tx.execute(
                                     "UPDATE providers SET provider_type = ?1, base_url = ?2,
                                      auth_method = ?3 WHERE id = ?4",
-                                    rusqlite::params![provider_type, base_url, auth_method, id],
-                                )?;
+                                    turso::params![provider_type, base_url, auth_method, id],
+                                )
+                                .await?;
                             }
                             Some(id) => {
                                 tx.execute(
                                     "UPDATE providers SET provider_type = ?1, base_url = ?2,
                                      auth_method = ?3, api_key = ?4 WHERE id = ?5",
-                                    rusqlite::params![
+                                    turso::params![
                                         provider_type,
                                         base_url,
                                         auth_method,
                                         sealed,
                                         id
                                     ],
-                                )?;
+                                )
+                                .await?;
                             }
                             None => {
                                 tx.execute(
                                     "INSERT INTO providers (name, provider_type, base_url, api_key, auth_method)
                                      VALUES (?1, ?2, ?3, ?4, ?5)",
-                                    rusqlite::params![
+                                    turso::params![
                                         name,
                                         provider_type,
                                         base_url,
                                         sealed,
                                         auth_method
                                     ],
-                                )?;
+                                )
+                                .await?;
                             }
                         }
                         report.providers += 1;
                     }
                 }
             }
-            tx.commit()?;
-            Ok(())
-        })?;
-        Ok(report)
+            tx.commit().await?;
+            Ok(report)
+        })
     }
 }
 
@@ -255,13 +271,16 @@ mod tests {
 
     fn provider_table(store: &ConfigStore) {
         store
-            .with_conn(|conn| {
+            .with_conn(|handle| async move {
+                let conn = handle.connect().await?;
                 conn.execute(
                     "CREATE TABLE providers (
                         id INTEGER PRIMARY KEY, name TEXT UNIQUE, provider_type TEXT,
                         base_url TEXT, api_key TEXT NOT NULL, auth_method TEXT)",
                     (),
                 )
+                .await?;
+                Ok(())
             })
             .unwrap();
     }
@@ -293,12 +312,15 @@ mod tests {
         let target = ConfigStore::open(&dir.path().join("b.db")).unwrap();
         provider_table(&target);
         target
-            .with_conn(|conn| {
+            .with_conn(|handle| async move {
+                let conn = handle.connect().await?;
                 conn.execute(
                     "INSERT INTO providers (name, provider_type, base_url, api_key, auth_method)
                      VALUES ('openai', 'openai', 'old', 'enc-old', 'chatgpt')",
                     (),
                 )
+                .await?;
+                Ok(())
             })
             .unwrap();
         let report = target
@@ -316,12 +338,16 @@ mod tests {
         );
         // A placeholder never overwrites a stored secret.
         let kept: String = target
-            .with_conn(|conn| {
-                Ok(conn.query_row(
+            .with_conn(|handle| async move {
+                let conn = handle.connect().await?;
+                let row = query_one(
+                    &conn,
                     "SELECT api_key FROM providers WHERE name = 'openai'",
-                    [],
-                    |r| r.get(0),
-                )?)
+                    (),
+                )
+                .await?
+                .expect("a row");
+                row.get::<String>(0)
             })
             .unwrap();
         assert_eq!(kept, "enc-old");

@@ -21,7 +21,7 @@ bibliography library, all from a single `ratatui`-based binary.
 - **Bibliography management** — `bib` subcommand: upload full-text PDFs (with
   automatic text extraction), list pending full-text requests, inspect article
   status, search the local library, and export to BibTeX / RIS / Markdown / CSL JSON.
-- **OpenGWAS cache** — `cache` subcommand: refresh or clear the on-disk SQLite
+- **OpenGWAS cache** — `cache` subcommand: refresh or clear the on-disk Turso
   snapshot of the OpenGWAS `gwasinfo` catalogue.
 
 ## Build & run
@@ -192,7 +192,7 @@ with no restart.
 
 ## `cache` subcommand
 
-Manages the on-disk OpenGWAS `gwasinfo` SQLite cache.
+Manages the on-disk OpenGWAS `gwasinfo` Turso cache.
 
 ```
 autonomics cache <ACTION>
@@ -208,7 +208,7 @@ Actions:
 autonomics cache refresh-opengwas [--show-cache-path]
 ```
 
-Fetches the full catalogue and overwrites the SQLite snapshot. Requires
+Fetches the full catalogue and overwrites the Turso snapshot. Requires
 `OPENGWAS_TOKEN`.
 
 **Clear**
@@ -339,6 +339,6 @@ citations are written to stdout.
 | `src/main.rs` | CLI definition (clap), subcommand dispatch, `bib` implementation |
 | `src/app.rs` | `App` struct, async main loop, event handling, model hot-swap |
 | `src/state.rs` | All TUI state types + `AgentEvent → state` reducer |
-| `src/config_db.rs` | SQLite CRUD for the `providers` / `models` / `settings` tables |
+| `src/config_db.rs` | Turso CRUD for the `providers` / `models` / `settings` tables |
 | `src/widgets/` | Ratatui widgets (agent tab, chat, status bar, input, model config, tool exec) |
 | `src/xai_textarea/` | Embedded multiline textarea (Emacs keybindings, wrapping, undo/redo) |

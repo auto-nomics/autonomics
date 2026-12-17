@@ -7,8 +7,8 @@ pub enum OpengwasError {
     #[error("HTTP request failed: {0}")]
     Http(#[from] reqwest::Error),
 
-    #[error("SQLite error: {0}")]
-    Sqlite(#[from] rusqlite::Error),
+    #[error("database error: {0}")]
+    Db(#[from] turso::Error),
 
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),

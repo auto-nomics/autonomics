@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use reqwest::{Client, header, multipart};
-use rusqlite::Connection;
 use serde_json::Value;
+use turso::{Connection, IntoParams, Row};
 
 use local_fs::LocalStore;
 
@@ -12,7 +12,7 @@ use crate::types::*;
 
 const BASE_URL: &str = "https://api.opengwas.io/api";
 
-/// Default file name for the persistent gwasinfo SQLite cache.
+/// Default file name for the persistent gwasinfo turso cache.
 const CACHE_FILE_NAME: &str = "gwasinfo.sqlite";
 
 /// Environment variable overriding the on-disk cache directory.
@@ -37,10 +37,10 @@ fn default_cache_dir() -> PathBuf {
 }
 
 // ---------------------------------------------------------------------------
-// SQLite helper: Row → GwasInfo
+// turso helper: Row → GwasInfo
 // ---------------------------------------------------------------------------
 
-fn row_to_gwasinfo(row: &rusqlite::Row<'_>) -> rusqlite::Result<GwasInfo> {
+fn row_to_gwasinfo(row: &Row) -> turso::Result<GwasInfo> {
     Ok(GwasInfo {
         id: row.get(0)?,
         trait_: row.get(1)?,
@@ -75,6 +75,24 @@ fn row_to_gwasinfo(row: &rusqlite::Row<'_>) -> rusqlite::Result<GwasInfo> {
     })
 }
 
+/// Every row of `sql`, read to completion before the connection is reused.
+async fn query_gwasinfo(
+    conn: &Connection,
+    sql: &str,
+    params: impl IntoParams,
+) -> turso::Result<Vec<GwasInfo>> {
+    let mut rows = conn.query(sql, params).await?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next().await? {
+        out.push(row_to_gwasinfo(&row)?);
+    }
+    Ok(out)
+}
+
+/// A shared turso connection to the cache file, serialized by an async
+/// mutex because a `turso::Connection` forbids concurrent use.
+type SharedConn = Arc<tokio::sync::Mutex<Connection>>;
+
 const SELECT_COLUMNS: &str = "
     id, trait_, build, group_name, category, subcategory,
     population, sex, author, nsnp, sample_size, year,
@@ -102,13 +120,13 @@ fn auth_header_value(token: Option<&str>) -> Result<Option<header::HeaderValue>>
 pub struct OpengwasClient {
     client: Client,
     auth: std::sync::RwLock<Option<header::HeaderValue>>,
-    /// Directory used to persist the gwasinfo SQLite cache.
+    /// Directory used to persist the gwasinfo turso cache.
     cache_dir: std::sync::RwLock<PathBuf>,
-    /// On-disk SQLite cache handle for gwasinfo metadata. Initialised lazily
+    /// On-disk turso cache handle for gwasinfo metadata. Initialised lazily
     /// on first access via [`ensure_db_loaded`](Self::ensure_db_loaded).
     /// Wrapped in a `Mutex<Option<…>>` so [`clear_disk_cache`](Self::clear_disk_cache)
     /// can drop the cached handle and force a refetch in this process too.
-    db: Mutex<Option<Arc<Mutex<Connection>>>>,
+    db: Mutex<Option<SharedConn>>,
 }
 
 impl OpengwasClient {
@@ -247,15 +265,20 @@ impl OpengwasClient {
     }
 
     // =======================================================================
-    // SQLite helpers (private)
+    // Cache database helpers (private)
     // =======================================================================
 
-    /// Open (or create) the on-disk SQLite cache at [`Self::cache_file_path`]
-    /// and ensure the `gwasinfo` table and its indexes exist.
-    fn init_db(&self) -> Result<Arc<Mutex<Connection>>> {
+    /// Open (or create) the on-disk cache at [`Self::cache_file_path`] and
+    /// ensure the `gwasinfo` table and its indexes exist.
+    async fn init_db(&self) -> Result<SharedConn> {
         std::fs::create_dir_all(self.cache_dir())?;
         let path = self.cache_file_path();
-        let conn = Connection::open(&path)?;
+        let db = turso::Builder::new_local(&path.to_string_lossy())
+            .experimental_multiprocess_wal(true)
+            .build()
+            .await?;
+        let conn = db.connect()?;
+        conn.pragma_update("busy_timeout", 5000).await?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS gwasinfo (
                 id                  TEXT PRIMARY KEY,
@@ -295,16 +318,17 @@ impl OpengwasClient {
                 ON gwasinfo(author);
             CREATE INDEX IF NOT EXISTS idx_gwasinfo_population
                 ON gwasinfo(population);",
-        )?;
-        Ok(Arc::new(Mutex::new(conn)))
+        )
+        .await?;
+        Ok(Arc::new(tokio::sync::Mutex::new(conn)))
     }
 
-    /// Insert a batch of [`GwasInfo`] rows into the in-memory SQLite cache.
-    fn bulk_insert(conn: &Connection, infos: &[GwasInfo]) -> Result<()> {
-        let tx = conn.unchecked_transaction()?;
-        tx.execute("DELETE FROM gwasinfo", [])?;
-        {
-            let mut stmt = tx.prepare(
+    /// Insert a batch of [`GwasInfo`] rows into the on-disk cache.
+    async fn bulk_insert(conn: &mut Connection, infos: &[GwasInfo]) -> Result<()> {
+        let tx = conn.transaction().await?;
+        tx.execute("DELETE FROM gwasinfo", ()).await?;
+        for info in infos {
+            tx.execute(
                 "INSERT OR REPLACE INTO gwasinfo (
                     id, trait_, build, group_name, category, subcategory,
                     population, sex, author, nsnp, sample_size, year,
@@ -317,47 +341,46 @@ impl OpengwasClient {
                     ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22,
                     ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30
                  )",
-            )?;
-            for info in infos {
-                stmt.execute(rusqlite::params![
-                    info.id,
-                    info.trait_,
-                    info.build,
-                    info.group_name,
-                    info.category,
-                    info.subcategory,
-                    info.population,
-                    info.sex,
-                    info.author,
+                turso::params![
+                    info.id.as_deref(),
+                    info.trait_.as_deref(),
+                    info.build.as_deref(),
+                    info.group_name.as_deref(),
+                    info.category.as_deref(),
+                    info.subcategory.as_deref(),
+                    info.population.as_deref(),
+                    info.sex.as_deref(),
+                    info.author.as_deref(),
                     info.nsnp,
                     info.sample_size,
                     info.year,
-                    info.ontology,
-                    info.unit,
+                    info.ontology.as_deref(),
+                    info.unit.as_deref(),
                     info.ncase,
                     info.ncontrol,
-                    info.study_design,
-                    info.covariates,
-                    info.coverage,
-                    info.qc_prior_to_upload,
-                    info.imputation_panel,
-                    info.beta_transformation,
-                    info.doi,
-                    info.consortium,
+                    info.study_design.as_deref(),
+                    info.covariates.as_deref(),
+                    info.coverage.as_deref(),
+                    info.qc_prior_to_upload.as_deref(),
+                    info.imputation_panel.as_deref(),
+                    info.beta_transformation.as_deref(),
+                    info.doi.as_deref(),
+                    info.consortium.as_deref(),
                     info.pmid,
                     info.sd,
                     info.mr,
                     info.priority,
-                    info.note,
+                    info.note.as_deref(),
                     info.is_nc,
-                ])?;
-            }
-        } // stmt dropped here, releasing borrow on tx
-        tx.commit()?;
+                ],
+            )
+            .await?;
+        }
+        tx.commit().await?;
         Ok(())
     }
 
-    /// Ensure the on-disk SQLite cache is populated.
+    /// Ensure the on-disk cache is populated.
     ///
     /// On the first call this fetches all gwasinfo metadata from the remote
     /// API and inserts it into the cache file at
@@ -376,9 +399,9 @@ impl OpengwasClient {
 
         // Open the on-disk DB up front. If the cache file is empty (or
         // missing), we have to fetch from the remote API.
-        let db = self.init_db()?;
+        let db = self.init_db().await?;
 
-        if cache_already_present && Self::is_populated(&db)? {
+        if cache_already_present && Self::is_populated(&db).await? {
             // Already populated from a previous run — reuse as-is.
             *self.db.lock().unwrap() = Some(db);
             return Ok(());
@@ -400,17 +423,9 @@ impl OpengwasClient {
                 )
             })?;
 
-        // Bulk insert inside spawn_blocking.
         {
-            let db_clone = Arc::clone(&db);
-            tokio::task::spawn_blocking(move || {
-                let guard = db_clone.lock().unwrap();
-                Self::bulk_insert(&guard, &infos)
-            })
-            .await
-            // JoinError (panic in blocking task) → OpengwasError::TaskJoin;
-            // the inner rusqlite::Error → OpengwasError::Sqlite (both via From).
-            .map_err(OpengwasError::from)??;
+            let mut conn = db.lock().await;
+            Self::bulk_insert(&mut conn, &infos).await?;
         }
 
         // Cache the open handle. Another concurrent caller may have raced
@@ -421,9 +436,14 @@ impl OpengwasClient {
     }
 
     /// Returns `true` if the gwasinfo table has at least one row.
-    fn is_populated(db: &Arc<Mutex<Connection>>) -> Result<bool> {
-        let guard = db.lock().unwrap();
-        let n: i64 = guard.query_row("SELECT COUNT(*) FROM gwasinfo", [], |row| row.get(0))?;
+    async fn is_populated(db: &SharedConn) -> Result<bool> {
+        let conn = db.lock().await;
+        let mut rows = conn.query("SELECT COUNT(*) FROM gwasinfo", ()).await?;
+        let n: i64 = match rows.next().await? {
+            Some(row) => row.get(0)?,
+            None => 0,
+        };
+        while rows.next().await?.is_some() {}
         Ok(n > 0)
     }
 
@@ -491,12 +511,12 @@ impl OpengwasClient {
     }
 
     // =======================================================================
-    // GwasInfo (SQLite-cached)
+    // GwasInfo (cache-backed)
     // =======================================================================
 
     /// Get metadata for **all** GWAS datasets accessible to you.
     ///
-    /// Results are cached in an on-disk SQLite database. On the first call
+    /// Results are cached in an on-disk turso database. On the first call
     /// the catalog is fetched from the remote API and persisted to
     /// [`Self::cache_file_path`]. Subsequent calls — including those from
     /// future process invocations — read from the local cache without
@@ -511,18 +531,11 @@ impl OpengwasClient {
                 .as_ref()
                 .expect("db initialised by ensure_db_loaded"),
         );
-        let db_clone = Arc::clone(&db);
-        tokio::task::spawn_blocking(move || {
-            let guard = db_clone.lock().unwrap();
-            let mut stmt = guard.prepare(&format!("SELECT {SELECT_COLUMNS} FROM gwasinfo"))?;
-            let rows = stmt.query_map([], row_to_gwasinfo)?;
-            rows.collect::<rusqlite::Result<Vec<_>>>()
-        })
-        .await
-        // JoinError (panic in blocking task) → OpengwasError::TaskJoin;
-        // the inner rusqlite::Error is converted by the trailing map_err.
-        .map_err(OpengwasError::from)?
-        .map_err(Into::into)
+        let conn = db.lock().await;
+        let sql = format!("SELECT {SELECT_COLUMNS} FROM gwasinfo");
+        query_gwasinfo(&conn, &sql, ())
+            .await
+            .map_err(OpengwasError::from)
     }
 
     /// Get metadata for specific GWAS datasets by ID.
@@ -544,30 +557,21 @@ impl OpengwasClient {
                 .as_ref()
                 .expect("db initialised by ensure_db_loaded"),
         );
-        let ids = req.id.clone();
-        let db_clone = Arc::clone(&db);
-        tokio::task::spawn_blocking(move || {
-            let guard = db_clone.lock().unwrap();
-            let placeholders: String = ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
-            let sql = format!("SELECT {SELECT_COLUMNS} FROM gwasinfo WHERE id IN ({placeholders})");
-            let mut stmt = guard.prepare(&sql)?;
-            let params: Vec<&dyn rusqlite::types::ToSql> = ids
-                .iter()
-                .map(|s| s as &dyn rusqlite::types::ToSql)
-                .collect();
-            let rows = stmt.query_map(params.as_slice(), row_to_gwasinfo)?;
-            rows.collect::<rusqlite::Result<Vec<_>>>()
-        })
+        let placeholders: String = req.id.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+        let sql = format!("SELECT {SELECT_COLUMNS} FROM gwasinfo WHERE id IN ({placeholders})");
+        let conn = db.lock().await;
+        query_gwasinfo(
+            &conn,
+            &sql,
+            turso::params_from_iter(req.id.iter().map(String::as_str)),
+        )
         .await
-        // JoinError (panic in blocking task) → OpengwasError::TaskJoin;
-        // the inner rusqlite::Error is converted by the trailing map_err.
-        .map_err(OpengwasError::from)?
-        .map_err(Into::into)
+        .map_err(OpengwasError::from)
     }
 
     /// Force a refresh of the gwasinfo cache by re-fetching all metadata
     /// from the remote API. The fresh data replaces the contents of the
-    /// on-disk SQLite cache at [`Self::cache_file_path`] so the new
+    /// on-disk cache at [`Self::cache_file_path`] so the new
     /// snapshot survives process restarts.
     ///
     /// Equivalent to [`refresh_disk_cache`](Self::refresh_disk_cache); that
@@ -578,7 +582,7 @@ impl OpengwasClient {
 
     /// Force a refresh of the **on-disk** gwasinfo cache by re-fetching
     /// all metadata from the remote API. The new snapshot replaces the
-    /// contents of the SQLite file at [`Self::cache_file_path`] so future
+    /// contents of the cache file at [`Self::cache_file_path`] so future
     /// process restarts pick it up without re-fetching.
     pub async fn refresh_disk_cache(&self) -> Result<Vec<GwasInfo>> {
         self.ensure_db_loaded().await?;
@@ -606,17 +610,13 @@ impl OpengwasClient {
                 )
             })?;
 
-        // Replace table contents inside spawn_blocking. SQLite commits the
-        // replacement transaction to disk automatically, so the new snapshot
-        // is durable across restarts.
-        let db_clone = Arc::clone(&db);
-        tokio::task::spawn_blocking(move || {
-            let guard = db_clone.lock().unwrap();
-            Self::bulk_insert(&guard, &infos)?;
-            Ok::<_, OpengwasError>(infos)
-        })
-        .await
-        .expect("spawn_blocking task panicked")
+        // Replace table contents in one transaction so the new snapshot is
+        // durable across restarts.
+        {
+            let mut conn = db.lock().await;
+            Self::bulk_insert(&mut conn, &infos).await?;
+        }
+        Ok(infos)
     }
 
     /// Delete the on-disk gwasinfo cache file at
@@ -652,16 +652,14 @@ impl OpengwasClient {
                 .as_ref()
                 .expect("db initialised by ensure_db_loaded"),
         );
-        let db_clone = Arc::clone(&db);
-        tokio::task::spawn_blocking(move || {
-            let guard = db_clone.lock().unwrap();
-            guard.query_row("SELECT COUNT(*) FROM gwasinfo", [], |row| row.get(0))
-        })
-        .await
-        // JoinError (panic in blocking task) → OpengwasError::TaskJoin;
-        // the inner rusqlite::Error is converted by the trailing map_err.
-        .map_err(OpengwasError::from)?
-        .map_err(Into::into)
+        let conn = db.lock().await;
+        let mut rows = conn.query("SELECT COUNT(*) FROM gwasinfo", ()).await?;
+        let n: i64 = match rows.next().await? {
+            Some(row) => row.get(0)?,
+            None => 0,
+        };
+        while rows.next().await?.is_some() {}
+        Ok(n)
     }
 
     /// Search cached GWAS datasets by keyword using a SQL LIKE query on the
@@ -727,31 +725,23 @@ impl OpengwasClient {
         let field = field.to_string();
         let sort_by = sort_by.map(|s| s.to_string());
         let sort_order = sort_order.map(|s| s.to_string());
-        let db_clone = Arc::clone(&db);
-        tokio::task::spawn_blocking(move || {
-            let guard = db_clone.lock().unwrap();
-            let sql = match (&sort_by, &sort_order) {
-                (Some(col), Some(order)) => format!(
-                    "SELECT {SELECT_COLUMNS} FROM gwasinfo WHERE LOWER(\"{field}\") LIKE ?1 \
-                     ORDER BY CASE WHEN \"{col}\" IS NULL THEN 1 ELSE 0 END, \"{col}\" {order} LIMIT ?2"
-                ),
-                (Some(col), None) => format!(
-                    "SELECT {SELECT_COLUMNS} FROM gwasinfo WHERE LOWER(\"{field}\") LIKE ?1 \
-                     ORDER BY CASE WHEN \"{col}\" IS NULL THEN 1 ELSE 0 END, \"{col}\" DESC LIMIT ?2"
-                ),
-                _ => format!(
-                    "SELECT {SELECT_COLUMNS} FROM gwasinfo WHERE LOWER(\"{field}\") LIKE ?1 LIMIT ?2"
-                ),
-            };
-            let mut stmt = guard.prepare(&sql)?;
-            let rows = stmt.query_map(rusqlite::params![pattern, limit], row_to_gwasinfo)?;
-            rows.collect::<rusqlite::Result<Vec<_>>>()
-        })
-        .await
-        // JoinError (panic in blocking task) → OpengwasError::TaskJoin;
-        // the inner rusqlite::Error is converted by the trailing map_err.
-        .map_err(OpengwasError::from)?
-        .map_err(Into::into)
+        let conn = db.lock().await;
+        let sql = match (&sort_by, &sort_order) {
+            (Some(col), Some(order)) => format!(
+                "SELECT {SELECT_COLUMNS} FROM gwasinfo WHERE LOWER(\"{field}\") LIKE ?1 \
+                 ORDER BY CASE WHEN \"{col}\" IS NULL THEN 1 ELSE 0 END, \"{col}\" {order} LIMIT ?2"
+            ),
+            (Some(col), None) => format!(
+                "SELECT {SELECT_COLUMNS} FROM gwasinfo WHERE LOWER(\"{field}\") LIKE ?1 \
+                 ORDER BY CASE WHEN \"{col}\" IS NULL THEN 1 ELSE 0 END, \"{col}\" DESC LIMIT ?2"
+            ),
+            _ => format!(
+                "SELECT {SELECT_COLUMNS} FROM gwasinfo WHERE LOWER(\"{field}\") LIKE ?1 LIMIT ?2"
+            ),
+        };
+        query_gwasinfo(&conn, &sql, turso::params![pattern, limit])
+            .await
+            .map_err(OpengwasError::from)
     }
 
     /// `POST /gwasinfo/files` — get download URLs for dataset files
@@ -1139,51 +1129,55 @@ mod tests {
         }
     }
 
-    #[test]
-    fn init_db_creates_file_and_schema_on_disk() {
+    async fn scalar_i64(conn: &Connection, sql: &str) -> i64 {
+        let mut rows = conn.query(sql, ()).await.unwrap();
+        let n: i64 = rows.next().await.unwrap().unwrap().get(0).unwrap();
+        while rows.next().await.unwrap().is_some() {}
+        n
+    }
+
+    #[tokio::test]
+    async fn init_db_creates_file_and_schema_on_disk() {
         let (tmp, client) = client_with_temp_cache();
         let path = client.cache_file_path();
         assert!(!path.exists(), "cache file should not exist before init");
 
-        let _db = client.init_db().expect("init_db");
+        let _db = client.init_db().await.expect("init_db");
 
         assert!(path.exists(), "cache file must be created on disk");
-        // Open with a fresh Connection to verify schema persistence.
-        let verify = Connection::open(&path).expect("reopen cache");
-        let n: i64 = verify
-            .query_row("SELECT COUNT(*) FROM gwasinfo", [], |r| r.get(0))
-            .unwrap();
+        // Open with a fresh connection to verify schema persistence.
+        let verify_db = turso::Builder::new_local(&path.to_string_lossy())
+            .experimental_multiprocess_wal(true)
+            .build()
+            .await
+            .expect("reopen cache");
+        let verify = verify_db.connect().expect("connect verify");
+        let n = scalar_i64(&verify, "SELECT COUNT(*) FROM gwasinfo").await;
         assert_eq!(n, 0, "fresh cache must be empty");
         drop(verify);
+        drop(verify_db);
         drop(_db);
         drop(client);
         drop(tmp);
     }
 
-    #[test]
-    fn gwasinfo_persists_across_clients() {
+    #[tokio::test]
+    async fn gwasinfo_persists_across_clients() {
         let (tmp, client) = client_with_temp_cache();
 
         // First "session": initialise schema and insert rows.
         {
-            let db = client.init_db().expect("init_db");
+            let db = client.init_db().await.expect("init_db");
             let infos = vec![
                 sample_gwasinfo("ieu-a-2"),
                 sample_gwasinfo("ieu-b-3"),
                 sample_gwasinfo("ieu-c-9"),
             ];
-            let db_clone = Arc::clone(&db);
-            tokio::runtime::Runtime::new()
-                .unwrap()
-                .block_on(async {
-                    tokio::task::spawn_blocking(move || {
-                        let guard = db_clone.lock().unwrap();
-                        OpengwasClient::bulk_insert(&guard, &infos)
-                    })
-                    .await
-                    .unwrap()
-                })
+            let mut conn = db.lock().await;
+            OpengwasClient::bulk_insert(&mut conn, &infos)
+                .await
                 .expect("bulk_insert");
+            drop(conn);
             // Drop the in-process handle before "restart".
             *client.db.lock().unwrap() = None;
         }
@@ -1191,21 +1185,18 @@ mod tests {
         // Second "session": brand-new client instance, same cache dir.
         let client2 = OpengwasClient::with_cache_dir_no_auth(tmp.path().to_path_buf())
             .expect("opengwas client");
-        let db = client2.init_db().expect("init_db second session");
-        let guard = db.lock().unwrap();
-        let count: i64 = guard
-            .query_row("SELECT COUNT(*) FROM gwasinfo", [], |r| r.get(0))
-            .unwrap();
+        let db = client2.init_db().await.expect("init_db second session");
+        let conn = db.lock().await;
+        let count = scalar_i64(&conn, "SELECT COUNT(*) FROM gwasinfo").await;
         assert_eq!(count, 3, "rows must persist across process restarts");
-        let trait_values: Vec<String> = {
-            let mut stmt = guard
-                .prepare("SELECT trait_ FROM gwasinfo ORDER BY id")
-                .unwrap();
-            stmt.query_map([], |r| r.get::<_, String>(0))
-                .unwrap()
-                .map(|r| r.unwrap())
-                .collect()
-        };
+        let mut rows = conn
+            .query("SELECT trait_ FROM gwasinfo ORDER BY id", ())
+            .await
+            .unwrap();
+        let mut trait_values = vec![];
+        while let Some(row) = rows.next().await.unwrap() {
+            trait_values.push(row.get::<String>(0).unwrap());
+        }
         assert_eq!(
             trait_values,
             vec![
@@ -1217,22 +1208,72 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn bulk_insert_round_trips_metadata_and_queries() {
+        let (_tmp, client) = client_with_temp_cache();
+        let db = client.init_db().await.expect("init_db");
+        let infos = vec![GwasInfo {
+            id: Some("ieu-a-2".into()),
+            trait_: Some("Height".into()),
+            author: Some("Smith".into()),
+            nsnp: Some(123),
+            sample_size: Some(456),
+            year: Some(2020),
+            sd: Some(1.5),
+            is_nc: Some(0),
+            ..Default::default()
+        }];
+        {
+            let mut conn = db.lock().await;
+            OpengwasClient::bulk_insert(&mut conn, &infos)
+                .await
+                .expect("bulk_insert");
+            let rows = query_gwasinfo(
+                &conn,
+                &format!("SELECT {SELECT_COLUMNS} FROM gwasinfo WHERE id = ?1"),
+                turso::params!["ieu-a-2"],
+            )
+            .await
+            .expect("query");
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].trait_.as_deref(), Some("Height"));
+            assert_eq!(rows[0].nsnp, Some(123));
+            assert_eq!(rows[0].sd, Some(1.5));
+            assert_eq!(rows[0].build, None);
+        }
+        *client.db.lock().unwrap() = Some(db);
+
+        let found = client
+            .gwasinfo(&GwasInfoRequest {
+                id: vec!["ieu-a-2".into()],
+            })
+            .await
+            .unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].sample_size, Some(456));
+        let search = client
+            .gwasinfo_search("hei", "trait_", 10, Some("nsnp"), Some("desc"))
+            .await
+            .unwrap();
+        assert_eq!(search.len(), 1);
+        assert_eq!(search[0].year, Some(2020));
+        assert_eq!(client.gwasinfo_count().await.unwrap(), 1);
+    }
+
+    #[tokio::test]
     async fn clear_disk_cache_removes_file_and_drops_handle() {
         let (tmp, client) = client_with_temp_cache();
         let path = client.cache_file_path();
 
         // Populate cache. We mirror what `ensure_db_loaded` does: open
         // the on-disk DB and cache the handle inside the client.
-        let db = client.init_db().expect("init_db");
+        let db = client.init_db().await.expect("init_db");
         let infos = vec![sample_gwasinfo("ieu-a-2")];
-        let db_clone = Arc::clone(&db);
-        tokio::task::spawn_blocking(move || {
-            let guard = db_clone.lock().unwrap();
-            OpengwasClient::bulk_insert(&guard, &infos)
-        })
-        .await
-        .unwrap()
-        .expect("bulk_insert");
+        {
+            let mut conn = db.lock().await;
+            OpengwasClient::bulk_insert(&mut conn, &infos)
+                .await
+                .expect("bulk_insert");
+        }
         *client.db.lock().unwrap() = Some(db);
         assert!(path.exists(), "cache file must exist after population");
         assert!(
@@ -1250,12 +1291,9 @@ mod tests {
         // Re-opening the client should still work and see an empty cache.
         let client2 = OpengwasClient::with_cache_dir_no_auth(tmp.path().to_path_buf())
             .expect("opengwas client");
-        let db2 = client2.init_db().expect("init_db after clear");
-        let n: i64 = db2
-            .lock()
-            .unwrap()
-            .query_row("SELECT COUNT(*) FROM gwasinfo", [], |r| r.get(0))
-            .unwrap();
+        let db2 = client2.init_db().await.expect("init_db after clear");
+        let conn2 = db2.lock().await;
+        let n = scalar_i64(&conn2, "SELECT COUNT(*) FROM gwasinfo").await;
         assert_eq!(n, 0, "post-clear cache must be empty");
     }
 
