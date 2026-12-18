@@ -365,7 +365,7 @@ export function AcpSessionBody({
 
   const workspaceId = detail.workspace_id;
   const [fileLinkMenu, setFileLinkMenu] = useState<{ href: string; path: string; anchor: HTMLAnchorElement } | null>(null);
-  const nativeFileActions = "__TAURI_INTERNALS__" in window;
+  const nativeFileActions = typeof window !== "undefined" && Boolean(window.autonomicsDesktop?.openAcpWorkspaceFile);
   const openNativeFile = useCallback((path: string, action: AcpFileOpenAction) => {
     if (!workspaceId) return;
     void openAcpWorkspaceFileOnDesktop(workspaceId, path, action)

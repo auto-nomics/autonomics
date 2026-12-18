@@ -33,6 +33,7 @@ import { AcpSessionTabIcon, AcpSessionView, AcpSettingsSidebar, AcpSidebar, open
 import type { BibliographyWorkspace } from "@/features/bibliography";
 import { DatalakeView } from "@/features/datalake";
 import { BibliographyView } from "@/features/bibliography";
+import { BrowserPane } from "@/features/browser";
 import { registerBibRecordOpener } from "@/features/bibliography/bib-record-opener";
 import {
   HomeView,
@@ -552,12 +553,34 @@ function DataLakeEditorBody({ editor }: EditorContext) {
 // Registration + bridges
 // ---------------------------------------------------------------------------
 
+function BrowserEditorBody() {
+  const { activeAgent } = useWorkbenchRuntime();
+  const { groups } = useWorkbenchState();
+  const sessions = allGroups(groups).flatMap(([, group]) => group.editors
+    .filter((editor) => editor.kind === "acp-session")
+    .map((editor) => ({
+      id: String(editor.params.sessionId),
+      label: editorKind(editor.kind)?.title(editor) ?? String(editor.params.sessionId),
+    })));
+  return <BrowserPane activeAgent={activeAgent} sessions={sessions} />;
+}
+
 let registered = false;
 
 /** Idempotent registration; imported by the shell for side effects. */
 export function registerWorkbenchEditorKinds(): void {
   if (registered) return;
   registered = true;
+
+  registerEditorKind({
+    kind: "browser",
+    title: () => "Browser",
+    body: BrowserEditorBody,
+    mount: "ephemeral",
+    onClose: () => {
+      void window.autonomicsBrowser?.command("close").catch(console.error);
+    },
+  });
 
   // Wiki opener bridge: feature code calls openWikiEntry, we open tabs.
   registerWikiOpener((entryId, options) => {

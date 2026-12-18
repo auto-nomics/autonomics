@@ -215,8 +215,7 @@ function createMarkdownPipeline(options: { wikilinks?: boolean; entryId?: string
         const ref = wikiAttachmentRef(token.href, options.entryId);
         const src = ref ? wikiAttachmentUrl(ref.entryId, ref.attachmentId) : token.href;
         if (src.startsWith("wiki-attach:")) return `<span class="wiki-image-error">${i18n.t("workbench:markdown.imageInvalid", { alt })}</span>`;
-        const desktop = ref && typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-        return `<img${desktop ? "" : ` src="${escapeHtml(src)}"`} alt="${escapeHtml(alt)}"${token.title ? ` title="${escapeHtml(token.title)}"` : ""} loading="lazy" decoding="async"${ref ? ` data-wiki-entry="${escapeHtml(ref.entryId)}" data-wiki-attachment="${escapeHtml(ref.attachmentId)}"` : ""}>`;
+        return `<img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}"${token.title ? ` title="${escapeHtml(token.title)}"` : ""} loading="lazy" decoding="async"${ref ? ` data-wiki-entry="${escapeHtml(ref.entryId)}" data-wiki-attachment="${escapeHtml(ref.attachmentId)}"` : ""}>`;
       } } : {}),
       // Code shell (language header + copy button) — views wire their own
       // delegated copy handler.

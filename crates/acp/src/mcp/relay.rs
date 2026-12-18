@@ -1674,6 +1674,13 @@ mod tests {
         let reach = BTreeSet::from([RelayTarget::Credential("cred-0001".into())]);
         let token = grants.grant("session-1", reach).await.unwrap();
         assert_eq!(token.len(), 43);
+        assert_eq!(
+            grants
+                .session_for_target(&token, &RelayTarget::Credential("cred-0001".into()))
+                .await
+                .as_deref(),
+            Some("session-1")
+        );
         assert!(
             grants
                 .allows(&token, &RelayTarget::Credential("cred-0001".into()))

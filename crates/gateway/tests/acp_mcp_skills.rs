@@ -239,6 +239,8 @@ async fn gateway_host_mcp_relay_and_skills_end_to_end() {
         "expected wiki_search in relay builtin tools: {tools_reply}"
     );
 
+    assert!(tools.iter().any(|tool| tool["name"] == "desktop_browser"));
+
     // 3. Skills discovery + providers + transactional install & uninstall from a local folder.
     let providers: Value = client
         .get(format!("{base}/acp/skills/providers"))

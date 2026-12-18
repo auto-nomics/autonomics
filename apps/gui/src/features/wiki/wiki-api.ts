@@ -265,13 +265,6 @@ export async function listAttachments(id: string): Promise<AttachmentMeta[]> {
 /** Browser and desktop share the same multipart endpoint and validation. */
 export async function uploadAttachment(id: string, file: File): Promise<AttachmentMeta> {
   if (file.size > 50 * 1024 * 1024) throw new Error(i18n.t("wiki:api.imageTooLarge"));
-  if ("__TAURI_INTERNALS__" in window) {
-    const { invoke } = await import("@tauri-apps/api/core");
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    let binary = "";
-    for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
-    return invoke<AttachmentMeta>("upload_wiki_image", { entryId: id, filename: file.name, dataBase64: btoa(binary) });
-  }
   const form = new FormData();
   form.append("file", file, file.name);
   const response = await fetch(`/api/v1/wiki/entries/${encodeURIComponent(id)}/attachments`,

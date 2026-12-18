@@ -281,6 +281,7 @@ mod spawn_tests {
             "wiki_purge",
             "browser_navigate",
             "browser_list_tabs",
+            "desktop_browser",
         ] {
             assert!(model_tools.iter().any(|tool| tool.name == name), "{name}");
         }
@@ -395,6 +396,7 @@ mod spawn_tests {
             "browser_wait_for_download",
             "browser_list_downloads",
             "browser_list_tabs",
+            "desktop_browser",
         ] {
             assert!(
                 names.iter().any(|n| n == expected),

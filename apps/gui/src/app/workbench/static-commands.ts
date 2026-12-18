@@ -27,6 +27,13 @@ import {
 
 function registerShellCommands(): void {
   registerCommands("shell", [
+    ...(window.autonomicsBrowser ? [{
+      id: "workbench.open-browser",
+      title: "Open Browser",
+      category: "go" as const,
+      keywords: "browser chromium 浏览器 网页",
+      run: () => { openEditor({ kind: "browser" }); },
+    }] : []),
     { id: "wiki.task-board", title: "任务看板", category: "go", keywords: "wiki task board 词条 任务", run: () => openEditor({ kind: "wiki-task-board" }) },
     { id: "workbench.quick-open", title: i18n.t("workbench:commands.quickOpen"), category: "view", keywords: "quick open switcher palette search find ctrl k 快速切换 命令面板 搜索 检索", shortcut: "Ctrl + K", run: () => openPalette("all") },
     { id: "workbench.open-command-palette", title: i18n.t("workbench:commands.openCommandPalette"), category: "view", keywords: "命令面板 commands action", shortcut: "Ctrl + Shift + P", run: () => openPalette("commands") },

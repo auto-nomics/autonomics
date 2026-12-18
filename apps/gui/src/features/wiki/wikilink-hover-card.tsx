@@ -260,7 +260,7 @@ function WikilinkPreviewBody({
     return () => { active = false; };
   }, [target, load, getCachedEntry]);
 
-  // Hydrate wiki attachment images (Web & Tauri desktop blob) + Mermaid SVGs + nested link clicks
+  // Hydrate wiki attachment images + Mermaid SVGs + nested link clicks
   useEffect(() => {
     const body = bodyRef.current;
     if (!body || !preview.html) return;

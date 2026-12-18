@@ -1,0 +1,18 @@
+const { contextBridge, ipcRenderer } = require("electron");
+
+contextBridge.exposeInMainWorld("autonomicsBrowser", {
+  setBounds: (bounds) => ipcRenderer.send("browser:bounds", bounds),
+  command: (action, address) => ipcRenderer.invoke("browser:command", action, address),
+  subscribe: (listener) => {
+    const receive = (_event, state) => listener(state);
+    ipcRenderer.on("browser:state", receive);
+    return () => ipcRenderer.removeListener("browser:state", receive);
+  },
+});
+
+contextBridge.exposeInMainWorld("autonomicsDesktop", {
+  saveFile: (filename, bytes) => ipcRenderer.invoke("desktop:save-file", filename, bytes),
+  openAcpWorkspaceFile: (workspaceId, path, action) =>
+    ipcRenderer.invoke("desktop:open-acp-workspace-file", workspaceId, path, action),
+  pickFolder: (title) => ipcRenderer.invoke("desktop:pick-folder", title),
+});

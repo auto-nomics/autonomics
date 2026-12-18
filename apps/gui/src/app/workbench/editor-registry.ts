@@ -42,6 +42,7 @@ export type EditorKind = {
   hideMode?: "display" | "visibility";
   /** Return true to veto closing (e.g. unsaved wiki edits). */
   confirmLeave?(editor: EditorRef): boolean;
+  onClose?(editor: EditorRef): void;
   /** Per-editor commands contributed to the palette while active. */
   commands?(editor: EditorRef): EditorKindCommand[];
 };

@@ -137,7 +137,7 @@ V2 可选 `include_articles:true`，在同一读取快照中批量加载当前�
 
 `default_fields` 可为无字段词/短语指定多个具体字段（字段之间 OR），显式 `title:` 等不受影响；最多 10 个字段，不接受 `any`。标题/作者/年份与元数据/笔记快捷范围通过该属性实现。旧本地搜索 API、集合和 Agent/TUI 默认使用相同 parser/AST；显式 legacy 引擎只保留基础词项兼容行为。
 
-取消适用于 V2、证据和完整搜索导出，支持取消先于注册到达；request ID 为 1–128 个 ASCII 字母、数字或 `-_.`。取消会结束等待、丢弃接收端并跳过尚未运行的搜索任务；正在执行的 CPU 索引/查询不会被强制中断。浏览器通过 AbortSignal 和取消 POST，Tauri 通过 request ID 与取消命令中止底层 HTTP 请求。
+取消适用于 V2、证据和完整搜索导出，支持取消先于注册到达；request ID 为 1–128 个 ASCII 字母、数字或 `-_.`。取消会结束等待、丢弃接收端并跳过尚未运行的搜索任务；正在执行的 CPU 索引/查询不会被强制中断。浏览器和 Electron 桌面端通过 AbortSignal 中止 HTTP 请求，并使用 request ID 发送取消 POST。
 
 附件证据带可选 `attachment_hash`。读取 `/articles/{id}/attachments/{attachment_key}/raw?expected_hash=...` 时，hash 与当前原始附件不符返回 409，避免点击旧证据后打开已替换的文件。hash 必须由实际快照返回，调用方不自行猜测。
 
@@ -216,7 +216,7 @@ semantic_query 是主题描述，不经字段或布尔 parser；query/expression
 
 ### P3 外部检索会话（已实现并通过本地阶段验收）
 
-会话、库内匹配、导入、全文后台任务和独立发现 GUI 已实现。事件使用经过同一鉴权的 JSON 长轮询，浏览器与 Tauri 均复用现有 gateway HTTP 传输，不依赖仅浏览器可用的 EventSource。
+会话、库内匹配、导入、全文后台任务和独立发现 GUI 已实现。事件使用经过同一鉴权的 JSON 长轮询，浏览器与 Electron 均复用现有 gateway HTTP 传输，不依赖仅浏览器可用的 EventSource。
 
 当前发现适配器包括 PubMed、OpenAlex、arXiv、Crossref、Semantic Scholar（`semantic_scholar`）。`/search/sources` 的 `authentication` 表示上游认证要求（`none/optional/required/required_for_continuation/unknown`），与本系统 HTTP 鉴权分开；`credentials_configured` 只表示已配置，不代表已验证有效。arXiv 无需 key，PubMed/Crossref/S2 的 key 可选，OpenAlex 的后续游标页需要 key。
 

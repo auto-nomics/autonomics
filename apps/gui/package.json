@@ -8,14 +8,12 @@
     "build": "node scripts/sync-excalidraw-assets.mjs && tsc --noEmit && vite build",
     "build:gateway": "npm run build && node scripts/build-wiki-demo-preview.mjs && node scripts/sync-gateway-dist.mjs",
     "preview": "node scripts/sync-excalidraw-assets.mjs && vite preview --host 127.0.0.1 --port 1420 --strictPort",
-    "tauri": "tauri",
+    "electron:dev": "electron electron/main.cjs --vite",
     "test:intelligent-ui": "node tests/intelligent-ui-production.mjs",
     "test:wiki-demo-preview": "node tests/wiki-demo-preview.mjs",
     "test:wiki-excalidraw": "node tests/wiki-excalidraw.mjs",
     "test:pdf": "node tests/pdf-reader.mjs",
     "test:login": "node tests/login-flow.mjs",
-    "test:wiki-images-native": "cargo build -p autonomics-gui --example wiki_native_smoke --locked && node tests/native-wiki-images.mjs",
-    "test:wiki-demo-native": "cargo build -p autonomics-gui --example wiki_native_smoke --locked && node tests/native-wiki-images.mjs --demo",
     "test:wiki-images": "node tests/wiki-image-paste.mjs",
     "test:wiki-image-paste": "node tests/wiki-image-paste.mjs",
     "test:wiki-editor": "node tests/wiki-markdown-editor.mjs",
@@ -33,11 +31,9 @@
     "test:collections": "node tests/nested-collections.mjs",
     "test:bib-search": "node tests/bibliography-search.mjs",
     "test:bib-semantic": "node tests/semantic-search.mjs",
-    "test:bib-semantic-native": "cargo build -p autonomics-gui --example bibliography_native_smoke --locked && node tests/native-semantic.mjs",
     "test:rss-workbench": "node tests/rss-workbench.mjs",
     "test:rss-design": "node tests/rss-design.mjs",
     "test:bib-discovery": "node tests/discovery-workflow.mjs",
-    "test:bib-discovery-native": "cargo build -p autonomics-gui --example discovery_native_smoke --locked && node tests/native-discovery.mjs",
     "test:agent-stream-boundary": "node tests/agent-stream-boundary.mjs",
     "test:agent-trace": "node tests/agent-trace.mjs",
     "test:agent-composer": "node tests/agent-composer-states.mjs",
@@ -55,7 +51,6 @@
     "test:agent-rail": "node tests/agent-transcript-rail.mjs",
     "test:responsive": "node tests/agent-responsive.mjs",
     "test:bib-workflow": "node tests/bibliography-workflow.mjs",
-    "test:bib-native": "cargo build -p autonomics-gui --example bibliography_native_smoke --locked && node tests/native-bibliography.mjs",
     "test:workbench": "node tests/workbench-context.mjs",
     "test:context-draft": "node tests/context-draft.mjs",
     "test:agent-tab-cache": "node tests/agent-tab-cache.mjs",
@@ -67,7 +62,10 @@
     "test:acp-fork": "node tests/acp-fork.mjs",
     "test:acp-handoff": "node tests/acp-handoff.mjs",
     "test:acp-workspaces": "node tests/acp-workspaces-tree.mjs",
-    "test:acp-usage": "node tests/acp-account-usage.mjs"
+    "test:acp-usage": "node tests/acp-account-usage.mjs",
+    "desktop": "electron electron/main.cjs",
+    "desktop:package": "node scripts/package-desktop.mjs",
+    "test:electron": "node tests/electron-browser.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
@@ -90,8 +88,6 @@
     "@lezer/markdown": "^1.8.3",
     "@tanstack/react-table": "^9.3.1",
     "@tanstack/react-virtual": "^3.14.32",
-    "@tauri-apps/api": "2.13.0",
-    "@tauri-apps/plugin-dialog": "2.9.0",
     "@types/d3": "^7.4.3",
     "animejs": "5.0.0",
     "citeproc": "2.5.0",
@@ -119,11 +115,12 @@
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
+    "@electron/packager": "20.3.1",
     "@tailwindcss/vite": "^4.3.5",
-    "@tauri-apps/cli": "^2.13.0",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "electron": "45.8.2",
     "esbuild": "0.28.2",
     "playwright": "^1.65.2",
     "shadcn": "^4.24.1",
@@ -141,5 +138,6 @@
   },
   "allowScripts": {
     "esbuild@0.28.2": true
-  }
+  },
+  "main": "electron/main.cjs"
 }

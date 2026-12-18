@@ -295,7 +295,7 @@ export class WikiDemoWidget extends WidgetType {
   }
 }
 
-// ── Image Widget (with Tauri native blob + Web URL support) ───────────
+// ── Image Widget ───────────
 
 export class ImageWidget extends WidgetType {
   private release: (() => void) | null = null;
@@ -335,9 +335,7 @@ export class ImageWidget extends WidgetType {
     if (ref) {
       img.dataset.wikiEntry = ref.entryId;
       img.dataset.wikiAttachment = ref.attachmentId;
-      if (!("__TAURI_INTERNALS__" in window)) {
-        img.src = wikiAttachmentUrl(ref.entryId, ref.attachmentId);
-      }
+      img.src = wikiAttachmentUrl(ref.entryId, ref.attachmentId);
     } else if (!this.src.startsWith("wiki-attach:")) {
       img.src = this.src;
     }

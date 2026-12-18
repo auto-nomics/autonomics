@@ -20,25 +20,11 @@ try {
     await new Promise(resolve => setTimeout(resolve, 50));
   }
   browser = await chromium.launch({ executablePath: process.env.PDF_TEST_CHROMIUM || ['/usr/bin/chromium', '/opt/google/chrome/chrome'].find(existsSync), args: ['--no-sandbox'] });
-  for (const native of [false, true]) {
+  {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } }); activePage = page; page.setDefaultTimeout(10000);
     const errors = [], calls = [], sessions = new Map();
     page.on('pageerror', error => errors.push(error.message));
-    if (!native) await page.addInitScript(() => Object.defineProperty(crypto, 'randomUUID', { value: undefined }));
-    if (native) await page.addInitScript(() => {
-      const pending = new Map();
-      window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
-        if (command === 'cancel_api_request') { pending.get(args.requestId)?.abort(); return; }
-        if (command !== 'api') throw new Error('Unexpected command: ' + command);
-        const abort = new AbortController(); if (args.requestId) pending.set(args.requestId, abort);
-        try {
-          const response = await fetch('/api/v1' + args.path, { method: args.method, signal: abort.signal, headers: { 'Content-Type': 'application/json', ...(args.path === '/bib/search/sessions' && args.method === 'POST' ? { 'x-discovery-session-id': args.requestId } : {}) }, body: args.body == null ? undefined : JSON.stringify(args.body) });
-          const text = await response.text(), data = text ? JSON.parse(text) : null;
-          if (!response.ok) throw new Error(data?.error || String(response.status));
-          return { data };
-        } finally { pending.delete(args.requestId); }
-      } };
-    });
+    await page.addInitScript(() => Object.defineProperty(crypto, 'randomUUID', { value: undefined }));
     await page.route(`${origin}/`, route => route.fulfill({ contentType: 'text/html', body: '<html><body></body></html>' }));
     await page.route('**/api/v1/**', async route => {
       const request = route.request(), url = new URL(request.url()), path = url.pathname.replace('/api/v1', ''), body = request.postDataJSON();
@@ -164,7 +150,7 @@ try {
     await navigation.getByRole('button', { name: 'Discover', exact: true }).click();
     assert.equal(await page.getByRole('textbox', { name: 'Discover literature' }).inputValue(), 'gene');
     await page.getByRole('button', { name: first.title, exact: true }).waitFor();
-    await page.screenshot({ path: `/tmp/discovery-workflow-${native ? 'native-bridge' : 'browser'}.png` });
+    await page.screenshot({ path: `/tmp/discovery-workflow-browser.png` });
     await page.setViewportSize({ width: 760, height: 900 });
     await page.getByRole('button', { name: 'Close candidate details', exact: true }).click();
     assert.ok(await page.getByLabel('Discovery result list', { exact: true }).evaluate(node => node.clientHeight) > 150, 'narrow layout reserves space for results');
@@ -172,7 +158,7 @@ try {
     await page.getByRole('button', { name: 'Close source status', exact: true }).click();
     await page.getByRole('textbox', { name: 'Discover literature' }).press('Control+f');
     assert.equal(await page.getByRole('textbox', { name: 'Discover literature' }).evaluate(node => node === document.activeElement), true, 'hidden library must not steal search focus');
-    await page.screenshot({ path: `/tmp/discovery-workflow-narrow-${native ? 'native-bridge' : 'browser'}.png` });
+    await page.screenshot({ path: `/tmp/discovery-workflow-narrow-browser.png` });
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.getByRole('checkbox', { name: 'Native query', exact: true }).check();
     await page.getByLabel('Native source parameters').fill('{"term":"gene[Title]"}');
@@ -280,5 +266,5 @@ try {
     assert.deepEqual(errors, []);
     await page.close();
   }
-  console.log('Discovery browser/native-bridge: explicit search, partial delivery, stable selection, stale import rejection, source variant, import, workspace preservation and cleanup passed');
+  console.log('Discovery browser: explicit search, partial delivery, stable selection, stale import rejection, source variant, import, workspace preservation and cleanup passed');
 } catch (error) { if (activePage && !activePage.isClosed()) { await activePage.screenshot({ path: '/tmp/discovery-workflow-failure.png' }); console.error((await activePage.locator('body').innerText()).slice(0, 5000)); } throw error; } finally { await browser?.close(); vite.kill('SIGTERM'); }

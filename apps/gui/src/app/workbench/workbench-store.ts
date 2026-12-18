@@ -418,7 +418,10 @@ export function closeEditor(id: EditorId): boolean {
   const found = allGroups(state.groups).find(([, group]) => group.editors.some(editor => editor.id === id));
   if (!found) return false;
   const [groupId, group] = found, index = group.editors.findIndex(editor => editor.id === id);
-  if (editorKind(group.editors[index].kind)?.confirmLeave?.(group.editors[index])) return false;
+  const editor = group.editors[index];
+  const kind = editorKind(editor.kind);
+  if (kind?.confirmLeave?.(editor)) return false;
+  kind?.onClose?.(editor);
   const editors = group.editors.filter(editor => editor.id !== id);
   const updated = { editors, activeId: group.activeId === id ? editors[Math.min(index, editors.length - 1)]?.id ?? null : group.activeId };
   const result = removeEmptyGroup(putGroup(state.groups, groupId, updated), state.editorLayout, groupId);

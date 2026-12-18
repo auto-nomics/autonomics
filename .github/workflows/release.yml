@@ -72,10 +72,19 @@ jobs:
           tar -C dist -czf "dist/autonomics-$TARGET.tar.gz" autonomics zotero-extractor
         env:
           TARGET: ${{ matrix.target }}
+      - name: Package Electron desktop
+        run: |
+          set -euo pipefail
+          npm --prefix apps/gui run desktop:package -- "$PWD/desktop-bundles"
+          tar -C desktop-bundles -czf "dist/autonomics-desktop-$TARGET.tar.gz" .
+        env:
+          TARGET: ${{ matrix.target }}
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: autonomics-${{ matrix.target }}
-          path: dist/autonomics-${{ matrix.target }}.tar.gz
+          path: |
+            dist/autonomics-${{ matrix.target }}.tar.gz
+            dist/autonomics-desktop-${{ matrix.target }}.tar.gz
           if-no-files-found: error
 
   release:

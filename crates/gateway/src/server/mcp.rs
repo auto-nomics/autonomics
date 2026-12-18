@@ -62,6 +62,7 @@ pub enum McpDomain {
     Wiki,
     Bibliography,
     DataLake,
+    Browser,
 }
 
 /// Minimum access tier required to list and invoke a tool.
@@ -154,6 +155,7 @@ impl EffectiveMcpPolicy {
             McpDomain::Wiki => self.enable_wiki_write,
             McpDomain::Bibliography => self.enable_bib_write,
             McpDomain::DataLake => false,
+            McpDomain::Browser => false,
         }
     }
 
@@ -180,6 +182,12 @@ impl EffectiveMcpPolicy {
     }
 }
 
+const DESKTOP_BROWSER_META: McpToolMeta = McpToolMeta {
+    domain: McpDomain::Browser,
+    tier: McpTier::ReadOnly,
+    annotations: McpToolAnnotations::new(false, false, false, true),
+};
+
 /// Shared MCP handler state built once at gateway startup from [`SharedInfra`].
 #[derive(Clone)]
 pub struct McpServer {
@@ -187,6 +195,7 @@ pub struct McpServer {
     meta: Arc<HashMap<String, McpToolMeta>>,
     task_board: Option<TaskBoard>,
     config: Arc<ArcSwap<RuntimeMcpConfig>>,
+    state_dir: std::path::PathBuf,
     version: &'static str,
 }
 
@@ -288,6 +297,7 @@ impl McpServer {
             meta: Arc::new(meta),
             task_board,
             config: Arc::new(ArcSwap::from_pointee(initial_config)),
+            state_dir: infra.state_dir.clone(),
             version,
         }
     }
@@ -345,12 +355,26 @@ impl McpServer {
             .map(|(resp, _)| resp)
     }
 
+    /// Dispatch a single JSON-RPC message with the current direct `/mcp` policy.
+    pub async fn dispatch_rpc(&self, msg: Value) -> Option<Value> {
+        self.dispatch_rpc_with_policy(msg, self.direct_policy(), None)
+            .await
+    }
+
     async fn dispatch_single(
         &self,
         msg: Value,
         policy: EffectiveMcpPolicy,
         caller_session_id: Option<&str>,
     ) -> Option<(Value, Option<String>)> {
+        let browser = caller_session_id
+            .filter(|sid| !sid.is_empty() && !sid.starts_with("probe:"))
+            .map(|sid| {
+                ToolRegistration::from(runtime::host::desktop_browser::DesktopBrowserTool {
+                    state_dir: self.state_dir.clone(),
+                    agent: format!("acp:{sid}"),
+                })
+            });
         let Some(obj) = msg.as_object() else {
             return Some((
                 rpc_error(Value::Null, -32600, "Invalid Request: expected JSON object"),
@@ -399,21 +423,22 @@ impl McpServer {
             }
             "ping" => Some((rpc_ok(req_id, json!({})), None)),
             "tools/list" => {
-                let tools: Vec<Value> = self
-                    .registry
-                    .definitions()
-                    .into_iter()
-                    .filter_map(|def| {
-                        let tool_meta = self.meta.get(&def.name).copied()?;
-                        if !policy.allows_tool(tool_meta) {
-                            return None;
-                        }
-                        Some(json!({
+                let registry_tools = self.registry.definitions().into_iter().filter_map(|def| {
+                    let tool_meta = self.meta.get(&def.name).copied()?;
+                    policy.allows_tool(tool_meta).then_some((def, tool_meta))
+                });
+                let browser_tools = browser
+                    .iter()
+                    .map(|tool| (tool.definition.clone(), DESKTOP_BROWSER_META));
+                let tools: Vec<Value> = registry_tools
+                    .chain(browser_tools)
+                    .map(|(def, tool_meta)| {
+                        json!({
                             "name": def.name,
                             "description": def.description,
                             "inputSchema": tool_input_schema_to_json(&def.input_schema),
                             "annotations": tool_meta.annotations.to_json(),
-                        }))
+                        })
                     })
                     .collect();
                 Some((rpc_ok(req_id, json!({ "tools": tools })), None))
@@ -431,7 +456,7 @@ impl McpServer {
                     .filter(|v| !v.is_null())
                     .unwrap_or_else(|| json!({}));
                 let call_result = self
-                    .call_tool(name, arguments, policy, caller_session_id)
+                    .call_tool(name, arguments, policy, caller_session_id, browser.as_ref())
                     .await;
                 Some((rpc_ok(req_id, call_result), None))
             }
@@ -448,16 +473,26 @@ impl McpServer {
         arguments: Value,
         policy: EffectiveMcpPolicy,
         caller_session_id: Option<&str>,
+        browser: Option<&ToolRegistration>,
     ) -> Value {
-        let Some(registration) = self.registry.get(name) else {
-            let available = self.allowed_tool_names(policy);
+        let browser_registration = browser.filter(|tool| tool.definition.name == name);
+        let Some(registration) = browser_registration.or_else(|| self.registry.get(name)) else {
+            let mut available = self.allowed_tool_names(policy);
+            if let Some(tool) = browser {
+                available.push(tool.definition.name.clone());
+            }
             return mcp_tool_error(format!(
                 "Unknown tool '{name}'. Available tools: {}",
                 available.join(", ")
             ));
         };
 
-        let Some(tool_meta) = self.meta.get(name).copied() else {
+        let tool_meta = if browser_registration.is_some() {
+            Some(DESKTOP_BROWSER_META)
+        } else {
+            self.meta.get(name).copied()
+        };
+        let Some(tool_meta) = tool_meta else {
             return mcp_tool_error(format!(
                 "Tool '{name}' is not authorized on this MCP surface."
             ));
@@ -612,6 +647,7 @@ fn denial_message(name: &str, meta: McpToolMeta, policy: EffectiveMcpPolicy) -> 
         McpDomain::Wiki => ("Wiki", "runtime.mcp.enable_wiki_write"),
         McpDomain::Bibliography => ("Bibliography", "runtime.mcp.enable_bib_write"),
         McpDomain::DataLake => ("Data Lake", "runtime.mcp"),
+        McpDomain::Browser => ("Desktop browser", "runtime.mcp"),
     };
     if !policy.domain_write_enabled(meta.domain) && meta.tier != McpTier::ReadOnly {
         format!(
@@ -830,4 +866,78 @@ fn tool_result_to_mcp(result: ToolResult) -> Value {
         "content": blocks,
         "isError": result.is_error.unwrap_or(false),
     })
+}
+
+#[cfg(test)]
+mod desktop_browser_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn only_session_dispatch_exposes_browser_and_binds_actions_to_the_session() {
+        let directory = tempfile::tempdir().unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let endpoint = Router::new().route(
+            "/current-page",
+            post(|axum::Json(body): axum::Json<Value>| async move {
+                if body["agent"] == "acp:shared-session" {
+                    Ok(axum::Json(
+                        json!({"text": "shared page", "action": body["input"]["action"]}),
+                    ))
+                } else {
+                    Err((
+                        StatusCode::FORBIDDEN,
+                        axum::Json(json!({"error": "not shared"})),
+                    ))
+                }
+            }),
+        );
+        let task = tokio::spawn(async move { axum::serve(listener, endpoint).await.unwrap() });
+        std::fs::write(
+            directory.path().join("electron-browser.json"),
+            json!({"port": port, "token": "test-token"}).to_string(),
+        )
+        .unwrap();
+        let server = McpServer {
+            registry: Arc::new(ToolRegistry::new()),
+            meta: Arc::new(HashMap::new()),
+            task_board: None,
+            config: Arc::new(ArcSwap::from_pointee(RuntimeMcpConfig::default())),
+            state_dir: directory.path().to_owned(),
+            version: "test",
+        };
+        let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+        assert_eq!(
+            server.dispatch_rpc(list.clone()).await.unwrap()["result"]["tools"],
+            json!([])
+        );
+        assert_eq!(
+            server
+                .dispatch_rpc_with_policy(list, server.direct_policy(), Some("shared-session"))
+                .await
+                .unwrap()["result"]["tools"][0]["name"],
+            "desktop_browser"
+        );
+
+        let call = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+            "name": "desktop_browser", "arguments": {"action": "read", "agent": "acp:shared-session"}
+        }});
+        let allowed = server
+            .dispatch_rpc_with_policy(call.clone(), server.direct_policy(), Some("shared-session"))
+            .await
+            .unwrap();
+        assert_eq!(allowed["result"]["isError"], false);
+        assert!(
+            allowed["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("shared page")
+        );
+        let denied = server
+            .dispatch_rpc_with_policy(call, server.direct_policy(), Some("other-session"))
+            .await
+            .unwrap();
+        assert_eq!(denied["result"]["isError"], true);
+        task.abort();
+    }
 }

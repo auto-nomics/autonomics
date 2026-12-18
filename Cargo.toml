@@ -11,7 +11,6 @@ members = [
   "apps/autonomics",
   "crates/i18n",
   "crates/autonomics-tui",
-  "apps/gui/src-tauri",
   "crates/opengwas",
   "crates/eutils",
   "crates/chembl",

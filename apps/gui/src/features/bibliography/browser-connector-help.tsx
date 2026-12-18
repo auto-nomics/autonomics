@@ -9,7 +9,7 @@ export function BrowserConnectorHelp({ trigger = true, open: controlledOpen, onO
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const open = controlledOpen ?? uncontrolledOpen;
   const setOpen = onOpenChange ?? setUncontrolledOpen;
-  const gateway = /^https?:$/.test(window.location.protocol) && !("__TAURI_INTERNALS__" in window)
+  const gateway = /^https?:$/.test(window.location.protocol)
     ? window.location.origin : "http://127.0.0.1:8765";
   return <>
     {trigger && <Button size="icon-sm" variant="ghost" title={t("browserConnector.buttonTitle")} aria-label={t("browserConnector.buttonTitle")} onClick={() => setOpen(true)}><Puzzle /></Button>}

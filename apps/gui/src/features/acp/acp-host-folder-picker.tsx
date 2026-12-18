@@ -1,7 +1,7 @@
 // A host folder browser powered by the reusable file manager component.
 // Directories are fetched lazily through the gateway's read-only host-directories
-// endpoint; in the Tauri desktop shell, the native system folder dialog is also
-// offered alongside.
+// endpoint; in the Electron desktop shell, the native system folder dialog is
+// also offered alongside.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUp, Eye, EyeOff, FolderCheck, Home, Laptop, Loader2 } from "lucide-react";
@@ -19,10 +19,12 @@ import {
   type FileManagerActions,
   type FileManagerSource,
 } from "@/components/file-manager";
+import { pickSystemFolder } from "@/gateway";
 import { fetchHostDirectory } from "@/lib/host-directory";
 import { AcpHostPathInput } from "./acp-host-path-input";
 
-const isTauri = () => typeof window !== "undefined" && Boolean(window.__TAURI_INTERNALS__);
+const canPickSystemFolder = () =>
+  typeof window !== "undefined" && Boolean(window.autonomicsDesktop?.pickFolder);
 
 function normalizeHostPath(path: string): string {
   if (!path || path === "/") return "/";
@@ -168,9 +170,8 @@ export function AcpHostFolderPicker(props: {
 
   const pickSystem = async () => {
     try {
-      const dialog = await import("@tauri-apps/plugin-dialog");
-      const picked = await dialog.open({ directory: true, multiple: false, title: t("workspace.pickFolder") });
-      if (typeof picked === "string") props.onPick(picked);
+      const picked = await pickSystemFolder(t("workspace.pickFolder"));
+      if (picked) props.onPick(picked);
     } catch {
       // System dialog unavailable or dismissed; keep the embedded browser open.
     }
@@ -282,7 +283,7 @@ export function AcpHostFolderPicker(props: {
             {truncated && <span className="shrink-0 text-[11px]">{t("workspace.truncated")}</span>}
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            {isTauri() && (
+            {canPickSystemFolder() && (
               <Button variant="outline" size="sm" onClick={() => void pickSystem()}>
                 <Laptop className="size-3.5" />
                 {t("workspace.systemDialog")}

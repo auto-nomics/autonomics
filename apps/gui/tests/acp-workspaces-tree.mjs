@@ -334,10 +334,9 @@ try {
   // Leave the page on its HTTP test gateway and intercept desktop file actions only.
   await page.evaluate(() => {
     window.__acpFileActions = [];
-    window.__TAURI_INTERNALS__ = {
-      invoke: async (command, args) => {
-        if (command !== 'open_acp_workspace_file') throw new Error(`Unexpected command: ${command}`);
-        window.__acpFileActions.push(args);
+    window.autonomicsDesktop = {
+      openAcpWorkspaceFile: async (workspaceId, path, action) => {
+        window.__acpFileActions.push({ workspaceId, path, action });
       },
     };
   });
@@ -348,7 +347,7 @@ try {
   }
   await page.waitForFunction(() => window.__acpFileActions.length === 2);
   assert.deepEqual(await page.evaluate(() => {
-    delete window.__TAURI_INTERNALS__;
+    delete window.autonomicsDesktop;
     return window.__acpFileActions;
   }), [
     { workspaceId: 'ws-1', path: 'notes.txt', action: 'default_app' },

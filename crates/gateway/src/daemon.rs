@@ -32,6 +32,8 @@ pub const GATEWAY_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const TOKEN_FILE: &str = "gateway.token";
 /// Where the daemon's pid is recorded for diagnostics.
 pub const PID_FILE: &str = "gateway.pid";
+/// Bound HTTP address for local desktop clients.
+const ADDRESS_FILE: &str = "gateway.addr";
 
 /// Errors from running the daemon.
 #[derive(Debug, thiserror::Error)]
@@ -261,7 +263,8 @@ pub async fn run_daemon(
     // Server is up — publish the bound address to the handlers, then the
     // token + pid files. Permissions are owner-only: the token is a
     // filesystem permission gate for local processes.
-    addr_slot.store(Some(Arc::new(server.addr().to_string())));
+    let bound_address = server.addr().to_string();
+    addr_slot.store(Some(Arc::new(bound_address.clone())));
     if env_token.is_none() {
         let token_path = token_path(&config);
         write_private_file(&token_path, &gateway_token);
@@ -270,6 +273,8 @@ pub async fn run_daemon(
         &config.state_dir.join(PID_FILE),
         &std::process::id().to_string(),
     );
+
+    write_private_file(&config.state_dir.join(ADDRESS_FILE), &bound_address);
 
     tracing::info!(
         addr = %server.addr(),
@@ -305,6 +310,7 @@ pub async fn run_daemon(
     {
         tracing::warn!("agents did not shut down within grace; dropping host");
     }
+    let _ = std::fs::remove_file(config.state_dir.join(ADDRESS_FILE));
     let _ = std::fs::remove_file(config.state_dir.join(PID_FILE));
     tracing::info!("gateway daemon stopped");
     Ok(())

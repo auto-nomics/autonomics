@@ -41,6 +41,7 @@ use crate::error::Result;
 mod agent_handle;
 mod commands;
 mod delegation;
+pub mod desktop_browser;
 mod events;
 mod persistence;
 mod relay;
