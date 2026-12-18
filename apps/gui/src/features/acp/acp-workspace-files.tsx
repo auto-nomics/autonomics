@@ -1,12 +1,12 @@
 // Workspace file manager powered by the reusable Orca-style file manager.
 // Renders compactly inside the ACP inspector and expands on demand into a full
 // multi-pane file manager dialog (folder tree, Cards / Table / Split views,
-// search, drag-and-drop upload, context menus, info panel, and inline preview).
+// search, drag-and-drop upload, context menus, and file management).
 // Protected entries (`inputs/`, `AUTONOMICS_MANIFEST.json`, `.git/`, read-only
 // mounts) have write actions removed in menus and blocked in interceptors.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FolderPlus, Loader2, Maximize2, RefreshCw, Upload } from "lucide-react";
+import { FolderPlus, Maximize2, RefreshCw, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -17,18 +17,16 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { pickUploadFiles } from "@/gateway";
+import { openAcpWorkspaceFile } from "./acp-workspace-file-opener";
 import {
-  ACP_PREVIEW_IMAGE_LIMIT,
-  ACP_PREVIEW_TEXT_LIMIT,
-  acpPreviewKind,
   createAcpWorkspaceDir,
   deleteAcpWorkspaceFile,
-  fetchAcpWorkspaceFileBytes,
+  downloadAcpWorkspaceFile,
   fetchAcpWorkspaceFiles,
   renameAcpWorkspaceFile,
   uploadAcpWorkspaceFile,
 } from "./acp-workspace-api";
-import { AcpFilePreview, AcpPromptDialog, type AcpFilePreview as Preview } from "./acp-file-preview";
+import { AcpPromptDialog } from "./acp-file-dialogs";
 import {
   FileManager,
   type FileManagerActions,
@@ -36,18 +34,7 @@ import {
   type FileManagerSource,
 } from "@/components/file-manager";
 
-const leafOf = (path: string) => path.split("/").filter(Boolean).pop() ?? path;
 const joinRel = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
-
-async function downloadWorkspaceFile(workspaceId: string, rel: string) {
-  const { bytes, contentType } = await fetchAcpWorkspaceFileBytes(workspaceId, rel, Number.POSITIVE_INFINITY);
-  const url = URL.createObjectURL(new Blob([bytes], { type: contentType }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = leafOf(rel);
-  link.click();
-  URL.revokeObjectURL(url);
-}
 
 function makeWorkspaceSource(workspaceId: string): FileManagerSource {
   return {
@@ -68,7 +55,7 @@ function makeWorkspaceSource(workspaceId: string): FileManagerSource {
     },
     rename: (from, to) => renameAcpWorkspaceFile(workspaceId, from, to),
     delete: (path, isDir) => deleteAcpWorkspaceFile(workspaceId, path, isDir),
-    download: (path) => downloadWorkspaceFile(workspaceId, path),
+    download: (path) => downloadAcpWorkspaceFile(workspaceId, path),
   };
 }
 
@@ -80,8 +67,7 @@ function WorkspaceSvarView(props: {
   reloadKey?: unknown;
   requestedPath?: string | null;
   onDirChange: (dir: string) => void;
-  onPreview: (entry: FileManagerEntry) => void;
-  onPreviewCleared: (deletedRelPaths: string[]) => void;
+  onOpen: (entry: FileManagerEntry) => void;
   onRequestedHandled?: () => void;
   onBusyChange?: (busy: boolean) => void;
   registerActions?: (actions: FileManagerActions | null) => void;
@@ -97,13 +83,9 @@ function WorkspaceSvarView(props: {
       requestedPath={props.requestedPath}
       onRequestedHandled={props.onRequestedHandled}
       onDirectoryChange={props.onDirChange}
-      onSelect={(entry) => {
-        if (entry && !entry.isDir) props.onPreview(entry);
-      }}
-      onOpenFile={(entry) => {
-        if (!entry.isDir) props.onPreview(entry);
-      }}
-      onDeleted={props.onPreviewCleared}
+      openFilesOnClick
+      onOpenFile={props.onOpen}
+      preview={false}
       onBusyChange={props.onBusyChange}
       onReady={props.registerActions}
       compact={props.compact}
@@ -114,6 +96,7 @@ function WorkspaceSvarView(props: {
 }
 
 export function AcpWorkspaceFiles(props: {
+  fillHeight?: boolean;
   workspaceId: string;
   dir: string;
   onDirChange: (dir: string) => void;
@@ -129,8 +112,6 @@ export function AcpWorkspaceFiles(props: {
   const [busy, setBusy] = useState(false);
   const [creatingDir, setCreatingDir] = useState(false);
   const [dirName, setDirName] = useState("");
-  const [preview, setPreview] = useState<Preview | null>(null);
-  const [previewLoading, setPreviewLoading] = useState(false);
   const [syncVersion, setSyncVersion] = useState(0);
 
   const handleBusyChange = useCallback(
@@ -142,90 +123,6 @@ export function AcpWorkspaceFiles(props: {
   );
 
   const actionsRef = useRef<FileManagerActions | null>(null);
-  const previewUrlRef = useRef<string | null>(null);
-  const previewSeqRef = useRef(0);
-
-  const clearPreview = useCallback(() => {
-    if (previewUrlRef.current) {
-      URL.revokeObjectURL(previewUrlRef.current);
-      previewUrlRef.current = null;
-    }
-    setPreview(null);
-  }, []);
-
-  useEffect(() => {
-    clearPreview();
-  }, [props.workspaceId, clearPreview]);
-
-  useEffect(() => clearPreview, [clearPreview]);
-
-  const downloadRel = useCallback(
-    async (rel: string) => {
-      try {
-        await downloadWorkspaceFile(props.workspaceId, rel);
-      } catch (cause) {
-        toast.error(cause instanceof Error ? cause.message : String(cause));
-      }
-    },
-    [props.workspaceId],
-  );
-
-  const openPreview = useCallback(
-    async (entry: FileManagerEntry) => {
-      const seq = ++previewSeqRef.current;
-      clearPreview();
-      const kind = acpPreviewKind(entry.path);
-      if (kind === "none") {
-        setPreview({ kind: "none", path: entry.path });
-        return;
-      }
-      const limit = kind === "image" ? ACP_PREVIEW_IMAGE_LIMIT : ACP_PREVIEW_TEXT_LIMIT;
-      if ((entry.size ?? 0) > limit) {
-        setPreview({ kind: "none", path: entry.path });
-        return;
-      }
-      setPreviewLoading(true);
-      try {
-        const { bytes, contentType, tooLarge } = await fetchAcpWorkspaceFileBytes(props.workspaceId, entry.path, limit);
-        if (seq !== previewSeqRef.current) return;
-        if (tooLarge) {
-          setPreview({ kind: "none", path: entry.path });
-          return;
-        }
-        if (kind === "image") {
-          const url = URL.createObjectURL(new Blob([bytes], { type: contentType }));
-          previewUrlRef.current = url;
-          setPreview({ kind: "image", path: entry.path, url });
-        } else {
-          setPreview({ kind: "text", path: entry.path, text: new TextDecoder("utf-8").decode(bytes) });
-        }
-      } catch (cause) {
-        if (seq !== previewSeqRef.current) return;
-        toast.error(cause instanceof Error ? cause.message : String(cause));
-      } finally {
-        if (seq === previewSeqRef.current) setPreviewLoading(false);
-      }
-    },
-    [props.workspaceId, clearPreview],
-  );
-
-  const handlePreviewCleared = useCallback(
-    (deletedRels: string[]) => {
-      setPreview((current) => {
-        if (!current) return current;
-        if (deletedRels.some((rel) => current.path === rel || current.path.startsWith(`${rel}/`))) {
-          if (previewUrlRef.current) {
-            URL.revokeObjectURL(previewUrlRef.current);
-            previewUrlRef.current = null;
-          }
-          return null;
-        }
-        return current;
-      });
-    },
-    [],
-  );
-
   const upload = async () => {
     try {
       const picked = await pickUploadFiles();
@@ -243,9 +140,13 @@ export function AcpWorkspaceFiles(props: {
 
   const combinedReloadKey = `${String(props.reloadKey ?? "")}:${syncVersion}`;
 
+  const openFile = (entry: FileManagerEntry) => {
+    setExpanded(false);
+    openAcpWorkspaceFile({ workspaceId: props.workspaceId, path: entry.path, writable: entry.writable !== false });
+  };
   return (
-    <div className="space-y-2" data-testid="acp-workspace-files">
-      <div className="flex items-center justify-between gap-1 rounded-md border bg-muted/30 px-2 py-1">
+    <div className={props.fillHeight ? "flex min-h-0 flex-1 flex-col gap-2" : "space-y-2"} data-testid="acp-workspace-files">
+      <div className="flex shrink-0 items-center justify-between gap-1 rounded-md border bg-muted/30 px-2 py-1">
         <div className="flex items-center gap-1">
           <Button
             size="icon-xs"
@@ -293,7 +194,7 @@ export function AcpWorkspaceFiles(props: {
 
       {/* Embedded file manager in the workspace inspector */}
       {!expanded && (
-        <div className="h-[22rem] overflow-hidden rounded-md border bg-background">
+        <div className={`overflow-hidden rounded-md border bg-background ${props.fillHeight ? "min-h-0 flex-1" : "h-[22rem]"}`}>
           <WorkspaceSvarView
             workspaceId={props.workspaceId}
             dir={props.dir}
@@ -301,8 +202,7 @@ export function AcpWorkspaceFiles(props: {
             reloadKey={combinedReloadKey}
             requestedPath={props.requestedPath}
             onDirChange={props.onDirChange}
-            onPreview={(entry) => void openPreview(entry)}
-            onPreviewCleared={handlePreviewCleared}
+            onOpen={openFile}
             onRequestedHandled={props.onRequestedHandled}
             onBusyChange={handleBusyChange}
             registerActions={(actions) => {
@@ -310,21 +210,6 @@ export function AcpWorkspaceFiles(props: {
             }}
           />
         </div>
-      )}
-
-      {!expanded && previewLoading && (
-        <div className="flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs text-muted-foreground">
-          <Loader2 aria-hidden className="size-3.5 animate-spin" />
-          <span>{t("workspace.loading")}</span>
-        </div>
-      )}
-      {!expanded && preview && (
-        <AcpFilePreview
-          preview={preview}
-          busy={busy}
-          onClose={clearPreview}
-          onDownload={(path) => void downloadRel(path)}
-        />
       )}
 
       {/* Full-size File Manager modal */}
@@ -353,32 +238,12 @@ export function AcpWorkspaceFiles(props: {
                   reloadKey={combinedReloadKey}
                   requestedPath={props.requestedPath}
                   onDirChange={props.onDirChange}
-                  onPreview={(entry) => void openPreview(entry)}
-                  onPreviewCleared={handlePreviewCleared}
+                  onOpen={openFile}
                   onRequestedHandled={props.onRequestedHandled}
                   onBusyChange={handleBusyChange}
                 />
               )}
             </div>
-            {(preview || previewLoading) && (
-              <div className="max-h-56 shrink-0 overflow-auto border-t bg-muted/20 p-3">
-                {previewLoading && !preview ? (
-                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <Loader2 aria-hidden className="size-3.5 animate-spin" />
-                    <span>{t("workspace.loading")}</span>
-                  </div>
-                ) : (
-                  preview && (
-                    <AcpFilePreview
-                      preview={preview}
-                      busy={busy}
-                      onClose={clearPreview}
-                      onDownload={(path) => void downloadRel(path)}
-                    />
-                  )
-                )}
-              </div>
-            )}
           </div>
         </DialogContent>
       </Dialog>

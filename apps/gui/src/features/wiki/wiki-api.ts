@@ -12,7 +12,6 @@ import type {
   RecycleItem,
   SearchHit,
   LinkGraph,
-  PutWikiContentResponse,
   UpdateWikiMetaBody,
   UpdateWikiMetaResponse,
   VersionSummary,
@@ -26,7 +25,6 @@ export type {
   RecycleItem,
   SearchHit,
   LinkGraph,
-  PutWikiContentResponse,
   UpdateWikiMetaBody,
   UpdateWikiMetaResponse,
   VersionSummary,
@@ -201,17 +199,6 @@ export async function updateEntryMeta(
   body: UpdateWikiMetaBody,
 ): Promise<UpdateWikiMetaResponse> {
   return gatewayRequest("PUT", `/wiki/entries/${encodeURIComponent(id)}`, body);
-}
-
-export async function putEntryContent(
-  id: string,
-  content: string,
-  expectedMtime?: number,
-): Promise<PutWikiContentResponse> {
-  return gatewayRequest("PUT", `/wiki/entries/${encodeURIComponent(id)}/content`, {
-    content,
-    expected_mtime: expectedMtime,
-  });
 }
 
 export async function deleteEntry(id: string): Promise<void> {

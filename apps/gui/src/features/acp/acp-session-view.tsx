@@ -35,6 +35,7 @@ import {
   submitAcpPrompt,
   useAcpState,
 } from "./acp-store";
+import { searchAcpWorkspaceFiles } from "./acp-workspace-api";
 import type { AcpPromptAttachment, PermissionMode, SessionDetail } from "./acp-types";
 
 /** Namespace prefix for the composer's model pill (`provider:model`). */
@@ -358,9 +359,15 @@ export function AcpSessionBody({
     }
   };
 
+  const workspaceId = detail.workspace_id;
+  const searchWorkspaceFiles = useCallback((query: string, signal: AbortSignal) =>
+    workspaceId ? searchAcpWorkspaceFiles(workspaceId, query, signal) : Promise.resolve([]),
+  [workspaceId]);
+
   const composer = showComposer ? (
     <AgentComposer
       activeAgent={detail.id}
+      searchWorkspaceFiles={workspaceId ? searchWorkspaceFiles : undefined}
       draft={draft}
       busy={null}
       streamingActive={Boolean(stream?.text || stream?.thought)}

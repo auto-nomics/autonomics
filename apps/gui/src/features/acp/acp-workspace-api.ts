@@ -173,6 +173,14 @@ export function fetchAcpWorkspaceGitHistory(
 export function fetchAcpWorkspaceFiles(id: string, dir = ""): Promise<AcpWorkspaceFile[]> {
   return gatewayRequest("GET", `${base}/${idPart(id)}/files${dir ? `?${fileQuery(dir)}` : ""}`);
 }
+export async function searchAcpWorkspaceFiles(id: string, query: string, signal: AbortSignal): Promise<string[]> {
+  const params = new URLSearchParams({ search: query });
+  const entries: AcpWorkspaceFile[] = await gatewayRequest(
+    "GET", `${base}/${idPart(id)}/files?${params}`, undefined, { signal },
+  );
+  return entries.map((entry) => entry.path);
+}
+
 export function uploadAcpWorkspaceFile(
   id: string, path: string, file: Blob, overwrite = false,
 ): Promise<AcpWorkspaceFile> {
@@ -195,11 +203,16 @@ export function createAcpWorkspaceDir(id: string, path: string): Promise<void> {
   return gatewayRequest("POST", `${base}/${idPart(id)}/dirs`, { path });
 }
 
+export async function saveAcpWorkspaceText(id: string, path: string, original: string, text: string): Promise<void> {
+  const body = new Blob([JSON.stringify({ original, text })], { type: "application/json" });
+  await gatewayBinaryRequest("PUT", `${base}/${idPart(id)}/file?${fileQuery(path)}`, body);
+}
+
 /** A file's bytes, for preview and download. The caller bounds what it reads. */
 export async function fetchAcpWorkspaceFileBytes(
-  id: string, path: string, maxBytes: number,
+  id: string, path: string, maxBytes: number, signal?: AbortSignal,
 ): Promise<{ bytes: Uint8Array<ArrayBuffer>; contentType: string; tooLarge: boolean }> {
-  const response = await gatewayBinaryRequest("GET", `${base}/${idPart(id)}/file?${fileQuery(path)}`);
+  const response = await gatewayBinaryRequest("GET", `${base}/${idPart(id)}/file?${fileQuery(path)}`, undefined, signal);
   const declared = response.headers.get("content-length");
   const contentType = response.headers.get("content-type") ?? "application/octet-stream";
   // The length is known before any byte is read, so a large file is never buffered.
@@ -207,29 +220,40 @@ export async function fetchAcpWorkspaceFileBytes(
     await response.body?.cancel();
     return { bytes: new Uint8Array(new ArrayBuffer(0)), contentType, tooLarge: true };
   }
-  const buffer = await response.arrayBuffer();
-  const bytes = new Uint8Array(buffer);
+  if (response.body && Number.isFinite(maxBytes)) {
+    const reader = response.body.getReader();
+    const chunks: Uint8Array<ArrayBuffer>[] = [];
+    let size = 0;
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > maxBytes) {
+        await reader.cancel();
+        return { bytes: new Uint8Array(0), contentType, tooLarge: true };
+      }
+      chunks.push(value);
+    }
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.length;
+    }
+    return { bytes, contentType, tooLarge: false };
+  }
+  const bytes = new Uint8Array(await response.arrayBuffer());
   return { bytes, contentType, tooLarge: bytes.byteLength > maxBytes };
 }
 
 /** The largest preview the panel reads into memory. */
 export const ACP_PREVIEW_TEXT_LIMIT = 1024 * 1024;
-export const ACP_PREVIEW_IMAGE_LIMIT = 4 * 1024 * 1024;
-
-export function acpPreviewKind(name: string): "image" | "text" | "none" {
-  const ext = name.split(".").pop()?.toLowerCase() ?? "";
-  if (["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif"].includes(ext)) return "image";
-  if (
-    [
-      "txt", "md", "markdown", "csv", "tsv", "json", "yaml", "yml", "toml", "log", "rst",
-      "py", "r", "sh", "bash", "zsh", "js", "ts", "tsx", "jsx", "rs", "c", "h", "cpp", "hpp",
-      "java", "go", "rb", "pl", "lua", "sql", "html", "htm", "css", "xml", "ini", "cfg", "conf",
-      "tex", "bib", "nf", "smk", "dockerfile", "makefile", "env",
-    ].includes(ext) || ["dockerfile", "makefile", "readme", "license"].includes(name.toLowerCase())
-  ) {
-    return "text";
-  }
-  return "none";
+export async function downloadAcpWorkspaceFile(workspaceId: string, path: string): Promise<void> {
+  const { bytes, contentType } = await fetchAcpWorkspaceFileBytes(workspaceId, path, Number.POSITIVE_INFINITY);
+  const url = URL.createObjectURL(new Blob([bytes], { type: contentType }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = path.split("/").pop() ?? path;
+  link.click();
+  URL.revokeObjectURL(url);
 }
-
-

@@ -1,4 +1,41 @@
 {
+  "monaco": {
+    "tab": "Monaco 编辑器",
+    "applied": "设置已应用",
+    "settings": "编辑器设置",
+    "description": "应用于此设备上的工作区文本标签页。配置项使用 Monaco 独立编辑器 API，主题也会应用到系统内其他 Monaco 编辑器。",
+    "fontSize": "字号",
+    "tabSize": "制表符宽度",
+    "theme": "主题",
+    "appTheme": "跟随应用主题",
+    "wordWrap": "自动换行",
+    "lineNumbers": "行号",
+    "minimap": "缩略图",
+    "json": "Monaco 选项（JSON）",
+    "availableOptions": "可用选项名称",
+    "reset": "恢复默认",
+    "apply": "应用",
+    "wrap": {
+      "off": "关闭",
+      "on": "按视口宽度",
+      "wordWrapColumn": "按指定列",
+      "bounded": "取视口宽度与指定列中的较小值"
+    },
+    "lineNumberMode": {
+      "on": "显示",
+      "off": "隐藏",
+      "relative": "相对行号",
+      "interval": "每 10 行显示"
+    },
+    "error": {
+      "json": "请输入有效的 JSON。对象不能包含保留键。",
+      "object": "请输入包含编辑器选项的 JSON 对象。",
+      "managed": "{{option}} 由工作区管理。请移除此项后再应用。",
+      "unsupported": "当前 Monaco 版本未将 {{option}} 提供为编辑器配置项。",
+      "value": "请检查 {{option}} 的值。",
+      "storage": "无法在此浏览器中保存设置。"
+    }
+  },
   "config": {
     "title": "配置",
     "subtitle": "管理模型、外部 ACP Harness、agent 行为与应用偏好。",

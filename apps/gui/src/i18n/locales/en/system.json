@@ -1,4 +1,41 @@
 {
+  "monaco": {
+    "tab": "Monaco Editor",
+    "applied": "Settings applied",
+    "settings": "Editor settings",
+    "description": "Applies to workspace text editor tabs on this device. These options use the Monaco standalone editor API. The theme also applies to other Monaco editors in the app.",
+    "fontSize": "Font size",
+    "tabSize": "Tab width",
+    "theme": "Theme",
+    "appTheme": "Follow app theme",
+    "wordWrap": "Word wrap",
+    "lineNumbers": "Line numbers",
+    "minimap": "Minimap",
+    "json": "Monaco options (JSON)",
+    "availableOptions": "Available option names",
+    "reset": "Reset to defaults",
+    "apply": "Apply",
+    "wrap": {
+      "off": "Off",
+      "on": "Viewport",
+      "wordWrapColumn": "Configured column",
+      "bounded": "Viewport or configured column"
+    },
+    "lineNumberMode": {
+      "on": "On",
+      "off": "Off",
+      "relative": "Relative",
+      "interval": "Every 10 lines"
+    },
+    "error": {
+      "json": "Enter valid JSON. Reserved object keys are rejected.",
+      "object": "Enter a JSON object of editor options.",
+      "managed": "The workspace manages {{option}}. Remove it to apply your settings.",
+      "unsupported": "This Monaco version does not expose {{option}} as an editor setting.",
+      "value": "Check the value for {{option}}.",
+      "storage": "Could not save settings in this browser."
+    }
+  },
   "config": {
     "title": "Configuration",
     "subtitle": "Manage models, external ACP harnesses, agent behavior, and application preferences.",

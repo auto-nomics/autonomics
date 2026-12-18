@@ -110,8 +110,25 @@ async fn wiki_image_upload_cache_and_delete_protection() {
             .to_bytes()
             .is_empty()
     );
-    let content = serde_json::json!({ "content": wiki::attachments::markdown_ref(id, image, "实验 [1].png") });
-    let put = Request::put(format!("/entries/{id}/content"))
+    let entry = json(
+        app.clone()
+            .oneshot(
+                Request::get(format!("/entries/{id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    let content = serde_json::json!({
+        "mtime": entry["mtime"],
+        "cells": [{
+            "kind": "md",
+            "body": wiki::attachments::markdown_ref(id, image, "实验 [1].png"),
+        }],
+    });
+    let put = Request::put(format!("/entries/{id}/cells"))
         .header("content-type", "application/json")
         .body(Body::from(content.to_string()))
         .unwrap();

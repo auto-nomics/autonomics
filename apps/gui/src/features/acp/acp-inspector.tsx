@@ -160,7 +160,7 @@ export function AcpInspector(props: {
   onNewSession?: (workspaceId: string) => void;
   onNewWorktree?: (workspaceId: string) => void;
   /** The right settings sidebar splits the workspace file browser into its own tab. */
-  includeWorkspacePanel?: boolean;
+  workspacePanelSection?: "settings";
 }) {
   const { t } = useTranslation(["acp", "agent"]);
   const { sessionId, workspaceId } = props;
@@ -297,11 +297,15 @@ export function AcpInspector(props: {
           </Card>
         </section>
 
-        {props.includeWorkspacePanel !== false && sessionWorkspace && (
-          <section>
-            <InspectorHeading>{t("workspace.title")}</InspectorHeading>
-            <AcpWorkspacePanel compact workspace={sessionWorkspace} reloadKey={sessionFilesKey} />
-          </section>
+        {sessionWorkspace && (
+          <AcpWorkspacePanel
+            key={sessionWorkspace.id}
+            compact
+            section={props.workspacePanelSection}
+            includeGit={props.workspacePanelSection !== "settings"}
+            workspace={sessionWorkspace}
+            reloadKey={sessionFilesKey}
+          />
         )}
 
         <AgentPlan steps={detail.plan.map((entry) => ({ step: entry.content, status: entry.status }))} />

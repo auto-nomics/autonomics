@@ -386,8 +386,8 @@ impl LocalStore {
         stage(&host, &content, false).await
     }
 
-    /// Replace a small manifest only while its bytes still match `expected`.
-    /// Returns whether the replacement happened.
+    /// Replace a small regular file only while its bytes still match `expected`.
+    /// With no expected bytes, install the file only if the path is absent.
     pub async fn compare_exchange_bytes(
         &self,
         path: &str,
@@ -395,18 +395,54 @@ impl LocalStore {
         content: Vec<u8>,
     ) -> Result<bool> {
         let relative = self.relative(path)?;
-        let _guard = self.object_lock(&relative).write_owned().await;
+        let guard = self.object_lock(&relative).write_owned().await;
         let host = self.host_path(relative)?;
-        let current = match std::fs::read(&host) {
-            Ok(bytes) => Some(bytes),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(io_error(path, e)),
-        };
-        if current.as_deref() != expected {
-            return Ok(false);
-        }
-        stage(&host, &content, true).await?;
-        Ok(true)
+        let expected = expected.map(<[u8]>::to_vec);
+        blocking(move || {
+            let _guard = guard;
+            let metadata = match std::fs::symlink_metadata(&host) {
+                Ok(metadata) if expected.is_some() && metadata.is_file() => Some(metadata),
+                Ok(_) => return Ok(false),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound && expected.is_none() => None,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+                Err(e) => return Err(io_error(&shown(&host), e)),
+            };
+            let staged = match stage_file(&host, &content, expected.is_none()) {
+                Ok(staged) => staged,
+                Err(LocalFsError::NotFound(_)) if expected.is_some() => return Ok(false),
+                Err(e) => return Err(e),
+            };
+            if let (Some(metadata), Some(expected)) = (metadata, expected) {
+                staged
+                    .as_file()
+                    .set_permissions(metadata.permissions())
+                    .map_err(|e| io_error(&shown(&host), e))?;
+                // Reopen after staging so a concurrent atomic replacement is visible.
+                let latest = match std::fs::File::open(&host) {
+                    Ok(file) => file,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+                    Err(e) => return Err(io_error(&shown(&host), e)),
+                };
+                let mut current = Vec::new();
+                latest
+                    .take(expected.len() as u64 + 1)
+                    .read_to_end(&mut current)
+                    .map_err(|e| io_error(&shown(&host), e))?;
+                if current != expected {
+                    return Ok(false);
+                }
+                staged
+                    .persist(&host)
+                    .map_err(|e| io_error(&shown(&host), e.error))?;
+            } else if let Err(e) = staged.persist_noclobber(&host) {
+                if e.error.kind() == std::io::ErrorKind::AlreadyExists {
+                    return Ok(false);
+                }
+                return Err(io_error(&shown(&host), e.error));
+            }
+            Ok(true)
+        })
+        .await
     }
 
     /// Read a complete file.
@@ -645,16 +681,7 @@ async fn stage(host: &Path, content: &[u8], replace: bool) -> Result<()> {
     let host = host.to_path_buf();
     let content = content.to_vec();
     blocking(move || {
-        let parent = host
-            .parent()
-            .ok_or_else(|| LocalFsError::InvalidPath(shown(&host), "has no parent directory"))?;
-        std::fs::create_dir_all(parent).map_err(|e| io_error(&shown(parent), e))?;
-        let mut staging =
-            tempfile::NamedTempFile::new_in(parent).map_err(|e| io_error(&shown(parent), e))?;
-        staging
-            .write_all(&content)
-            .and_then(|()| staging.as_file().sync_all())
-            .map_err(|e| io_error(&shown(&host), e))?;
+        let staging = stage_file(&host, &content, true)?;
         if replace {
             staging
                 .persist(&host)
@@ -667,6 +694,26 @@ async fn stage(host: &Path, content: &[u8], replace: bool) -> Result<()> {
         Ok(())
     })
     .await
+}
+
+fn stage_file(
+    host: &Path,
+    content: &[u8],
+    create_parents: bool,
+) -> Result<tempfile::NamedTempFile> {
+    let parent = host
+        .parent()
+        .ok_or_else(|| LocalFsError::InvalidPath(shown(host), "has no parent directory"))?;
+    if create_parents {
+        std::fs::create_dir_all(parent).map_err(|e| io_error(&shown(parent), e))?;
+    }
+    let mut staging =
+        tempfile::NamedTempFile::new_in(parent).map_err(|e| io_error(&shown(parent), e))?;
+    staging
+        .write_all(content)
+        .and_then(|()| staging.as_file().sync_all())
+        .map_err(|e| io_error(&shown(host), e))?;
+    Ok(staging)
 }
 
 fn name_of(host: &Path, root: &Path) -> String {

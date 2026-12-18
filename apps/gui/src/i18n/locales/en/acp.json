@@ -434,6 +434,13 @@
     "shownInStatusBar": "✓ shown in status bar"
   },
   "workspace": {
+    "editFile": "Edit text",
+    "saveFile": "Save",
+    "fileUnsaved": "Unsaved changes",
+    "fileEditConflict": "The file changed on disk. Your draft is still here. Copy your changes before reopening the file.",
+    "fileTooLarge": "This file is too large for this view.",
+    "fileEditUnsupported": "Editing requires UTF-8 text with consistent line endings and no null bytes.",
+    "fileDiscardPrompt": "Discard unsaved changes?",
     "title": "Workspace",
     "name": "Name",
     "namePlaceholder": "e.g. QC report",
@@ -504,7 +511,6 @@
     "protectedHint": "Protected by the workspace: read-only",
     "outputsBadge": "outputs",
     "download": "Download",
-    "closePreview": "Close preview",
     "rename": "Rename or move",
     "renameDesc": "Use a path like outputs/new-name.csv to move the entry.",
     "renameTo": "New path",

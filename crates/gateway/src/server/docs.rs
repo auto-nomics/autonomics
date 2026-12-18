@@ -131,6 +131,7 @@ use crate::proto::*;
         acp_git_routes::remove_remote,
         acp_workspace_routes::list_files,
         acp_workspace_routes::get_file,
+        acp_workspace_routes::save_text_file,
         acp_workspace_routes::upload_file,
         acp_workspace_routes::rename_file,
         acp_workspace_routes::delete_file,

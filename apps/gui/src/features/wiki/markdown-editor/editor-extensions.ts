@@ -174,10 +174,12 @@ export function chineseBracketConversionExtension(): Extension {
  * - Alt+Ctrl+8 / Alt+Cmd+8 -> Live Render (`ir`)
  * - Alt+Ctrl+9 / Alt+Cmd+9 -> Source (`sv`)
  * - Ctrl/Cmd+B / I / Shift+X / E / K -> formatting
+ * - Ctrl/Cmd+D on a maximized cell -> restore it (before CodeMirror's deleteCharForward)
  * - Smart Enter & Tab for lists/quotes
  */
 export function wikiKeymapExtension(callbacks: {
   getOnSaveNext: () => (() => void) | undefined;
+  getOnExitMaximize: () => (() => void) | undefined;
   switchMode: (mode: EditingMode) => void;
   isPopupOpen: () => boolean;
 }): Extension {
@@ -186,6 +188,22 @@ export function wikiKeymapExtension(callbacks: {
       EditorView.domEventHandlers({
         keydown(event) {
           if (event.isComposing || event.keyCode === 229) return false;
+          // Ctrl/Cmd+D restores a maximized cell instead of letting CodeMirror
+          // map it to deleteCharForward or the browser to bookmark the page.
+          if (
+            (event.ctrlKey || event.metaKey) &&
+            !event.shiftKey &&
+            !event.altKey &&
+            (event.code === "KeyD" || event.key.toLowerCase() === "d")
+          ) {
+            const onExitMaximize = callbacks.getOnExitMaximize();
+            if (onExitMaximize) {
+              event.preventDefault();
+              event.stopPropagation();
+              onExitMaximize();
+              return true;
+            }
+          }
           // Shift+Enter or Ctrl/Cmd+S: save cell
           if (
             (event.key === "Enter" &&

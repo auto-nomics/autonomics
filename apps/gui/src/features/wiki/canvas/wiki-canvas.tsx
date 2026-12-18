@@ -1608,6 +1608,23 @@ export function WikiCanvas({
         e.target instanceof Element
           ? (e.target.closest<HTMLElement>("[data-cell-id]")?.dataset.cellId ?? null)
           : null;
+      // While editing a maximized Markdown/Note cell, the editor owns most keys,
+      // but Ctrl/Cmd+D must still restore the cell instead of reaching the
+      // browser's bookmark shortcut. Match only the editor of the editing cell
+      // so external inputs are never hijacked.
+      const targetEditorCellId =
+        e.target instanceof Element
+          ? (e.target.closest<HTMLElement>(".wiki-md-editor")?.closest<HTMLElement>("[data-cell-id]")
+              ?.dataset.cellId ?? null)
+          : null;
+      const editingMaximizedMarkdown = Boolean(
+        editingCellId &&
+          maximizedCellId === editingCellId &&
+          targetEditorCellId === editingCellId &&
+          visibleCells.some(
+            (c) => c.id === editingCellId && (c.kind === "md" || c.kind === "note"),
+          ),
+      );
 
       if (e.key === "Escape" && maximizedCellId && !editingCellId && !editableActive) {
         e.preventDefault();
@@ -1624,8 +1641,9 @@ export function WikiCanvas({
         !e.repeat &&
         maximizedCellId &&
         !editingDrawing &&
-        !editableActive &&
-        (activeInCanvas || document.activeElement === document.body || !document.activeElement)
+        (editingMaximizedMarkdown ||
+          (!editableActive &&
+            (activeInCanvas || document.activeElement === document.body || !document.activeElement)))
       ) {
         e.preventDefault();
         exitMaximize();
@@ -2757,6 +2775,7 @@ export function WikiCanvas({
             onUploadsChange={setUploading}
             onUploaded={(meta) => void handleEditorUploadedImage(meta)}
             onSaveNext={() => void commitTextEdit()}
+            onExitMaximize={maximizedCellId === cell.id ? () => exitMaximize() : undefined}
             onOpenEntry={onOpenEntry}
             onMissingLink={onMissingLink}
           />

@@ -230,6 +230,7 @@ export function FileManager(props: FileManagerProps) {
     onDirectoryChange: props.onDirectoryChange,
     onSelect: props.onSelect,
     onOpenFile: props.onOpenFile,
+    openFilesOnClick: props.openFilesOnClick,
     onDeleted: props.onDeleted,
     onRequestedHandled: props.onRequestedHandled,
     onBusyChange: props.onBusyChange,
@@ -243,6 +244,7 @@ export function FileManager(props: FileManagerProps) {
     onDirectoryChange: props.onDirectoryChange,
     onSelect: props.onSelect,
     onOpenFile: props.onOpenFile,
+    openFilesOnClick: props.openFilesOnClick,
     onDeleted: props.onDeleted,
     onRequestedHandled: props.onRequestedHandled,
     onBusyChange: props.onBusyChange,
@@ -759,6 +761,10 @@ export function FileManager(props: FileManagerProps) {
         return;
       }
       selectPath(node.path);
+      if (!entry.isDir && latestRef.current.openFilesOnClick) {
+        latestRef.current.onOpenFile?.(entry);
+        return;
+      }
       if (node.searchResult) {
         // Reveal the match in the tree before opening it.
         void revealPath(node.path);
@@ -1057,7 +1063,7 @@ export function FileManager(props: FileManagerProps) {
       {toolbar}
       {compact && uploadInput}
       {searchStrip}
-      {breadcrumbBar}
+      {(!compact || currentDir !== "") && breadcrumbBar}
       <div className="flex shrink-0 items-center border-b px-2 py-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
         <span className="min-w-0 flex-1 truncate">
           {query.trim()
@@ -1146,8 +1152,12 @@ export function FileManager(props: FileManagerProps) {
                       protectedEntry && "text-muted-foreground",
                     )}
                     style={{ paddingLeft: `${(node.searchResult ? 0 : node.depth) * 16 + 8}px` }}
-                    onClick={() => handleRowClick(node)}
-                    onDoubleClick={() => handleRowDoubleClick(node)}
+                    onClick={(event) => {
+                      if (event.detail <= 1 || !props.openFilesOnClick || node.entry.isDir) handleRowClick(node);
+                    }}
+                    onDoubleClick={() => {
+                      if (!props.openFilesOnClick || node.entry.isDir) handleRowDoubleClick(node);
+                    }}
                     onContextMenu={(event) => {
                       if (!hasMenu) {
                         event.preventDefault();

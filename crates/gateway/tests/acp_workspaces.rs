@@ -314,6 +314,14 @@ async fn the_file_panel_reads_writes_and_keeps_to_the_workspace() {
         .error_for_status()
         .unwrap();
 
+    let matches = api
+        .ok(reqwest::Method::GET, &format!("{base}/files?search=RUN-1"))
+        .await;
+    let matches = matches.as_array().unwrap();
+    assert_eq!(matches.len(), 1, "{matches:?}");
+    assert_eq!(matches[0]["path"], "outputs/run-1/deep.txt");
+    assert_eq!(matches[0]["is_dir"], false);
+
     let inside: Vec<Value> = api
         .ok(reqwest::Method::GET, &files("outputs"))
         .await
@@ -390,6 +398,47 @@ async fn the_file_panel_reads_writes_and_keeps_to_the_workspace() {
     assert_eq!(
         std::fs::read(root.join("outputs/notes/deep.txt")).unwrap(),
         b"replaced"
+    );
+
+    // Saving text is conditional and cannot create a deleted file or edit a protected file.
+    let edit = |path: &str, original: &str, text: &str| {
+        api.request(reqwest::Method::PUT, format!("{base}/file?path={path}"))
+            .json(&json!({ "original": original, "text": text }))
+            .send()
+    };
+    std::fs::write(root.join("work/draft.txt"), "original\r\n").unwrap();
+    assert_eq!(
+        edit("work/draft.txt", "original\r\n", "saved\r\n")
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    std::fs::write(root.join("work/draft.txt"), "agent's changes").unwrap();
+    assert_eq!(
+        edit("work/draft.txt", "saved\r\n", "stale draft")
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::PRECONDITION_FAILED
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("work/draft.txt")).unwrap(),
+        "agent's changes"
+    );
+    assert_eq!(
+        edit("work/deleted.txt", "", "draft")
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::PRECONDITION_FAILED
+    );
+    assert_eq!(
+        edit("AUTONOMICS_MANIFEST.json", "", "draft")
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
     );
 
     // A non-empty directory needs `recursive`; an empty one does not.

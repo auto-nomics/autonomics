@@ -24,6 +24,10 @@ use super::state::GatewayState;
 /// The cap on one uploaded file. The workspace enforces it too; this only
 /// lets the body past axum's default limit so the caller gets the typed error.
 const MAX_UPLOAD_BYTES: usize = 256 * 1024 * 1024;
+const MAX_TEXT_BYTES: usize = 1024 * 1024;
+// Workspace stores are instantiated per request. Serialize conditional edits
+// across requests, including when two workspaces point at the same root.
+static FILE_EDIT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 pub(super) fn routes() -> Router<GatewayState> {
     Router::new()
@@ -53,7 +57,12 @@ pub(super) fn routes() -> Router<GatewayState> {
         )
         .route("/acp/workspaces/{id}/files/rename", post(rename_file))
         .route("/acp/workspaces/{id}/dirs", post(create_dir))
-        .route("/acp/workspaces/{id}/file", get(get_file))
+        .route(
+            "/acp/workspaces/{id}/file",
+            get(get_file)
+                .put(save_text_file)
+                .layer(DefaultBodyLimit::max(12 * MAX_TEXT_BYTES + 1024)),
+        )
         .route("/acp/host-directories", get(list_host_directories))
 }
 
@@ -93,6 +102,8 @@ pub(crate) struct PathQuery {
     /// Path relative to the workspace root; the root when left out.
     #[serde(default)]
     pub path: Option<String>,
+    /// Scan this directory and its descendants for matching file paths.
+    pub search: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -188,11 +199,24 @@ fn content_type_of(path: &str) -> &'static str {
         .as_str()
     {
         "txt" | "log" | "md" | "csv" | "tsv" | "json" | "yaml" | "yml" | "toml" | "rs" | "py"
-        | "r" | "sh" | "js" | "ts" | "tsx" | "html" | "xml" | "svg" => "text/plain; charset=utf-8",
+        | "r" | "sh" | "js" | "ts" | "tsx" | "html" | "xml" => "text/plain; charset=utf-8",
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
         "gif" => "image/gif",
         "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "bmp" => "image/bmp",
+        "avif" => "image/avif",
+        "ico" => "image/x-icon",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "ogg" | "oga" => "audio/ogg",
+        "m4a" => "audio/mp4",
+        "aac" => "audio/aac",
+        "flac" => "audio/flac",
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "mov" => "video/quicktime",
         "pdf" => "application/pdf",
         _ => "application/octet-stream",
     }
@@ -443,10 +467,14 @@ pub(crate) async fn get_git_diff(
     let diff = match path_of(&query.path) {
         path if path.is_empty() => None,
         path => {
-            acp::workspace::git::git_file_diff(root, &path, query.side.unwrap_or(acp::GitDiffSide::All))
+            acp::workspace::git::git_file_diff(
+                root,
+                &path,
+                query.side.unwrap_or(acp::GitDiffSide::All),
+            )
         }
-            .await
-            .map_err(acp_err)?,
+        .await
+        .map_err(acp_err)?,
     };
     Ok(Json(Some(GitDiffResponse { summary, diff })))
 }
@@ -489,6 +517,7 @@ pub(crate) async fn get_git_history(
     params(
         ("id" = String, Path, description = "Workspace ID"),
         ("path" = Option<String>, Query, description = "Directory relative to the workspace root"),
+        ("search" = Option<String>, Query, description = "Case-insensitive substring of a file path, up to 40 recursive matches"),
     ),
     responses((status = 200, body = Vec<WorkspaceFileEntry>))
 )]
@@ -499,7 +528,45 @@ pub(crate) async fn list_files(
 ) -> GatewayResult<Json<Vec<WorkspaceFileEntry>>> {
     let workspace = state.acp.workspaces().get(&id).await.map_err(acp_err)?;
     let files = state.acp.workspaces().files(&workspace).map_err(acp_err)?;
-    let entries = files.list(&path_of(&query.path)).await.map_err(fs_err)?;
+    let dir = path_of(&query.path);
+    if let Some(search) = query.search {
+        let search = search.to_lowercase();
+        let mut pending = std::collections::VecDeque::from([dir]);
+        let mut matches = Vec::new();
+        // Visit shallow paths first and bound the work for broad queries.
+        for scanned in 0..2048 {
+            let Some(dir) = pending.pop_front() else {
+                break;
+            };
+            let entries = match files.list(&dir).await {
+                Ok(entries) => entries,
+                Err(error) if scanned == 0 => return Err(fs_err(error)),
+                Err(_) => continue,
+            };
+            for entry in entries {
+                if entry.path.split('/').any(|part| part == ".git") {
+                    continue;
+                }
+                if entry.is_dir {
+                    pending.push_back(entry.path);
+                } else if entry.path.to_lowercase().contains(&search) {
+                    matches.push(WorkspaceFileEntry {
+                        writable: files.check_writable(&entry.path).is_ok(),
+                        path: entry.path,
+                        is_dir: false,
+                        len: entry.len,
+                        children: None,
+                        modified_at: to_millis(entry.modified),
+                    });
+                    if matches.len() == 40 {
+                        return Ok(Json(matches));
+                    }
+                }
+            }
+        }
+        return Ok(Json(matches));
+    }
+    let entries = files.list(&dir).await.map_err(fs_err)?;
     let mut out = Vec::with_capacity(entries.len());
     for entry in entries {
         let writable = files.check_writable(&entry.path).is_ok();
@@ -573,6 +640,72 @@ pub(crate) async fn get_file(
     response
         .body(body)
         .map_err(|error| GatewayError::Message(format!("build response: {error}")))
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub(crate) struct SaveTextFile {
+    /// The exact UTF-8 content read when opening the editor.
+    original: String,
+    text: String,
+}
+
+#[utoipa::path(
+    put,
+    path = "/api/v1/acp/workspaces/{id}/file",
+    tag = "acp",
+    params(
+        ("id" = String, Path, description = "Workspace ID"),
+        ("path" = String, Query, description = "File relative to the workspace root"),
+    ),
+    request_body = SaveTextFile,
+    responses(
+        (status = 204, description = "Text saved"),
+        (status = 412, description = "The file changed or was removed"),
+        (status = 413, description = "The file exceeds the edit size limit"),
+    )
+)]
+pub(crate) async fn save_text_file(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+    Query(query): Query<FileQuery>,
+    Json(edit): Json<SaveTextFile>,
+) -> GatewayResult<StatusCode> {
+    let path = path_of(&query.path);
+    if edit.original.len().max(edit.text.len()) > MAX_TEXT_BYTES {
+        return Err(fs_err(LocalFsError::TooLarge {
+            path,
+            limit: MAX_TEXT_BYTES as u64,
+        }));
+    }
+    if edit.original.contains('\0') || edit.text.contains('\0') {
+        return Err(GatewayError::Coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_text",
+            "A text file cannot contain null bytes".to_owned(),
+        ));
+    }
+    let _guard = FILE_EDIT_LOCK.lock().await;
+    let workspace = state.acp.workspaces().get(&id).await.map_err(acp_err)?;
+    let files = state.acp.workspaces().files(&workspace).map_err(acp_err)?;
+    files.check_writable(&path).map_err(fs_err)?;
+    let saved = files
+        .store()
+        .compare_exchange_bytes(
+            &path,
+            Some(edit.original.as_bytes()),
+            edit.text.into_bytes(),
+        )
+        .await
+        .map_err(fs_err)?;
+    if !saved {
+        return Err(GatewayError::Coded(
+            StatusCode::PRECONDITION_FAILED,
+            "file_changed",
+            "The file changed or was removed after it was opened".to_owned(),
+        ));
+    }
+    state.acp.workspaces().announce_files_changed(&workspace);
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[utoipa::path(

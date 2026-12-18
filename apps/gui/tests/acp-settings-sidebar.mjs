@@ -255,17 +255,29 @@ try {
   const settingsSidebar = page.locator('aside[data-container-sidebar][data-sidebar-side="right"]:visible');
   await settingsSidebar.waitFor();
   assert.equal(await settingsSidebar.getAttribute('aria-label'), 'Session settings');
-  await settingsSidebar.getByText('Run differential expression script').waitFor();
   const settingsTab = settingsSidebar.getByRole('tab', { name: 'Session settings' });
   const filesTab = settingsSidebar.getByRole('tab', { name: 'Workspace files' });
   const gitTab = settingsSidebar.getByRole('tab', { name: 'Git changes' });
-  assert.equal(await settingsTab.getAttribute('aria-selected'), 'true', 'settings tab is the default');
+  assert.equal(await filesTab.getAttribute('aria-selected'), 'true', 'files tab is the default');
+  const filesPanel = settingsSidebar.getByRole('tabpanel', { name: 'Workspace files' });
+  const fileScroll = filesPanel.getByTestId('file-manager-scroll');
+  await fileScroll.waitFor();
+  const filesBounds = await filesPanel.boundingBox();
+  const scrollBounds = await fileScroll.boundingBox();
+  assert.ok(scrollBounds.height > filesBounds.height / 2, 'file list fills the available space');
+
+  await settingsTab.click();
+  await settingsSidebar.getByText('Run differential expression script').waitFor();
   assert.equal(
     await settingsSidebar.locator('[role="tabpanel"]:visible [data-testid="acp-workspace-panel"]').count(),
     0,
     'file browser moved out of the settings tab',
   );
+  const workspaceSettings = settingsSidebar.getByTestId('acp-workspace-settings');
+  await workspaceSettings.getByTestId('acp-workspace-target').waitFor();
+  await workspaceSettings.getByTestId('acp-workspace-delete').waitFor();
   await filesTab.click();
+  assert.equal(await workspaceSettings.isVisible(), false, 'workspace controls belong to the settings tab');
   assert.equal(await filesTab.getAttribute('aria-selected'), 'true');
   await settingsSidebar.locator('[role="tabpanel"]:visible [data-testid="acp-workspace-panel"]').waitFor();
   assert.equal(

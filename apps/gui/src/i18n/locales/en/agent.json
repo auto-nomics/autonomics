@@ -147,6 +147,10 @@
     "collapseAll": "Collapse all providers"
   },
   "composer": {
+    "workspaceFiles": "Workspace files",
+    "workspaceFilesLoading": "Searching workspace files…",
+    "workspaceFilesError": "Could not search workspace files",
+    "workspaceFilesEmpty": "No matching files",
     "placeholder": "Type a message…",
     "cancel": "Cancel",
     "cancelTitle": "Cancel the current reply (status: {{status}})",

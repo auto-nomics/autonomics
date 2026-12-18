@@ -11,11 +11,11 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Download, File as FileIcon, Loader2, Minus, Plus, RotateCw, Table2 } from "lucide-react";
 import { i18next } from "./i18n";
 import "./attachment-viewer.css";
-import { downloadBibAttachment, fetchBibFulltextRaw } from "@/gateway";
-import { classifyAttachment, formatLabel } from "./attachment-kind";
+import { downloadBibAttachment, fetchBibFulltextRaw, openBibAttachmentPreview } from "@/gateway";
+import { classifyAttachment, formatLabel, type ClassifiedAttachment } from "./attachment-kind";
 import { parseXls, parseXlsx, type TableSheet } from "./tabular";
 import { AttachmentTableGrid } from "./table-preview/attachment-table-grid";
-import { DelimitedAttachmentPreview } from "./table-preview/delimited-attachment-preview";
+import { DelimitedFilePreview } from "./table-preview/delimited-file-preview";
 
 const { t } = i18next;
 
@@ -353,20 +353,10 @@ export function AttachmentViewer({ spec }: { spec: AttachmentViewerSpec }) {
   const bytes = loaded?.bytes ?? null;
   const contentType = loaded?.contentType || spec.contentType || "application/octet-stream";
 
-  if (delimited) {
-    return (
-      <DelimitedAttachmentPreview
-        key={JSON.stringify([spec.articleId, spec.attachmentKey, spec.expectedHash])}
-        articleId={spec.articleId}
-        attachmentKey={spec.attachmentKey}
-        expectedHash={spec.expectedHash ?? null}
-        filename={spec.filename}
-        contentType={spec.contentType}
-        loading={<Centered><Loader2 className="size-8 animate-spin" /></Centered>}
-        renderError={(message, onRetry) => <ViewerError message={message} onRetry={onRetry} />}
-      />
-    );
-  }
+  const openSource = useCallback((signal: AbortSignal) =>
+    openBibAttachmentPreview(spec.articleId, spec.attachmentKey, spec.expectedHash ?? null, signal),
+  [spec.articleId, spec.attachmentKey, spec.expectedHash]);
+  if (delimited) return <DelimitedFileViewer filename={spec.filename} contentType={spec.contentType} openSource={openSource} />;
   if (classified.kind === "pdf") {
     // Should not reach here (the bibliography list routes PDFs to the reader); keep a graceful exit.
     return <Centered><FileIcon className="size-8 opacity-40" />{t("reader:attachmentViewer.pdfInReader")}</Centered>;
@@ -375,9 +365,29 @@ export function AttachmentViewer({ spec }: { spec: AttachmentViewerSpec }) {
   if (error) return <ViewerError message={error} onRetry={retry} />;
   if (!bytes) return <Centered><Loader2 className="size-8 animate-spin" /></Centered>;
 
+  return <LoadedFileViewer key={JSON.stringify([spec.articleId, spec.attachmentKey])}
+    classified={classified} filename={spec.filename} bytes={bytes} contentType={contentType}
+    fallback={<FileViewer spec={spec} />} />;
+}
+
+export function DelimitedFileViewer(props: Pick<Parameters<typeof DelimitedFilePreview>[0],
+  "filename" | "contentType" | "openSource">) {
+  return <DelimitedFilePreview {...props}
+    loading={<Centered><Loader2 className="size-8 animate-spin" /></Centered>}
+    renderError={(message, retry) => <ViewerError message={message} onRetry={retry} />}
+  />;
+}
+
+export function LoadedFileViewer({ classified, filename, bytes, contentType, fallback }: {
+  classified: ClassifiedAttachment;
+  filename: string;
+  bytes: Uint8Array;
+  contentType: string;
+  fallback: ReactNode;
+}) {
   switch (classified.kind) {
     case "image":
-      return <ImageViewer bytes={bytes} contentType={contentType} name={spec.filename} />;
+      return <ImageViewer bytes={bytes} contentType={contentType} name={filename} />;
     case "table":
       return <SheetLoader bytes={bytes} extension={classified.extension} />;
     case "media": {
@@ -390,14 +400,14 @@ export function AttachmentViewer({ spec }: { spec: AttachmentViewerSpec }) {
       if (truncated) text = bytes.slice(0, MAX_TEXT_PREVIEW_BYTES);
       // A text-typed legacy record may still hold binary bytes; do not render them.
       const looksBinary = text.length > 0 && text.slice(0, 4096).includes(0);
-      if (looksBinary) return <FileViewer spec={spec} />;
+      if (looksBinary) return fallback;
       try {
-        return <TextViewer bytes={text} name={spec.filename} truncated={truncated} />;
+        return <TextViewer bytes={text} name={filename} truncated={truncated} />;
       } catch {
-        return <FileViewer spec={spec} />;
+        return fallback;
       }
     }
     default:
-      return <FileViewer spec={spec} />;
+      return fallback;
   }
 }

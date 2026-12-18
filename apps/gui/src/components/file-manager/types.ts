@@ -64,6 +64,8 @@ export interface FileManagerProps {
   onSelect?: (entry: FileManagerEntry | null) => void;
   /** A file was double-clicked / opened. */
   onOpenFile?: (entry: FileManagerEntry) => void;
+  /** Open files on the first pointer click. Folder interactions are unaffected. */
+  openFilesOnClick?: boolean;
   /** Fired after deletion with root-relative paths of removed entries. */
   onDeleted?: (paths: string[]) => void;
   onBusyChange?: (busy: boolean) => void;

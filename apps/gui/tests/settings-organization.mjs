@@ -197,6 +197,19 @@ try {
 
   // 3. Search across settings & providers, then click a provider result to jump and expand.
   const search = shell.locator("[data-settings-search]");
+  await search.fill("Monaco");
+  await shell.locator("[data-settings-search-results]").getByRole("button", { name: /Editor settings/ }).click();
+  const monacoTab = shell.getByRole("tab", { name: "Monaco Editor", exact: true });
+  assert.equal(await monacoTab.getAttribute("aria-selected"), "true");
+  const monacoSettings = shell.locator('[data-setting-id="monaco-editor"]');
+  await monacoSettings.getByRole("textbox", { name: "Monaco options (JSON)" }).fill('{"fontSize":18}');
+  await monacoSettings.getByRole("button", { name: "Apply", exact: true }).click();
+  await monacoSettings.getByRole("status").getByText("Settings applied").waitFor();
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("autonomics.monaco.options")).fontSize), 18);
+  await shell.getByRole("tab", { name: "Appearance" }).click();
+  await monacoTab.click();
+  assert.equal(await monacoSettings.getByRole("spinbutton", { name: "Font size" }).inputValue(), "18");
+
   await search.fill("qwen3:8b");
   const results = shell.locator("[data-settings-search-results]");
   await results.getByText("ollama", { exact: true }).waitFor();

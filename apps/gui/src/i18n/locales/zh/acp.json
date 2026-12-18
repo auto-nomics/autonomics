@@ -434,6 +434,13 @@
     "shownInStatusBar": "✓ 状态栏显示中"
   },
   "workspace": {
+    "editFile": "编辑文本",
+    "saveFile": "保存",
+    "fileUnsaved": "有未保存的更改",
+    "fileEditConflict": "磁盘上的文件已发生变化。草稿仍在编辑器里，请复制改动后再重新打开文件。",
+    "fileTooLarge": "文件过大，无法在此视图中打开。",
+    "fileEditUnsupported": "编辑仅支持换行格式一致且不含空字节的 UTF-8 文本。",
+    "fileDiscardPrompt": "要放弃未保存的更改吗？",
     "title": "工作区",
     "name": "名称",
     "namePlaceholder": "例如:QC 报告",
@@ -504,7 +511,6 @@
     "protectedHint": "工作区保护路径:只读",
     "outputsBadge": "outputs",
     "download": "下载",
-    "closePreview": "关闭预览",
     "rename": "重命名或移动",
     "renameDesc": "用 outputs/new-name.csv 这样的路径可以移动条目。",
     "renameTo": "新路径",

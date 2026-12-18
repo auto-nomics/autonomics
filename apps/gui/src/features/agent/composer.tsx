@@ -18,6 +18,7 @@ import {
   Check,
   ChevronDown,
   Cpu,
+  File as FileIcon,
   Shield,
   Sparkles,
   Square,
@@ -171,6 +172,7 @@ export type AgentComposerProps = {
   onChangePermission?: (path: string, value: string) => Promise<void>;
   /** Backend/harness slash commands & skills surfaced when typing `/` (or `$`). */
   slashCommands?: SlashCommandItem[];
+  searchWorkspaceFiles?: (query: string, signal: AbortSignal) => Promise<string[]>;
   /** True while backend slash commands are being discovered (e.g. dormant ACP probe). */
   slashLoading?: boolean;
   /** Called when the slash menu opens so callers can lazily probe dormant commands. */
@@ -213,6 +215,15 @@ export function AgentComposer(props: AgentComposerProps) {
 
   const [slashQuery, setSlashQuery] = useState<ActiveSlashCommandQuery | null>(null);
   const [slashActiveIndex, setSlashActiveIndex] = useState(0);
+
+  const [fileQuery, setFileQuery] = useState<{ start: number; end: number; query: string } | null>(null);
+  const [fileResults, setFileResults] = useState<{ query: string; paths: string[]; failed?: boolean } | null>(null);
+  const [fileActiveIndex, setFileActiveIndex] = useState(0);
+  const fileMenuRef = useRef<HTMLDivElement | null>(null);
+  const { searchWorkspaceFiles } = props;
+  const fileOpen = Boolean(fileQuery && searchWorkspaceFiles);
+  const currentFileResults = fileResults?.query === fileQuery?.query ? fileResults : null;
+  const filePaths = currentFileResults?.paths ?? [];
 
   // Composer turn state: a turn is in flight unless the lifecycle rests on
   // a terminal state — busy covers the POST window before the first
@@ -345,8 +356,37 @@ export function AgentComposer(props: AgentComposerProps) {
   useEffect(() => {
     setWikiQuery(null);
     setSlashQuery(null);
+    setFileQuery(null);
+    setFileResults(null);
     dismissedSlashRef.current = null;
-  }, [activeAgent]);
+  }, [activeAgent, searchWorkspaceFiles]);
+
+  const fileSearch = fileQuery?.query;
+  useEffect(() => {
+    setFileResults(null);
+    setFileActiveIndex(0);
+    if (fileSearch === undefined || !searchWorkspaceFiles) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void searchWorkspaceFiles(fileSearch, controller.signal).then(
+        (paths) => {
+          if (!controller.signal.aborted) setFileResults({ query: fileSearch, paths });
+        },
+        () => {
+          if (!controller.signal.aborted) setFileResults({ query: fileSearch, paths: [], failed: true });
+        },
+      );
+    }, 150);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [fileSearch, searchWorkspaceFiles, activeAgent]);
+
+  useEffect(() => {
+    if (!fileOpen) return;
+    fileMenuRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+  }, [fileOpen, fileActiveIndex]);
 
   // Keep slash menu highlight valid and scroll active row into view.
   useEffect(() => {
@@ -393,7 +433,16 @@ export function AgentComposer(props: AgentComposerProps) {
   const syncComposerQueries = (value: string, selStart: number, selEnd: number) => {
     const nextWiki = findActiveWikiLinkQuery(value, selStart, selEnd);
     setWikiQuery(nextWiki);
-    if (nextWiki) {
+    const mention = !nextWiki && searchWorkspaceFiles && selStart === selEnd
+      ? /(?:^|\s)@([^\s@`[\]]*)$/.exec(value.slice(0, selStart))
+      : null;
+    const fileToken = mention ? {
+      start: selStart - mention[1].length - 1,
+      end: selEnd + (value.slice(selEnd).match(/^[^\s@`[\]]*/)?.[0].length ?? 0),
+      query: mention[1],
+    } : null;
+    setFileQuery(fileToken);
+    if (nextWiki || fileToken) {
       setSlashQuery(null);
       setModelPickerOpen(false);
       setEffortPickerOpen(false);
@@ -446,6 +495,7 @@ export function AgentComposer(props: AgentComposerProps) {
 
   const submitComposer = () => {
     if (pasting || busy === "send" || !hasContent) return;
+    setFileQuery(null);
     const hasImages = Boolean(attachedDraft?.resources.some((item) => item.kind === "image"));
     if (!hasImages) {
       const matched = matchSubmittedSlashCommand(visibleDraft, allSlashCommands);
@@ -460,6 +510,16 @@ export function AgentComposer(props: AgentComposerProps) {
     setSlashQuery(null);
     setWikiQuery(null);
     props.onSend();
+  };
+
+  const selectWorkspaceFile = (path: string) => {
+    if (!fileQuery || !editorRef.current) return;
+    const fence = "`".repeat(1 + Math.max(0, ...(path.match(/`+/g) ?? []).map((run) => run.length)));
+    const padded = /^[ `]|[ `]$/.test(path) ? ` ${path} ` : path;
+    const reference = /[\r\n]/.test(path) ? JSON.stringify(path) : `${fence}${padded}${fence}`;
+    const insert = reference + (/^[ \t]/.test(visibleDraft.slice(fileQuery.end)) ? "" : " ");
+    setFileQuery(null);
+    editorRef.current.replaceRange(fileQuery.start, fileQuery.end, insert, fileQuery.start + insert.length);
   };
 
   const selectWikiSuggestion = (title: string) => {
@@ -519,6 +579,28 @@ export function AgentComposer(props: AgentComposerProps) {
   };
 
   const handleMenuKeyDown = (event: KeyboardEvent): boolean => {
+    if (fileOpen) {
+      const count = filePaths.length;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setFileQuery(null);
+        return true;
+      }
+      if (count > 0 && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+        event.preventDefault();
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        setFileActiveIndex((index) => (index + step + count) % count);
+        return true;
+      }
+      if (count > 0 && (event.key === "Enter" || event.key === "Tab") &&
+          !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        event.preventDefault();
+        selectWorkspaceFile(filePaths[fileActiveIndex] ?? filePaths[0]);
+        return true;
+      }
+      return false;
+    }
     if (slashOpen) {
       const count = slashMatch.flat.length;
       if (event.key === "ArrowDown") {
@@ -606,7 +688,7 @@ export function AgentComposer(props: AgentComposerProps) {
   // already folding away. Both pills stay excluded: their own clicks go
   // through the toggles.
   useEffect(() => {
-    if (!modelPickerOpen && !effortPickerOpen && !wikiOpen && !slashOpen) return;
+    if (!modelPickerOpen && !effortPickerOpen && !wikiOpen && !slashOpen && !fileOpen) return;
     const onPointerDown = (event: PointerEvent) => {
       if (!(event.target instanceof Element)) return;
       if (event.target.closest("[data-composer-popover]")) return;
@@ -614,10 +696,11 @@ export function AgentComposer(props: AgentComposerProps) {
       setEffortPickerOpen(false);
       setWikiQuery(null);
       setSlashQuery(null);
+      setFileQuery(null);
     };
     document.addEventListener("pointerdown", onPointerDown, true);
     return () => document.removeEventListener("pointerdown", onPointerDown, true);
-  }, [modelPickerOpen, effortPickerOpen, wikiOpen, slashOpen]);
+  }, [modelPickerOpen, effortPickerOpen, wikiOpen, slashOpen, fileOpen]);
 
   const modelPickerBody = (
     <ModelPicker
@@ -790,6 +873,44 @@ export function AgentComposer(props: AgentComposerProps) {
         </div>
       )}
       {/* Wikilink completion popover triggered by `[[` or `【【`. */}
+      {fileOpen && (
+        <div
+          ref={fileMenuRef}
+          data-composer-popover=""
+          data-testid="composer-file-menu"
+          className="absolute inset-x-2 bottom-full z-30 mb-2 max-h-48 overflow-y-auto rounded-xl border bg-popover p-1 text-popover-foreground shadow-lg sm:inset-x-3 md:max-h-64"
+        >
+          {filePaths.length > 0 ? (
+            <div role="listbox" aria-label={t("composer.workspaceFiles")}>
+              {filePaths.map((path, index) => (
+                <button
+                  key={path}
+                  type="button"
+                  role="option"
+                  aria-selected={index === fileActiveIndex}
+                  tabIndex={-1}
+                  title={path}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => selectWorkspaceFile(path)}
+                  onMouseEnter={() => setFileActiveIndex(index)}
+                  className={cn(
+                    "flex min-h-10 w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm outline-none md:min-h-0 md:px-2 md:py-1.5",
+                    index === fileActiveIndex ? "bg-accent text-accent-foreground" : "hover:bg-accent/60",
+                  )}
+                >
+                  <FileIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 truncate">{path}</span>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div role="status" className="px-2.5 py-2 text-xs text-muted-foreground">
+              {t(!currentFileResults ? "composer.workspaceFilesLoading" :
+                currentFileResults.failed ? "composer.workspaceFilesError" : "composer.workspaceFilesEmpty")}
+            </div>
+          )}
+        </div>
+      )}
       {wikiOpen && (
         <div
           data-composer-popover=""

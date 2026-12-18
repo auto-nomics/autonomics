@@ -1,0 +1,184 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Loader2 } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { MonacoTextEditor, monacoLanguageForPath } from "@/components/editor/monaco-text-editor";
+import { Button } from "@/components/ui/button";
+import { toast } from "sonner";
+import { PdfPreview } from "@/features/bibliography";
+import { DelimitedFileViewer, LoadedFileViewer, classifyAttachment } from "@/features/reader";
+import { GatewayHttpError } from "@/gateway";
+import { ACP_PREVIEW_TEXT_LIMIT, downloadAcpWorkspaceFile, fetchAcpWorkspaceFileBytes, saveAcpWorkspaceText } from "./acp-workspace-api";
+
+import type { AcpWorkspaceFileSpec } from "./acp-workspace-file-opener";
+
+const FILE_VIEW_LIMIT = 32 * 1024 * 1024;
+
+function editableText(bytes: Uint8Array) {
+  try {
+    const original = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    const bom = original.startsWith("\uFEFF") ? "\uFEFF" : "";
+    const text = original.slice(bom.length);
+    const eol = text.match(/\r\n|\r|\n/)?.[0] ?? "\n";
+    if (text.includes("\0") || text.split(eol).some((line) => /[\r\n]/.test(line))) {
+      return null;
+    }
+    return { original, bom, eol, text: text.replace(/\r\n|\r/g, "\n") };
+  } catch {
+    return null;
+  }
+}
+
+export function AcpWorkspaceFile({ workspaceId, path, writable, onCloseStateChange, onOpenEditorSettings }: AcpWorkspaceFileSpec & {
+  onCloseStateChange: (dirty: boolean, saving: boolean) => void;
+  onOpenEditorSettings: () => void;
+}) {
+  const { t } = useTranslation("acp");
+  const classified = useMemo(() => {
+    const file = classifyAttachment({ filename: path });
+    return file.kind === "file" && monacoLanguageForPath(path) !== "plaintext"
+      ? { ...file, kind: "text" as const, viewable: true }
+      : file;
+  }, [path]);
+  const delimited = classified.kind === "table" && /^(csv|tsv|tab)$/.test(classified.extension);
+  const [editingTableText, setEditingTableText] = useState(false);
+  const showEditor = classified.kind === "text" || editingTableText;
+  const [loaded, setLoaded] = useState<Awaited<ReturnType<typeof fetchAcpWorkspaceFileBytes>> | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const [original, setOriginal] = useState("");
+  const [savedText, setSavedText] = useState("");
+  const [draft, setDraft] = useState("");
+  const draftRef = useRef("");
+  const updateDraft = (value: string) => {
+    draftRef.current = value;
+    setDraft(value);
+  };
+  const [saveError, setSaveError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const read = useCallback((signal: AbortSignal) =>
+    fetchAcpWorkspaceFileBytes(workspaceId, path, FILE_VIEW_LIMIT, signal), [workspaceId, path]);
+  const openSource = useCallback(async (signal: AbortSignal) => {
+    const result = await read(signal);
+    if (result.tooLarge) throw new Error(t("workspace.fileTooLarge"));
+    // The table browser can request ranges from this immutable snapshot.
+    return { size: result.bytes.length, read: async (start: number, end: number) => {
+      signal.throwIfAborted();
+      return result.bytes.slice(start, end);
+    } };
+  }, [read, t]);
+
+  useEffect(() => {
+    if (classified.kind === "file" || (delimited && !showEditor)) return;
+    const controller = new AbortController();
+    setLoaded(null);
+    setLoadError("");
+    const limit = showEditor ? ACP_PREVIEW_TEXT_LIMIT : FILE_VIEW_LIMIT;
+    void fetchAcpWorkspaceFileBytes(workspaceId, path, limit, controller.signal).then((result) => {
+      if (controller.signal.aborted) return;
+      const content = showEditor && !result.tooLarge ? editableText(result.bytes) : null;
+      setLoaded(result);
+      setOriginal(content?.original ?? "");
+      setSavedText(content?.text ?? "");
+      updateDraft(content?.text ?? "");
+    }).catch((error: unknown) => {
+      if (!controller.signal.aborted) setLoadError(String(error));
+    });
+    return () => controller.abort();
+  }, [attempt, classified.kind, delimited, showEditor, path, workspaceId]);
+
+  const content = useMemo(() => showEditor && loaded && !loaded.tooLarge
+    ? editableText(loaded.bytes)
+    : null, [showEditor, loaded]);
+  const dirty = Boolean(content && savedText !== draft);
+  useLayoutEffect(() => {
+    onCloseStateChange(dirty, saving);
+  }, [dirty, saving, onCloseStateChange]);
+
+  const save = async () => {
+    const submittedDraft = draftRef.current;
+    if (!writable || !content || submittedDraft === savedText || savingRef.current) return;
+    const text = content.bom + submittedDraft.replaceAll("\n", content.eol);
+    savingRef.current = true;
+    setSaving(true);
+    setSaveError("");
+    try {
+      await saveAcpWorkspaceText(workspaceId, path, original, text);
+      setOriginal(text);
+      setSavedText(submittedDraft);
+    } catch (error) {
+      setSaveError(error instanceof GatewayHttpError && error.status === 412
+        ? t("workspace.fileEditConflict")
+        : error instanceof GatewayHttpError && error.status === 413
+          ? t("workspace.fileTooLarge")
+          : String(error));
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  };
+
+  const loading = <div className="grid flex-1 place-items-center" role="status" aria-label={t("workspace.loading")}><Loader2 className="size-5 animate-spin" /></div>;
+  const fallback = <p className="p-4 text-muted-foreground">{t("workspace.noPreview")}</p>;
+  let body;
+  if (classified.kind === "file") {
+    body = fallback;
+  } else if (delimited && !showEditor) {
+    body = <DelimitedFileViewer filename={path} openSource={openSource} />;
+  } else if (loadError) {
+    body = <div className="space-y-3 p-4">
+      <p role="alert" className="text-destructive">{loadError}</p>
+      <Button variant="secondary" onClick={() => setAttempt((value) => value + 1)}>{t("workspace.reload")}</Button>
+    </div>;
+  } else if (!loaded) {
+    body = loading;
+  } else if (loaded.tooLarge) {
+    body = <p className="p-4 text-muted-foreground">{t("workspace.fileTooLarge")}</p>;
+  } else if (showEditor) {
+    body = content
+      ? <MonacoTextEditor
+          path={path}
+          initialText={content.text}
+          ariaLabel={writable ? t("workspace.editFile") : path}
+          readOnly={!writable}
+          onChange={updateDraft}
+          onSave={() => void save()}
+        />
+      : <p className="p-4 text-muted-foreground">{t("workspace.fileEditUnsupported")}</p>;
+  } else if (classified.kind === "pdf") {
+    body = <PdfPreview bytes={loaded.bytes} title={(path.split("/").pop() ?? path).replace(/\.pdf$/i, "")} />;
+  } else {
+    body = <LoadedFileViewer classified={classified} filename={path} bytes={loaded.bytes} contentType={loaded.contentType} fallback={fallback} />;
+  }
+
+  return (
+    <section
+      data-testid="acp-workspace-file"
+      aria-label={path}
+      className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background"
+      onKeyDownCapture={(event) => {
+        if (
+          (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s" &&
+          !(event.target instanceof Element && event.target.closest(".monaco-editor"))
+        ) {
+          event.preventDefault();
+          void save();
+        }
+      }}
+    >
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2">
+        <h2 className="min-w-0 truncate font-mono text-sm" title={path}>{path}</h2>
+        <div className="flex shrink-0 items-center gap-2">
+          {dirty && <span role="status" className="text-xs text-muted-foreground">{t("workspace.fileUnsaved")}</span>}
+          {showEditor && <Button variant="ghost" size="sm" onClick={onOpenEditorSettings}>{t("monaco.settings", { ns: "system" })}</Button>}
+          {showEditor && writable && content && <Button size="sm" disabled={!dirty || saving} onClick={() => void save()}>{t("workspace.saveFile")}</Button>}
+          {!showEditor && writable && delimited &&
+            <Button variant="secondary" size="sm" onClick={() => { setLoaded(null); setEditingTableText(true); }}>{t("workspace.editFile")}</Button>}
+          <Button variant="ghost" size="sm" onClick={() => void downloadAcpWorkspaceFile(workspaceId, path).catch((error: unknown) => toast.error(String(error)))}>{t("workspace.download")}</Button>
+        </div>
+      </header>
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{body}</div>
+      {saveError && <p role="alert" className="border-t px-4 py-2 text-destructive">{saveError}</p>}
+    </section>
+  );
+}

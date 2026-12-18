@@ -55,6 +55,7 @@ import { ContainerSidebarLayout } from "@/components/ui/container-sidebar";
 import { setAgentSlot } from "./agent-slot-registry";
 import { boundedContextText } from "./editor-context-snapshots";
 import { registerEditorKind, editorKind, type EditorContext } from "./editor-registry";
+import { registerAcpWorkspaceFileEditorKind } from "./editors/acp-workspace-file-editor";
 import { registerAttachmentViewerEditorKind } from "./editors/attachment-viewer-editor";
 import { registerReaderEditorKind } from "./editors/reader-editor";
 import { AgentSidebar } from "./parts/agent-sidebar";
@@ -722,6 +723,7 @@ export function registerWorkbenchEditorKinds(): void {
   // Non-PDF attachments (images, tables, media, arbitrary files) open in the
   // attachment viewer kind.
   registerAttachmentViewerEditorKind();
+  registerAcpWorkspaceFileEditorKind();
 
   // Independent external ACP harnesses & sessions
   let acpWorkspaceFocusSeq = 0;

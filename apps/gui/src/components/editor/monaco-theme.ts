@@ -8,6 +8,7 @@
  */
 import * as React from "react";
 import * as monaco from "monaco-editor";
+import { getMonacoPreferences } from "./monaco-preferences";
 
 export const MONACO_SYSTEM_THEME = "app-system";
 
@@ -133,7 +134,7 @@ export function applyMonacoSystemTheme(): void {
     rules: rules(css, dark),
     colors,
   });
-  monaco.editor.setTheme(MONACO_SYSTEM_THEME);
+  monaco.editor.setTheme(getMonacoPreferences().theme ?? MONACO_SYSTEM_THEME);
 }
 
 /** Apply the theme now and again whenever `dark` changes. */

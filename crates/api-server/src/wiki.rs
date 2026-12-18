@@ -195,7 +195,6 @@ pub fn router(handle: Arc<WikiHandle>) -> Router {
             "/entries/{id}",
             get(get_entry).put(update_entry).delete(delete_entry),
         )
-        .route("/entries/{id}/content", put(put_entry_content))
         .route("/entries/{id}/restore", post(restore_entry))
         .route("/entries/{id}/purge", rdelete(purge_entry))
         .route("/entries/{id}/versions", get(list_versions))
@@ -338,8 +337,7 @@ async fn update_entry(
     let id = parse_uuid(&id, "entry")?;
     let mut entry = handle.get_entry(id).await.map_err(api_err)?;
     check_mtime(body.expected_mtime, &entry)?;
-    // 纯元数据合并(与工具面同语义):正文改动走 wiki_patch 端点链路
-    // (edit/patch 属 agent 工具面;REST v1 以整篇 PUT 为准时不在此处)。
+    // 纯元数据合并(与工具面同语义):正文改动走 cells 端点。
     let old_title = entry.title.clone();
     if let Some(new_title) = body.new_title {
         entry.title = new_title;
@@ -368,15 +366,6 @@ async fn update_entry(
     })))
 }
 
-#[derive(Deserialize, utoipa::ToSchema)]
-pub(crate) struct PutContentBody {
-    /// New Markdown body, replacing the whole document.
-    content: String,
-    /// 乐观并发,语义同 [`UpdateEntryBody::expected_mtime`]。
-    #[serde(default)]
-    expected_mtime: Option<i64>,
-}
-
 /// `expected_mtime` 与词条当前 `mtime` 不符 → 409。
 fn check_mtime(
     expected: Option<i64>,
@@ -392,38 +381,6 @@ fn check_mtime(
         )),
         _ => Ok(()),
     }
-}
-
-/// 整篇替换正文(存储层同事务重建倒排/链接/版本快照)。元数据更新走
-/// `PUT /entries/{id}`。
-#[utoipa::path(method(put), path = "/api/v1/wiki/entries/{id}/content", tag = "wiki-entries",
-    operation_id = "wiki_put_entry_content",
-    summary = "Replace entry content (whole document)",
-    params(("id" = String, Path, /* Entry UUID */)),
-    request_body(content = crate::wiki::PutContentBody, content_type = "application/json"),
-    responses((status = 200, description = "Saved content", body = crate::wiki_openapi::PutContentResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found", body = ApiError, content_type = "application/json"), (status = 409, description = "Duplicate title, stale expected_mtime, or attachment still referenced", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
-)]
-async fn put_entry_content(
-    State(handle): State<Arc<WikiHandle>>,
-    Path(id): Path<String>,
-    Json(body): Json<PutContentBody>,
-) -> ApiResult {
-    let id = parse_uuid(&id, "entry")?;
-    let mut entry = handle.get_entry(id).await.map_err(api_err)?;
-    check_mtime(body.expected_mtime, &entry)?;
-    entry.content = body.content;
-    entry.mtime = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(entry.mtime);
-    handle.update_entry(entry.clone()).await.map_err(api_err)?;
-    // `mtime` 是刚落库的新值:调用方带着它做下一次 `expected_mtime`。
-    Ok(Json(json!({
-        "id": entry.id,
-        "title": entry.title,
-        "size": entry.content.len(),
-        "mtime": entry.mtime,
-    })))
 }
 
 #[utoipa::path(method(delete), path = "/api/v1/wiki/entries/{id}", tag = "wiki-entries",

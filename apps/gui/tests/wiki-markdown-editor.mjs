@@ -144,6 +144,23 @@ try {
   await openCellEditor(pane());
   await editor().waitFor();
 
+  // Pointer hit-testing stays aligned across heading typography. Heading
+  // spacing is padding, not margin, so CodeMirror's height map includes it.
+  const closingLine = editor().locator('.cm-line').filter({ hasText: '结尾段落' }).first();
+  await closingLine.scrollIntoViewIfNeeded();
+  const closingPoint = await closingLine.evaluate(el => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const rect = range.getBoundingClientRect();
+    return { x: rect.left + 8, y: (rect.top + rect.bottom) / 2 };
+  });
+  await page.mouse.click(closingPoint.x, closingPoint.y);
+  assert.ok(await closingLine.evaluate(el => {
+    const node = window.getSelection()?.anchorNode;
+    const anchor = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    return Boolean(anchor && el.contains(anchor));
+  }), 'clicking a line below headings selects that line');
+
   // 1. Citations: Nature-style numbering, hover card, click navigation, literal code
   const groups = editor().locator('sup.md-citation-group[data-wiki-link-source]');
   await groups.nth(2).waitFor();

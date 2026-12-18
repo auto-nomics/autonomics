@@ -135,6 +135,10 @@
     "collapseAll": "折叠全部服务商"
   },
   "composer": {
+    "workspaceFiles": "工作区文件",
+    "workspaceFilesLoading": "正在搜索工作区文件…",
+    "workspaceFilesError": "无法搜索工作区文件",
+    "workspaceFilesEmpty": "没有匹配的文件",
     "placeholder": "输入消息…",
     "cancel": "终止",
     "cancelTitle": "终止当前回复（状态：{{status}}）",

@@ -114,17 +114,6 @@ pub(crate) struct UpdateEntryResponse {
 
 #[derive(utoipa::ToSchema)]
 #[allow(dead_code)]
-pub(crate) struct PutContentResponse {
-    id: String,
-    title: String,
-    /// Body length in bytes.
-    size: usize,
-    /// Modification time just stored; pass it as the next `expected_mtime`.
-    mtime: i64,
-}
-
-#[derive(utoipa::ToSchema)]
-#[allow(dead_code)]
 pub(crate) struct IdResponse {
     /// Whether the requested change was applied.
     #[schema(example = true)]
@@ -294,7 +283,6 @@ pub(crate) struct DetachResponse {
         crate::wiki::create_entry,
         crate::wiki::get_entry,
         crate::wiki::update_entry,
-        crate::wiki::put_entry_content,
         crate::wiki::delete_entry,
         crate::wiki::restore_entry,
         crate::wiki::purge_entry,
@@ -333,7 +321,6 @@ pub(crate) struct DetachResponse {
         EntryListItem,
         crate::wiki::CreateEntryBody,
         crate::wiki::UpdateEntryBody,
-        crate::wiki::PutContentBody,
         crate::wiki::SearchBody,
         crate::wiki::PutCellsBody,
         crate::wiki::PatchCanvasBody,

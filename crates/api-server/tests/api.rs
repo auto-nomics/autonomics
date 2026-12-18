@@ -2707,50 +2707,6 @@ async fn wiki_graph_pages_include_live_nodes_and_batched_links() {
 }
 
 #[tokio::test]
-async fn wiki_put_rejects_stale_mtime() {
-    let app = api_server::wiki::router(wiki_handle().await);
-    let created: serde_json::Value = serde_json::from_slice(
-        &app.clone()
-            .oneshot(
-                Request::post("/entries")
-                    .header("content-type", "application/json")
-                    .body(Body::from(r#"{"title":"并发","content":"v1"}"#))
-                    .unwrap(),
-            )
-            .await
-            .unwrap()
-            .into_body()
-            .collect()
-            .await
-            .unwrap()
-            .to_bytes(),
-    )
-    .unwrap();
-    let id = created["id"].as_str().unwrap();
-
-    let put = |body: String| {
-        Request::put(format!("/entries/{id}/content"))
-            .header("content-type", "application/json")
-            .body(Body::from(body))
-            .unwrap()
-    };
-    // 调用方读到的是旧 mtime → 409,且正文保持不变。
-    let response = app
-        .clone()
-        .oneshot(put(format!(r#"{{"content":"v2","expected_mtime":{}}}"#, 1)))
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::CONFLICT);
-    // 不带 expected_mtime 的旧调用方语义不变(后写覆盖)。
-    let response = app
-        .clone()
-        .oneshot(put(r#"{"content":"v3"}"#.into()))
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-}
-
-#[tokio::test]
 async fn wiki_put_entry_returns_nested_entry_and_renamed_count() {
     use axum::body::Body;
     use http_body_util::BodyExt;
@@ -2848,30 +2804,6 @@ async fn wiki_put_entry_returns_nested_entry_and_renamed_count() {
     assert_eq!(same_title["renamed_count"], 0);
     assert_eq!(same_title["entry"]["tags"], serde_json::json!(["c"]));
 
-    // 正文接口回传新 mtime,供调用方做下一次 expected_mtime。
-    let content = json(
-        app.clone()
-            .oneshot(put(
-                format!("/entries/{id}/content"),
-                r#"{"content":"y"}"#.to_owned(),
-            ))
-            .await
-            .unwrap(),
-    )
-    .await;
-    // 与库中一致(mtime 是秒级,同一秒内连续两次保存可以相等)。
-    let after = json(
-        app.clone()
-            .oneshot(
-                Request::get(format!("/entries/{id}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap(),
-    )
-    .await;
-    assert_eq!(content["mtime"], after["mtime"]);
     let stale = app
         .clone()
         .oneshot(put(

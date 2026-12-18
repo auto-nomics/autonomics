@@ -49,6 +49,7 @@ export function WikiMarkdownEditor({
   onUploaded,
   getContent,
   onSaveNext,
+  onExitMaximize,
   onOpenEntry,
   onMissingLink,
   header,
@@ -63,8 +64,8 @@ export function WikiMarkdownEditor({
   const bracketsCompartmentRef = useRef(new Compartment());
   const wikiPrefs = useWikiPreferences();
 
-  const callbacksRef = useRef({ onChange, onUploadsChange, onUploaded, getContent, onSaveNext, onOpenEntry, onMissingLink });
-  callbacksRef.current = { onChange, onUploadsChange, onUploaded, getContent, onSaveNext, onOpenEntry, onMissingLink };
+  const callbacksRef = useRef({ onChange, onUploadsChange, onUploaded, getContent, onSaveNext, onExitMaximize, onOpenEntry, onMissingLink });
+  callbacksRef.current = { onChange, onUploadsChange, onUploaded, getContent, onSaveNext, onExitMaximize, onOpenEntry, onMissingLink };
 
   const [ready, setReady] = useState(false);
   const [editingMode, setEditingMode] = useState<EditingMode>(() => getWikiPreferences().editing_mode);
@@ -365,6 +366,7 @@ export function WikiMarkdownEditor({
         ),
         wikiKeymapExtension({
           getOnSaveNext: () => callbacksRef.current.onSaveNext,
+          getOnExitMaximize: () => callbacksRef.current.onExitMaximize,
           switchMode: (mode) => switchModeRef.current(mode),
           isPopupOpen: () => editorPopupOpenRef.current,
         }),

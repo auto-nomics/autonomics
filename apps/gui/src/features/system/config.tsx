@@ -6,6 +6,7 @@ import {
   Bot,
   ChevronDown,
   Cpu,
+  Code2,
   Database,
   KeyRound,
   Palette,
@@ -26,6 +27,7 @@ import type {
   ProviderRow,
   StateSnapshot,
 } from "@/types";
+import { MonacoSettingsForm } from "@/components/editor/monaco-settings-form";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -68,6 +70,7 @@ type SettingsTabId =
   | "general"
   | "external-resources"
   | "appearance"
+  | "monaco"
   | "wiki"
   | "models"
   | "agent"
@@ -82,6 +85,7 @@ function normalizeSettingsTab(tab?: string): SettingsTabId {
     case "general":
     case "external-resources":
     case "appearance":
+    case "monaco":
     case "wiki":
     case "models":
     case "agent":
@@ -556,6 +560,16 @@ export function ConfigView({
         targetId: "collapse-tool-results",
       },
       {
+        id: "monaco.editor",
+        tab: "monaco",
+        tabLabel: t("monaco.tab"),
+        sectionLabel: t("monaco.tab"),
+        title: t("monaco.settings"),
+        description: t("monaco.description"),
+        keywords: "monaco editor font size tab width indentation word wrap line numbers minimap theme language json 编辑器 字号 缩进 换行 行号 缩略图 主题",
+        targetId: "monaco-editor",
+      },
+      {
         id: "models.active",
         tab: "models",
         tabLabel: t("config.tabs.models"),
@@ -829,6 +843,12 @@ export function ConfigView({
             keywords: tabKeywords("appearance", "appearance theme dark light display collapse thinking 外观 主题 显示 折叠"),
           },
           {
+            id: "monaco",
+            label: t("monaco.tab"),
+            icon: <Code2 />,
+            keywords: tabKeywords("monaco", "monaco editor json options 编辑器 配置"),
+          },
+          {
             id: "wiki",
             label: t("config.tabs.wiki"),
             icon: <BookOpen />,
@@ -968,7 +988,7 @@ export function ConfigView({
       viewportRef={viewportRef}
       wide={isWideTab}
     >
-      {loading && (
+      {loading && activeTab !== "monaco" && (
         <SettingsCard>
           <div className="px-5 py-4 text-sm text-muted-foreground" role="status">
             {t("config.loading")}
@@ -976,7 +996,7 @@ export function ConfigView({
         </SettingsCard>
       )}
 
-      {error && (
+      {error && activeTab !== "monaco" && (
         <SettingsCard>
           <SettingsRow
             title={t("config.loadFailed", { error })}
@@ -989,7 +1009,7 @@ export function ConfigView({
         </SettingsCard>
       )}
 
-      {!loading && !error && searching && (
+      {searching && ((!loading && !error) || activeTab === "monaco") && (
         <SettingsSearchResults
           query={searchQuery}
           entries={searchMatches}
@@ -1079,6 +1099,16 @@ export function ConfigView({
 
       {!loading && !error && !searching && activeTab === "wiki" && (
         <WikiPreferencesPanel highlightedId={highlightedId} />
+      )}
+
+      {!searching && activeTab === "monaco" && (
+        <SettingsSection heading={t("monaco.settings")} description={t("monaco.description")}>
+          <SettingsCard>
+            <div data-setting-id="monaco-editor" className={cn("p-4 sm:p-5", highlightedId === "monaco-editor" && "bg-primary/8")}>
+              <MonacoSettingsForm />
+            </div>
+          </SettingsCard>
+        </SettingsSection>
       )}
 
       {!loading && !error && !searching && activeTab === "appearance" && (

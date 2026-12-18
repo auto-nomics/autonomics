@@ -353,12 +353,12 @@ export function openAgentEditor(path: string, activate = true): EditorId {
   return openEditor({ kind: "agent", params: { path }, activate });
 }
 
-let configTabNonce = 0;
-
 export function openConfigEditor(tab?: string): EditorId {
-  const nextState = tab ? { tab, tabNonce: ++configTabNonce } : undefined;
-  const id = openEditor({ kind: "config", state: nextState });
-  if (nextState) patchEditorState(id, nextState);
+  const id = openEditor({ kind: "config" });
+  if (tab) {
+    const previous = findEditor(id)?.state as { tabNonce?: number } | null | undefined;
+    patchEditorState(id, { tab, tabNonce: (previous?.tabNonce ?? 0) + 1 });
+  }
   return id;
 }
 

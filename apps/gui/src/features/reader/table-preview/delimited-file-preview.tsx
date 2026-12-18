@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { openBibAttachmentPreview } from "@/gateway";
 import { i18next } from "../i18n";
 import { AttachmentTableGrid } from "./attachment-table-grid";
 import { CSV_MAX_COLUMNS, CSV_RECORD_BYTES, type CsvIndex } from "./csv-byte-index";
@@ -10,22 +9,20 @@ import { CsvPagedPreview } from "./csv-paged-preview";
 const { t } = i18next;
 const PAGED_BYTES = 1024 * 1024;
 const SNIFF_BYTES = 64 * 1024;
-type Source = Awaited<ReturnType<typeof openBibAttachmentPreview>>;
+type Source = { size: number; read: (start: number, end: number) => Promise<Uint8Array<ArrayBuffer>> };
 type Sort = { column: number; direction: "ascending" | "descending" };
 type Opened = { source: Source; detected: string; text: string | null };
 
 type Props = {
-  articleId: string;
-  attachmentKey: string;
-  expectedHash: string | null;
+  openSource: (signal: AbortSignal) => Promise<Source>;
   filename: string;
   contentType?: string | null;
   loading: ReactNode;
   renderError: (error: string, retry: () => void) => ReactNode;
 };
 
-export function DelimitedAttachmentPreview({
-  articleId, attachmentKey, expectedHash, filename, contentType, loading, renderError,
+export function DelimitedFilePreview({
+  openSource, filename, contentType, loading, renderError,
 }: Props) {
   const [opened, setOpened] = useState<Opened>();
   const [error, setError] = useState<string>();
@@ -38,7 +35,7 @@ export function DelimitedAttachmentPreview({
     setOpened(undefined);
     setError(undefined);
     void (async () => {
-      const source = await openBibAttachmentPreview(articleId, attachmentKey, expectedHash, controller.signal);
+      const source = await openSource(controller.signal);
       const length = Math.min(source.size, source.size < PAGED_BYTES ? source.size : SNIFF_BYTES);
       const bytes = length ? await source.read(0, length) : new Uint8Array();
       // Streaming decode leaves a multibyte character split by the sniff boundary pending.
@@ -52,7 +49,7 @@ export function DelimitedAttachmentPreview({
       if (!controller.signal.aborted) setError(String(cause));
     });
     return () => controller.abort();
-  }, [articleId, attachmentKey, expectedHash, filename, contentType, attempt]);
+  }, [openSource, filename, contentType, attempt]);
 
   if (error) return renderError(error, retry);
   if (!opened) return loading;

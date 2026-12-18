@@ -1142,14 +1142,18 @@ body {
 /* Live Preview (IR) Typography & Widgets */
 .wiki-md-editor .cm-md-heading {
   position: relative;
-  margin-top: 0.7em;
-  margin-bottom: 0.25em;
+  /* Vertical spacing must be padding: CodeMirror's height map measures line
+     boxes and ignores margins, so margins shift click/selection coordinates
+     after headings. */
+  padding-top: calc(1px + 0.7em) !important;
+  padding-bottom: calc(1px + 0.25em) !important;
   font-weight: 600;
   line-height: 1.3;
 }
 .wiki-md-editor .cm-md-heading::before {
   position: absolute;
-  top: 50%;
+  /* Center on the 1.3em text line inside the asymmetric heading padding. */
+  top: 60%;
   right: calc(100% + 0.55em);
   translate: 0 -50%;
   font-family: ui-monospace, monospace;

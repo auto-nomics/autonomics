@@ -35,6 +35,8 @@ export interface WikiMarkdownEditorProps {
   getContent: () => string;
   /** Shift+Enter inside the editor, as in a notebook: save this cell and move to the next one. */
   onSaveNext?: () => void;
+  /** Ctrl/Cmd+D while editing a maximized cell restores the cell before CodeMirror consumes the key. */
+  onExitMaximize?: () => void;
   /** Open a linked wiki entry from hover preview or Ctrl/Cmd+Click. */
   onOpenEntry?: (entryId: string, newTab: boolean) => void;
   /** Handle creating a missing linked wiki entry from hover preview. */

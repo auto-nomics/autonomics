@@ -502,7 +502,7 @@ try {
   assert.equal(await visibleSidebar.locator('[data-acp-sidebar-tab="harnesses"]').count(), 0);
   assert.equal(await visibleSidebar.locator('[data-acp-sidebar-tab="overview"]').count(), 0, 'session settings moved to the right sidebar');
   const settingsSidebar = page.locator('aside[data-container-sidebar][data-sidebar-side="right"]:visible');
-  await settingsSidebar.getByRole('tab', { name: 'Session settings' }).waitFor();
+  await settingsSidebar.getByRole('tab', { name: 'Session settings' }).click();
   await settingsSidebar.getByText('0 / 1 completed').waitFor();
   await settingsSidebar.getByText('Run differential expression script').waitFor();
   await settingsSidebar.getByText('Collapse thinking').waitFor();

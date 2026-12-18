@@ -6,3 +6,6 @@ export { openPdfReader, type PdfReaderHandle } from "./pdf-reader";
 export { openTxtReader, type TxtReaderHandle } from "./txt-reader";
 export type { ReaderSearchTarget } from "./reader-target";
 export { registerReaderOpener, hasReaderOpener, openReaderEditor, type ReaderEditorSpec } from "./reader-opener";
+
+export { classifyAttachment, type ClassifiedAttachment } from "./attachment-kind";
+export { DelimitedFileViewer, LoadedFileViewer } from "./attachment-viewer";

@@ -1,6 +1,3 @@
-// The preview of one selected file, and the dialogs the file panel asks with:
-// a name to type, and a delete to confirm.
-import { Download } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import {
@@ -12,50 +9,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-
-export type AcpFilePreview =
-  | { path: string; kind: "image"; url: string }
-  | { path: string; kind: "text"; text: string }
-  | { path: string; kind: "none" };
-
-export function AcpFilePreview(props: {
-  preview: AcpFilePreview;
-  busy: boolean;
-  onClose: () => void;
-  onDownload: (path: string) => void;
-}) {
-  const { t } = useTranslation("acp");
-  const { preview } = props;
-  return (
-    <div className="overflow-hidden rounded-lg border" data-testid="acp-workspace-preview" data-preview-kind={preview.kind}>
-      <div className="flex items-center justify-between gap-2 border-b px-2.5 py-1.5">
-        <span className="min-w-0 truncate font-mono text-[11px]" title={preview.path}>
-          {preview.path}
-        </span>
-        <Button size="icon-xs" variant="ghost" aria-label={t("workspace.closePreview")} title={t("workspace.closePreview")} disabled={props.busy} onClick={props.onClose}>
-          <span aria-hidden>×</span>
-        </Button>
-      </div>
-      {preview.kind === "image" && (
-        <img src={preview.url} alt={preview.path} className="max-h-72 w-full bg-checkerboard object-contain p-1" />
-      )}
-      {preview.kind === "text" && (
-        <pre className="max-h-72 overflow-auto p-2.5 font-mono text-[11px] whitespace-pre-wrap">{preview.text}</pre>
-      )}
-      {preview.kind === "none" && (
-        <div className="flex flex-col gap-2 p-2.5 text-xs text-muted-foreground">
-          <p>{t("workspace.noPreview")}</p>
-          <div>
-            <Button size="xs" variant="secondary" disabled={props.busy} onClick={() => props.onDownload(preview.path)}>
-              <Download data-icon="inline-start" />
-              {t("workspace.download")}
-            </Button>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
 
 /** Asks for one path or name. `valid` decides when the action can be taken. */
 export function AcpPromptDialog(props: {

@@ -7,6 +7,25 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 
+// A blank, valid PDF keeps this browser test independent of external assets.
+function blankPdf() {
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>',
+  ];
+  let pdf = '%PDF-1.4\n';
+  const offsets = objects.map((object, index) => {
+    const offset = pdf.length;
+    pdf += `${index + 1} 0 obj\n${object}\nendobj\n`;
+    return offset;
+  });
+  const xref = pdf.length;
+  pdf += 'xref\n0 4\n0000000000 65535 f \n';
+  pdf += offsets.map((offset) => `${String(offset).padStart(10, '0')} 00000 n \n`).join('');
+  return pdf + `trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+}
+
 const origin = 'http://127.0.0.1:1452';
 const server = spawn(
   process.execPath,
@@ -77,9 +96,13 @@ try {
     file('AUTONOMICS_MANIFEST.json', false, false, 412),
     file('inputs', true, false),
     file('notes.txt', false, true, 12),
+    file('analysis.py', false, true, 27),
+    file('results.csv', false, true, 31),
+    file('report.pdf', false, true, 400),
     file('outputs', true, true),
     file('work', true, true),
   ];
+  let notes = "\uFEFFfirst\r\nsecond\r\n";
   const calls = [];
   const created = [];
 
@@ -156,7 +179,37 @@ try {
       created.push(item);
       return route.fulfill({ status: 201, json: item });
     }
+    if (path === '/acp/workspaces/ws-1/file') {
+      const filename = url.searchParams.get('path');
+      if (method === 'GET' && filename === 'AUTONOMICS_MANIFEST.json') {
+        return route.fulfill({ contentType: 'application/json', body: '{"protected":true}' });
+      }
+      if (method === 'GET' && filename === 'analysis.py') {
+        return route.fulfill({ contentType: 'text/plain', body: 'def run():\n    return 42\n' });
+      }
+      if (method === 'GET' && filename === 'notes.txt') {
+        return route.fulfill({ contentType: 'text/plain', body: notes });
+      }
+      if (method === 'GET' && filename === 'results.csv') {
+        return route.fulfill({ contentType: 'text/csv', body: 'Sample,Count\nSpecimen A,27\n' });
+      }
+      if (method === 'GET' && filename === 'report.pdf') {
+        return route.fulfill({ contentType: 'application/pdf', body: blankPdf() });
+      }
+      if (method === 'PUT' && filename === 'notes.txt') {
+        const { original, text } = JSON.parse(req.postData());
+        if (original !== notes) return route.fulfill({ status: 412, json: { error: 'file changed' } });
+        notes = text;
+        return route.fulfill({ status: 204 });
+      }
+    }
     if (path === '/acp/workspaces/ws-1/files' && method === 'GET') {
+      if (url.searchParams.get('search') === 'cohort') {
+        return route.fulfill({ json: [
+          file('analysis/cohort report.csv', false, true, 32),
+          file('data/cohort.csv', false, true, 64),
+        ] });
+      }
       const dir = url.searchParams.get('path') ?? '';
       calls.push({ method, path, dir });
       if (dir === 'outputs') return route.fulfill({ json: [file('outputs/plot.png', false, true, 2048)] });
@@ -233,6 +286,20 @@ try {
   await page.getByTestId('acp-new-workspace-hint').waitFor({ state: 'detached' }).catch(() => {});
   await workspacesTab.click();
 
+  // Workspace file mentions search recursively and insert a relative path.
+  await tree.locator('[data-acp-session-row="s1"]').click();
+  const session = page.locator('[data-acp-session="s1"]');
+  const composer = session.locator('[data-composer-input]');
+  await composer.fill('Please inspect @cohort');
+  const fileMenu = session.getByTestId('composer-file-menu');
+  await fileMenu.getByRole('option', { name: 'analysis/cohort report.csv' }).waitFor();
+  await composer.press('ArrowDown');
+  await composer.press('Tab');
+  assert.equal(await composer.getAttribute('data-composer-value'), 'Please inspect `data/cohort.csv` ');
+  await fileMenu.waitFor({ state: 'hidden' });
+  await page.getByRole('tab', { name: 'Alpha run', exact: true }).getByRole('button', { name: /Close/ }).click();
+  await backToList();
+
   // 2. A workspace with no session still opens for inspection.
   await tree.locator('[data-acp-workspace-open="ws-2"]').click();
   const repoPanel = page.locator('[data-testid="acp-workspace-panel"][data-workspace-kind="local"]');
@@ -274,6 +341,117 @@ try {
   // The breadcrumb leads back to the root of the workspace.
   await files.getByTestId('file-manager-breadcrumb').getByText('Workspace', { exact: true }).click();
   await filesTree.locator('[data-file-row="notes.txt"]').waitFor();
+  await filesTree.getByTestId('file-manager-breadcrumb').waitFor({ state: 'hidden' });
+
+  const document = page.getByTestId('acp-workspace-file');
+  const workbenchTabs = page.locator('[data-editor-tabs-scroll]');
+  const workspaceTabName = await workbenchTabs.getByRole('tab', { selected: true }).getAttribute('aria-label');
+  const workspaceTab = workbenchTabs.getByRole('tab', { name: workspaceTabName, exact: true });
+  const notesTab = page.getByRole('tab', { name: 'notes.txt', exact: true });
+  const csvTab = page.getByRole('tab', { name: 'results.csv', exact: true });
+  await filesTree.locator('[data-file-row="notes.txt"]').click();
+  await notesTab.waitFor();
+  assert.equal(await notesTab.getAttribute('aria-selected'), 'true');
+  assert.equal(await page.getByTestId('acp-workspace-preview').count(), 0);
+  const notesView = document.filter({ visible: true });
+  const editor = notesView.getByTestId('monaco-text-editor');
+  const replaceText = async (text) => {
+    await editor.locator('.view-line').first().click();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.insertText(text);
+  };
+  await replaceText('first\nupdated\n');
+  await notesView.getByText('Unsaved changes', { exact: true }).waitFor();
+  await page.keyboard.press('Control+s');
+  await notesView.getByText('Unsaved changes', { exact: true }).waitFor({ state: 'hidden' });
+  assert.equal(notes, '\uFEFFfirst\r\nupdated\r\n');
+  notes = 'Changed by the agent';
+  await replaceText('my unsaved draft');
+  await notesView.getByRole('button', { name: 'Editor settings', exact: true }).click();
+  const systemSettings = page.locator('[data-settings-shell]');
+  const monacoTab = systemSettings.getByRole('tab', { name: 'Monaco Editor', exact: true });
+  const settings = systemSettings.locator('[data-setting-id="monaco-editor"]');
+  await settings.waitFor();
+  assert.equal(await monacoTab.getAttribute('aria-selected'), 'true');
+  assert.equal(await page.getByRole('dialog', { name: 'Editor settings' }).count(), 0);
+  const json = settings.getByRole('textbox', { name: 'Monaco options (JSON)' });
+  const apply = settings.getByRole('button', { name: 'Apply', exact: true });
+  await json.fill('{"readOnly":false}');
+  await settings.getByRole('alert').getByText(/workspace manages readOnly/i).waitFor();
+  assert.equal(await apply.isDisabled(), true);
+  await json.fill('{"fontSize":19,"lineNumbers":"off","minimap":{"enabled":true},"tabSize":2,"detectIndentation":false,"theme":"vs-dark"}');
+  await apply.click();
+  await settings.getByRole('status').getByText('Settings applied').waitFor();
+  await notesTab.click();
+  await editor.locator('.view-line').getByText('my unsaved draft', { exact: true }).waitFor();
+  assert.equal(await editor.locator('.view-lines').evaluate((node) => getComputedStyle(node).fontSize), '19px');
+  assert.equal(await editor.locator('.line-numbers').count(), 0);
+  await editor.locator('.minimap').waitFor();
+  const storedOptions = await page.evaluate(() => JSON.parse(localStorage.getItem('autonomics.monaco.options')));
+  assert.equal(storedOptions.tabSize, 2);
+
+  await notesView.getByRole('button', { name: 'Editor settings', exact: true }).click();
+  const fontSize = systemSettings.getByRole('spinbutton', { name: 'Font size' });
+  assert.equal(await fontSize.inputValue(), '19');
+  await fontSize.fill('20');
+  await systemSettings.getByRole('button', { name: 'Apply', exact: true }).click();
+  await systemSettings.getByRole('status').getByText('Settings applied').waitFor();
+  await systemSettings.getByRole('tab', { name: 'Appearance', exact: true }).click();
+  await notesTab.click();
+  await editor.locator('.view-line').getByText('my unsaved draft', { exact: true }).waitFor();
+  assert.equal(await editor.locator('.view-lines').evaluate((node) => getComputedStyle(node).fontSize), '20px');
+
+  await notesView.getByRole('button', { name: 'Save', exact: true }).click();
+  await notesView.getByRole('alert').getByText(/changed on disk/).waitFor();
+  await editor.locator('.view-line').getByText('my unsaved draft', { exact: true }).waitFor();
+  assert.equal(notes, 'Changed by the agent');
+
+  await workspaceTab.click();
+  await filesTree.locator('[data-file-row="results.csv"]').click();
+  await csvTab.waitFor();
+  await notesView.getByText('Specimen A', { exact: true }).waitFor();
+  await workspaceTab.click();
+  await filesTree.locator('[data-file-row="notes.txt"]').click();
+  assert.equal(await notesTab.count(), 1, 'reopening a file activates its existing tab');
+  await editor.locator('.view-line').getByText('my unsaved draft', { exact: true }).waitFor();
+  page.once('dialog', (dialog) => dialog.dismiss());
+  await notesTab.getByRole('button', { name: /Close/ }).click();
+  await editor.locator('.view-line').getByText('my unsaved draft', { exact: true }).waitFor();
+  page.once('dialog', (dialog) => dialog.accept());
+  await notesTab.getByRole('button', { name: /Close/ }).click();
+  await notesTab.waitFor({ state: 'detached' });
+  await csvTab.getByRole('button', { name: /Close/ }).click();
+  await workspaceTab.click();
+
+  await filesTree.locator('[data-file-row="analysis.py"]').click();
+  const python = notesView.locator('[data-testid="monaco-text-editor"][data-mode-id="python"]');
+  await python.locator('.view-line span[class^="mtk"]').getByText('def', { exact: true }).waitFor();
+  assert.notEqual(
+    await python.locator('.view-line').getByText('def', { exact: true }).getAttribute('class'),
+    await python.locator('.view-line').getByText('run', { exact: true }).getAttribute('class'),
+    'the Python keyword and identifier have different syntax colors',
+  );
+  assert.equal(await python.locator('.view-lines').evaluate((node) => getComputedStyle(node).fontSize), '20px');
+  await notesView.getByRole('button', { name: 'Editor settings', exact: true }).click();
+  await settings.getByRole('button', { name: 'Reset to defaults', exact: true }).click();
+  await apply.click();
+  assert.equal(await monacoTab.getAttribute('aria-selected'), 'true');
+  await settings.getByRole('status').getByText('Settings applied').waitFor();
+  await page.getByRole('tab', { name: 'analysis.py', exact: true }).click();
+  await python.locator('.line-numbers').first().waitFor();
+  assert.notEqual(await python.locator('.view-lines').evaluate((node) => getComputedStyle(node).fontSize), '20px');
+  await page.getByRole('tab', { name: 'analysis.py', exact: true }).getByRole('button', { name: /Close/ }).click();
+  await workspaceTab.click();
+
+  const manifestName = 'AUTONOMICS_MANIFEST.json';
+  await filesTree.locator(`[data-file-row="${manifestName}"]`).click();
+  const readOnlyEditor = notesView.getByTestId('monaco-text-editor');
+  await readOnlyEditor.locator('.view-line').first().click();
+  await page.keyboard.insertText('changed');
+  assert.equal(await readOnlyEditor.locator('.view-lines').textContent(), '{"protected":true}');
+  assert.equal(await notesView.getByRole('button', { name: 'Save', exact: true }).count(), 0);
+  await page.getByRole('tab', { name: manifestName, exact: true }).getByRole('button', { name: /Close/ }).click();
+  await workspaceTab.click();
 
   // 4. A new folder is created through the gateway.
   await files.getByRole('button', { name: 'New folder', exact: true }).click();
@@ -313,8 +491,13 @@ try {
   const fullModal = page.getByTestId('acp-workspace-files-modal');
   await fullModal.waitFor();
   await fullModal.locator('[data-file-row="scratch"]').waitFor();
-  await fullModal.locator('[data-slot="dialog-close"]').click();
+  await fullModal.locator('[data-file-row="report.pdf"]').click();
   await fullModal.waitFor({ state: 'detached' });
+  const pdfTab = page.getByRole('tab', { name: 'report.pdf', exact: true });
+  await pdfTab.waitFor();
+  await document.filter({ visible: true }).locator('canvas').first().waitFor();
+  await pdfTab.getByRole('button', { name: /Close/ }).click();
+  await workspaceTab.click();
 
   // 6. The session's inspector carries the same workspace. It opens from the
   //    Sessions tab; session settings dock in the right-hand sidebar.
@@ -327,13 +510,11 @@ try {
   if (await settingsSidebar.count() === 0) {
     await page.locator('[data-acp-session="s1"]').getByRole('button', { name: 'Toggle session settings' }).click();
   }
-  // The workspace file browser is its own tab; settings stay the default.
   assert.equal(
-    await settingsSidebar.locator('[role="tabpanel"]:visible [data-testid="acp-workspace-panel"]').count(),
-    0,
-    'workspace panel is not inlined in the settings tab',
+    await settingsSidebar.getByRole('tab', { name: 'Workspace files' }).getAttribute('aria-selected'),
+    'true',
+    'the session opens on workspace files',
   );
-  await settingsSidebar.getByRole('tab', { name: 'Workspace files' }).click();
   const sessionPanel = settingsSidebar.locator('[role="tabpanel"]:visible [data-testid="acp-workspace-panel"][data-workspace-kind="managed"]');
   await sessionPanel.waitFor();
   // Under a session the panel is compact: it offers no mount form of its own.

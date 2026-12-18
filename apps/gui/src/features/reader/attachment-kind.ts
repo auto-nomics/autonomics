@@ -44,7 +44,7 @@ const AUDIO_TYPES = /^audio\//i;
 const VIDEO_TYPES = /^video\//i;
 const MEDIA_EXTENSIONS = new Set(["mp3", "wav", "ogg", "oga", "m4a", "aac", "flac", "opus", "mp4", "m4v", "webm", "mov", "mkv"]);
 const TEXT_TYPES = /^(text\/|application\/(json|xml|x-yaml|yaml|toml|x-sh|x-python|javascript|x-r\+rscript))/i;
-const TEXT_EXTENSIONS = new Set(["md", "markdown", "rst", "json", "ndjson", "jsonl", "xml", "yaml", "yml", "toml", "log", "ini", "cfg", "conf", "tsv", "tab", "sql", "r", "py", "sh", "js", "ts", "css", "html", "htm", "tex", "bib", "ris", "csl", "gtf", "gff", "gff3", "bed", "fna", "fa", "fasta", "seq", "cwl", "mjs", "ps1", "bat", "svc", "csv"]);
+const TEXT_EXTENSIONS = new Set(["txt", "rs", "jsx", "tsx", "c", "h", "cpp", "hpp", "java", "go", "rb", "pl", "lua", "bash", "zsh", "nf", "smk", "env", "md", "markdown", "rst", "json", "ndjson", "jsonl", "xml", "yaml", "yml", "toml", "log", "ini", "cfg", "conf", "tsv", "tab", "sql", "r", "py", "sh", "js", "ts", "css", "html", "htm", "tex", "bib", "ris", "csl", "gtf", "gff", "gff3", "bed", "fna", "fa", "fasta", "seq", "cwl", "mjs", "ps1", "bat", "svc", "csv"]);
 
 export function fileExtension(filename: string | null | undefined): string {
   const name = (filename ?? "").split(/[\\/]/).pop() ?? "";
@@ -83,7 +83,10 @@ export function classifyAttachment(input: {
     return { kind: "file", extension, viewable: false };
   }
   if (format === "html" || format === "txt") return { kind: "text", extension, viewable: true };
-  if (TEXT_TYPES.test(contentType) || (byExtension && TEXT_EXTENSIONS.has(extension))) {
+  const basename = input.filename?.split(/[\\/]/).pop()?.toLowerCase();
+  if (TEXT_TYPES.test(contentType) || (byExtension && (
+    TEXT_EXTENSIONS.has(extension) || /^(dockerfile|makefile|readme|license)$/.test(basename ?? "")
+  ))) {
     return { kind: "text", extension, viewable: true };
   }
   if (contentType.startsWith("image/")) return { kind: "image", extension, viewable: true };

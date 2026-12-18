@@ -16,15 +16,6 @@ export interface UpdateWikiMetaResponse {
   renamed_count: number;
 }
 
-/** Response of `PUT /wiki/entries/{id}/content`. */
-export interface PutWikiContentResponse {
-  id: string;
-  title: string;
-  size: number;
-  /** Freshly stored `mtime` — pass it as the next `expected_mtime`. */
-  mtime: number;
-}
-
 export interface WikiEntry {
   id: string;
   title: string;

@@ -398,6 +398,57 @@ try {
   await page.waitForTimeout(450);
   assert.equal(await wrapper.getAttribute('data-maximized-cell-id'), null, 'clicking backdrop restores maximized cell');
 
+  // 4b. Ctrl+D while editing a maximized Markdown cell restores instead of triggering browser bookmark
+  const node1BoxForEdit = await node1.boundingBox();
+  assert.ok(node1BoxForEdit, 'node1 box available for edit-mode maximize test');
+  await page.mouse.move(
+    node1BoxForEdit.x + node1BoxForEdit.width / 2,
+    node1BoxForEdit.y + node1BoxForEdit.height / 2,
+  );
+  await page.keyboard.press('Control+KeyD');
+  await page.waitForTimeout(450);
+  assert.equal(await wrapper.getAttribute('data-maximized-cell-id'), 'cell-md-1');
+  await node1.locator('.wiki-canvas-node-label').getByRole('button', { name: '编辑卡片' }).click();
+  await page.waitForTimeout(300);
+  const cmContent = node1.locator('.wiki-md-editor .cm-content');
+  await cmContent.click();
+  assert.equal(
+    await page.evaluate(() => Boolean(document.activeElement?.closest('.wiki-md-editor'))),
+    true,
+    'Markdown editor owns focus during maximize edit test',
+  );
+  await page.evaluate(() => {
+    window.__ctrlDEvent = null;
+    window.addEventListener(
+      'keydown',
+      (event) => {
+        if (event.code === 'KeyD' && event.ctrlKey && !event.shiftKey && !event.altKey) {
+          window.__ctrlDEvent = event;
+        }
+      },
+      true,
+    );
+  });
+  await page.keyboard.press('Control+KeyD');
+  await page.waitForTimeout(450);
+  assert.equal(
+    await page.evaluate(() => window.__ctrlDEvent?.defaultPrevented),
+    true,
+    'Ctrl+D in maximized Markdown editor prevents browser bookmark default',
+  );
+  assert.equal(
+    await wrapper.getAttribute('data-maximized-cell-id'),
+    null,
+    'Ctrl+D restores a maximized Markdown cell while it is being edited',
+  );
+  assert.ok(await node1.locator('.wiki-md-editor').isVisible(), 'cell stays in edit mode after restore');
+  await node1
+    .locator('.wiki-canvas-node-label [data-canvas-edit-actions]')
+    .getByRole('button', { name: '取消' })
+    .click();
+  await page.waitForTimeout(150);
+  await wrapper.focus();
+
   // 5. Switch to Tiling Mode and verify hover-only Hyprland pane maximize on pane 2
   await page.keyboard.press('t');
   const tilingStage = page.locator('.wiki-tiling-stage');

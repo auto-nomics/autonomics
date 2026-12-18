@@ -5,7 +5,6 @@ import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FolderTree, GitBranch, PanelRightClose, SlidersHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { useContainerSidebar } from "@/components/ui/container-sidebar";
 import { cn } from "@/lib/utils";
 import { AcpInspector } from "./acp-inspector";
@@ -27,7 +26,7 @@ export function AcpSettingsSidebar({ sessionId }: { sessionId: string }) {
   const { close } = useContainerSidebar();
   const acp = useAcpState();
   const workspaceState = useAcpWorkspaces();
-  const [selected, setSelected] = useState<SettingsTab>("settings");
+  const [selected, setSelected] = useState<SettingsTab>("files");
   const panelId = `acp-settings-${useId().replaceAll(":", "")}`;
   const detail = acp.details[sessionId];
   const workspace = detail?.workspace_id
@@ -108,7 +107,7 @@ export function AcpSettingsSidebar({ sessionId }: { sessionId: string }) {
         hidden={activeTab !== "settings"}
         className={cn("min-h-0 flex-1 flex-col overflow-hidden", activeTab === "settings" ? "flex" : "hidden")}
       >
-        <AcpInspector sessionId={sessionId} includeWorkspacePanel={false} />
+        <AcpInspector sessionId={sessionId} workspacePanelSection="settings" />
       </div>
 
       <div
@@ -119,9 +118,9 @@ export function AcpSettingsSidebar({ sessionId }: { sessionId: string }) {
         className={cn("min-h-0 flex-1 flex-col overflow-hidden", activeTab === "files" ? "flex" : "hidden")}
       >
         {workspace ? (
-          <ScrollArea className="min-h-0 flex-1" contentClassName="space-y-4 p-3">
-            <AcpWorkspacePanel compact includeGit={false} workspace={workspace} reloadKey={filesKey} />
-          </ScrollArea>
+          <div className="flex min-h-0 flex-1 flex-col p-3">
+            <AcpWorkspacePanel key={workspace.id} section="files" includeGit={false} workspace={workspace} reloadKey={filesKey} />
+          </div>
         ) : (
           <div className="grid min-h-0 flex-1 place-items-center p-6 text-center">
             <div className="max-w-xs space-y-2">
