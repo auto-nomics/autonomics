@@ -180,7 +180,6 @@ try {
       await route.fulfill({ json: { attachments: [] } });
       return;
     }
-    if (path === '/api/v1/wiki/tasks') return route.fulfill({ json: { tasks: [] } });
     if (path === '/api/v1/wiki/artifacts') return route.fulfill({ json: { artifacts: [] } });
     await route.fulfill({ json: {} });
   });

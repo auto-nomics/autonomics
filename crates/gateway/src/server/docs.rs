@@ -442,7 +442,7 @@ mod tests {
                 "wiki-search",
                 "wiki-links",
                 "wiki-attachments",
-                "wiki-tasks",
+                "wiki-artifacts",
                 "wiki-cells"
             ]
         );

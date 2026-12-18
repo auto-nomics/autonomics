@@ -186,7 +186,6 @@ fn meta_json(m: &wiki::storage::types::AttachmentMeta) -> Value {
 pub fn router(handle: Arc<WikiHandle>) -> Router {
     Router::new()
         .route("/health", get(health))
-        .route("/tasks", get(list_tasks).post(create_task))
         .route("/artifacts", get(list_artifacts).post(create_artifact))
         .route("/entries/{id}/cells", get(get_cells).put(put_cells))
         .route("/entries/{id}/canvas", patch(patch_canvas))
@@ -939,85 +938,6 @@ async fn detach_attachment(
     ))
 }
 
-#[derive(Deserialize, utoipa::IntoParams)]
-struct TaskQuery {
-    /// Only completed tasks.
-    completed_only: Option<bool>,
-    /// Only tasks filed to this plan cell.
-    cell_id: Option<uuid::Uuid>,
-    /// Only tasks of this entry.
-    entry_id: Option<uuid::Uuid>,
-    /// Page offset.
-    offset: Option<i64>,
-}
-
-#[utoipa::path(method(get), path = "/api/v1/wiki/tasks", tag = "wiki-tasks",
-    operation_id = "wiki_list_tasks",
-    summary = "List tasks",
-    params(TaskQuery),
-    responses((status = 200, description = "Task list", body = crate::wiki_openapi::TaskListResponse, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 503, description = "Wiki task board unavailable", body = ApiError, content_type = "application/json")),
-)]
-async fn list_tasks(
-    State(handle): State<Arc<WikiHandle>>,
-    Query(query): Query<TaskQuery>,
-) -> ApiResult {
-    let board = handle.task_board().ok_or_else(|| {
-        error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "Wiki task board unavailable",
-        )
-    })?;
-    let mut tasks = board
-        .list(
-            query.entry_id,
-            query.offset.unwrap_or_default().max(0),
-            query.completed_only.unwrap_or(false),
-        )
-        .await
-        .map_err(internal)?;
-    if let Some(cell_id) = query.cell_id {
-        let cell_id = cell_id.to_string();
-        tasks.retain(|task| task.cell_id.as_deref() == Some(cell_id.as_str()));
-    }
-    Ok(Json(json!({ "tasks": tasks })))
-}
-
-#[utoipa::path(method(post), path = "/api/v1/wiki/tasks", tag = "wiki-tasks",
-    operation_id = "wiki_create_task",
-    summary = "Create task",
-    request_body(content = wiki::task_board::NewTask, content_type = "application/json"),
-    responses((status = 200, description = "Created task", body = crate::wiki_openapi::TaskCreatedResponse, content_type = "application/json"), (status = 400, description = "Invalid input", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 409, description = "The entry changed or is no longer available; reload it and select the passage again", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki task board unavailable", body = ApiError, content_type = "application/json")),
-)]
-async fn create_task(
-    State(handle): State<Arc<WikiHandle>>,
-    Json(mut task): Json<wiki::task_board::NewTask>,
-) -> ApiResult {
-    task.instruction = task.instruction.trim().to_string();
-    if task.quote.trim().is_empty()
-        || task.quote.len() > 16_000
-        || task.instruction.is_empty()
-        || task.instruction.len() > 16_000
-    {
-        return Err(error(
-            StatusCode::BAD_REQUEST,
-            "Quote and instruction must contain 1–16,000 bytes",
-        ));
-    }
-    let board = handle.task_board().ok_or_else(|| {
-        error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "Wiki task board unavailable",
-        )
-    })?;
-    let id = board.create(task).await.map_err(internal)?.ok_or_else(|| {
-        error(
-            StatusCode::CONFLICT,
-            "The entry changed or is no longer available. Reload it and select the passage again.",
-        )
-    })?;
-    Ok(Json(json!({ "id": id })))
-}
-
 /// One cell of an entry, with its structured body and 2D canvas layout.
 fn cell_json(cell: &wiki::cells::Cell) -> Result<Value, ApiErr> {
     let body = wiki::cells::CellBody::parse(&cell.kind, &cell.content)
@@ -1209,33 +1129,33 @@ struct ArtifactQuery {
     cell_id: Option<uuid::Uuid>,
 }
 
-#[utoipa::path(method(get), path = "/api/v1/wiki/artifacts", tag = "wiki-tasks",
+#[utoipa::path(method(get), path = "/api/v1/wiki/artifacts", tag = "wiki-artifacts",
     operation_id = "wiki_list_artifacts",
     summary = "List artifacts",
     params(ArtifactQuery),
-    responses((status = 200, description = "Artifact list", body = crate::wiki_openapi::ArtifactListResponse, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 503, description = "Wiki task board unavailable", body = ApiError, content_type = "application/json")),
+    responses((status = 200, description = "Artifact list", body = crate::wiki_openapi::ArtifactListResponse, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 503, description = "Wiki artifact store unavailable", body = ApiError, content_type = "application/json")),
 )]
 async fn list_artifacts(
     State(handle): State<Arc<WikiHandle>>,
     Query(query): Query<ArtifactQuery>,
 ) -> ApiResult {
-    let board = task_board(&handle)?;
-    let artifacts = board
+    let store = artifact_store(&handle)?;
+    let artifacts = store
         .list_artifacts(query.entry_id, query.cell_id)
         .await
         .map_err(internal)?;
     Ok(Json(json!({ "artifacts": artifacts })))
 }
 
-#[utoipa::path(method(post), path = "/api/v1/wiki/artifacts", tag = "wiki-tasks",
+#[utoipa::path(method(post), path = "/api/v1/wiki/artifacts", tag = "wiki-artifacts",
     operation_id = "wiki_create_artifact",
     summary = "Create artifact",
-    request_body(content = wiki::task_board::NewArtifact, content_type = "application/json"),
-    responses((status = 200, description = "Created artifact", body = crate::wiki_openapi::ArtifactCreatedResponse, content_type = "application/json"), (status = 400, description = "Invalid input", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 503, description = "Wiki task board unavailable", body = ApiError, content_type = "application/json")),
+    request_body(content = wiki::artifacts::NewArtifact, content_type = "application/json"),
+    responses((status = 200, description = "Created artifact", body = crate::wiki_openapi::ArtifactCreatedResponse, content_type = "application/json"), (status = 400, description = "Invalid input", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 503, description = "Wiki artifact store unavailable", body = ApiError, content_type = "application/json")),
 )]
 async fn create_artifact(
     State(handle): State<Arc<WikiHandle>>,
-    Json(mut artifact): Json<wiki::task_board::NewArtifact>,
+    Json(mut artifact): Json<wiki::artifacts::NewArtifact>,
 ) -> ApiResult {
     artifact.label = artifact.label.trim().to_string();
     artifact.kind = artifact.kind.trim().to_string();
@@ -1245,19 +1165,19 @@ async fn create_artifact(
             "label and kind must not be empty",
         ));
     }
-    let board = task_board(&handle)?;
-    let artifact_id = board
+    let store = artifact_store(&handle)?;
+    let artifact_id = store
         .add_artifact("user", artifact)
         .await
         .map_err(internal)?;
     Ok(Json(json!({ "id": artifact_id })))
 }
 
-fn task_board(handle: &Arc<WikiHandle>) -> Result<wiki::task_board::TaskBoard, ApiErr> {
-    handle.task_board().cloned().ok_or_else(|| {
+fn artifact_store(handle: &Arc<WikiHandle>) -> Result<wiki::artifacts::ArtifactStore, ApiErr> {
+    handle.artifact_store().cloned().ok_or_else(|| {
         let unavailable: ApiErr = error(
             StatusCode::SERVICE_UNAVAILABLE,
-            "Wiki task board unavailable",
+            "Wiki artifact store unavailable",
         );
         unavailable
     })

@@ -9,13 +9,11 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 
-import { gatewayRequest } from "@/gateway";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { TaskDialog } from "./task-board";
 import { WikiCanvas, type StoredCellsBridge } from "./canvas/wiki-canvas";
 import "./canvas/wiki-canvas.css";
 import { cellKind } from "./cell-kinds";
@@ -318,7 +316,6 @@ export function ReadingView({
   onDelete,
   onOpenEntry,
   onMissingLink,
-  onOpenTaskBoard,
 }: {
   entry: WikiEntry;
   navigation?: ReactNode;
@@ -329,12 +326,7 @@ export function ReadingView({
   /** newTab: Ctrl/Cmd+点击或中键 → 在新标签页打开(浏览器习惯)。 */
   onOpenEntry: (id: string, newTab: boolean) => void;
   onMissingLink: (target: string) => void;
-  onOpenTaskBoard?: () => void;
 }) {
-  const [taskAnchor, setTaskAnchor] = useState("");
-  const [taskInstruction, setTaskInstruction] = useState("");
-  const [taskSaving, setTaskSaving] = useState(false);
-  const [taskError, setTaskError] = useState("");
   const wikiPrefs = useWikiPreferences();
   const [metaOpen, setMetaOpen] = useState(false);
   const [propsOpen, setPropsOpen] = useState(
@@ -389,28 +381,6 @@ export function ReadingView({
     const result = metaSaveChainRef.current.then(run, run);
     metaSaveChainRef.current = result.then(() => undefined, () => undefined);
     return result;
-  }
-
-  async function submitTask() {
-    setTaskSaving(true);
-    setTaskError("");
-    try {
-      await gatewayRequest("POST", "/wiki/tasks", {
-        entry_id: entry.id,
-        entry_mtime: entry.mtime,
-        quote: taskAnchor || entry.title,
-        instruction: taskInstruction,
-      });
-      setTaskAnchor("");
-      setTaskInstruction("");
-      toast.success("任务已发放", onOpenTaskBoard ? {
-        action: { label: "任务看板", onClick: onOpenTaskBoard },
-      } : undefined);
-    } catch (cause) {
-      setTaskError(String(cause));
-    } finally {
-      setTaskSaving(false);
-    }
   }
 
   const storedCount = storedBridge?.stored.length ?? 0;
@@ -475,7 +445,6 @@ export function ReadingView({
           entry={entry}
           onOpenEntry={onOpenEntry}
           onMissingLink={onMissingLink}
-          onTaskAnchor={setTaskAnchor}
           onSaved={() => onChanged()}
           onStoredBridgeChange={setStoredBridge}
         />
@@ -724,19 +693,6 @@ export function ReadingView({
         </SheetContent>
       </Sheet>
 
-      <TaskDialog
-        open={Boolean(taskAnchor)}
-        anchor={taskAnchor}
-        saving={taskSaving}
-        submitError={taskError}
-        instruction={taskInstruction}
-        onInstruction={setTaskInstruction}
-        onAnchor={(value) => {
-          setTaskAnchor(value);
-          if (!value) setTaskError("");
-        }}
-        onSubmit={() => void submitTask()}
-      />
       <MetadataDialog entry={entry} open={metaOpen} onOpenChange={setMetaOpen} onSaved={(entry) => onChanged(entry)} />
     </div>
   );

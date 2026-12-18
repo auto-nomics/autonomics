@@ -19,9 +19,6 @@
 //! - **`full`**: Adds irreversible cleanup (`wiki_detach`, `wiki_purge`,
 //!   `bib_empty_trash`, and `bib_manage_collection(action="erase")`).
 //!
-//! Orchestration, execution, and internal task-lease tools (`acp_*`,
-//! `spawn_agent`, `bash`, `browser_*`, `fs_*`, `wiki_task_claim`,
-//! `wiki_task_complete`) are never registered on this surface.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -41,7 +38,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use runtime::SharedInfra;
 use serde_json::{Value, json};
-use wiki::task_board::TaskBoard;
+use wiki::artifacts::ArtifactStore;
 
 /// Default agent attribution recorded when direct `/mcp` callers attach artifacts.
 pub const MCP_AGENT_ID: &str = "acp-mcp";
@@ -193,7 +190,7 @@ const DESKTOP_BROWSER_META: McpToolMeta = McpToolMeta {
 pub struct McpServer {
     registry: Arc<ToolRegistry>,
     meta: Arc<HashMap<String, McpToolMeta>>,
-    task_board: Option<TaskBoard>,
+    artifact_store: Option<ArtifactStore>,
     config: Arc<ArcSwap<RuntimeMcpConfig>>,
     state_dir: std::path::PathBuf,
     version: &'static str,
@@ -232,10 +229,10 @@ impl McpServer {
             McpDomain::Wiki,
             McpTier::ReadOnly,
         );
-        let task_board = infra.wiki.task_board().cloned();
-        if let Some(board) = task_board.as_ref() {
+        let artifact_store = infra.wiki.artifact_store().cloned();
+        if let Some(store) = artifact_store.as_ref() {
             push_group(
-                vec![wiki::tools::artifact_registration(board, MCP_AGENT_ID)],
+                vec![wiki::tools::artifact_registration(store, MCP_AGENT_ID)],
                 McpDomain::Wiki,
                 McpTier::ReadOnly,
             );
@@ -295,7 +292,7 @@ impl McpServer {
         Self {
             registry: Arc::new(registry),
             meta: Arc::new(meta),
-            task_board,
+            artifact_store,
             config: Arc::new(ArcSwap::from_pointee(initial_config)),
             state_dir: infra.state_dir.clone(),
             version,
@@ -522,9 +519,9 @@ impl McpServer {
         let implementation = if name == "wiki_attach_artifact"
             && let Some(sid) =
                 caller_session_id.filter(|s| !s.is_empty() && !s.starts_with("probe:"))
-            && let Some(board) = self.task_board.as_ref()
+            && let Some(store) = self.artifact_store.as_ref()
         {
-            wiki::tools::artifact_registration(board, &format!("acp:{sid}")).implementation
+            wiki::tools::artifact_registration(store, &format!("acp:{sid}")).implementation
         } else {
             Arc::clone(&registration.implementation)
         };
@@ -901,7 +898,7 @@ mod desktop_browser_tests {
         let server = McpServer {
             registry: Arc::new(ToolRegistry::new()),
             meta: Arc::new(HashMap::new()),
-            task_board: None,
+            artifact_store: None,
             config: Arc::new(ArcSwap::from_pointee(RuntimeMcpConfig::default())),
             state_dir: directory.path().to_owned(),
             version: "test",

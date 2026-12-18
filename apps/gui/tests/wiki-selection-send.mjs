@@ -86,13 +86,8 @@ try {
   browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
   const errors = [];
   const sends = [];
-  const tasks = [];
   const artifacts = [];
   const metaPuts = [];
-  // A task completed long before this window was opened: history, not news.
-  // It is served with the task list and belongs to no entry this test opens.
-  const HISTORY = [{ id: 'old-1', entry_id: 'entry-9', entry_mtime: 1, quote: '旧', instruction: '很久以前完成的任务',
-    status: 'completed', claimant: null, result: null, completed_at: 1, step_id: null, cell_id: null }];
   // The entry's cells. Empty until the first save: until then the entry is
   // read as one Markdown cell holding its whole body.
   const doc = { mtime: ENTRY.mtime, cells: [] };
@@ -197,16 +192,6 @@ try {
     const url = new URL(request.url());
     const path = url.pathname;
     const title = url.searchParams.get('title');
-    if (path === '/api/v1/wiki/tasks') {
-      if (request.method() === 'POST') {
-        tasks.push({ id: 'task-1', status: 'pending', ...request.postDataJSON() });
-        await route.fulfill({ json: { id: 'task-1' } });
-      } else {
-        await route.fulfill({ json: { tasks: url.searchParams.has('completed_only')
-          ? [...tasks, ...HISTORY].filter(task => task.status === 'completed') : [...tasks, ...HISTORY] } });
-      }
-      return;
-    }
     if (path === `/api/v1/wiki/entries/${ENTRY.id}` && request.method() === 'PUT') {
       const body = request.postDataJSON();
       metaPuts.push(body);
@@ -491,31 +476,10 @@ try {
   await loneAction.getByRole('button', { name: '发送到 Agent' }).click();
   await lone.getByText('请先选择 Agent 会话').first().waitFor({ timeout: 5_000 });
   assert.equal(sends.length, 1, 'nothing was sent without an agent');
-  await loneAction.getByRole('button', { name: '批注并发任务' }).click();
-  const dialog = lone.getByRole('dialog', { name: '发放任务' });
-  await dialog.getByLabel('请 Agent 做什么').fill('核查这段文字');
-  await dialog.getByRole('button', { name: '发放任务', exact: true }).click();
-  await lone.getByText('任务已发放', { exact: true }).waitFor();
-  assert.equal(await lone.getByRole('region', { name: '任务批注' }).count(), 0, 'standalone WikiTaskAnnotations section is removed');
-  assert.equal(tasks[0].entry_id, ENTRY.id);
-  assert.equal(tasks[0].entry_mtime, ENTRY.mtime);
-  assert.ok(ENTRY.content.includes(tasks[0].quote));
-  await lone.getByRole('button', { name: '任务看板', exact: true }).click();
-  await lone.getByRole('heading', { name: '任务看板', exact: true }).waitFor();
-  await lone.getByText('核查这段文字', { exact: true }).waitFor();
-  await lone.bringToFront();
-  await lone.waitForTimeout(1500);
-  assert.equal(await lone.getByText('词条任务已完成', { exact: true }).count(), 0,
-    'a task completed before the window opened is not announced');
-  tasks[0].status = 'completed';
-  tasks[0].completed_at = Math.floor(Date.now() / 1000) + 1;
-  tasks[0].result = '已完成 **原段核查** 并关联 [[番茄栽培]]';
-  await lone.getByText('词条任务已完成', { exact: true }).waitFor({ timeout: 10_000 });
-  await lone.locator('.wiki-task-md strong', { hasText: '原段核查' }).waitFor({ timeout: 10_000 });
-  await lone.locator('.wiki-task-md a[data-wikilink="番茄栽培"]').waitFor({ timeout: 10_000 });
-  // The board lists the historical task too; the first one is this entry's.
-  await lone.getByRole('button', { name: '打开词条', exact: true }).first().click();
-  await lone.locator('.wiki-properties').waitFor();
+  // The retired pull-based task board left a single action on the toolbar.
+  assert.equal(await loneAction.getByRole('button', { name: '批注并发任务' }).count(), 0,
+    'the task action is gone from the selection toolbar');
+  assert.equal(await loneAction.getByRole('button').count(), 1);
   assert.equal(sends.length, 1, 'task creation did not send an Agent chat message');
 
   // The body is a list of cells. An entry saved before cells existed reads as one Markdown cell.
@@ -553,27 +517,14 @@ try {
   await planCell.getByRole('button', { name: '添加步骤' }).click();
   await planCell.getByRole('button', { name: '保存 cell', exact: true }).click();
   const stepRow = planCell.getByRole('listitem').filter({ hasText: '复核结论' });
-  await stepRow.getByText('未发起', { exact: true }).first().waitFor();
+  await stepRow.waitFor();
+  assert.equal(await stepRow.getByRole('button', { name: '发任务' }).count(), 0, 'a plan step no longer files tasks');
   assert.equal(doc.cells[1].body.steps[0].title, '复核结论 [[番茄栽培]]');
   assert.ok(ENTRY.content.includes('- [ ] 复核结论 [[番茄栽培]]'), 'the entry body is the cells joined');
-  await stepRow.getByRole('button', { name: '发任务' }).click();
-  const stepDialog = lone.getByRole('dialog', { name: '发放任务' });
-  await stepDialog.getByLabel('请 Agent 做什么').fill('复核这段结论');
-  await stepDialog.getByRole('button', { name: '发放任务', exact: true }).click();
-  await stepRow.getByText('待认领', { exact: true }).first().waitFor();
-  assert.equal(tasks.at(-1).entry_id, ENTRY.id, 'the task landed on the entry the step links to');
-  assert.equal(tasks.at(-1).step_id, '复核结论 [[番茄栽培]]');
-  assert.equal(tasks.at(-1).cell_id, planId);
-  tasks.at(-1).status = 'completed';
-  tasks.at(-1).completed_at = Math.floor(Date.now() / 1000) + 1;
-  tasks.at(-1).result = '已完成 **步骤复核**，详见 [[番茄栽培]]';
   artifacts.push({ id: 'a-1', entry_id: ENTRY.id, cell_id: planId, step_id: '复核结论 [[番茄栽培]]', kind: 'flow_run',
-    label: 'flow', uri: null, run_id: 'run-1', agent: '/root/wiki_task_worker_1', superseded_by: null, created_at: 1 });
-  await stepRow.getByText('已完成', { exact: true }).first().waitFor({ timeout: 10_000 });
+    label: 'flow', uri: null, run_id: 'run-1', agent: 'acp-mcp', superseded_by: null, created_at: 1 });
+  // A step lists what agents produced for it.
   await stepRow.getByText('流程运行', { exact: true }).first().waitFor({ timeout: 10_000 });
-  await planCell.locator('details summary').click();
-  await planCell.locator('.wiki-task-md strong', { hasText: '步骤复核' }).waitFor({ timeout: 10_000 });
-  await planCell.locator('.wiki-task-md a[data-wikilink="番茄栽培"]').waitFor({ timeout: 10_000 });
 
   // A Markdown cell is edited on its own, in place.
   const mdCell = lone.locator('[data-cell-kind="md"]');
@@ -594,7 +545,7 @@ try {
   // Cells can be reordered.
   await planCell.getByRole('button', { name: '上移', exact: true }).click();
   await lone.locator('[data-cell-kind]').first().waitFor({ state: 'attached' });
-  await stepRow.getByText('已完成', { exact: true }).first().waitFor();
+  await stepRow.getByText('流程运行', { exact: true }).first().waitFor({ timeout: 10_000 });
   assert.deepEqual(doc.cells.map(cell => cell.kind), ['plan', 'md']);
   assert.ok(doc.cells.length > firstSave);
   assert.equal(sends.length, 1, 'cell edits did not send an Agent chat message');

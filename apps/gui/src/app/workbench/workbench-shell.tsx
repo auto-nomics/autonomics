@@ -24,7 +24,6 @@ import { appAlert } from "@/app/app-alert-dialog";
 import { AgentWorkspace, AgentDialogs, SpawnAgentDialog, leafName } from "@/features/agent";
 import { ContextBasketScope } from "@/features/context/context-basket";
 import { parseContextMessage, serializeContext } from "@/features/context/context-model";
-import { useWikiTaskNotices } from "@/features/wiki";
 import { registerWikiSearchOpener } from "@/features/wiki/wiki-state";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { cn } from "@/lib/utils";
@@ -55,7 +54,6 @@ import {
   getWorkbenchState,
   openAgentEditor,
   openEditor,
-  openWikiEntryEditor,
   setPanelHeight,
   setPanelVisible,
   togglePanel,
@@ -209,7 +207,6 @@ export function WorkbenchShell({ runtime }: { runtime: AgentRuntime }) {
     if (mobile && getWorkbenchState().panel.visible) setPanelVisible(false);
   }, [mobile]);
   useWorkbenchKeybindings();
-  useWikiTaskNotices(openWikiEntryEditor, () => openEditor({ kind: "wiki-task-board" }));
 
   const [spawnOpen, setSpawnOpen] = useState(false);
   const openSpawnDialog = useCallback(() => setSpawnOpen(true), []);

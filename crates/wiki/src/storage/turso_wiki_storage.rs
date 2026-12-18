@@ -200,7 +200,7 @@ static HOLDERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new
 /// waits on this one connection, so a holder that never lets go stops the
 /// whole wiki; the watchdog below then says where it is.
 ///
-/// For everyone who takes the connection, the storage and the task board
+/// For everyone who takes the connection, the storage and the artifact store
 /// alike: a holder that is not on record is one the watchdog cannot name.
 #[track_caller]
 pub(crate) fn lock_tracked(conn: &Arc<Mutex<Connection>>) -> impl Future<Output = Held<'_>> + '_ {
@@ -410,12 +410,12 @@ impl TursoWikiStorage {
 
     /// The connection, with the holder on record.
     #[track_caller]
-    fn locked(&self) -> impl std::future::Future<Output = Held<'_>> + '_ {
+    pub(crate) fn locked(&self) -> impl std::future::Future<Output = Held<'_>> + '_ {
         lock_tracked(&self.conn)
     }
 
-    pub async fn task_board(&self) -> Result<crate::task_board::TaskBoard> {
-        Ok(crate::task_board::TaskBoard(self.conn.clone()))
+    pub async fn artifact_store(&self) -> Result<crate::artifacts::ArtifactStore> {
+        Ok(crate::artifacts::ArtifactStore(self.conn.clone()))
     }
 
     /// 配置附件 blob 后端(生产用 `local_blob::LocalBlobStore`,测试用
@@ -1658,9 +1658,9 @@ impl WikiSearchStorage for TursoWikiStorage {
 /// 执行,理由见 [`TursoWikiStorage::open`]。
 async fn init_schema_on(conn: &Connection) -> Result<()> {
     conn.execute_batch(SCHEMA_SQL).await?;
-    // Create task-board tables before any `pragma_table_info` read so new
-    // tables propagate to subsequent connections (including `:memory:`).
-    conn.execute_batch(crate::task_board::SCHEMA).await?;
+    // Create the artifact table before any `pragma_table_info` read so schema
+    // changes propagate to subsequent connections (including `:memory:`).
+    conn.execute_batch(crate::artifacts::SCHEMA).await?;
     let mut columns = conn
         .query(
             "SELECT name FROM pragma_table_info('entries') WHERE name = 'deleted_at'",
@@ -1709,7 +1709,7 @@ async fn init_schema_on(conn: &Connection) -> Result<()> {
             conn.execute_batch(ddl).await?;
         }
     }
-    crate::task_board::migrate_schema(conn).await?;
+    crate::artifacts::migrate_schema(conn).await?;
     migrate_attachment_cells(conn).await?;
     migrate_wiki_uri_links(conn).await
 }
@@ -2288,9 +2288,9 @@ async fn rewrite_cell_links(
                 if before.title == after.title {
                     continue;
                 }
-                for table in anchor_tables(conn).await? {
+                if has_artifacts_table(conn).await? {
                     conn.execute(
-                        &format!("UPDATE {table} SET step_id = ?1 WHERE entry_id = ?2 AND cell_id = ?3 AND step_id = ?4"),
+                        "UPDATE wiki_artifacts SET step_id = ?1 WHERE entry_id = ?2 AND cell_id = ?3 AND step_id = ?4",
                         turso::params![after.title.as_str(), entry_id, cell.id.as_str(), before.title.as_str()],
                     ).await?;
                 }
@@ -2431,22 +2431,17 @@ fn agent_cell_matches(
     false
 }
 
-async fn anchor_tables(conn: &Connection) -> Result<Vec<&'static str>> {
-    let mut rows = conn.query(
-        "SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('wiki_tasks', 'wiki_artifacts')",
-        (),
-    ).await?;
-    let mut tables = Vec::new();
-    while let Some(row) = rows.next().await? {
-        tables.push(match text_col(&row, 0)?.as_str() {
-            "wiki_tasks" => "wiki_tasks",
-            _ => "wiki_artifacts",
-        });
-    }
-    Ok(tables)
+async fn has_artifacts_table(conn: &Connection) -> Result<bool> {
+    let mut rows = conn
+        .query(
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'wiki_artifacts'",
+            (),
+        )
+        .await?;
+    Ok(rows.next().await?.is_some())
 }
 
-/// Check task and artifact anchors in the same transaction as a revision-checked write.
+/// Check artifact anchors in the same transaction as a revision-checked write.
 async fn protect_cell_anchors(
     conn: &Connection,
     entry_id: &str,
@@ -2478,11 +2473,13 @@ async fn protect_cell_anchors(
     if removed.is_empty() {
         return Ok(());
     }
-    for table in anchor_tables(conn).await? {
-        let sql = format!(
-            "SELECT DISTINCT cell_id, step_id FROM {table} WHERE entry_id = ?1 AND cell_id IS NOT NULL"
-        );
-        let mut rows = conn.query(&sql, turso::params![entry_id]).await?;
+    if has_artifacts_table(conn).await? {
+        let mut rows = conn
+            .query(
+                "SELECT DISTINCT cell_id, step_id FROM wiki_artifacts WHERE entry_id = ?1 AND cell_id IS NOT NULL",
+                turso::params![entry_id],
+            )
+            .await?;
         while let Some(row) = rows.next().await? {
             let cell_id = text_col(&row, 0)?;
             let step: Option<String> = row.get(1)?;

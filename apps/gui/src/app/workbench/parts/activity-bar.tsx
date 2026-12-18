@@ -93,7 +93,6 @@ export function ActivityBar(props: {
   const wikiActive =
     activeEditor?.kind === "wiki" ||
     activeEditor?.kind === "wiki-entry" ||
-    activeEditor?.kind === "wiki-task-board" ||
     activeEditor?.kind === "wiki-graph";
   const agentsActive = activeEditor?.kind === "agent" || activeEditor?.kind === "agents";
   const acpActive =

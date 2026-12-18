@@ -15,24 +15,11 @@ pub(crate) struct AttachmentUpload {
     file: Vec<u8>,
 }
 
-/// `GET /tasks` answers with a page of task-board tasks.
-#[derive(utoipa::ToSchema)]
-#[allow(dead_code)]
-pub(crate) struct TaskListResponse {
-    tasks: Vec<wiki::task_board::Task>,
-}
-
-#[derive(utoipa::ToSchema)]
-#[allow(dead_code)]
-pub(crate) struct TaskCreatedResponse {
-    id: String,
-}
-
-/// `GET /artifacts` answers with a page of task-board artifacts.
+/// `GET /artifacts` answers with a page of entry or cell artifacts.
 #[derive(utoipa::ToSchema)]
 #[allow(dead_code)]
 pub(crate) struct ArtifactListResponse {
-    artifacts: Vec<wiki::task_board::Artifact>,
+    artifacts: Vec<wiki::artifacts::Artifact>,
 }
 
 #[derive(utoipa::ToSchema)]
@@ -303,8 +290,6 @@ pub(crate) struct DetachResponse {
         crate::wiki::save_excalidraw,
         crate::wiki::read_excalidraw,
         crate::wiki::detach_attachment,
-        crate::wiki::list_tasks,
-        crate::wiki::create_task,
         crate::wiki::get_cells,
         crate::wiki::put_cells,
         crate::wiki::patch_canvas,
@@ -329,12 +314,8 @@ pub(crate) struct DetachResponse {
         wiki::cells::CanvasEdge,
         wiki::cells::CanvasEdgeInput,
         wiki::cells::CellLayoutPatch,
-        wiki::task_board::Task,
-        wiki::task_board::NewTask,
-        wiki::task_board::Artifact,
-        wiki::task_board::NewArtifact,
-        TaskListResponse,
-        TaskCreatedResponse,
+        wiki::artifacts::Artifact,
+        wiki::artifacts::NewArtifact,
         ArtifactListResponse,
         ArtifactCreatedResponse,
         CellOut,
@@ -348,7 +329,7 @@ pub(crate) struct DetachResponse {
         (name = "wiki-search", description = "BM25 search"),
         (name = "wiki-links", description = "Links, mentions and the entry graph"),
         (name = "wiki-attachments", description = "Image, TSX demo and Excalidraw drawing attachments"),
-        (name = "wiki-tasks", description = "Task board tasks and artifacts"),
+        (name = "wiki-artifacts", description = "Entry and plan-step artifacts"),
         (name = "wiki-cells", description = "Structured entry cells"),
     )
 )]

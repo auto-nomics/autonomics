@@ -228,10 +228,6 @@ try {
       await route.fulfill({ json: { attachments: [] } });
       return;
     }
-    if (path === '/api/v1/wiki/tasks') {
-      await route.fulfill({ json: { tasks: [] } });
-      return;
-    }
     if (path === '/api/v1/wiki/artifacts') {
       await route.fulfill({ json: { artifacts: [] } });
       return;

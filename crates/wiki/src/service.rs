@@ -259,7 +259,7 @@ fn start_inner<T: WikiStorage + ?Sized + 'static>(
     WikiHandle {
         tx,
         changes,
-        task_board: None,
+        artifact_store: None,
     }
 }
 
@@ -1034,19 +1034,19 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
 /// 后通道关闭,worker 在处理完当前命令后退出。
 #[derive(Clone)]
 pub struct WikiHandle {
-    task_board: Option<crate::task_board::TaskBoard>,
+    artifact_store: Option<crate::artifacts::ArtifactStore>,
     tx: mpsc::Sender<WikiCommand>,
     changes: broadcast::Sender<WikiChange>,
 }
 
 impl WikiHandle {
-    pub fn with_task_board(mut self, board: crate::task_board::TaskBoard) -> Self {
-        self.task_board = Some(board);
+    pub fn with_artifact_store(mut self, store: crate::artifacts::ArtifactStore) -> Self {
+        self.artifact_store = Some(store);
         self
     }
 
-    pub fn task_board(&self) -> Option<&crate::task_board::TaskBoard> {
-        self.task_board.as_ref()
+    pub fn artifact_store(&self) -> Option<&crate::artifacts::ArtifactStore> {
+        self.artifact_store.as_ref()
     }
 
     /// 订阅已提交的写入([`WikiChange`])。晚订阅者看不到订阅前的

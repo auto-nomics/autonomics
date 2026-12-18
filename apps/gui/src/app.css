@@ -1386,8 +1386,8 @@ body {
    body, the cell toolbar straddling the top edge, a kind label in the
    bottom-right corner, and an accent-colored bar on the left edge of the
    selected cell. Plans take a code cell's place, Markdown a markdown
-   cell's; a plan's tasks are its output, under a rule. */
-/* Plan cell steps & task output list (used inside canvas plan cards). */
+   cell's. */
+/* Plan cell steps (used inside canvas plan cards). */
 .j-PlanSteps {
   --vs-accent: var(--primary);
   --vs-cell-border: var(--border);
@@ -1414,118 +1414,10 @@ body {
   text-align: center;
   color: var(--muted-foreground);
 }
-.j-PlanStep-mark[data-status="已完成"],
-.j-PlanStep-status[data-status="已完成"] {
-  color: var(--vs-accent);
-}
-.j-PlanStep-mark[data-status="进行中"],
-.j-PlanStep-status[data-status="待认领"] {
-  color: var(--vs-outprompt, #b5643f);
-}
 .j-PlanSteps + form {
   margin-top: 8px;
 }
 
-.j-OutputArea {
-  margin-top: 10px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
-}
-.j-OutputDetails > summary {
-  padding: 3px 6px;
-  border: 1px solid transparent;
-  border-radius: 3px;
-  cursor: pointer;
-  color: var(--muted-foreground);
-}
-.j-OutputDetails > summary:hover {
-  background: color-mix(in oklab, var(--foreground) 5%, transparent);
-}
-.j-OutputDetails[open] > summary {
-  margin-bottom: 4px;
-}
-
-/* ── wiki task cards (used inside plan cells and the task board) ── */
-.wiki-task-card {
-  --task-accent: var(--muted-foreground);
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--card);
-}
-.wiki-task-card[data-status="pending"],
-.wiki-task-status[data-status="pending"],
-.wiki-task-status-dot[data-status="pending"] {
-  --task-accent: var(--chart-4);
-}
-.wiki-task-card[data-status="claimed"],
-.wiki-task-status[data-status="claimed"],
-.wiki-task-status-dot[data-status="claimed"] {
-  --task-accent: var(--primary);
-}
-.wiki-task-card[data-status="completed"],
-.wiki-task-status[data-status="completed"],
-.wiki-task-status-dot[data-status="completed"] {
-  --task-accent: var(--chart-2);
-}
-.wiki-task-card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  padding: 0.45rem 0.75rem;
-  border-bottom: 1px solid color-mix(in oklch, var(--border) 65%, transparent);
-  background: color-mix(in oklab, var(--muted) 55%, transparent);
-}
-.wiki-task-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  padding: 0.1rem 0.5rem;
-  border-radius: 9999px;
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1.4;
-  color: var(--task-accent);
-  background: color-mix(in oklab, var(--task-accent) 12%, transparent);
-  border: 1px solid color-mix(in oklab, var(--task-accent) 28%, transparent);
-}
-.wiki-task-status-dot {
-  display: inline-flex;
-  align-items: center;
-  color: var(--task-accent);
-}
-.wiki-task-quote {
-  padding: 0.45rem 0.65rem;
-  border-left: 2px solid color-mix(in oklab, var(--muted-foreground) 45%, transparent);
-  border-radius: 0 6px 6px 0;
-  background: color-mix(in oklab, var(--muted) 65%, transparent);
-}
-.wiki-task-md {
-  font-size: 0.8125rem;
-  line-height: 1.6;
-}
-.wiki-task-md p {
-  margin: 0.4em 0;
-}
-.wiki-task-md :is(ul, ol) {
-  margin: 0.4em 0;
-  padding-left: 1.35em;
-}
-.wiki-task-md li {
-  margin: 0.2em 0;
-}
-.wiki-task-md :is(h1, h2, h3, h4) {
-  margin: 0.75em 0 0.35em;
-}
-.wiki-task-result-fade {
-  pointer-events: none;
-  position: absolute;
-  inset-inline: 0;
-  bottom: 0;
-  height: 3.5rem;
-  background: linear-gradient(to bottom, transparent, var(--card));
-}
 
 /* ── Orca-inspired unified command palette selection & skeleton shimmer ── */
 .jump-palette-command [data-slot="command-item"] {

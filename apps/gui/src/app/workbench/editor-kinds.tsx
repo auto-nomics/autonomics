@@ -18,7 +18,6 @@ import {
   FilePlus2,
   FileText,
   Library,
-  ListChecks,
   Network,
   NotebookText,
   PanelLeft,
@@ -40,7 +39,6 @@ import {
   PAGE_SIZE,
   WikiEntrySurface,
   WikiSidebarView,
-  WikiTaskBoard,
   createWikiEntry,
   listEntries,
   useWikiRevision,
@@ -339,10 +337,6 @@ function stateOf(editor: EditorContext["editor"]): WikiEntryEditorState {
   );
 }
 
-function openTaskBoard() {
-  openEditor({ kind: "wiki-task-board" });
-}
-
 function WikiWorkspaceBody({ editor }: EditorContext) {
   const { t } = useTranslation(["workbench", "wiki"]);
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -395,10 +389,6 @@ function WikiWorkspaceBody({ editor }: EditorContext) {
         <BookOpen className="size-4 text-muted-foreground" />
         <span className="text-xs font-medium">{t("workbench:views.wiki")}</span>
         <span className="flex-1" />
-        <Button size="sm" variant="ghost" onClick={openTaskBoard}>
-          <ListChecks className="size-3.5" />
-          任务看板
-        </Button>
         <Button size="sm" variant="ghost" onClick={() => openEditor({ kind: "wiki-graph" })}>
           <Network className="size-3.5" />
           {t("workbench:views.wikiGraph")}
@@ -530,7 +520,6 @@ function WikiEntryEditorBody({ editor, tab }: EditorContext) {
             push(nextId, title);
           }}
           onDeleted={() => closeEditor(editor.id)}
-          onOpenTaskBoard={openTaskBoard}
         />
       </section>
     </ContainerSidebarLayout>
@@ -613,13 +602,6 @@ export function registerWorkbenchEditorKinds(): void {
     icon: () => BookOpen,
     body: WikiWorkspaceBody,
     mount: "keep-alive",
-  });
-  registerEditorKind({
-    kind: "wiki-task-board",
-    mount: "keep-alive",
-    title: () => "任务看板",
-    icon: () => ListChecks,
-    body: () => <WikiTaskBoard onOpenEntry={openWikiEntryEditor} />,
   });
   registerEditorKind({
     kind: "wiki-entry",

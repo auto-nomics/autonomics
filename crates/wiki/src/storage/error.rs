@@ -27,7 +27,7 @@ pub enum Error {
     /// 读到词条之后、写入之前,词条被别处改过。
     #[error("the entry changed since it was read")]
     Stale,
-    #[error("cell {cell_id} or its step {step:?} is linked to a Wiki task or artifact")]
+    #[error("cell {cell_id} or its step {step:?} is linked to a Wiki artifact")]
     CellAnchorInUse {
         cell_id: String,
         step: Option<String>,

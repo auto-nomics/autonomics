@@ -248,14 +248,12 @@ export function WikiCanvas({
   entry,
   onOpenEntry,
   onMissingLink,
-  onTaskAnchor,
   onSaved,
   onStoredBridgeChange,
 }: {
   entry: WikiEntry;
   onOpenEntry: (id: string, newTab: boolean) => void;
   onMissingLink: (target: string) => void;
-  onTaskAnchor: (quote: string) => void;
   onSaved: () => void;
   onStoredBridgeChange?: (bridge: StoredCellsBridge) => void;
 }) {
@@ -2610,7 +2608,6 @@ export function WikiCanvas({
     if (cell.kind === "plan") {
       return (
         <PlanCellContent
-          entry={entry}
           cell={cell}
           editing={editingHere}
           saving={saving}
@@ -2791,7 +2788,6 @@ export function WikiCanvas({
         cacheKey={`${entry.id}:${cell.id}`}
         onOpenEntry={onOpenEntry}
         onMissingLink={onMissingLink}
-        onTaskAnchor={onTaskAnchor}
       />
     ) : (
       <p className="m-0 text-sm text-muted-foreground">

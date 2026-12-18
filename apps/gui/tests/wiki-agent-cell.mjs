@@ -72,7 +72,7 @@ const storedAgents = [
   },
   {
     id: 'ag-7',
-    name: '/root/wiki_task_worker_2',
+    name: '/root/lit_reviewer',
     config_json: { kind: 'researcher' },
     created_at: now - 86400_000 * 6,
     last_active: now - 86400_000 * 4,
@@ -266,10 +266,6 @@ try {
     }
     if (path.endsWith('/attachments')) {
       await route.fulfill({ json: { attachments: [] } });
-      return;
-    }
-    if (path === '/api/v1/wiki/tasks') {
-      await route.fulfill({ json: { tasks: [] } });
       return;
     }
     if (path === '/api/v1/wiki/artifacts') {

@@ -79,7 +79,6 @@ function useActiveDestination(): string | null {
       return "library";
     case "wiki":
     case "wiki-entry":
-    case "wiki-task-board":
     case "wiki-graph":
       return "wiki";
     case "agent":
