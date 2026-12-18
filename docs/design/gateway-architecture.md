@@ -201,4 +201,4 @@ driver 维护 session 缓存(`SessionList/SessionClosed` 事件折叠,纯函数�
 |---|---|---|
 | ~~P3 headless~~(已完成) | `autonomics run` 走 gateway | `--name` 映射为 `/root/<name>`(daemon 按 path 恢复同一 agent_id,`--session` 语义保持;并发撞路径回退唯一后缀);SSE 从 `state.last_seq` 订阅过滤 agent 帧 → `TranslationState::translate` → RunEvent 契约不变(JSONL 契约锁定测试钉死事件序列);`--session` 等 SessionActivated;超时→cancel+合成 turn.failed;退出码 0/1/2/3 不变(缺模型=exit 3 启动错误)。2026-09 后进程内路径移除,gateway 为唯一路径 |
 | P4 web | `apps/web`(Vite+React19+TS+pnpm) | thread≡agent session;threads/chat SSE(delta/tool/done/ping/error 帧,fetch 流解析——EventSource 带不了 Authorization);409 agent_busy;dist 由 gateway 内嵌托管,同源 token 注入;活动抽屉(agents/delegations 只读) |
-| P5 desktop | Tauri 2 纯壳 | probe(不拉起)+ 读 token + webview 指 `127.0.0.1:8765/#token=…`(hash 传 token);不自开 RuntimeHost,无第二写者;可选 UDS listener 加固 |
+| P5 desktop | Electron 桌面壳 | 加载常驻 gateway 的工作区，主进程为 gateway API 请求添加鉴权。外部页面在独立的 Chromium 会话中运行，桌面端不启动第二个 RuntimeHost |

@@ -384,6 +384,13 @@ impl SharedInfra {
             .browser_session_for(agent_path.as_str(), self.browser_options_template.clone())
             .await;
         tools.extend(browser_use::tools::registrations(session.clone()));
+        tools.push(
+            super::desktop_browser::DesktopBrowserTool {
+                state_dir: self.state_dir.clone(),
+                agent: agent_path.as_str().to_owned(),
+            }
+            .into(),
+        );
         // Browser-backed manual literature import can also archive the active
         // tab's HTML when `archive_current_page=true`.
         tools.push(ToolRegistration::from(

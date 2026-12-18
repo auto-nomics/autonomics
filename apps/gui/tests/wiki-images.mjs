@@ -11,7 +11,7 @@ const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host',
 let output = '', browser;
 vite.stdout.on('data', v => output += v); vite.stderr.on('data', v => output += v);
 const until = async fn => { for (let i = 0; !fn(); i++) { if (i > 500) throw Error('condition timeout'); await new Promise(r => setTimeout(r, 20)); } };
-async function mount(page, native = false) {
+async function mount(page) {
   await page.route(origin + '/', r => r.fulfill({ contentType: 'text/html', body: '<html><body></body></html>' }));
   await page.route('**/api/v1/**', async r => {
     const path = new URL(r.request().url()).pathname, method = r.request().method();
@@ -30,21 +30,6 @@ async function mount(page, native = false) {
     if (path === `/api/v1/wiki/entries/${owner}`) return r.fulfill({ json: entry });
     return r.fulfill({ json: { entry: { id: owner, title: entry.title }, in_links: [], out_links: [], unlinked_mentions: [], versions: [] } });
   });
-  if (native) await page.addInitScript(({ pngBase64, entry }) => {
-    window.nativeCalls = []; window.revocations = [];
-    const revoke = URL.revokeObjectURL;
-    URL.revokeObjectURL = url => { window.revocations.push(url); revoke.call(URL, url); };
-    window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
-      window.nativeCalls.push({ command, args });
-      if (command === 'api') {
-        if (args.method === 'PUT' && args.path.endsWith('/content')) { window.nativeContent = args.body.content; return { data: {} }; }
-        return { data: args.path.endsWith('/attachments') ? { attachments: [] } : args.path.endsWith(entry.id) ? entry : { in_links: [], out_links: [], unlinked_mentions: [], versions: [] } };
-      }
-      if (command === 'wiki_image_raw') return { data_base64: pngBase64, content_type: 'image/png' };
-      if (command === 'upload_wiki_image') return { attachment_id: 'e2666ff7-a305-456e-8f4e-a7733b7bc2f0', filename: args.filename, mime: 'image/png' };
-      throw Error(command);
-    } };
-  }, { pngBase64: png.toString('base64'), entry });
   await page.goto(origin);
   await page.evaluate(async owner => {
     await import('/src/app.css');
@@ -147,14 +132,5 @@ try {
   await firstPane.getByRole('heading', { name: entry.title }).first().waitFor();
   assert.ok(entry.content.includes('并排保留') && entry.content.includes('split.png'));
   assert.deepEqual(errors, []);
-  const native = await browser.newPage(); await mount(native, true);
-  await native.waitForFunction(() => document.querySelector('img[data-wiki-attachment]')?.src.startsWith('blob:') && document.querySelector('img[data-wiki-attachment]').naturalWidth > 0);
-  assert.equal(await native.evaluate(id => window.nativeCalls.filter(call => call.command === 'wiki_image_raw' && call.args.attachmentId === id).length, original), 1);
-  await native.getByTitle('编辑模式', { exact: true }).click(); await native.locator('input[type="file"]').setInputFiles({ name: 'desktop.png', mimeType: 'image/png', buffer: png });
-  await native.waitForFunction(() => window.nativeCalls.some(call => call.command === 'upload_wiki_image'));
-  assert.equal(await native.evaluate(() => window.nativeCalls.find(call => call.command === 'upload_wiki_image').args.dataBase64), png.toString('base64'));
-  await native.waitForFunction(() => !document.querySelector('button[title="保存 Ctrl+S"]').disabled);
-  await native.getByRole('button', { name: '保存', exact: true }).click(); await native.waitForFunction(() => window.nativeContent?.includes('desktop.png'));
-  assert.ok(await native.evaluate(() => window.revocations.length > 0));
-  console.log('wiki images: portable/legacy refs, preview, concurrent edits, ordered uploads, retry/removal, reuse, paste/drop, reload and desktop bridges passed');
+  console.log('wiki images: portable/legacy refs, preview, concurrent edits, ordered uploads, retry/removal, reuse, paste/drop, reload passed');
 } finally { await browser?.close(); vite.kill('SIGTERM'); }

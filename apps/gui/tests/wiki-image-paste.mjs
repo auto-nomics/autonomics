@@ -23,7 +23,7 @@ const until = async predicate => {
     await new Promise(resolve => setTimeout(resolve, 20));
   }
 };
-async function mount(page, native = false) {
+async function mount(page) {
   page.on('pageerror', error => errors.push(error.message));
   await page.route(origin + '/', route => route.fulfill({ contentType: 'text/html', body: '<html><body></body></html>' }));
   await page.route('**/api/v1/**', async route => {
@@ -42,30 +42,6 @@ async function mount(page, native = false) {
     if (await cellsRoute(entry, route)) return;
     return route.fulfill({ json: path.endsWith(owner) ? entry : { attachments: [], in_links: [], out_links: [], unlinked_mentions: [], versions: [] } });
   });
-  if (native) await page.addInitScript(({ entry, pngBase64 }) => {
-    window.nativeCalls = [];
-    window.cellPuts = [];
-    window.revocations = [];
-    const revoke = URL.revokeObjectURL;
-    URL.revokeObjectURL = url => { window.revocations.push(url); revoke.call(URL, url); };
-    window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
-      window.nativeCalls.push({ command, args });
-      if (command === 'api') {
-        // Cells are read as the whole body until the first save, and written whole.
-        if (args.path.endsWith('/cells')) {
-          if (args.method === 'PUT') {
-            window.cellPuts.push(args.body);
-            window.cellDoc = { id: entry.id, mtime: (window.cellDoc?.mtime ?? entry.mtime) + 1, cells: args.body.cells.map((cell, index) => ({ id: cell.id || `cell-${index}`, position: index, kind: cell.kind, body: cell.body })) };
-          }
-          return { data: window.cellDoc ?? { id: entry.id, mtime: entry.mtime, cells: [{ id: '', position: 0, kind: 'md', body: entry.content }] } };
-        }
-        return { data: args.path.endsWith(entry.id) ? entry : {} };
-      }
-      if (command === 'upload_wiki_image') return { attachment_id: 'c2666ff7-a305-456e-8f4e-a7733b7bc2f0', filename: args.filename, mime: 'image/png' };
-      if (command === 'wiki_image_raw') return { data_base64: pngBase64, content_type: 'image/png' };
-      throw Error(command);
-    } };
-  }, { entry: { ...entry, content: '# 桌面粘贴\n\n正文\n\n末尾' }, pngBase64 });
   await page.goto(origin);
   page.setDefaultTimeout(20000);
   await page.evaluate(async owner => {
@@ -211,29 +187,8 @@ try {
   assert.equal(entry.content, beforeClosed, 'cancelling writes nothing');
   await page.evaluate(async () => (await import('/tests/wiki-images-mount.tsx')).unmount());
 
-  // Desktop uploads use the native bridge and become a cell the same way.
-  const native = await browser.newPage({ locale: 'zh-CN' });
-  await mount(native, true);
-  await paste(native, ['desktop.png']);
-  await native.waitForFunction(() => document.querySelectorAll('[data-wiki-pane="first"] [data-cell-kind="image"]').length === 1);
-  await content(native).press('Control+Home');
-  await native.waitForFunction(() => [...document.querySelectorAll('[data-wiki-pane="first"] img')].some(img => img.alt === 'desktop.png' && img.naturalWidth > 0));
-  const upload = await native.evaluate(() => window.nativeCalls.find(call => call.command === 'upload_wiki_image'));
-  assert.equal(upload.args.dataBase64, pngBase64);
-  for (const [mode, selector] of [['ir', '.wiki-md-editor[data-wiki-editor-mode="ir"] .cm-content'], ['sv', '.wiki-md-editor[data-wiki-editor-mode="sv"] .cm-content']]) {
-    await native.keyboard.press(`Alt+Control+${mode === 'ir' ? '8' : '9'}`);
-    await first(native).locator(selector).waitFor({ state: 'visible' });
-  }
-  await saveButton(native).click();
-  await native.waitForFunction(() => window.cellPuts.length > 0);
-  const saved = await native.evaluate(() => window.cellPuts.at(-1).cells);
-  assert.deepEqual(saved.map(cell => cell.kind), ['md', 'image']);
-  assert.equal(saved[1].body.attachment_id, 'c2666ff7-a305-456e-8f4e-a7733b7bc2f0');
-  assert.ok(!saved[0].body.includes('blob:') && !saved[0].body.includes('/attachments/'), saved[0].body);
-  await native.evaluate(async () => (await import('/tests/wiki-images-mount.tsx')).unmount());
-  await native.waitForFunction(() => window.revocations.length > 0);
   assert.deepEqual(errors, []);
-  console.log('Wiki image paste: real clipboard, items/files, preview, ordering, continued edits, retry/removal, save/readback, cleanup and desktop image loading passed');
+  console.log('Wiki image paste: real clipboard, items/files, preview, ordering, continued edits, retry/removal, save/readback, cleanup passed');
 } finally {
   for (const release of gates) release();
   await browser?.close();

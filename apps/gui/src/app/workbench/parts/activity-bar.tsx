@@ -26,7 +26,6 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { useTheme } from "@/hooks/use-theme";
 import { cycleThemeMode } from "@/lib/theme";
-import { isTauri } from "@/lib/is-tauri";
 import { useAcpPendingPermissionCount } from "@/features/acp";
 import { openPalette } from "../command-registry";
 import { useActiveEditorContext } from "../active-editor-context";
@@ -34,7 +33,6 @@ import { useWorkbenchRuntime } from "../runtime-context";
 import { toggleEditorSidebar } from "../sidebar-toggle-registry";
 import { openBibliographyEditor } from "../static-commands";
 import { openAgentEditor, openEditor, useWorkbenchState } from "../workbench-store";
-import { WindowControls } from "./window-controls";
 
 function RailButton(props: {
   label: string;
@@ -189,7 +187,6 @@ export function ActivityBar(props: {
         />
       </div>
       <div
-        data-tauri-drag-region=""
         className={props.mobile ? "min-w-2 flex-1" : "min-h-2 w-full flex-1"}
       />
       <div className={cn("flex shrink-0 items-center gap-0.5", !props.mobile && "flex-col")}>
@@ -232,7 +229,6 @@ export function ActivityBar(props: {
           icon={LogOut}
           onClick={props.onLogout}
         />
-        {isTauri && <WindowControls vertical={!props.mobile} />}
       </div>
     </nav>
   );

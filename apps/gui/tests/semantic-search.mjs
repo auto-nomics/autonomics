@@ -18,7 +18,7 @@ const hard={op:'and',clauses:[{op:'range',field:'year',gte:'2020',lte:'2026'},{o
 try {
   for(let n=0;!output.includes(origin);n++){if(vite.exitCode!==null||n>150)throw new Error(output);await new Promise(resolve=>setTimeout(resolve,50));}
   browser=await chromium.launch({executablePath:process.env.PDF_TEST_CHROMIUM||['/usr/bin/chromium','/opt/google/chrome/chrome'].find(existsSync),args:['--no-sandbox']});
-  for(const native of [false,true]) {
+  {
     const page=await browser.newPage({viewport:{width:1440,height:1000},acceptDownloads:true});activePage=page;page.setDefaultTimeout(12000);
     const calls=[],errors=[];let rules=[],config=defaults(),phase='disabled',configGeneration='config-0',readyAt=0,maintenance=null,progress=null;
     const evidence={doc_id:'SECOND:attachment',anchor_key:'SECOND',kind:'attachment',matched_field:'fulltext',content_hash:'canonical-content-hash',start_byte:0,end_byte:100,snippet};
@@ -27,25 +27,6 @@ try {
       return {config,phase,configuration_generation:configGeneration,generation:phase==='disabled'?null:'vectors-1',signature:'model-signature',indexed_revision:1,indexed_chunks:phase==='disabled'?0:3,resources:phase==='disabled'?null:{vector_bytes:3072,disk_bytes:4096},last_error:phase==='failed'?'Fixture model is unavailable':null,maintenance,progress};
     };
     page.on('pageerror',error=>errors.push(error.message));
-    if(native) await page.addInitScript(()=>{
-      const pending=new Map();window.nativeCalls=[];
-      window.__TAURI_INTERNALS__={invoke:async(command,args)=>{
-        window.nativeCalls.push({command,args});
-        if(command==='cancel_api_request'){pending.get(args.requestId)?.abort();return;}
-        if(command==='plugin:dialog|save')return '/tmp/topic-export.bib';
-        if(command==='save_bib_export')return;
-        if(command==='bib_fulltext_raw') {
-          const url='/api/v1/bib/articles/'+encodeURIComponent(args.articleId)+'/attachments/'+encodeURIComponent(args.attachmentKey)+'/raw?expected_hash='+encodeURIComponent(args.expectedHash);
-          const response=await fetch(url);const bytes=new Uint8Array(await response.arrayBuffer());return {content_type:response.headers.get('content-type'),data_base64:btoa(Array.from(bytes,byte=>String.fromCharCode(byte)).join(''))};
-        }
-        if(command!=='api')throw new Error('Unexpected command '+command);
-        const abort=new AbortController();if(args.requestId)pending.set(args.requestId,abort);
-        try {
-          const response=await fetch('/api/v1'+args.path,{method:args.method,signal:abort.signal,headers:{'Content-Type':'application/json',...(args.requestId?{'x-search-request-id':args.requestId}:{})},body:args.body==null?undefined:JSON.stringify(args.body)});
-          const text=await response.text(),data=text?JSON.parse(text):null;if(!response.ok)throw new Error(data?.error||String(response.status));return {data};
-        }finally{pending.delete(args.requestId);}
-      }};
-    });
     await page.route(new RegExp('^'+origin.replaceAll('.','\\.')+'/?(?:\\?.*)?$'),route=>route.fulfill({contentType:'text/html',body:'<!doctype html><html lang="en"><body></body></html>'}));
     await page.route('**/api/v1/**',async route=>{
       const request=route.request(),url=new URL(request.url()),path=url.pathname.replace('/api/v1',''),body=request.postDataJSON();calls.push({path,method:request.method(),body,headers:request.headers()});
@@ -117,7 +98,7 @@ try {
     for(const control of [page.getByRole('heading',{name:'Topic search settings',exact:true}),page.getByRole('button',{name:'Save topic settings',exact:true})]) {
       const box=await control.boundingBox();assert.ok(box&&dialogBox&&box.y>=dialogBox.y&&box.y+box.height<=dialogBox.y+dialogBox.height,'settings title and save must remain inside the visible dialog while editing its last field');
     }
-    await page.screenshot({path:`/tmp/bib-semantic-resource-settings-${native?'bridge':'web'}.png`});
+    await page.screenshot({path:`/tmp/bib-semantic-resource-settings-web.png`});
     await page.getByRole('checkbox',{name:'Enable indexing of this selected library text',exact:true}).check();
     await page.getByRole('button',{name:'Save topic settings',exact:true}).click();
     await page.getByLabel('Topic search status').getByText('Topic index ready',{exact:true}).waitFor();
@@ -180,8 +161,7 @@ try {
     await reader.locator('[data-action=close]').click();await reader.waitFor({state:'detached'});assert.equal(await viewport.evaluate(node=>node.scrollTop),scroll);
     assert.equal(calls.some(call=>call.path.endsWith('/FIRST/raw')),false);
     await page.getByRole('button', { name: 'Open library menu' }).click();
-    if(native){await page.getByRole('menuitem', { name: 'Export BibTeX', exact: true }).click();await page.waitForFunction(()=>window.nativeCalls.some(call=>call.command==='save_bib_export'));}
-    else {const download=page.waitForEvent('download');await page.getByRole('menuitem', { name: 'Export BibTeX', exact: true }).click();await download;}
+    {const download=page.waitForEvent('download');await page.getByRole('menuitem', { name: 'Export BibTeX', exact: true }).click();await download;}
     assert.deepEqual(calls.findLast(call=>call.path==='/bib/search/export').body.search.expression,hard);
     await input().fill('expired paging');await input().press('Enter');
     await page.getByRole('alert').filter({hasText:'Fixture candidate cursor expired'}).first().waitFor();
@@ -191,8 +171,7 @@ try {
     await page.getByRole('button',{name:'Cancel search',exact:true}).click();
     await page.getByText('Search cancelled. Previous results are retained.',{exact:true}).waitFor();
     await input().fill(topic);await input().press('Enter');await page.waitForTimeout(800);assert.equal(latest().semantic_query,topic);
-    if(native)assert.ok(await page.evaluate(()=>window.nativeCalls.some(call=>call.command==='cancel_api_request')));
-    else assert.ok(calls.some(call=>call.path==='/bib/search/cancel'));
+    assert.ok(calls.some(call=>call.path==='/bib/search/cancel'));
     await input().fill('failure topic');await input().press('Enter');await page.getByRole('alert').filter({hasText:'Fixture model query failed'}).first().waitFor();
     assert.equal(await page.getByRole('button',{name:/Alpha immune research/}).count(),1);
     await page.getByRole('button',{name:'Use keyword search',exact:true}).click();
@@ -216,8 +195,10 @@ try {
     await page.getByLabel('Topic search status').getByText(/remote model server: https:\/\/embedding.example/).waitFor();
     await page.getByLabel('Topic search status').getByText('Topic index ready',{exact:true}).waitFor();
     await input().fill(topic);await input().press('Enter');await page.getByText('2 candidate articles',{exact:true}).waitFor();
-    await page.setViewportSize({width:760,height:900});
+    await page.setViewportSize({width:900,height:900});
     const closePanel = page.getByRole('button', { name: 'Close panel', exact: true });
+    await page.locator('[data-container-sidebar][data-sidebar-mode="drawer"]').waitFor({ state: 'attached' });
+    if (!(await closePanel.isVisible())) await page.getByRole("button", { name: "Open library", exact: true }).click();
     await closePanel.click();
     await closePanel.waitFor({ state: 'hidden' });
     await page.getByRole('button', { name: 'Open library menu' }).click();
@@ -226,8 +207,8 @@ try {
     await closePanel.waitFor({ state: 'hidden' });
     await page.waitForFunction(()=>[...document.querySelectorAll('aside')].every(node=>{const rect=node.getBoundingClientRect();return rect.right<=1||rect.left>=innerWidth-1;}));
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'narrow layout should not overflow horizontally');
-    await page.screenshot({path:`/tmp/bib-semantic-${native?'bridge':'web'}.png`});
-    assert.deepEqual(errors,[]);console.log(`${native?'Simulated Tauri bridge':'Browser'}: topic/settings/consent/saved AST/URL/recall/reader/export/cancel/failure passed`);
+    await page.screenshot({path:`/tmp/bib-semantic-web.png`});
+    assert.deepEqual(errors,[]);console.log(`Browser: topic/settings/consent/saved AST/URL/recall/reader/export/cancel/failure passed`);
     await page.close();activePage=null;
   }
 } catch(error) {if(activePage)await activePage.screenshot({path:'/tmp/bib-semantic-failure.png'}).catch(()=>{});throw error;}

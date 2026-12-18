@@ -14,7 +14,7 @@
  *  - `<!--wiki-image-upload:uuid-->` markers — document-local placeholders
  *    the block editor replaces after upload.
  *  - an `img` component that rewrites `wiki-attach:` refs to API URLs and
- *    keeps the desktop (Tauri) lazy-load contract.
+ *    keeps lazy loading for attachments.
  *
  * The SiYuan-style block editor model keeps the **marked lexer** from
  * `lib/markdown`: the block splitter needs each top-level block's raw
@@ -155,8 +155,7 @@ function wikiComponents(entryId?: string) {
       if (url.startsWith("wiki-attach:")) {
         return `<span class="wiki-image-error">${i18n.t("wiki:images.invalidRef", { alt: escapeHtml(alt) })}</span>`;
       }
-      const desktop = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-      return `<img${desktop ? "" : ` src="${escapeHtml(url)}"`} alt="${escapeHtml(alt)}"${title} loading="lazy" decoding="async"${ref ? ` data-wiki-entry="${escapeHtml(ref.entryId)}" data-wiki-attachment="${escapeHtml(ref.attachmentId)}"` : ""}>`;
+      return `<img src="${escapeHtml(url)}" alt="${escapeHtml(alt)}"${title} loading="lazy" decoding="async"${ref ? ` data-wiki-entry="${escapeHtml(ref.entryId)}" data-wiki-attachment="${escapeHtml(ref.attachmentId)}"` : ""}>`;
     },
   };
 }

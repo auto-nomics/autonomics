@@ -1,4 +1,4 @@
-// Local GUI fixtures for browser fetch and simulated desktop IPC, not native qualification.
+// Local GUI fixtures for the gateway HTTP transport.
 import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -11,22 +11,10 @@ try {
   for(let n=0;!log.match(/http:\/\/127\.0\.0\.1:\d+/);n++) {if(vite.exitCode!==null||n>300)throw new Error(log);await new Promise(r=>setTimeout(r,50));}
   const origin=log.match(/http:\/\/127\.0\.0\.1:\d+/)[0];
   browser=await chromium.launch({executablePath:process.env.PDF_TEST_CHROMIUM||['/usr/bin/chromium','/opt/google/chrome/chrome'].find(existsSync),args:['--no-sandbox']});
-  for(const native of [false,true]) {
+  {
     const page=await browser.newPage({viewport:{width:480,height:900}});page.setDefaultTimeout(10000);
     const calls=[],errors=[],cancels=[],importCalls=[];let releaseLate,failOnce=false,sessionId='',fingerprint='fp-1',rejectCommit=true;
     page.on('pageerror',e=>errors.push(e.message));
-    if(native) await page.addInitScript(()=>{
-      const pending=new Map();window.nativeCancels=[];
-      window.__TAURI_INTERNALS__={invoke:async(command,args)=>{
-        if(command==='cancel_api_request'){window.nativeCancels.push(args.requestId);pending.get(args.requestId)?.abort();return;}
-        if(command!=='api')throw new Error(command);
-        const abort=new AbortController();if(args.requestId)pending.set(args.requestId,abort);
-        try {
-          const response=await fetch('/api/v1'+args.path,{method:args.method,signal:abort.signal,headers:{'Content-Type':'application/json',...(args.requestId?{[args.path==='/bib/search/sessions'?'x-discovery-session-id':'x-search-request-id']:args.requestId}:{})},body:args.body==null?undefined:JSON.stringify(args.body)});
-          const data=await response.json();if(!response.ok)throw new Error(data.error);return {data};
-        } finally {if(args.requestId)pending.delete(args.requestId);}
-      }};
-    });
     const item=(position,title,edge=true)=>({position,article:{id:'s2:'+('b'.repeat(40)),title,year:2024,identifiers:[{kind:'s2',value:'b'.repeat(40)}]},unresolved:null,citation:edge?{citing_paper_id:'a'.repeat(40),cited_paper_id:'b'.repeat(40)}:null,contexts:edge?['Original citation context']:null,intents:null,is_influential:null});
     await page.route('**/api/v1/bib/search/**',async route=>{
       const path=new URL(route.request().url()).pathname;
@@ -91,12 +79,12 @@ try {
     await page.getByRole('button',{name:'Select Beta',exact:true}).click();await page.getByRole('button',{name:'Load list',exact:true}).click();
     await page.getByRole('link',{name:'Beta reference',exact:true}).waitFor();releaseLate();await page.waitForTimeout(100);
     assert.equal(await page.getByText('Late Alpha citation',{exact:true}).count(),0);
-    if(native) assert.ok((await page.evaluate(()=>window.nativeCancels)).length>0);else assert.ok(cancels.length>0);
+    assert.ok(cancels.length>0);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
-    await page.screenshot({path:`../../target/bib-p4-validation/p5-exploration-${native?'bridge':'browser'}.png`});
+    await page.screenshot({path:`../../target/bib-p4-validation/p5-exploration-browser.png`});
     await page.getByRole('button',{name:'Remove identifier',exact:true}).click();await page.getByText('A DOI, PMID, arXiv or Semantic Scholar identifier is needed.',{exact:true}).waitFor();
     assert.deepEqual(errors,[]);
-    console.log(JSON.stringify({transport:native?'simulated_desktop_bridge':'browser_fetch',requests:calls.length,import_requests:importCalls.length,passed:true}));await page.close();
+    console.log(JSON.stringify({transport:'browser_fetch',requests:calls.length,import_requests:importCalls.length,passed:true}));await page.close();
   }
 } catch(error) {console.error(log);throw error;}
 finally {await browser?.close();if(vite.exitCode===null){vite.kill('SIGTERM');await once(vite,'exit');}}

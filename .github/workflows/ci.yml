@@ -128,3 +128,4 @@ jobs:
       - run: npm --prefix apps/gui run test:bib-workflow
       - run: npm --prefix apps/gui run test:bib-discovery
       - run: npm --prefix apps/gui run build:gateway
+      - run: xvfb-run -a npm --prefix apps/gui run test:electron

@@ -5,34 +5,8 @@ import { wikiAttachmentRef } from "@/lib/wiki-attachment-ref";
 import i18n from "@/i18n";
 import { attachmentRawUrl } from "./wiki-api";
 
-// Share in-flight desktop downloads, and release every object URL after its last view closes.
-const resources = new Map<string, { users: number; promise: Promise<string> }>();
-function acquire(entryId: string, attachmentId: string) {
-  const key = `${entryId}/${attachmentId}`;
-  let resource = resources.get(key);
-  if (!resource) {
-    const promise = import("@tauri-apps/api/core").then(async ({ invoke }) => {
-      const data = await invoke<{ data_base64: string; content_type: string }>("wiki_image_raw", { entryId, attachmentId });
-      const bytes = Uint8Array.from(atob(data.data_base64), c => c.charCodeAt(0));
-      return URL.createObjectURL(new Blob([bytes], { type: data.content_type }));
-    });
-    resource = { users: 0, promise };
-    resources.set(key, resource);
-  }
-  resource.users++;
-  const current = resource;
-  return { promise: current.promise, release: () => {
-    if (--current.users === 0) {
-      resources.delete(key);
-      void current.promise.then(url => URL.revokeObjectURL(url), () => {});
-    }
-  } };
-}
-
 /** Hydrate attachment images in React views and CodeMirror preview widgets alike. */
 export function loadWikiImages(root: HTMLElement, onLoad?: () => void) {
-  let cancelled = false;
-  const releases: (() => void)[] = [];
   const errors: HTMLElement[] = [];
   const fail = (img: HTMLImageElement) => {
     if (img.hidden) return;
@@ -51,18 +25,11 @@ export function loadWikiImages(root: HTMLElement, onLoad?: () => void) {
     img.hidden = false;
     const attachment = wikiAttachmentRef(img.getAttribute("src") ?? "");
     if (attachment) { img.dataset.wikiEntry = attachment.entryId; img.dataset.wikiAttachment = attachment.attachmentId; }
-    if ("__TAURI_INTERNALS__" in window && img.dataset.wikiEntry && img.dataset.wikiAttachment) {
-      img.removeAttribute("src");
-      const asset = acquire(img.dataset.wikiEntry, img.dataset.wikiAttachment);
-      releases.push(asset.release);
-      void asset.promise.then(url => { if (!cancelled) img.src = url; }, () => { if (!cancelled) fail(img); });
-    } else if (img.complete && img.getAttribute("src") && img.naturalWidth === 0) fail(img);
+    if (img.complete && img.getAttribute("src") && img.naturalWidth === 0) fail(img);
   });
   return () => {
-    cancelled = true;
     root.removeEventListener("error", onError, true);
     if (onLoad) root.removeEventListener("load", onLoad, true);
-    releases.forEach(release => release());
     errors.forEach(error => error.remove());
   };
 }
@@ -94,5 +61,5 @@ export function useWikiImages(ref: RefObject<HTMLElement | null>, revision: stri
 export function WikiAttachmentImage({ entryId, attachmentId, filename }: { entryId: string; attachmentId: string; filename: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const preview = useWikiImages(ref, `${entryId}/${attachmentId}`, true);
-  return <><div ref={ref}><img data-wiki-entry={entryId} data-wiki-attachment={attachmentId} src={"__TAURI_INTERNALS__" in window ? undefined : attachmentRawUrl(entryId, attachmentId)} alt={filename} className="h-20 w-full cursor-zoom-in rounded object-contain" loading="lazy" /></div>{preview}</>;
+  return <><div ref={ref}><img data-wiki-entry={entryId} data-wiki-attachment={attachmentId} src={attachmentRawUrl(entryId, attachmentId)} alt={filename} className="h-20 w-full cursor-zoom-in rounded object-contain" loading="lazy" /></div>{preview}</>;
 }

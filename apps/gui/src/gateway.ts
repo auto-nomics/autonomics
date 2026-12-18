@@ -12,8 +12,6 @@ export type GatewayStatusHandler = (
   status: "connected" | "disconnected" | "reconnected",
 ) => void;
 
-const isTauri =
-  typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 const WEB_API_PREFIX = "/api/v1";
 /** Session endpoints live outside the `/api/v1` namespace. */
 const WEB_SESSION_PATH = "/api/session";
@@ -21,7 +19,9 @@ let webEventsStarted = false;
 
 declare global {
   interface Window {
-    __TAURI_INTERNALS__?: unknown;
+    autonomicsDesktop?: {
+      saveFile(filename: string, bytes: Uint8Array): Promise<string | null>;
+    };
   }
 }
 
@@ -65,11 +65,6 @@ function webApiPath(path: string): string {
   return `${WEB_API_PREFIX}${normalizeApiPath(path)}`;
 }
 
-async function tauriInvoke<T>(command: string, args?: unknown): Promise<T> {
-  const core = await import("@tauri-apps/api/core");
-  return core.invoke<T>(command, args as any);
-}
-
 export function newGatewayRequestId(): string {
   if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -87,15 +82,10 @@ export async function gatewayRequest(
   const discoveryCreate = method.toUpperCase() === "POST" && path === "/bib/search/sessions";
   const cancel = () => {
     if (!id) return;
-    if (isTauri) void tauriInvoke("cancel_api_request", {requestId:id}).catch(() => {});
-    else if (search) void fetch(webApiPath("/bib/search/cancel"), {method:"POST",credentials:"same-origin",keepalive:true,headers:{"Content-Type":"application/json"},body:JSON.stringify({request_id:id})}).catch(() => {});
+    if (search) void fetch(webApiPath("/bib/search/cancel"), {method:"POST",credentials:"same-origin",keepalive:true,headers:{"Content-Type":"application/json"},body:JSON.stringify({request_id:id})}).catch(() => {});
   };
   signal?.addEventListener("abort",cancel,{once:true});
   try {
-    if (isTauri) {
-      const result = await tauriInvoke<{data:any}>("api",{method,path:normalizeApiPath(path),body:body===undefined?null:body,requestId:id??null});
-      signal?.throwIfAborted();return result.data;
-    }
     const response = await fetch(webApiPath(path), {
       method, signal, credentials:"same-origin", cache:"no-store",
       headers:{...(body===undefined?{}:{"Content-Type":"application/json"}),...(id&&search?{"x-search-request-id":id}:{}),...(id&&discoveryCreate?{"x-discovery-session-id":id}:{})},
@@ -126,11 +116,6 @@ export async function gatewayRequestOptional<T = unknown>(path: string, signal?:
  * answers with an `HttpOnly` cookie the browser sends on its own.
  */
 export async function loginGateway(token: string): Promise<void> {
-  if (isTauri) {
-    // The desktop app reads the token from the local state directory
-    // and attaches it in Rust — there is nothing to exchange.
-    return;
-  }
   const response = await fetch(WEB_SESSION_PATH, {
     method: "POST",
     credentials: "same-origin",
@@ -148,7 +133,6 @@ export async function loginGateway(token: string): Promise<void> {
 
 /** Drop the browser session. */
 export async function logoutGateway(): Promise<void> {
-  if (isTauri) return;
   await fetch(WEB_SESSION_PATH, {
     method: "DELETE",
     credentials: "same-origin",
@@ -156,16 +140,6 @@ export async function logoutGateway(): Promise<void> {
 }
 
 export async function probeGateway(): Promise<GatewayProbe> {
-  if (isTauri) {
-    const view = await tauriInvoke<{
-      running: boolean;
-      addr: string;
-    }>("probe");
-    return {
-      running: view.running,
-      addr: view.addr,
-    };
-  }
   // The web build does not pre-probe the session: any guarded call
   // (hydrate's `/state`) answers 401 on its own and flips the UI to the
   // login card. Pinging `/api/session` here would only put a
@@ -189,20 +163,6 @@ export async function startGatewayEvents(
   // whole workbench. Batching caps renders at the display refresh rate and
   // lets React commit all frames of a batch in a single pass.
   const coalesced = coalesceFrameHandlers(handlers);
-  if (isTauri) {
-    const events = await import("@tauri-apps/api/event");
-    await Promise.all([
-      events.listen<GatewayFrame>(
-        "gateway-frame",
-        (event) => coalesced.onFrame(event.payload),
-      ),
-      events.listen<"disconnected" | "reconnected">(
-        "gateway-status",
-        (event) => coalesced.onStatus(event.payload),
-      ),
-    ]);
-    return tauriInvoke("start_events", { lastSeq });
-  }
 
   if (!webEventsStarted) {
     webEventsStarted = true;
@@ -325,25 +285,17 @@ function parseSseEvent(raw: string): {
   }
 }
 
-export async function pickUploadFiles(): Promise<Array<File | string>> {
-  if (!isTauri) {
-    return new Promise<File[]>((resolve) => {
-      const input = document.createElement("input");
-      input.type = "file";
-      input.multiple = true;
-      // Any file type is accepted: documents become full text, everything
-      // else is stored as an opaque attachment.
-      input.onchange = () => resolve(Array.from(input.files ?? []));
-      input.oncancel = () => resolve([]);
-      input.click();
-    });
-  }
-  const dialog = await import("@tauri-apps/plugin-dialog");
-  const result = await dialog.open({
-    multiple: true, directory: false, title: "Select attachments",
-    filters: [{ name: "All files", extensions: ["*"] }, { name: "Documents", extensions: ["pdf", "html", "htm", "txt"] }, { name: "Images", extensions: ["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "svg", "tif", "tiff"] }, { name: "Tables", extensions: ["csv", "tsv", "xlsx", "xlsm", "xls", "ods"] }],
+export async function pickUploadFiles(): Promise<File[]> {
+  return new Promise<File[]>((resolve) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.multiple = true;
+    // Any file type is accepted: documents become full text, everything
+    // else is stored as an opaque attachment.
+    input.onchange = () => resolve(Array.from(input.files ?? []));
+    input.oncancel = () => resolve([]);
+    input.click();
   });
-  return result ? (Array.isArray(result) ? result : [result]) : [];
 }
 
 export async function uploadBibFulltext(
@@ -353,11 +305,6 @@ export async function uploadBibFulltext(
   const path = normalizeApiPath(
     `/bib/articles/${encodeURIComponent(articleId)}/fulltext`,
   );
-  if (isTauri) {
-    return tauriInvoke("upload_bib_fulltext", {
-      request: { articleId, path: file },
-    });
-  }
   if (!(file instanceof File)) throw new Error("A browser file is required");
   const form = new FormData();
   form.append("file", file, file.name);
@@ -391,22 +338,6 @@ export async function uploadBibAttachment(
   const path = normalizeApiPath(
     `/bib/articles/${encodeURIComponent(articleId)}/attachments`,
   );
-  if (isTauri) {
-    const total = file instanceof File ? file.size : 0;
-    onProgress?.({ loaded: 0, total, percent: null });
-    let result: any;
-    if (file instanceof File) {
-      if (file.size > 50 * 1024 * 1024) throw new Error("Attachment exceeds 50 MiB upload limit");
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const parts: string[] = [];
-      for (let offset = 0; offset < bytes.length; offset += 32768) parts.push(String.fromCharCode(...bytes.subarray(offset, offset + 32768)));
-      result = await tauriInvoke("upload_bib_fulltext", { request: { articleId, filename: file.name, dataBase64: btoa(parts.join("")), append: true, ...uploadOptions } });
-    } else {
-      result = await tauriInvoke("upload_bib_fulltext", { request: { articleId, path: file, append: true, ...uploadOptions } });
-    }
-    onProgress?.({ loaded: total, total, percent: 100 });
-    return result;
-  }
   if (!(file instanceof File)) throw new Error("A browser file is required");
   const form = new FormData();
   form.append("file", file, file.name);
@@ -470,18 +401,6 @@ export async function fetchBibFulltextRaw(
   attachmentKey?: string | null,
   expectedHash?: string | null,
 ): Promise<{ bytes: Uint8Array; contentType: string }> {
-  if (isTauri) {
-    const result = await tauriInvoke<{
-      data_base64: string;
-      content_type: string;
-    }>("bib_fulltext_raw", { articleId, attachmentKey: attachmentKey ?? null, expectedHash: expectedHash ?? null });
-    const binary = atob(result.data_base64);
-    const bytes = new Uint8Array(binary.length);
-    for (let index = 0; index < binary.length; index += 1) {
-      bytes[index] = binary.charCodeAt(index);
-    }
-    return { bytes, contentType: result.content_type };
-  }
 
   const response = await fetch(
     webApiPath(`${attachmentKey ? `/bib/articles/${encodeURIComponent(articleId)}/attachments/${encodeURIComponent(attachmentKey)}/raw` : `/bib/articles/${encodeURIComponent(articleId)}/fulltext/raw`}${expectedHash ? `?expected_hash=${encodeURIComponent(expectedHash)}` : ""}`),
@@ -507,16 +426,6 @@ export async function openBibAttachmentPreview(
   let expectedHash = initialHash;
   const request = async (range?: [number, number]) => {
     signal.throwIfAborted();
-    if (isTauri) {
-      return tauriInvoke<{
-        data_base64: string;
-        content_length: string | null;
-        content_range: string | null;
-        etag: string | null;
-      }>("bib_attachment_preview_read", {
-        articleId, attachmentKey, expectedHash, range: range ?? null,
-      });
-    }
     const path = `/bib/articles/${encodeURIComponent(articleId)}/attachments/${encodeURIComponent(attachmentKey)}/raw`;
     const url = expectedHash ? `${path}?expected_hash=${encodeURIComponent(expectedHash)}` : path;
     const response = await fetch(webApiPath(url), {
@@ -553,12 +462,10 @@ export async function openBibAttachmentPreview(
         result.content_range !== `bytes ${start}-${end - 1}/${size}` ||
         result.etag !== metadata.etag
       ) {
-        if ("response" in result) await result.response.body?.cancel();
+        await result.response.body?.cancel();
         throw new Error("Attachment changed while loading its preview");
       }
-      const bytes = "response" in result
-        ? new Uint8Array(await result.response.arrayBuffer())
-        : Uint8Array.from(atob(result.data_base64), (character) => character.charCodeAt(0));
+      const bytes = new Uint8Array(await result.response.arrayBuffer());
       if (bytes.length !== end - start) throw new Error("Incomplete attachment preview range");
       return bytes;
     },
@@ -574,16 +481,8 @@ export async function downloadBibAttachment(
 ): Promise<string | null> {
   // Metadata may contain a path; only suggest a filename to the save dialog.
   const name = filename.split(/[\\/]/).pop()?.replace(/[\x00-\x1f]/g, "_") || "attachment";
-  if (isTauri) {
-    const dialog = await import("@tauri-apps/plugin-dialog");
-    const path = await dialog.save({ title: "Download attachment", defaultPath: name });
-    if (!path) return null;
-    await tauriInvoke("save_bib_attachment", {
-      articleId, attachmentKey: attachmentKey ?? null, expectedHash: expectedHash ?? null, path,
-    });
-    return path;
-  }
   const { bytes, contentType } = await fetchBibFulltextRaw(articleId, attachmentKey, expectedHash);
+  if (window.autonomicsDesktop) return window.autonomicsDesktop.saveFile(name, bytes);
   const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: contentType }));
   const anchor = document.createElement("a");
   anchor.href = url;
@@ -601,18 +500,7 @@ export async function saveTextFile(
   contents: string,
   contentType = "text/plain",
 ): Promise<string | null> {
-  if (isTauri) {
-    const dialog = await import("@tauri-apps/plugin-dialog");
-    const path = await dialog.save({
-      title: "Save export",
-      defaultPath,
-    });
-    if (!path) return null;
-    await tauriInvoke("save_bib_export", {
-      request: { path, contents },
-    });
-    return path;
-  }
+  if (window.autonomicsDesktop) return window.autonomicsDesktop.saveFile(defaultPath, new TextEncoder().encode(contents));
 
   const url = URL.createObjectURL(new Blob([contents], { type: contentType }));
   const anchor = document.createElement("a");
@@ -623,15 +511,7 @@ export async function saveTextFile(
   return defaultPath;
 }
 
-export function reportFrontendReady(
-  stage: string,
-  detail: Record<string, unknown>,
-): void {
-  if (!isTauri) return;
-  void tauriInvoke("frontend_ready", { stage, detail }).catch(() => {});
-}
-
-// JSON long polling uses the same authenticated bridge in web and Tauri.
+// JSON long polling uses the same authenticated transport in web and desktop.
 export function watchBibCollections(onChange: () => void): () => void {
   let stopped = false;
   let revision: number | undefined;
@@ -651,10 +531,6 @@ export function watchBibCollections(onChange: () => void): () => void {
 
 /** Load an immutable compiler artifact through the authenticated transport. */
 export async function fetchManuscriptArtifact(projectId: string, buildId: string, kind: "pdf" = "pdf"): Promise<Uint8Array> {
-  if (isTauri) {
-    const result = await tauriInvoke<{data_base64: string}>("manuscript_artifact_raw", { projectId, buildId });
-    return Uint8Array.from(atob(result.data_base64), character => character.charCodeAt(0));
-  }
   const response = await fetch(webApiPath(`/bib/manuscripts/${encodeURIComponent(projectId)}/builds/${encodeURIComponent(buildId)}/${kind}`), {credentials: "same-origin"});
   if (!response.ok) {
     const payload = await response.json().catch(() => null);
@@ -663,18 +539,10 @@ export async function fetchManuscriptArtifact(projectId: string, buildId: string
   return new Uint8Array(await response.arrayBuffer());
 }
 
-/** Save binary exports with a native file chooser on desktop. */
+/** Save binary exports through the desktop chooser or browser download. */
 export async function saveBinaryFile(defaultPath: string, bytes: Uint8Array, contentType: string): Promise<string | null> {
   const filename = defaultPath.split(/[\\/]/).pop()?.replace(/[\x00-\x1f]/g, "_") || "export";
-  if (isTauri) {
-    const dialog = await import("@tauri-apps/plugin-dialog");
-    const path = await dialog.save({title: "Save export", defaultPath: filename});
-    if (!path) return null;
-    let binary = "";
-    for (let offset = 0; offset < bytes.length; offset += 8192) binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
-    await tauriInvoke("save_binary_export", {path, dataBase64: btoa(binary)});
-    return path;
-  }
+  if (window.autonomicsDesktop) return window.autonomicsDesktop.saveFile(filename, bytes);
   const url = URL.createObjectURL(new Blob([bytes.slice()], {type: contentType}));
   const anchor = document.createElement("a"); anchor.href = url; anchor.download = filename; anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);

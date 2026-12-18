@@ -6,15 +6,25 @@ import fs from "node:fs";
 import os from "node:os";
 import { wikiDemoRuntime } from "./scripts/wiki-demo-runtime.ts";
 
-const gatewayTarget = `http://${process.env.AUTONOMICS_HTTP_API_ADDR ?? "127.0.0.1:8765"
-  }`;
+const stateDir = process.env.AUTONOMICS_STATE_DIR ?? path.join(os.homedir(), ".autonomics");
+
+function gatewayAddress(): string {
+  if (process.env.AUTONOMICS_HTTP_API_ADDR) return process.env.AUTONOMICS_HTTP_API_ADDR;
+  try {
+    return fs.readFileSync(path.join(stateDir, "gateway.addr"), "utf8").trim();
+  } catch {
+    return "127.0.0.1:8765";
+  }
+}
+
+const gatewayTarget = new URL(`http://${gatewayAddress()}`);
+if (gatewayTarget.hostname === "0.0.0.0") gatewayTarget.hostname = "127.0.0.1";
+if (gatewayTarget.hostname === "[::]") gatewayTarget.hostname = "[::1]";
 
 function devGatewayToken(): string {
   if (process.env.AUTONOMICS_HTTP_API_TOKEN) {
     return process.env.AUTONOMICS_HTTP_API_TOKEN;
   }
-  const stateDir =
-    process.env.AUTONOMICS_STATE_DIR ?? path.join(os.homedir(), ".autonomics");
   try {
     return fs
       .readFileSync(path.join(stateDir, "gateway.token"), "utf8")
@@ -63,7 +73,7 @@ export default defineConfig({
     strictPort: true,
     proxy: {
       "/api": {
-        target: gatewayTarget,
+        target: gatewayTarget.origin,
         changeOrigin: true,
         // The browser dev page does not have the daemon-written token file.
         // Keep the secret in Node and attach it only to proxied API requests.

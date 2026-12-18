@@ -17,27 +17,10 @@ const facets={tags:[{value:'7',label:'gene',count:1}],creators:[{value:'9',label
 try {
   for(let n=0;!output.includes(origin);n++){if(server.exitCode!==null||n>100)throw new Error(output);await new Promise(resolve=>setTimeout(resolve,50));}
   browser=await chromium.launch({executablePath:process.env.PDF_TEST_CHROMIUM||['/usr/bin/chromium','/opt/google/chrome/chrome'].find(existsSync),args:['--no-sandbox']});
-  for(const native of [false,true]) {
+  {
     const page=await browser.newPage({viewport:{width:1440,height:1000}});
     const calls=[],errors=[];let rules=[],stale=false;
     page.on('pageerror',error=>errors.push(error.message));
-    if(native) await page.addInitScript(()=>{
-      const pending=new Map();window.nativeCalls=[];
-      window.__TAURI_INTERNALS__={invoke:async(command,args)=>{
-        window.nativeCalls.push({command,args});
-        if(command==='cancel_api_request'){pending.get(args.requestId)?.abort();await fetch('/api/v1/bib/search/cancel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({request_id:args.requestId})});return;}
-        if(command==='api') {
-          const controller=new AbortController();if(args.requestId)pending.set(args.requestId,controller);
-          try {const response=await fetch('/api/v1'+args.path,{method:args.method,signal:controller.signal,headers:{'Content-Type':'application/json',...(args.requestId?{'x-search-request-id':args.requestId}:{})},body:args.body==null?undefined:JSON.stringify(args.body)});const body=await response.text();const data=body?JSON.parse(body):null;if(!response.ok)throw new Error(data?.error||String(response.status));return {data};}finally{pending.delete(args.requestId);}
-        }
-        if(command==='bib_fulltext_raw') {
-          const base='/api/v1/bib/articles/'+encodeURIComponent(args.articleId);
-          const response=await fetch(base+(args.attachmentKey?'/attachments/'+encodeURIComponent(args.attachmentKey)+'/raw':'/fulltext/raw')+(args.expectedHash?'?expected_hash='+encodeURIComponent(args.expectedHash):''));
-          if(!response.ok)throw new Error('File changed');const bytes=new Uint8Array(await response.arrayBuffer());return {content_type:response.headers.get('content-type'),data_base64:btoa(Array.from(bytes,byte=>String.fromCharCode(byte)).join(''))};
-        }
-        throw new Error('Unexpected native command '+command);
-      }};
-    });
     await page.route(new RegExp('^'+origin.replaceAll('.','\\.')+'/?(?:\\?.*)?$'),route=>route.fulfill({contentType:'text/html',body:'<html><body></body></html>'}));
     await page.route('**/api/v1/**',async route=>{
       const request=route.request(),url=new URL(request.url()),path=url.pathname.replace(/^\/api\/v1/,''),body=request.postDataJSON();calls.push({path,query:url.search,method:request.method(),body,headers:request.headers()});
@@ -117,7 +100,6 @@ try {
     const ranges=await page.evaluate(async()=>{const {findTextRanges}=await import('/src/features/reader/reader-target.ts');const source='İ before genome and gene';return findTextRanges(source,'gene',true).map(r=>source.slice(r.start,r.end));});assert.deepEqual(ranges,['gene']);
     await reader.locator('[data-action=close]').click();await reader.waitFor({state:'detached'});assert.equal(await viewport.evaluate(node=>node.scrollTop),scrollBefore);assert.equal(await page.getByRole('checkbox',{name:'Select Alpha gene editing',exact:true}).isChecked(),true);
     assert.equal(calls.some(call=>call.path.endsWith('/FIRST/raw')),false);assert.equal(calls.some(call=>call.path.endsWith('/SECOND/annotations')),true);
-    if(native) assert.equal(await page.evaluate(()=>window.nativeCalls.some(call=>call.command==='bib_fulltext_raw'&&call.args.attachmentKey==='SECOND')),true);
     stale=true;const rawCount=calls.filter(call=>call.path.endsWith('/raw')).length;await page.getByRole('button',{name:'Open evidence',exact:true}).click();await page.getByRole('alert').filter({hasText:'Search evidence expired'}).first().waitFor();assert.equal(calls.filter(call=>call.path.endsWith('/raw')).length,rawCount);stale=false;
     await page.getByRole('button',{name:'Delete saved search Living review',exact:true}).click();await page.getByRole('button',{name:'Delete rule',exact:true}).click();await page.getByRole('button',{name:/⌕ Living review/}).waitFor({state:'detached'});assert.equal(await page.getByRole('button',{name:/Alpha gene editing/}).count(),1);
     await page.getByRole('button', { name: 'Search history and help' }).click();
@@ -139,7 +121,7 @@ try {
     await viewport.evaluate(node=>{node.scrollTop=0;});await page.getByRole('checkbox',{name:'Select Bulk 0000',exact:true}).waitFor();assert.equal(await page.getByRole('checkbox',{name:'Select Bulk 0000',exact:true}).isChecked(),true);
     await resultList().locator('[data-article-id="bulk-0000"] [data-bib-row-primary]').focus();await page.keyboard.press('ArrowDown');await page.waitForFunction(()=>document.activeElement?.closest('[data-article-id]')?.dataset.articleId==='bulk-0001');await page.keyboard.press('Control+Space');assert.equal(await page.getByRole('checkbox',{name:'Select Bulk 0001',exact:true}).isChecked(),true);
     assert.equal(await resultList().locator('[data-article-id="bulk-0001"]').getAttribute('aria-posinset'),'2');
-    await page.screenshot({path:`/tmp/bib-workflow-${native?'native':'web'}.png`});assert.deepEqual(errors,[]);
-    console.log(`${native?'Tauri bridge':'Browser'}: advanced/save/conflict/URL/evidence/cancellation/virtual selection passed`);await page.close();
+    await page.screenshot({path:`/tmp/bib-workflow-web.png`});assert.deepEqual(errors,[]);
+    console.log(`Browser: advanced/save/conflict/URL/evidence/cancellation/virtual selection passed`);await page.close();
   }
 } finally {await browser?.close();server.kill('SIGTERM');await once(server,'exit');}

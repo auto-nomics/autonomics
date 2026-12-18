@@ -1,8 +1,8 @@
 node_modules/
 dist/
-src-tauri/target/
-src-tauri/gen/schemas/
 test-results/
 pnpm-lock.yaml
 # Generated from node_modules by scripts/sync-excalidraw-assets.mjs
 /public/excalidraw/
+
+/desktop-dist/

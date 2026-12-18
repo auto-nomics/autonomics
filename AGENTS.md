@@ -2,7 +2,7 @@
 
 ## Project Structure
 
-Autonomics is a Rust workspace with a React/TypeScript interface. The CLI lives in `apps/autonomics/` and the Tauri shell in `apps/gui/src-tauri/`. Put GUI feature code in `apps/gui/src/features/` and static assets in `apps/gui/public/`.
+Autonomics is a Rust workspace with a React/TypeScript interface. The CLI lives in `apps/autonomics/` and the Electron shell in `apps/gui/electron/`. Put GUI feature code in `apps/gui/src/features/` and static assets in `apps/gui/public/`.
 
 Shared Rust code lives in `crates/`, including the runtime, gateway, bibliography, wiki, and VFS. Use each crate’s `tests/` directory for integration tests.
 

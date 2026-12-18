@@ -1,39 +1,34 @@
 # Autonomics GUI
 
-Gateway-hosted web frontend and Tauri 2 desktop shell for the resident Autonomics
-gateway. Like the TUI, it is a thin client: it never opens a second `RuntimeHost`,
-and agents continue running when the window is closed.
+Electron desktop app and gateway-hosted React client for the resident Autonomics
+gateway. Agents continue running when the desktop window closes.
 
 ## Run
 
-Start the resident backend first:
+Start the resident gateway with `autonomics serve`. From this directory, run
+`npm ci` with Node.js 24, then run `npm run desktop` to open the UI served by
+the gateway. The desktop uses `AUTONOMICS_HTTP_API_ADDR` and
+`AUTONOMICS_HTTP_API_TOKEN` when set. Otherwise it reads `gateway.addr` and
+`gateway.token` from `AUTONOMICS_STATE_DIR` (default `~/.autonomics`),
+with `127.0.0.1:8765` as the fallback address.
 
-```bash
-autonomics serve
-```
+For frontend development, run `npm run dev` and `npm run electron:dev` in
+separate terminals. If Vite is on another port, set
+`AUTONOMICS_ELECTRON_DEV_PORT` before launching Electron.
 
-Then, from this directory:
+## Use the browser with an agent
 
-```bash
-npm install
-npm run tauri dev
-```
+Select an agent in the workbench. Open **Open Browser** from the command palette,
+load a page, and choose **Share with** that agent in the browser toolbar.
+Return to the conversation and ask the agent to inspect or interact with the
+current page. The `desktop_browser` tool can read visible text, click elements,
+fill text inputs, and scroll. **Stop sharing** or closing the browser tab revokes access.
+The desktop and gateway must run under the same user and share a state directory.
 
-The GUI discovers `AUTONOMICS_HTTP_API_ADDR` and `AUTONOMICS_HTTP_API_TOKEN` first.
-Without overrides it uses `127.0.0.1:8765` and reads `~/.autonomics/gateway.token`.
+## Package the desktop app
 
-On Linux, the binary sets `WEBKIT_DISABLE_COMPOSITING_MODE=1` and
-`WEBKIT_DISABLE_DMABUF_RENDERER=1` by default to avoid blank WebKitGTK windows on
-NVIDIA drivers. Set either variable explicitly to override this behavior.
-
-## Build
-
-```bash
-npm run tauri build --no-bundle
-```
-
-The executable is written to the workspace's `target/release/autonomics-gui`. Add
-`--bundles app` or omit `--no-bundle` when creating an installable package.
+Run `npm run desktop:package` to create a bundle for the host platform in
+`desktop-dist/`. The desktop app connects to a separately running gateway.
 
 ## Gateway-hosted web client
 
@@ -46,10 +41,8 @@ and serves them automatically when the daemon starts:
 http://127.0.0.1:8765/
 ```
 
-The GUI index handler injects the loopback gateway bearer token into the page.
-Static JS/CSS are metadata-only and unauthenticated; all API requests remain
-bearer-guarded. Tauri uses the same frontend and switches to its native bridge
-and dialogs when `__TAURI_INTERNALS__` is present.
+The web client acquires an HTTP-only session cookie on login. The Electron
+shell applies gateway authentication from its main process.
 
 ## Source layout
 

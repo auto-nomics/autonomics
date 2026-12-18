@@ -335,39 +335,9 @@ try {
     await dialog.waitFor({ state: 'detached' });
   }
 
-  // The desktop path uses the native save dialog and preserves attachment identity.
-  const desktop = await browser.newPage();
-  await desktop.addInitScript(() => {
-    window.nativeCalls = [];
-    window.savePath = '/tmp/补充资料.txt';
-    window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
-      window.nativeCalls.push({ command, args });
-      if (command === 'plugin:dialog|save') return window.savePath;
-      if (command === 'save_bib_attachment') return;
-      if (command === 'upload_bib_fulltext') return { attachment: { key: 'native-file' } };
-      throw new Error(`Unexpected command: ${command}`);
-    } };
-  });
-  await desktop.goto(origin);
-  const nativeResult = await desktop.evaluate(async () => {
-    const { downloadBibAttachment, uploadBibAttachment } = await import('/src/gateway.ts');
-    await uploadBibAttachment('a1', new File([new Uint8Array([0, 1, 255])], '附件.pdf', { type: 'application/pdf' }));
-    const saved = await downloadBibAttachment('a1', '补充资料.txt', 'supplement', 'fixture-hash');
-    window.savePath = null;
-    const cancelled = await downloadBibAttachment('a1', '补充资料.txt', 'supplement');
-    return { saved, cancelled, calls: window.nativeCalls };
-  });
-  assert.deepEqual(nativeResult.calls.find(call => call.command === 'upload_bib_fulltext').args.request, { articleId: 'a1', filename: '附件.pdf', dataBase64: 'AAH/', append: true });
-  assert.equal(nativeResult.saved, '/tmp/补充资料.txt');
-  assert.equal(nativeResult.cancelled, null);
-  assert.deepEqual(nativeResult.calls.filter(call => call.command === 'save_bib_attachment'), [{
-    command: 'save_bib_attachment', args: { articleId: 'a1', attachmentKey: 'supplement', expectedHash: 'fixture-hash', path: '/tmp/补充资料.txt' },
-  }]);
-  await desktop.close();
-
   assert.deepEqual(errors, []);
   await page.close();
-  console.log('PASS bibliography table: metadata edit/validation/retry/preservation/cancel, attachment download bytes/name/errors, native save/cancel, right-click menu, per-row states, upload, sniffed read, delete attachment, delete article, checkboxes, selective export');
+  console.log('PASS bibliography table: metadata edit/validation/retry/preservation/cancel, attachment download bytes/name/errors, right-click menu, per-row states, upload, sniffed read, delete attachment, delete article, checkboxes, selective export');
 } finally {
   await browser?.close();
   server.kill();

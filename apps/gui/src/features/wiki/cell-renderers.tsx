@@ -603,7 +603,7 @@ export function ImageCellView({ body }: { body: AttachmentBody }) {
         draggable={false}
         data-wiki-entry={body.entry_id}
         data-wiki-attachment={body.attachment_id}
-        src={"__TAURI_INTERNALS__" in window ? undefined : attachmentRawUrl(body.entry_id, body.attachment_id)}
+        src={attachmentRawUrl(body.entry_id, body.attachment_id)}
         alt={body.filename}
         className="h-auto max-h-full w-full rounded object-contain select-none"
       />
@@ -707,7 +707,7 @@ export function ImageCellEditor({
             <img
               data-wiki-entry={body.entry_id}
               data-wiki-attachment={body.attachment_id}
-              src={"__TAURI_INTERNALS__" in window ? undefined : attachmentRawUrl(body.entry_id, body.attachment_id)}
+              src={attachmentRawUrl(body.entry_id, body.attachment_id)}
               alt={filename || body.filename}
               className="max-h-56 max-w-full rounded object-contain"
             />

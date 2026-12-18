@@ -30,6 +30,7 @@ import {
 import { AcpSessionTabIcon, AcpSessionView, AcpSidebar, openAcpHarnessesTab, registerAcpOpeners } from "@/features/acp";
 import type { BibliographyWorkspace } from "@/features/bibliography";
 import { BibliographyView } from "@/features/bibliography";
+import { BrowserPane } from "@/features/browser";
 import { registerBibRecordOpener } from "@/features/bibliography/bib-record-opener";
 import {
   HomeView,
@@ -501,12 +502,27 @@ function WikiEntryEditorBody({ editor, tab }: EditorContext) {
 // Registration + bridges
 // ---------------------------------------------------------------------------
 
+function BrowserEditorBody() {
+  const { activeAgent } = useWorkbenchRuntime();
+  return <BrowserPane activeAgent={activeAgent} />;
+}
+
 let registered = false;
 
 /** Idempotent registration; imported by the shell for side effects. */
 export function registerWorkbenchEditorKinds(): void {
   if (registered) return;
   registered = true;
+
+  registerEditorKind({
+    kind: "browser",
+    title: () => "Browser",
+    body: BrowserEditorBody,
+    mount: "ephemeral",
+    onClose: () => {
+      void window.autonomicsBrowser?.command("close").catch(console.error);
+    },
+  });
 
   // Wiki opener bridge: feature code calls openWikiEntry, we open tabs.
   registerWikiOpener((entryId, options) => {
