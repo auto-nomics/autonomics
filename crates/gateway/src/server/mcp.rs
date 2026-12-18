@@ -43,6 +43,7 @@ const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &["2025-03-26", "2024-11-05"];
 #[derive(Clone)]
 pub struct McpServer {
     registry: Arc<ToolRegistry>,
+    state_dir: std::path::PathBuf,
     version: &'static str,
 }
 
@@ -66,6 +67,7 @@ impl McpServer {
 
         Self {
             registry: Arc::new(registry),
+            state_dir: infra.state_dir.clone(),
             version,
         }
     }
@@ -90,10 +92,24 @@ impl McpServer {
     /// Dispatch a single JSON-RPC message for in-process callers (such as the
     /// loopback MCP relay serving `builtin/autonomics-research`).
     pub async fn dispatch_rpc(&self, msg: Value) -> Option<Value> {
-        self.dispatch_single(msg).await.map(|(resp, _)| resp)
+        self.dispatch_single(msg, None).await.map(|(resp, _)| resp)
     }
 
-    async fn dispatch_single(&self, msg: Value) -> Option<(Value, Option<String>)> {
+    pub(super) async fn dispatch_session_rpc(&self, msg: Value, session_id: &str) -> Option<Value> {
+        let browser = ToolRegistration::from(runtime::host::desktop_browser::DesktopBrowserTool {
+            state_dir: self.state_dir.clone(),
+            agent: format!("acp:{session_id}"),
+        });
+        self.dispatch_single(msg, Some(browser))
+            .await
+            .map(|(resp, _)| resp)
+    }
+
+    async fn dispatch_single(
+        &self,
+        msg: Value,
+        browser: Option<ToolRegistration>,
+    ) -> Option<(Value, Option<String>)> {
         let Some(obj) = msg.as_object() else {
             return Some((
                 rpc_error(Value::Null, -32600, "Invalid Request: expected JSON object"),
@@ -150,6 +166,7 @@ impl McpServer {
                     .registry
                     .definitions()
                     .into_iter()
+                    .chain(browser.iter().map(|tool| tool.definition.clone()))
                     .map(|def| {
                         json!({
                             "name": def.name,
@@ -172,7 +189,7 @@ impl McpServer {
                     .cloned()
                     .filter(|v| !v.is_null())
                     .unwrap_or_else(|| json!({}));
-                let call_result = self.call_tool(name, arguments).await;
+                let call_result = self.call_tool(name, arguments, browser.as_ref()).await;
                 Some((rpc_ok(req_id, call_result), None))
             }
             other => Some((
@@ -182,8 +199,15 @@ impl McpServer {
         }
     }
 
-    async fn call_tool(&self, name: &str, arguments: Value) -> Value {
-        let Some(registration) = self.registry.get(name) else {
+    async fn call_tool(
+        &self,
+        name: &str,
+        arguments: Value,
+        browser: Option<&ToolRegistration>,
+    ) -> Value {
+        let registration = browser.filter(|tool| tool.definition.name == name);
+        let registered = self.registry.get(name);
+        let Some(registration) = registration.or(registered) else {
             let available: Vec<String> = self
                 .registry
                 .definitions()
@@ -266,7 +290,7 @@ async fn handle_post(
             }
             let mut responses = Vec::new();
             for item in items {
-                if let Some((resp, new_sid)) = server.dispatch_single(item).await {
+                if let Some((resp, new_sid)) = server.dispatch_single(item, None).await {
                     if let Some(sid) = new_sid {
                         session_header = Some(sid);
                     }
@@ -278,7 +302,7 @@ async fn handle_post(
             }
             build_json_response(Value::Array(responses), session_header)
         }
-        single => match server.dispatch_single(single).await {
+        single => match server.dispatch_single(single, None).await {
             Some((resp, new_sid)) => {
                 if let Some(sid) = new_sid {
                     session_header = Some(sid);
@@ -363,4 +387,75 @@ fn tool_result_to_mcp(result: ToolResult) -> Value {
         "content": blocks,
         "isError": result.is_error.unwrap_or(false),
     })
+}
+
+#[cfg(test)]
+mod desktop_browser_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn only_session_dispatch_exposes_browser_and_binds_actions_to_the_session() {
+        let directory = tempfile::tempdir().unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let endpoint = Router::new().route(
+            "/current-page",
+            post(|axum::Json(body): axum::Json<Value>| async move {
+                if body["agent"] == "acp:shared-session" {
+                    Ok(axum::Json(
+                        json!({"text": "shared page", "action": body["input"]["action"]}),
+                    ))
+                } else {
+                    Err((
+                        StatusCode::FORBIDDEN,
+                        axum::Json(json!({"error": "not shared"})),
+                    ))
+                }
+            }),
+        );
+        let task = tokio::spawn(async move { axum::serve(listener, endpoint).await.unwrap() });
+        std::fs::write(
+            directory.path().join("electron-browser.json"),
+            json!({"port": port, "token": "test-token"}).to_string(),
+        )
+        .unwrap();
+        let server = McpServer {
+            registry: Arc::new(ToolRegistry::new()),
+            state_dir: directory.path().to_owned(),
+            version: "test",
+        };
+        let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+        assert_eq!(
+            server.dispatch_rpc(list.clone()).await.unwrap()["result"]["tools"],
+            json!([])
+        );
+        assert_eq!(
+            server
+                .dispatch_session_rpc(list, "shared-session")
+                .await
+                .unwrap()["result"]["tools"][0]["name"],
+            "desktop_browser"
+        );
+
+        let call = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+            "name": "desktop_browser", "arguments": {"action": "read", "agent": "acp:shared-session"}
+        }});
+        let allowed = server
+            .dispatch_session_rpc(call.clone(), "shared-session")
+            .await
+            .unwrap();
+        assert_eq!(allowed["result"]["isError"], false);
+        assert!(
+            allowed["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("shared page")
+        );
+        let denied = server
+            .dispatch_session_rpc(call, "other-session")
+            .await
+            .unwrap();
+        assert_eq!(denied["result"]["isError"], true);
+        task.abort();
+    }
 }

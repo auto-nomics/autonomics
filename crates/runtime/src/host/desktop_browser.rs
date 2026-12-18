@@ -24,7 +24,7 @@ pub struct DesktopBrowserInput {
     pub delta: Option<i32>,
 }
 
-pub(super) struct DesktopBrowserTool {
+pub struct DesktopBrowserTool {
     pub state_dir: PathBuf,
     pub agent: String,
 }

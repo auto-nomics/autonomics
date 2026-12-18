@@ -30,6 +30,12 @@ impl BuiltinMcp for BuiltinResearchMcp {
     async fn dispatch(&self, request: &Value) -> Option<Value> {
         self.0.dispatch_rpc(request.clone()).await
     }
+
+    async fn dispatch_for_session(&self, request: &Value, session_id: &str) -> Option<Value> {
+        self.0
+            .dispatch_session_rpc(request.clone(), session_id)
+            .await
+    }
 }
 
 /// Build the root-mounted MCP relay & OAuth callback router.

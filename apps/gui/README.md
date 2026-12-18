@@ -25,6 +25,11 @@ current page. The `desktop_browser` tool can read visible text, click elements,
 fill text inputs, and scroll. **Stop sharing** or closing the browser tab revokes access.
 The desktop and gateway must run under the same user and share a state directory.
 
+To share with an external ACP harness, open its ACP session with **Attach local ARE MCP**
+enabled. From the browser toolbar, select that session and choose **Share with
+ACP session**. The harness uses the `desktop_browser` tool from the
+`autonomics` MCP server, with access tied to that ACP session.
+
 ## Package the desktop app
 
 Run `npm run desktop:package` to create a bundle for the host platform in

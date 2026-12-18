@@ -104,7 +104,7 @@ async function startAgentBrowser(page, stateDir, allowedPage) {
   const port = server.address().port;
 
   function share(nextAgent) {
-    if (nextAgent !== null && (typeof nextAgent !== "string" || !nextAgent.startsWith("/") || nextAgent.length > 512)) {
+    if (nextAgent !== null && (typeof nextAgent !== "string" || (!nextAgent.startsWith("/") && !/^acp:[0-9a-f-]{36}$/.test(nextAgent)) || nextAgent.length > 512)) {
       return Promise.reject(new Error("Select an agent first."));
     }
     agent = nextAgent;

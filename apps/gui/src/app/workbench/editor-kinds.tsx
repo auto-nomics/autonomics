@@ -504,7 +504,14 @@ function WikiEntryEditorBody({ editor, tab }: EditorContext) {
 
 function BrowserEditorBody() {
   const { activeAgent } = useWorkbenchRuntime();
-  return <BrowserPane activeAgent={activeAgent} />;
+  const { groups } = useWorkbenchState();
+  const sessions = allGroups(groups).flatMap(([, group]) => group.editors
+    .filter((editor) => editor.kind === "acp-session")
+    .map((editor) => ({
+      id: String(editor.params.sessionId),
+      label: editorKind(editor.kind)?.title(editor) ?? String(editor.params.sessionId),
+    })));
+  return <BrowserPane activeAgent={activeAgent} sessions={sessions} />;
 }
 
 let registered = false;

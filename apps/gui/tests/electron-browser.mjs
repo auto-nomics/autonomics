@@ -127,11 +127,16 @@ try {
   await shell.getByText("Agent access off").waitFor();
   assert.equal((await action({ action: "read" })).status, 403);
   await assert.rejects(readFile(descriptor), { code: "ENOENT" });
-  await shell.getByRole("button", { name: `Share with ${agent}` }).click();
-  await shell.getByText(`Shared with ${agent}`).waitFor();
+  const acp = "acp:37e0a1c9-1aa5-42d3-910e-43950542890e";
+  await shell.evaluate((recipient) => window.autonomicsBrowser.command("share", recipient), acp);
+  assert.equal((await action({ action: "read" })).status, 403);
+  const acpRead = await (await action({ action: "read" }, acp)).json();
+  assert.equal(acpRead.title, "Second fixture");
+  assert.equal((await action({ action: "scroll", url: acpRead.url, delta: 100 }, acp)).status, 200);
   await shell.getByRole("tab", { name: "Browser", exact: true }).locator("button").click();
   await shell.getByRole("textbox", { name: "Address" }).waitFor({ state: "detached" });
   assert.equal((await action({ action: "read" })).status, 403);
+  assert.equal((await action({ action: "read" }, acp)).status, 403);
   console.log("Electron browser: desktop authentication, shared reads and actions, agent isolation, revocation");
 } finally {
   await app?.close();

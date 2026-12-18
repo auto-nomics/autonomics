@@ -24,7 +24,12 @@ declare global {
   }
 }
 
-export function BrowserPane({ activeAgent }: { activeAgent: string }) {
+export function BrowserPane({ activeAgent, sessions }: {
+  activeAgent: string;
+  sessions: { id: string; label: string }[];
+}) {
+  const [recipient, setRecipient] = useState("");
+  const target = sessions.some(({ id }) => recipient === `acp:${id}`) ? recipient : activeAgent;
   const bridge = window.autonomicsBrowser;
   const viewport = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<BrowserState>();
@@ -104,12 +109,21 @@ export function BrowserPane({ activeAgent }: { activeAgent: string }) {
         <button type="submit" className="px-2 text-sm">Go</button>
       </form>
       <div className="flex items-center justify-end gap-2 border-b px-3 py-1 text-xs">
-        <span>{state?.sharedAgent ? `Shared with ${state.sharedAgent}` : "Agent access off"}</span>
+        <span>{state?.sharedAgent ? `Shared with ${sessions.find(({ id }) => state.sharedAgent === `acp:${id}`)?.label ?? state.sharedAgent}` : "Agent access off"}</span>
         {state?.sharedAgent ? (
           <button type="button" className="rounded border px-2 py-1" onClick={() => run("share", null)}>Stop sharing</button>
         ) : (
-          <button type="button" className="rounded border px-2 py-1 disabled:opacity-40" disabled={!url || !activeAgent}
-            onClick={() => run("share", activeAgent)}>Share with {activeAgent || "Agent"}</button>
+          <>
+            {sessions.length > 0 && (
+              <select aria-label="Share recipient" value={target === activeAgent ? "" : target}
+                onChange={(event) => setRecipient(event.target.value)} className="rounded border px-2 py-1">
+                <option value="">{activeAgent || "Autonomics Agent"}</option>
+                {sessions.map(({ id, label }) => <option key={id} value={`acp:${id}`}>{label} (ACP)</option>)}
+              </select>
+            )}
+            <button type="button" className="rounded border px-2 py-1 disabled:opacity-40" disabled={!url || !target}
+              onClick={() => run("share", target)}>{target === activeAgent ? `Share with ${activeAgent || "Agent"}` : "Share with ACP session"}</button>
+          </>
         )}
       </div>
       {state?.loading && <p role="status" className="px-3 py-1 text-xs text-muted-foreground">Loading…</p>}
