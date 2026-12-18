@@ -320,12 +320,12 @@ try {
   await dialog.getByTestId("dl-reg-path-browse").click();
   const picker = page.getByTestId("datalake-path-picker");
   await picker.waitFor();
-  const pickerTable = picker.locator(".wx-grid");
-  await pickerTable.locator('[data-id=":/home/me/datasets"]').waitFor();
-  assert.equal(await pickerTable.locator('[data-id=":/home/me/.config"]').count(), 0, "dot entries are hidden by default");
-  await pickerTable.locator('[data-id=":/home/me/datasets"]').dblclick();
-  await pickerTable.locator('[data-id=":/home/me/datasets/cohort_2026.csv"]').waitFor();
-  await pickerTable.locator('[data-id=":/home/me/datasets/cohort_2026.csv"]').click();
+  const pickerTree = picker.getByTestId("file-manager");
+  await pickerTree.locator('[data-file-row="home/me/datasets"]').waitFor();
+  assert.equal(await pickerTree.locator('[data-file-row="home/me/.config"]').count(), 0, "dot entries are hidden by default");
+  await pickerTree.locator('[data-file-row="home/me/datasets"]').dblclick();
+  await pickerTree.locator('[data-file-row="home/me/datasets/cohort_2026.csv"]').waitFor();
+  await pickerTree.locator('[data-file-row="home/me/datasets/cohort_2026.csv"]').click();
   assert.equal(
     await picker.getByTestId("datalake-path-picker-current").textContent(),
     "/home/me/datasets/cohort_2026.csv",

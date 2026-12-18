@@ -841,7 +841,27 @@ async fn research_info_mcp_endpoint_serves_wiki_bib_and_blocks_writes() {
             "MCP missing expected info-layer tool `{expected}`: {tool_names:?}"
         );
     }
+    // External database search is read-only: listed by default, with only
+    // its import counterparts held back for the write tier.
+    let literature_search_tool = tools_body["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "literature_search")
+        .expect("literature_search listed in read-only mode");
+    assert_eq!(
+        literature_search_tool["annotations"]["readOnlyHint"],
+        true,
+        "literature_search must not look like a write tool"
+    );
+    assert_eq!(
+        literature_search_tool["annotations"]["openWorldHint"],
+        true,
+        "literature_search reaches external databases"
+    );
     for forbidden in [
+        "literature_import",
+        "literature_import_manual",
         "wiki_create",
         "wiki_delete",
         "wiki_edit",

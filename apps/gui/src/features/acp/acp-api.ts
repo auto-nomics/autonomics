@@ -92,6 +92,10 @@ export function updateAcpSession(id: string, req: UpdateSessionRequest): Promise
   return gatewayRequest("PATCH", `/acp/sessions/${encodeURIComponent(id)}`, req);
 }
 
+export function renameAcpSession(id: string, title: string): Promise<SessionSummary> {
+  return updateAcpSession(id, { title });
+}
+
 export function deleteAcpSession(id: string): Promise<void> {
   return gatewayRequest("DELETE", `/acp/sessions/${encodeURIComponent(id)}`);
 }

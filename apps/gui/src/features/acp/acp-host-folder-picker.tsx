@@ -1,4 +1,4 @@
-// A host folder browser powered by the reusable SVAR File Manager component.
+// A host folder browser powered by the reusable file manager component.
 // Directories are fetched lazily through the gateway's read-only host-directories
 // endpoint; in the Tauri desktop shell, the native system folder dialog is also
 // offered alongside.
@@ -239,7 +239,7 @@ export function AcpHostFolderPicker(props: {
           </div>
         )}
 
-        {/* Reusable SVAR File Manager */}
+        {/* Reusable file manager */}
         <div className="relative min-h-0 flex-1 overflow-hidden">
           {resolved ? (
             <FileManager

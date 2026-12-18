@@ -580,13 +580,15 @@ export function AddLocationDialog({
                 <Label htmlFor="dl-loc-scratch" className="text-[11px] text-muted-foreground">
                   {t("dialogs.location.scratchRoot")}
                 </Label>
-                <Input
+                <PathField
                   id="dl-loc-scratch"
-                  className="h-7 font-mono text-xs"
+                  mode="directory"
                   placeholder={t("dialogs.location.scratchRootPlaceholder")}
                   value={scratchRoot}
                   disabled={busy}
-                  onChange={(e) => setScratchRoot(e.target.value)}
+                  browseDisabled={kind !== "local"}
+                  browseTitle={kind !== "local" ? t("picker.localOnly") : undefined}
+                  onChange={setScratchRoot}
                 />
               </div>
             </CollapsibleContent>

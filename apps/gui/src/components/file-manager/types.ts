@@ -1,4 +1,4 @@
-// Public types for the reusable, adapter-driven SVAR file manager component.
+// Public types for the reusable, adapter-driven file manager component.
 
 /** One folder row returned by a {@link FileManagerSource}. */
 export interface FileManagerEntry {
@@ -76,7 +76,7 @@ export interface FileManagerProps {
   preview?: boolean;
   /** Label of the root node in tree / breadcrumbs. */
   rootLabel?: string;
-  /** Mount SVAR popups/modals inside the shell (use inside Base UI dialogs). */
+  /** Keep popups/modals inside the shell (accepted for API compatibility). */
   portalRoot?: boolean;
   className?: string;
 }

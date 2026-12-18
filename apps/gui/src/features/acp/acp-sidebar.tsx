@@ -22,6 +22,7 @@ import {
   ensureAcpLoaded,
   openAcpHarnessesTab,
   openAcpSessionTab,
+  openAcpWorkspaceTab,
   refreshAcpOverview,
   useAcpState,
 } from "./acp-store";
@@ -70,6 +71,12 @@ export function AcpSidebar(props: {
       : editor?.kind === "acp-session"
         ? String(editor.params.sessionId ?? "") || null
         : null;
+  // In a session tab the settings inspector lives in the right-hand sidebar,
+  // so the navigation sidebar keeps only the workspace tree and session list.
+  const sessionScoped = props.sessionId !== undefined;
+  const tabs = sessionScoped
+    ? SIDEBAR_TABS.filter((tab) => tab.id !== "overview")
+    : SIDEBAR_TABS;
 
   useEffect(() => {
     ensureAcpLoaded();
@@ -123,7 +130,7 @@ export function AcpSidebar(props: {
       {/* Same tab strip as the agent sidebar: workspace tree / session list / inspector. */}
       <div className="flex h-9 shrink-0 items-center gap-0.5 border-b px-2">
         <div role="tablist" aria-label={t("sidebar.tabsAria")} className="flex items-center gap-0.5">
-          {SIDEBAR_TABS.map(tab => {
+          {tabs.map(tab => {
             const label = t(tab.labelKey);
             return (
             <button
@@ -141,9 +148,9 @@ export function AcpSidebar(props: {
               onKeyDown={(event) => {
                 if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
                 event.preventDefault();
-                const step = event.key === "ArrowRight" ? 1 : SIDEBAR_TABS.length - 1;
-                const index = (SIDEBAR_TABS.findIndex((item) => item.id === tab.id) + step) % SIDEBAR_TABS.length;
-                const next = SIDEBAR_TABS[index];
+                const step = event.key === "ArrowRight" ? 1 : tabs.length - 1;
+                const index = (tabs.findIndex((item) => item.id === tab.id) + step) % tabs.length;
+                const next = tabs[index];
                 setView(next.id);
                 event.currentTarget.parentElement
                   ?.querySelector<HTMLButtonElement>(`[aria-controls="acp-sidebar-${next.id}"]`)
@@ -273,6 +280,12 @@ export function AcpSidebar(props: {
               toggled={toggled}
               onToggle={(id) => setToggled((current) => ({ ...current, [id]: !current[id] }))}
               onInspect={(id) => {
+                // Session tab: workspace details open in the workspace tab;
+                // the session inspector lives in the right-hand sidebar.
+                if (sessionScoped) {
+                  openAcpWorkspaceTab(id);
+                  return;
+                }
                 setInspectedWorkspaceId(id);
                 setView("overview");
               }}
@@ -365,20 +378,22 @@ export function AcpSidebar(props: {
         </ScrollArea>
       </div>
 
-      <div
-        id="acp-sidebar-overview"
-        role="tabpanel"
-        aria-label={t("sidebar.tabs.overview")}
-        hidden={view !== "overview"}
-        className={cn("min-h-0 flex-1 flex-col overflow-hidden", view === "overview" ? "flex" : "hidden")}
-      >
-        <AcpInspector
-          sessionId={inspectedSessionId}
-          workspaceId={inspectedSessionId ? null : inspectedWorkspaceId}
-          onNewSession={openCustomDialog}
-          onNewWorktree={(workspaceId) => setWorktreeParent((workspaceState.workspaces ?? []).find((item) => item.id === workspaceId) ?? null)}
-        />
-      </div>
+      {!sessionScoped && (
+        <div
+          id="acp-sidebar-overview"
+          role="tabpanel"
+          aria-label={t("sidebar.tabs.overview")}
+          hidden={view !== "overview"}
+          className={cn("min-h-0 flex-1 flex-col overflow-hidden", view === "overview" ? "flex" : "hidden")}
+        >
+          <AcpInspector
+            sessionId={inspectedSessionId}
+            workspaceId={inspectedSessionId ? null : inspectedWorkspaceId}
+            onNewSession={openCustomDialog}
+            onNewWorktree={(workspaceId) => setWorktreeParent((workspaceState.workspaces ?? []).find((item) => item.id === workspaceId) ?? null)}
+          />
+        </div>
+      )}
 
       <NewAcpSessionDialog
         open={newOpen}

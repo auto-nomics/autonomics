@@ -108,6 +108,27 @@
   --code-block-bg: #f6f8fa;
   --code-head-bg: #ffffff;
   --scrim: rgb(0 0 0 / 40%);
+  /* Git change decorations and inline diff fills, ported from Orca's palette. */
+  --git-decoration-added: #587c0c;
+  --git-decoration-modified: #895503;
+  --git-decoration-deleted: #ad0707;
+  --git-decoration-renamed: #007acc;
+  --git-decoration-untracked: #007100;
+  --git-decoration-copied: #007acc;
+  --diff-added: var(--git-decoration-added);
+  --diff-removed: var(--git-decoration-deleted);
+  --diff-added-background: color-mix(in srgb, var(--diff-added) 13%, transparent);
+  --diff-removed-background: color-mix(in srgb, var(--diff-removed) 11%, transparent);
+  /* Source Control Graph swimlane colors, VS Code's scmGraph.foreground1..5
+     plus its HEAD / upstream reference colors. */
+  --git-graph-ref: #0078d4;
+  --git-graph-remote-ref: #8b949e;
+  --git-graph-base-ref: #b45cd2;
+  --git-graph-lane-1: #ffb000;
+  --git-graph-lane-2: #dc267f;
+  --git-graph-lane-3: #994f00;
+  --git-graph-lane-4: #40b0a6;
+  --git-graph-lane-5: #b66dff;
   /* Zotero-style annotation data colors — theme-independent by design
      (they are stored with the annotation). */
   --annotation-yellow: #ffd400;
@@ -203,6 +224,22 @@ body {
   --code-block-bg: #161b22;
   --code-head-bg: #0d1117;
   --scrim: rgb(0 0 0 / 50%);
+  --git-decoration-added: #81b88b;
+  --git-decoration-modified: #e2c08d;
+  --git-decoration-deleted: #c74e39;
+  --git-decoration-renamed: #73c991;
+  --git-decoration-untracked: #73c991;
+  --git-decoration-copied: #73c991;
+  --diff-added-background: color-mix(in srgb, var(--diff-added) 16%, transparent);
+  --diff-removed-background: color-mix(in srgb, var(--diff-removed) 18%, transparent);
+  --git-graph-ref: #3794ff;
+  --git-graph-remote-ref: #8b949e;
+  --git-graph-base-ref: #d2a8e1;
+  --git-graph-lane-1: #ffb000;
+  --git-graph-lane-2: #f06292;
+  --git-graph-lane-3: #d29922;
+  --git-graph-lane-4: #4ec9b0;
+  --git-graph-lane-5: #c586c0;
   --success: var(--color-emerald-500);
   --success-foreground: var(--color-emerald-600);
   --info: var(--color-violet-500);

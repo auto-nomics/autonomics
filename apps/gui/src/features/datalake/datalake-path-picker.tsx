@@ -1,5 +1,5 @@
 // Host file/folder picker dialog for Data Lake path inputs, powered by the
-// reusable SVAR File Manager component. Paths are listed lazily through the
+// reusable file manager component. Paths are listed lazily through the
 // gateway's host-directories endpoint (files included only when allowed).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";

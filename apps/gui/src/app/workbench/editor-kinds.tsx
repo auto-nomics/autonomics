@@ -22,13 +22,14 @@ import {
   Network,
   NotebookText,
   PanelLeft,
+  PanelRight,
   Plus,
   Rss,
   Settings,
   SlidersHorizontal,
   Terminal,
 } from "lucide-react";
-import { AcpSessionTabIcon, AcpSessionView, AcpSidebar, openAcpHarnessesTab, registerAcpOpeners } from "@/features/acp";
+import { AcpSessionTabIcon, AcpSessionView, AcpSettingsSidebar, AcpSidebar, openAcpHarnessesTab, registerAcpOpeners } from "@/features/acp";
 import type { BibliographyWorkspace } from "@/features/bibliography";
 import { DatalakeView } from "@/features/datalake";
 import { BibliographyView } from "@/features/bibliography";
@@ -179,9 +180,11 @@ function AcpWorkspaceBody({ editor }: EditorContext) {
 }
 
 function AcpSessionEditorBody({ editor, tab }: EditorContext) {
-  const { t } = useTranslation("workbench");
+  const { t } = useTranslation(["workbench", "acp"]);
   const sessionId = String(editor.params.sessionId ?? "");
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  // Session settings dock on the right; the left sidebar stays navigation.
+  const [settingsOpen, setSettingsOpen] = useState(true);
   useEditorSidebarToggle(editor.id, () => setSidebarOpen((open) => !open));
   const onTitleChange = useCallback(
     (title: string) => {
@@ -200,6 +203,12 @@ function AcpSessionEditorBody({ editor, tab }: EditorContext) {
       defaultWidth={260}
       openInitiallyAsDrawer
       sidebar={<AcpSidebar sessionId={sessionId} />}
+      rightOpen={settingsOpen}
+      onRightOpenChange={setSettingsOpen}
+      rightSidebarLabel={t("acp:rightSidebar.title")}
+      rightStorageKey="autonomics.acp.settingsSidebar.width"
+      rightDefaultWidth={280}
+      rightSidebar={<AcpSettingsSidebar sessionId={sessionId} />}
     >
       <AcpSessionView
         sessionId={sessionId}
@@ -214,6 +223,18 @@ function AcpSessionEditorBody({ editor, tab }: EditorContext) {
             onClick={() => setSidebarOpen((open) => !open)}
           >
             <PanelLeft />
+          </Button>
+        }
+        headerActions={
+          <Button
+            size="icon-xs"
+            variant={settingsOpen ? "secondary" : "ghost"}
+            aria-label={t("acp:rightSidebar.toggle")}
+            aria-pressed={settingsOpen}
+            title={t("acp:rightSidebar.toggle")}
+            onClick={() => setSettingsOpen((open) => !open)}
+          >
+            <PanelRight />
           </Button>
         }
       />

@@ -14,6 +14,7 @@ import {
   handoffAcpSession,
   forkAcpSession,
   restartAcpSession,
+  renameAcpSession,
   setAcpConfigOption,
   setAcpModel,
   startAcpSession,
@@ -267,6 +268,29 @@ export function AcpSessionBody({
         builtin: true,
         onRun: () => {
           void runFork();
+        },
+      });
+    }
+    const hasRename = items.some((item) => item.name.toLowerCase() === "rename");
+    if (!hasRename) {
+      items.push({
+        name: "rename",
+        kind: "command",
+        description: t("session.renameTitle"),
+        inputHint: t("session.renameInputHint"),
+        builtin: true,
+        onRun: async (args) => {
+          const title = args.trim();
+          if (!title) {
+            toast.error(t("session.renameEmptyError"));
+            return;
+          }
+          try {
+            await renameAcpSession(detail.id, title);
+            await loadAcpSessionDetail(detail.id);
+          } catch (cause) {
+            reportAcpSessionError(detail.id, cause);
+          }
         },
       });
     }
@@ -542,6 +566,7 @@ export function AcpSessionBody({
 export function AcpSessionView(props: {
   sessionId: string;
   headerStart?: ReactNode;
+  headerActions?: ReactNode;
   onTitleChange?: (title: string) => void;
 }) {
   const { t } = useTranslation("acp");
@@ -573,7 +598,13 @@ export function AcpSessionView(props: {
     );
   }
 
-  return <AcpSessionBody detail={detail} headerStart={props.headerStart} />;
+  return (
+    <AcpSessionBody
+      detail={detail}
+      headerStart={props.headerStart}
+      headerActions={props.headerActions}
+    />
+  );
 }
 
 /** Reactive harness icon for an `acp-session` workbench editor tab. */

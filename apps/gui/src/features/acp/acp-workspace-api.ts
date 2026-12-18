@@ -86,6 +86,41 @@ export type AcpGitDiff = {
   diff?: string;
 };
 
+export type AcpGitHistoryRef = {
+  id: string;
+  name: string;
+  revision: string;
+  category: "branches" | "remote branches" | "tags" | string;
+};
+
+export type AcpGitCommitStats = {
+  files: number;
+  insertions: number;
+  deletions: number;
+};
+
+export type AcpGitHistoryCommit = {
+  id: string;
+  short_id: string;
+  parent_ids: string[];
+  subject: string;
+  author: string;
+  author_email: string;
+  /** Author time in milliseconds since the Unix epoch. */
+  timestamp: number;
+  stats: AcpGitCommitStats;
+  references: AcpGitHistoryRef[];
+};
+
+export type AcpGitHistory = {
+  branch: string | null;
+  head_short: string;
+  current_ref: AcpGitHistoryRef | null;
+  remote_ref: AcpGitHistoryRef | null;
+  commits: AcpGitHistoryCommit[];
+  has_more: boolean;
+};
+
 const base = "/acp/workspaces";
 const idPart = (id: string) => encodeURIComponent(id);
 const fileQuery = (path: string) => `path=${encodeURIComponent(path)}`;
@@ -127,6 +162,12 @@ export function fetchAcpWorkspaceGit(id: string): Promise<AcpGitInfo | null> {
 }
 export function fetchAcpWorkspaceDiff(id: string, path?: string): Promise<AcpGitDiff | null> {
   return gatewayRequest("GET", `${base}/${idPart(id)}/git/diff${path ? `?${fileQuery(path)}` : ""}`);
+}
+export function fetchAcpWorkspaceGitHistory(
+  id: string,
+  limit = 50,
+): Promise<AcpGitHistory | null> {
+  return gatewayRequest("GET", `${base}/${idPart(id)}/git/history?limit=${limit}`);
 }
 
 export function fetchAcpWorkspaceFiles(id: string, dir = ""): Promise<AcpWorkspaceFile[]> {

@@ -222,16 +222,17 @@ try {
   assert.equal(await page.locator("aside[data-container-sidebar]:visible").count(), 0);
 
   // 7. ACP workspace has its sidebar open; opening a session keeps the sidebar
-  //    open, and the session tab still toggles it on demand.
+  //    open, and the session tab still toggles it on demand. Session settings
+  //    dock in a right-hand sidebar of their own.
   await rail.getByRole("button", { name: "External ACP", exact: true }).click();
   await page.locator('[data-acp-sidebar-tab="list"]').click();
   await page.locator("aside[data-container-sidebar]:visible").getByText("Analysis Run").click();
   await page.locator('[data-acp-session="s1"]').waitFor();
-  await page.locator("aside[data-container-sidebar]:visible").getByRole("tab", { name: "Session settings" }).waitFor();
+  await page.locator('aside[data-container-sidebar][data-sidebar-side="right"]:visible').getByRole("tab", { name: "Session settings" }).waitFor();
   await page.keyboard.press("Control+b");
-  assert.equal(await page.locator("aside[data-container-sidebar]:visible").count(), 0);
+  assert.equal(await page.locator('aside[data-container-sidebar][data-sidebar-side="left"]:visible').count(), 0);
   await page.keyboard.press("Control+b");
-  await page.locator("aside[data-container-sidebar]:visible").getByRole("tab", { name: "Session settings" }).waitFor();
+  await page.locator('aside[data-container-sidebar][data-sidebar-side="left"]:visible [data-acp-sidebar-tab="list"]').waitFor();
 
   // 8. Bottom panel has only Events & Notices (no view-location menus).
   await page.keyboard.press("Control+j");

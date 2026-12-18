@@ -2047,6 +2047,10 @@ pub fn bib_library_registrations(
 /// ```
 /// Strictly read-only bibliography tools safe to expose to external ACP
 /// harnesses over the gateway's Research Information Layer `/mcp` endpoint.
+///
+/// Includes `literature_search`: it fans out to external databases (open
+/// world) but never writes to the library; results become library articles
+/// only through the `curate`-tier `literature_import`.
 pub fn bib_read_registrations(shared: Arc<BibShared>) -> Vec<ToolRegistration> {
     use agentik_core::tools::ToolRegistration as R;
     let file_storage = shared.file_storage.clone();
@@ -2069,12 +2073,15 @@ pub fn bib_read_registrations(shared: Arc<BibShared>) -> Vec<ToolRegistration> {
             bib: shared.bib.clone(),
             storage: file_storage.clone(),
         }),
+        R::from(crate::unified_tools::LiteratureSearchTool {
+            shared: shared.clone(),
+        }),
     ]
 }
 
-/// Bibliography curation and discovery tools for the MCP `curate` tier.
+/// Bibliography curation and import tools for the MCP `curate` tier.
 ///
-/// Includes external literature discovery/import (without browser page capture),
+/// Includes external literature import (without browser page capture),
 /// collection management, notes, full-text requests, soft-delete (`bib_delete`),
 /// and inline-only `bib_export` (disabling direct workspace VFS overwrites).
 ///
@@ -2084,9 +2091,6 @@ pub fn bib_curate_registrations(shared: Arc<BibShared>) -> Vec<ToolRegistration>
     use agentik_core::tools::ToolRegistration as R;
     let file_storage = shared.file_storage.clone();
     vec![
-        R::from(crate::unified_tools::LiteratureSearchTool {
-            shared: shared.clone(),
-        }),
         R::from(crate::unified_tools::LiteratureImportTool {
             shared: shared.clone(),
         }),

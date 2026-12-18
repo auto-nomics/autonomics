@@ -237,17 +237,17 @@ try {
   await tree.locator('[data-acp-workspace-open="ws-2"]').click();
   const repoPanel = page.locator('[data-testid="acp-workspace-panel"][data-workspace-kind="local"]');
   await repoPanel.waitFor();
-  const repoTable = repoPanel.locator('.wx-grid');
+  const repoTree = repoPanel.getByTestId('file-manager');
   // `.git` is listed but protected: right-clicking offers no context menu write controls.
-  const gitRow = repoTable.locator('[data-id=":/.git"]');
+  const gitRow = repoTree.locator('[data-file-row=".git"]');
   await gitRow.waitFor();
   await gitRow.click({ button: 'right' });
   await page.waitForTimeout(150);
-  assert.equal(await page.locator('.wx-menu .wx-value').getByText('Delete', { exact: true }).count(), 0);
+  assert.equal(await page.getByTestId('file-manager-context-menu').getByText('Delete', { exact: true }).count(), 0);
   // Writable files offer Delete and Rename in the context menu.
-  const readme = repoTable.locator('[data-id=":/README.md"]');
+  const readme = repoTree.locator('[data-file-row="README.md"]');
   await readme.click({ button: 'right' });
-  await page.locator('.wx-menu .wx-value').getByText('Delete', { exact: true }).waitFor();
+  await page.getByTestId('file-manager-context-menu').getByText('Delete', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
 
   // 3. The managed workspace: outputs are highlighted, the manifest and inputs are locked.
@@ -257,23 +257,23 @@ try {
   const panel = page.locator('[data-testid="acp-workspace-panel"][data-workspace-kind="managed"]');
   await panel.waitFor();
   const files = panel.locator('[data-testid="acp-workspace-files"]');
-  const filesTable = files.locator('.wx-grid');
+  const filesTree = files.getByTestId('file-manager');
   await panel.locator('[data-testid="acp-workspace-output"]').first().waitFor();
-  await filesTable.locator('[data-id=":/AUTONOMICS_MANIFEST.json"]').waitFor();
-  await filesTable.locator('[data-id=":/inputs"]').waitFor();
-  await filesTable.locator('[data-id=":/notes.txt"]').waitFor();
+  await filesTree.locator('[data-file-row="AUTONOMICS_MANIFEST.json"]').waitFor();
+  await filesTree.locator('[data-file-row="inputs"]').waitFor();
+  await filesTree.locator('[data-file-row="notes.txt"]').waitFor();
   // Protected manifest file only offers Download (no Delete/Rename).
-  await filesTable.locator('[data-id=":/AUTONOMICS_MANIFEST.json"]').click({ button: 'right' });
-  await page.locator('.wx-menu .wx-value').getByText('Download', { exact: true }).waitFor();
-  assert.equal(await page.locator('.wx-menu .wx-value').getByText('Delete', { exact: true }).count(), 0);
+  await filesTree.locator('[data-file-row="AUTONOMICS_MANIFEST.json"]').click({ button: 'right' });
+  await page.getByTestId('file-manager-context-menu').getByText('Download', { exact: true }).waitFor();
+  assert.equal(await page.getByTestId('file-manager-context-menu').getByText('Delete', { exact: true }).count(), 0);
   await page.keyboard.press('Escape');
 
-  // Clicking an output navigates SVAR into `outputs/` and selects `outputs/plot.png`.
+  // Clicking an output navigates the tree into `outputs/` and selects `outputs/plot.png`.
   await panel.locator('[data-testid="acp-workspace-output"]').click();
-  await filesTable.locator('[data-id=":/outputs/plot.png"]').waitFor();
+  await filesTree.locator('[data-file-row="outputs/plot.png"]').waitFor();
   // The breadcrumb leads back to the root of the workspace.
-  await files.locator('.wx-breadcrumbs').getByText('Workspace', { exact: true }).click();
-  await filesTable.locator('[data-id=":/notes.txt"]').waitFor();
+  await files.getByTestId('file-manager-breadcrumb').getByText('Workspace', { exact: true }).click();
+  await filesTree.locator('[data-file-row="notes.txt"]').waitFor();
 
   // 4. A new folder is created through the gateway.
   await files.getByRole('button', { name: 'New folder', exact: true }).click();
@@ -286,44 +286,55 @@ try {
   // The folder is created inside the directory being shown: the root here.
   assert.deepEqual(mkdir?.body, { path: 'run-1' });
 
-  // 5. Delete via SVAR context menu asks first, then goes through the gateway.
-  await filesTable.locator('[data-id=":/notes.txt"]').click({ button: 'right' });
-  await page.locator('.wx-menu .wx-value').getByText('Delete', { exact: true }).click();
-  const svarModal = page.locator('.wx-modal');
-  await svarModal.waitFor();
-  await svarModal.getByRole('button', { name: 'OK', exact: true }).click();
+  // 5. Delete via the context menu asks first, then goes through the gateway.
+  await filesTree.locator('[data-file-row="notes.txt"]').click({ button: 'right' });
+  await page.getByTestId('file-manager-context-menu').getByText('Delete', { exact: true }).click();
+  const deleteDialog = page.getByTestId('file-manager-dialog');
+  await deleteDialog.waitFor();
+  await deleteDialog.getByRole('button', { name: 'Delete', exact: true }).click();
   for (let n = 0; n < 100 && !calls.some((call) => call.method === 'DELETE' && call.pathParam); n++) await page.waitForTimeout(50);
   const remove = calls.find((call) => call.method === 'DELETE' && call.pathParam);
   assert.deepEqual({ path: remove?.pathParam, recursive: remove?.recursive }, { path: 'notes.txt', recursive: 'false' });
-  for (let n = 0; n < 100 && (await filesTable.locator('[data-id=":/notes.txt"]').count()) > 0; n++) await page.waitForTimeout(50);
-  assert.equal(await filesTable.locator('[data-id=":/notes.txt"]').count(), 0, 'the listing follows the delete');
+  for (let n = 0; n < 100 && (await filesTree.locator('[data-file-row="notes.txt"]').count()) > 0; n++) await page.waitForTimeout(50);
+  assert.equal(await filesTree.locator('[data-file-row="notes.txt"]').count(), 0, 'the listing follows the delete');
 
-  // Rename via SVAR context menu takes a path, so it moves as well as renames.
-  await filesTable.locator('[data-id=":/work"]').click({ button: 'right' });
-  await page.locator('.wx-menu .wx-value').getByText('Rename', { exact: true }).click();
-  await svarModal.waitFor();
-  await svarModal.locator('input').fill('scratch');
-  await svarModal.getByRole('button', { name: 'OK', exact: true }).click();
+  // Rename takes a path, so it moves as well as renames.
+  await filesTree.locator('[data-file-row="work"]').click({ button: 'right' });
+  await page.getByTestId('file-manager-context-menu').getByText('Rename', { exact: true }).click();
+  const renameDialog = page.getByTestId('file-manager-dialog');
+  await renameDialog.waitFor();
+  await renameDialog.locator('input').fill('scratch');
+  await renameDialog.getByRole('button', { name: 'OK', exact: true }).click();
   for (let n = 0; n < 100 && !calls.some((call) => call.path === '/acp/workspaces/ws-1/files/rename'); n++) await page.waitForTimeout(50);
   assert.deepEqual(calls.find((call) => call.path === '/acp/workspaces/ws-1/files/rename')?.body, { from: 'work', to: 'scratch', overwrite: false });
 
-  // 5b. Expanding opens the full multi-pane SVAR File Manager dialog.
+  // 5b. Expanding opens the full File Manager dialog.
   await files.getByTestId('acp-workspace-files-expand').click();
   const fullModal = page.getByTestId('acp-workspace-files-modal');
   await fullModal.waitFor();
-  await fullModal.locator('.wx-grid [data-id=":/scratch"]').waitFor();
+  await fullModal.locator('[data-file-row="scratch"]').waitFor();
   await fullModal.locator('[data-slot="dialog-close"]').click();
   await fullModal.waitFor({ state: 'detached' });
 
-  // 6. The session's inspector carries the same workspace. It opens from the Sessions tab.
+  // 6. The session's inspector carries the same workspace. It opens from the
+  //    Sessions tab; session settings dock in the right-hand sidebar.
   await backToList();
   await page.locator('[data-acp-sidebar-tab="list"]:visible').click();
   await page.locator('#acp-sidebar-list:visible [data-acp-session-row="s1"]').click();
-  // Opening the session keeps the sidebar open.
-  const overviewTab = page.locator('[data-acp-sidebar-tab="overview"]:visible');
-  if (await overviewTab.count() === 0) await rail.getByRole('button', { name: 'External ACP', exact: true }).click();
-  await overviewTab.click();
-  const sessionPanel = page.locator('[data-testid="acp-workspace-panel"][data-workspace-kind="managed"]:visible');
+  // Opening the session keeps the navigation sidebar open; the settings
+  // inspector is docked on the right (reopen it from the status row if needed).
+  const settingsSidebar = page.locator('aside[data-container-sidebar][data-sidebar-side="right"]:visible');
+  if (await settingsSidebar.count() === 0) {
+    await page.locator('[data-acp-session="s1"]').getByRole('button', { name: 'Toggle session settings' }).click();
+  }
+  // The workspace file browser is its own tab; settings stay the default.
+  assert.equal(
+    await settingsSidebar.locator('[role="tabpanel"]:visible [data-testid="acp-workspace-panel"]').count(),
+    0,
+    'workspace panel is not inlined in the settings tab',
+  );
+  await settingsSidebar.getByRole('tab', { name: 'Workspace files' }).click();
+  const sessionPanel = settingsSidebar.locator('[role="tabpanel"]:visible [data-testid="acp-workspace-panel"][data-workspace-kind="managed"]');
   await sessionPanel.waitFor();
   // Under a session the panel is compact: it offers no mount form of its own.
   assert.equal(await sessionPanel.getByTestId('acp-workspace-mount-form').count(), 0);
@@ -372,7 +383,7 @@ try {
   await tree.locator('[data-acp-workspace-row="ws-new"]').waitFor();
 
   // 9. Registering a local folder: typing in the path input offers live shadcn
-  //    select-style autocompletion (Tab drills down, click selects), and the SVAR
+  //    select-style autocompletion (Tab drills down, click selects), and the
   //    folder browser also fills the dialog and names the workspace.
   await backToList();
   await page.getByTestId('acp-register-local-workspace').locator('visible=true').click();
@@ -394,21 +405,21 @@ try {
   assert.equal(await pathCombo.inputValue(), '/home/me/projects/analysis');
   assert.equal(await localDialog.getByRole('textbox', { name: 'Name' }).inputValue(), 'analysis');
 
-  // Clear inputs before exercising the full SVAR folder browser.
+  // Clear inputs before exercising the full folder browser.
   await pathCombo.fill('');
   await localDialog.getByRole('textbox', { name: 'Name' }).fill('');
   await localDialog.getByTestId('acp-workspace-browse').click();
   const picker = page.getByTestId('acp-folder-picker');
-  const pickerTable = picker.locator('.wx-grid');
-  await pickerTable.locator('[data-id=":/home/me/projects"]').waitFor();
-  assert.equal(await pickerTable.locator('[data-id=":/home/me/.config"]').count(), 0, 'dotfolders are hidden by default');
+  const pickerTree = picker.getByTestId('file-manager');
+  await pickerTree.locator('[data-file-row="home/me/projects"]').waitFor();
+  assert.equal(await pickerTree.locator('[data-file-row="home/me/.config"]').count(), 0, 'dotfolders are hidden by default');
   // A folder this process cannot open is listed, but clicking it does not select or enter it.
-  await pickerTable.locator('[data-id=":/home/me/locked"]').click();
+  await pickerTree.locator('[data-file-row="home/me/locked"]').click();
   assert.equal(await picker.getByTestId('acp-folder-picker-current').textContent(), '/home/me');
-  await pickerTable.locator('[data-id=":/home/me/projects"]').dblclick();
-  await pickerTable.locator('[data-id=":/home/me/projects/analysis"]').waitFor();
+  await pickerTree.locator('[data-file-row="home/me/projects"]').dblclick();
+  await pickerTree.locator('[data-file-row="home/me/projects/analysis"]').waitFor();
   assert.ok(calls.some((call) => call.path === '/acp/host-directories' && call.dir === '/home/me/projects'), 'the gateway listed the opened folder');
-  await pickerTable.locator('[data-id=":/home/me/projects/papers"]').click();
+  await pickerTree.locator('[data-file-row="home/me/projects/papers"]').click();
   assert.equal(await picker.getByTestId('acp-folder-picker-current').textContent(), '/home/me/projects/papers');
   await picker.getByTestId('acp-folder-picker-select').click();
   await picker.waitFor({ state: 'detached' }).catch(() => {});

@@ -29,7 +29,16 @@ pub use error::{AcpError, Result};
 pub use manager::{AcpManager, McpEndpointConfig, TrackedTurn};
 pub use storage::AcpStorage;
 pub use types::*;
-pub use workspace::git::{GitChangedFile, GitDiffSummary, GitInfo};
+pub use workspace::git::{
+    GitChangedFile, GitCommitStats, GitDiffSide, GitDiffSummary, GitHistory, GitHistoryCommit,
+    GitHistoryRef, GitInfo,
+};
+pub use workspace::git_ops::{
+    ChangeAction, CheckoutInput, CommitAfter, CommitInput, CreateBranchInput, CreateTagInput,
+    DeleteRefInput,
+    FetchInput, GitBranch, GitCommitDetail, GitCommitFile, GitRefs, GitRemote, GitStashEntry,
+    GitTag, GitTagsMode, ProgressAction, PullInput, PushInput, StashInput,
+};
 pub use workspace::{
     CreateWorkspaceInput, CreateWorktreeInput, DataPoolMountInfo, DataPoolMountStatus,
     DeleteWorkspaceOptions, MountAccess, MountSource, ProducedOutput, UpdateWorkspaceInput,

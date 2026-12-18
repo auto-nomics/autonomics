@@ -1,10 +1,10 @@
 # File Manager
 
-Standalone, adapter-driven file manager built on SVAR React File Manager. It has
-no dependency on ACP or any gateway endpoint: supply a `FileManagerSource` and
-it renders the full browser (tree, table/cards/split views, search, context
-menus, drag-and-drop upload, details pane, offline icons, light/dark themes and
-zh/en locales).
+Adapter-driven, Orca-style file manager. It has no dependency on ACP, SVAR, or
+any gateway endpoint: supply a `FileManagerSource` and it renders a lazy
+directory cache as a single flattened, virtualized tree with inline folders,
+natural sorting, keyboard navigation, search, drag-and-drop upload, context
+menus, protected-path checks, and Chinese/English labels.
 
 ```tsx
 import { useMemo } from "react";
@@ -49,16 +49,17 @@ interface FileManagerEntry {
   isDir: boolean;
   size?: number;       // bytes
   modifiedAt?: number; // unix seconds
-  writable?: boolean;  // false => protected (locked icon, no rename/delete/upload)
-  readable?: boolean;  // false => unreadable folder (locked, cannot be entered)
-  children?: number;   // folder child count shown in the details pane
+  writable?: boolean;  // false => protected (no rename/delete/upload inside)
+  readable?: boolean;  // false => unreadable (cannot be selected or opened)
+  children?: number;   // folder child count, when the backend reports it
 }
 ```
 
 Omit mutation methods from `FileManagerSource` for a read-only browser (you can
-still pass `readOnly` to hide all write affordances). Changing `resetKey`
-performs a full reload from the root to `initialPath`; bump `reloadKey` to
-refresh the current directory after external changes.
+also pass `readOnly` to hide all write affordances). Changing `resetKey`
+performs a full reload from the root down to `initialPath`; bump `reloadKey` to
+refresh every loaded directory after external changes. `requestedPath` expands
+the ancestors, selects the target, and calls `onRequestedHandled`.
 
 ## Imperative actions
 
@@ -75,11 +76,10 @@ refresh the current directory after external changes.
 />
 ```
 
-## Extras
+## Layout modes
 
-- `compact` renders the narrow-sidebar variant (hides tree/details/toolbar extras).
-- `portalRoot` mounts SVAR popups inside the shell; defaults to `!compact` and is
-  needed when the manager lives inside a focus-trapped dialog.
-- `FileManagerShell` / `fileManagerIcon` / `useIsDarkTheme` are exported for
-  custom layouts that need the same theme, locale and offline icons.
-- `onDeleted(paths)` reports root-relative paths removed by a delete.
+- Default: toolbar (search, collapse, refresh, new folder, upload), breadcrumb
+  bar, column header, and the virtualized tree.
+- `compact`: hides the toolbar and breadcrumb for narrow inspector/sidebar
+  hosts that provide their own header (context menus, selection, search and
+  mutations still work).

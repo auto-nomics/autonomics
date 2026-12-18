@@ -42,6 +42,7 @@ pub(super) fn routes() -> Router<GatewayState> {
         .route("/acp/workspaces/{id}/outputs", get(list_outputs))
         .route("/acp/workspaces/{id}/git", get(get_git))
         .route("/acp/workspaces/{id}/git/diff", get(get_git_diff))
+        .route("/acp/workspaces/{id}/git/history", get(get_git_history))
         .route(
             "/acp/workspaces/{id}/files",
             get(list_files).delete(delete_file),
@@ -399,6 +400,9 @@ pub(crate) struct DiffQuery {
     /// One file's diff instead of the list of changed files.
     #[serde(default)]
     pub path: Option<String>,
+    /// Which two versions of the file to compare; `all` when missing.
+    #[serde(default)]
+    pub side: Option<acp::GitDiffSide>,
 }
 
 /// The changed files of a working tree, or one file's unified diff.
@@ -418,6 +422,7 @@ pub(crate) struct GitDiffResponse {
     params(
         ("id" = String, Path, description = "Workspace ID"),
         ("path" = Option<String>, Query, description = "One file's unified diff"),
+        ("side" = Option<acp::GitDiffSide>, Query, description = "Which two versions of the file to compare"),
     ),
     responses((status = 200, body = Option<GitDiffResponse>))
 )]
@@ -437,11 +442,44 @@ pub(crate) async fn get_git_diff(
     };
     let diff = match path_of(&query.path) {
         path if path.is_empty() => None,
-        path => acp::workspace::git::git_file_diff(root, &path)
+        path => {
+            acp::workspace::git::git_file_diff(root, &path, query.side.unwrap_or(acp::GitDiffSide::All))
+        }
             .await
             .map_err(acp_err)?,
     };
     Ok(Json(Some(GitDiffResponse { summary, diff })))
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct HistoryQuery {
+    /// How many commits to return, clamped by the backend.
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/acp/workspaces/{id}/git/history",
+    tag = "acp",
+    params(
+        ("id" = String, Path, description = "Workspace ID"),
+        ("limit" = Option<usize>, Query, description = "Maximum number of commits"),
+    ),
+    responses((status = 200, body = Option<acp::GitHistory>))
+)]
+pub(crate) async fn get_git_history(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+    Query(query): Query<HistoryQuery>,
+) -> GatewayResult<Json<Option<acp::GitHistory>>> {
+    let workspace = state.acp.workspaces().get(&id).await.map_err(acp_err)?;
+    let root = std::path::Path::new(&workspace.root_path);
+    Ok(Json(
+        acp::workspace::git::git_history(root, query.limit)
+            .await
+            .map_err(acp_err)?,
+    ))
 }
 
 #[utoipa::path(

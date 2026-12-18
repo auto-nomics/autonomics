@@ -474,9 +474,10 @@ try {
     true,
   );
 
-  // 4. Verify the ACP session reuses the shared agent transcript + composer + inspector:
-  //    decision gate, work container with the tool diff, composer model pill,
-  //    and the sidebar inspector tab (overview, shared AgentPlan, settings, view toggles).
+  // 4. Verify the ACP session reuses the shared agent transcript + composer:
+  //    decision gate, work container with the tool diff, composer model pill.
+  //    The session inspector (overview, shared AgentPlan, settings, view
+  //    toggles) docks in the right-hand settings sidebar.
   const sessionView = page.locator('[data-acp-session="sess-1"]');
   // The gate's heading is the request's own title; `Permission approval required` is only its aria-label.
   await sessionView.locator('[data-acp-permission-gate="perm-1"]').waitFor();
@@ -487,9 +488,11 @@ try {
   await sessionView.locator('[data-slot="work-trigger"]').first().click();
   await sessionView.getByText('alpha <- 0.01').waitFor();
 
-  // Open the session's own collapsible sidebar, then switch to Session settings to mount AcpInspector.
-  await sessionView.getByRole('button', { name: 'Toggle side bar' }).click();
-  const visibleSidebar = page.locator('aside[data-container-sidebar]:visible').first();
+  // Open the session's own collapsible navigation sidebar; the settings
+  // inspector moved to the right sidebar, docked by default on wide panes.
+  const navToggle = sessionView.getByRole('button', { name: 'Toggle side bar' });
+  if ((await navToggle.getAttribute('aria-pressed')) !== 'true') await navToggle.click();
+  const visibleSidebar = page.locator('aside[data-container-sidebar][data-sidebar-side="left"]:visible').first();
   // The sidebar only lists sessions; harnesses are launched from the "+" picker.
   assert.equal(
     await visibleSidebar.locator('[role="list"][aria-label="Configured harnesses"]').count(),
@@ -497,11 +500,18 @@ try {
     'no harness list in the sidebar',
   );
   assert.equal(await visibleSidebar.locator('[data-acp-sidebar-tab="harnesses"]').count(), 0);
-  await visibleSidebar.getByRole('tab', { name: 'Session settings' }).click();
-  const inspector = visibleSidebar.locator('#acp-sidebar-overview');
-  await inspector.getByText('0 / 1 completed').waitFor();
-  await inspector.getByText('Run differential expression script').waitFor();
-  await inspector.getByText('Collapse thinking').waitFor();
+  assert.equal(await visibleSidebar.locator('[data-acp-sidebar-tab="overview"]').count(), 0, 'session settings moved to the right sidebar');
+  const settingsSidebar = page.locator('aside[data-container-sidebar][data-sidebar-side="right"]:visible');
+  await settingsSidebar.getByRole('tab', { name: 'Session settings' }).waitFor();
+  await settingsSidebar.getByText('0 / 1 completed').waitFor();
+  await settingsSidebar.getByText('Run differential expression script').waitFor();
+  await settingsSidebar.getByText('Collapse thinking').waitFor();
+  // The status-row toggle collapses and restores the settings sidebar.
+  const settingsToggle = sessionView.getByRole('button', { name: 'Toggle session settings' });
+  await settingsToggle.click();
+  await settingsSidebar.waitFor({ state: 'detached' });
+  await settingsToggle.click();
+  await settingsSidebar.waitFor({ state: 'visible' });
 
   await sessionView.getByRole('button', { name: 'Switch model' }).click();
   await page.locator('[data-model-option="acp:Claude Opus"]').click();

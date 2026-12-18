@@ -15,6 +15,7 @@ export { AcpHarnessesView } from "./acp-harnesses-view";
 export { AcpMcpPanel } from "./acp-mcp-panel";
 export { AcpSkillsPanel } from "./acp-skills-panel";
 export { AcpSessionBody, AcpSessionTabIcon, AcpSessionView } from "./acp-session-view";
+export { AcpSettingsSidebar } from "./acp-settings-sidebar";
 export { acpAgentStatus } from "./acp-transcript";
 export { AcpUsageSettings } from "./acp-usage-settings";
 export { AcpUsageStatusSegment } from "./acp-usage-status-segment";

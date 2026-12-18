@@ -115,6 +115,7 @@ const stats = {
   agentMessages: [],
   acpCommandProbes: 0,
   acpPrompts: [],
+  acpRenames: [],
 };
 
 const mock = http.createServer((req, res) => {
@@ -176,6 +177,17 @@ const mock = http.createServer((req, res) => {
     });
   }
   if (path === '/api/v1/acp/sessions') return json({ sessions: [acpSession] });
+  if (path === '/api/v1/acp/sessions/sess-1' && req.method === 'PATCH') {
+    let body = '';
+    req.on('data', (chunk) => { body += chunk; });
+    req.on('end', () => {
+      const patch = JSON.parse(body || '{}');
+      stats.acpRenames.push(patch);
+      if (typeof patch.title === 'string') acpSession.title = patch.title.trim();
+      json(acpSession);
+    });
+    return;
+  }
   if (path === '/api/v1/acp/sessions/sess-1') return json(acpSession);
   if (path === '/api/v1/acp/sessions/sess-1/commands') {
     if (url.searchParams.get('probe') === 'true') stats.acpCommandProbes += 1;
@@ -329,6 +341,17 @@ try {
   );
   assert.equal(stats.acpPrompts.length, 3);
   assert.equal(stats.acpPrompts[2].text, '$codex-skill 检查公式');
+
+  // `/rename <title>` is a local ACP session command: PATCH the title and do
+  // not forward the command text to the external harness as a prompt.
+  await acpComposer.fill('/rename Renamed ACP chat');
+  await page.keyboard.press('Control+Enter');
+  await page.waitForFunction(
+    () => document.querySelector('[data-acp-session="sess-1"] [data-composer-input]')?.getAttribute('data-composer-value') === '',
+  );
+  assert.deepEqual(stats.acpRenames, [{ title: 'Renamed ACP chat' }]);
+  assert.equal(stats.acpPrompts.length, 3, '/rename must not be sent to the harness');
+  await acpPane.getByText('Renamed ACP chat', { exact: true }).first().waitFor({ state: 'visible' });
 
   assert.deepEqual(errors, []);
   console.log('composer-slash-commands: all assertions passed');

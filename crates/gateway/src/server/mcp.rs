@@ -7,12 +7,13 @@
 //! read vs. write/destructive permission prompts:
 //!
 //! - **`read_only` (default)**: Read-only Wiki & Bibliography queries plus
-//!   append-only `wiki_attach_artifact`.
+//!   append-only `wiki_attach_artifact`. `literature_search` also sits here:
+//!   it reaches external databases but never writes to the library.
 //! - **`curate`**: Adds reversible/versioned Wiki curation (`wiki_create`,
 //!   `wiki_update`, `wiki_edit`, `wiki_patch`, `wiki_delete`/`wiki_restore`,
 //!   `wiki_restore_version`, 2D canvas cell/edge/layout tools, image/demo/
-//!   excalidraw attachments) and Bibliography discovery/curation
-//!   (`literature_search`, `literature_import`, `literature_import_manual`,
+//!   excalidraw attachments) and Bibliography curation
+//!   (`literature_import`, `literature_import_manual`,
 //!   collections without `erase`, notes, full-text requests, soft-delete
 //!   `bib_delete`, and inline-only `bib_export`).
 //! - **`full`**: Adds irreversible cleanup (`wiki_detach`, `wiki_purge`,
@@ -579,7 +580,7 @@ fn annotations_for_tool(name: &str, tier: McpTier) -> McpToolAnnotations {
         "wiki_write_cell" => McpToolAnnotations::new(false, true, false, false),
         // Wiki destructive
         "wiki_detach" | "wiki_purge" => McpToolAnnotations::new(false, true, true, false),
-        // Bibliography curation & discovery
+        // Bibliography read tier: external lookup, no library writes.
         "literature_search" => McpToolAnnotations::new(true, false, true, true),
         "literature_import" => McpToolAnnotations::new(false, false, true, true),
         "literature_import_manual"
@@ -632,7 +633,9 @@ fn instructions_for_policy(policy: EffectiveMcpPolicy) -> String {
         return "Autonomics Research Information Layer MCP server (read-only mode). \
                 Use wiki_* tools to search and read curated Wiki entries/canvases, \
                 bib_* tools to search local literature and resolve citekeys, \
-                and wiki_attach_artifact to register generated figures, tables, \
+                literature_search to query external databases (PubMed, OpenAlex, \
+                arXiv, Crossref, Semantic Scholar; results are not saved to the \
+                library), and wiki_attach_artifact to register generated figures, tables, \
                 or scripts back into a Wiki entry. \
                 Local PDFs are text-extracted automatically: bib_search_library and \
                 bib_get_article return the host file paths (`pdf_path`, \

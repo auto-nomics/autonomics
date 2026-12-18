@@ -1,4 +1,4 @@
-// Workspace file manager powered by SVAR React File Manager (`@svar-ui/react-filemanager`).
+// Workspace file manager powered by the reusable Orca-style file manager.
 // Renders compactly inside the ACP inspector and expands on demand into a full
 // multi-pane file manager dialog (folder tree, Cards / Table / Split views,
 // search, drag-and-drop upload, context menus, info panel, and inline preview).
@@ -72,7 +72,7 @@ function makeWorkspaceSource(workspaceId: string): FileManagerSource {
   };
 }
 
-/** Workspace file manager: reusable SVAR component wired to the workspace gateway API. */
+/** Workspace file manager: reusable tree component wired to the workspace gateway API. */
 function WorkspaceSvarView(props: {
   workspaceId: string;
   dir: string;
@@ -291,7 +291,7 @@ export function AcpWorkspaceFiles(props: {
         </Button>
       </div>
 
-      {/* Embedded SVAR File Manager in the workspace inspector */}
+      {/* Embedded file manager in the workspace inspector */}
       {!expanded && (
         <div className="h-[22rem] overflow-hidden rounded-md border bg-background">
           <WorkspaceSvarView
@@ -327,7 +327,7 @@ export function AcpWorkspaceFiles(props: {
         />
       )}
 
-      {/* Full-size File Manager modal powered by SVAR React File Manager */}
+      {/* Full-size File Manager modal */}
       <Dialog
         open={expanded}
         onOpenChange={(open) => {

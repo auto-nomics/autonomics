@@ -30,15 +30,12 @@ import {
 } from "@/features/datalake/datalake-api";
 import { AcpHostPathInput } from "./acp-host-path-input";
 import { AcpWorkspaceFiles } from "./acp-workspace-files";
+import { AcpWorkspaceGit } from "./acp-workspace-git";
 import {
   cleanAcpWorkspace,
   deleteAcpWorkspace,
-  fetchAcpWorkspaceDiff,
-  fetchAcpWorkspaceGit,
   fetchAcpWorkspaceOutputs,
   updateAcpWorkspace,
-  type AcpGitDiff,
-  type AcpGitInfo,
   type AcpProducedOutput,
 } from "./acp-workspace-api";
 
@@ -50,6 +47,8 @@ export function AcpWorkspacePanel(props: {
   compact?: boolean;
   /** Changes whenever the workspace's files may have changed. */
   reloadKey?: unknown;
+  /** Show the Git changes inline (the right sidebar shows it in its own tab). */
+  includeGit?: boolean;
   onNewSession?: (workspaceId: string) => void;
   onNewWorktree?: (workspaceId: string) => void;
 }) {
@@ -59,10 +58,7 @@ export function AcpWorkspacePanel(props: {
   const [dir, setDir] = useState("");
   const [requestedPath, setRequestedPath] = useState<string | null>(null);
   const [outputs, setOutputs] = useState<AcpProducedOutput[] | null>(null);
-  const [git, setGit] = useState<AcpGitInfo | null>(null);
-  const [diff, setDiff] = useState<AcpGitDiff | null>(null);
-  const [diffPath, setDiffPath] = useState<string | null>(null);
-  const [diffText, setDiffText] = useState<string | null>(null);
+  const [hasGit, setHasGit] = useState<boolean | null>(null);
   const [addingMount, setAddingMount] = useState(false);
   const [mountForm, setMountForm] = useState({ path: "", alias: "", access: "read_only" as AcpMountAccess, link_skills: false, description: "" });
   const [deleting, setDeleting] = useState<{ delete_files: boolean; force: boolean; delete_branch: boolean } | null>(null);
@@ -126,38 +122,6 @@ export function AcpWorkspacePanel(props: {
     };
   }, [workspace.id, workspace.kind, props.reloadKey]);
 
-  useEffect(() => {
-    let active = true;
-    void fetchAcpWorkspaceGit(workspace.id)
-      .then(async (info) => {
-        if (!active) return;
-        setGit(info);
-        // The changed-file list is read with the branch: a repository with
-        // no changes is still shown, with an empty list.
-        setDiff(info ? await fetchAcpWorkspaceDiff(workspace.id) : null);
-      })
-      .catch(() => {
-        if (active) {
-          setGit(null);
-          setDiff(null);
-        }
-      });
-    return () => {
-      active = false;
-    };
-  }, [workspace.id, workspace.kind, props.reloadKey]);
-
-  const openDiff = async (path: string) => {
-    setDiffPath(path);
-    setDiffText(null);
-    try {
-      const result = await fetchAcpWorkspaceDiff(workspace.id, path);
-      setDiffText(result?.diff ?? null);
-    } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : String(cause));
-    }
-  };
-
   const readOnly = (mount: AcpWorkspace["mounts"][number]) => (mount.access ?? "read_only") === "read_only";
 
   return (
@@ -209,7 +173,7 @@ export function AcpWorkspacePanel(props: {
               </Button>
             )}
             {props.onNewWorktree && (
-              <Button size="xs" variant="secondary" disabled={busy || !git} title={!git ? t("workspace.worktreeNeedsGit") : undefined} onClick={() => props.onNewWorktree?.(workspace.id)}>
+              <Button size="xs" variant="secondary" disabled={busy || !hasGit} title={!hasGit ? t("workspace.worktreeNeedsGit") : undefined} onClick={() => props.onNewWorktree?.(workspace.id)}>
                 <GitFork className="size-3" />{t("workspace.newWorktree")}
               </Button>
             )}
@@ -506,51 +470,8 @@ export function AcpWorkspacePanel(props: {
         </section>
       )}
 
-      {git && (
-        <section data-testid="acp-workspace-git">
-          <InspectorHeading>{t("workspace.changes")}</InspectorHeading>
-          <Card size="sm" className="gap-0 py-0">
-            <CardContent className="space-y-1.5 p-2.5 text-xs">
-              <div className="flex items-center gap-1.5 text-muted-foreground">
-                <Badge variant="outline" className="px-1 py-0 text-[9px]">{git.branch ?? t("workspace.detached")}</Badge>
-                <span className="font-mono">{git.head_short}</span>
-                {git.ahead != null && git.ahead > 0 && <span>↑{git.ahead}</span>}
-                {git.behind != null && git.behind > 0 && <span>↓{git.behind}</span>}
-                <span className="ml-auto">{t("workspace.dirtyCount", { count: git.dirty_count })}</span>
-              </div>
-              {!diff || diff.files.length === 0 ? (
-                <p className="text-[11px] text-muted-foreground">{t("workspace.noChanges")}</p>
-              ) : (
-                <ul className="space-y-0.5">
-                  {diff.files.map((file) => (
-                    <li key={file.path}>
-                      <button
-                        type="button"
-                        className={cn("flex w-full items-center gap-1.5 rounded-sm px-1 py-0.5 text-left hover:bg-accent", diffPath === file.path && "bg-accent")}
-                        onClick={() => void openDiff(file.path)}
-                      >
-                        <Badge variant="outline" className="shrink-0 px-1 py-0 text-[9px]">{t(`workspace.fileStatus.${file.status}`, { defaultValue: file.status })}</Badge>
-                        <span className="min-w-0 flex-1 truncate font-mono">{file.path}</span>
-                        {file.additions != null && <span className="shrink-0 text-[10px] text-emerald-600 tabular-nums">+{file.additions}</span>}
-                        {file.deletions != null && <span className="shrink-0 text-[10px] text-red-600 tabular-nums">-{file.deletions}</span>}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {diffPath && (
-                <div className="rounded-md border">
-                  <div className="border-b px-2 py-1 font-mono text-[11px]">{diffPath}</div>
-                  {diffText === null ? (
-                    <p className="p-2 text-[11px] text-muted-foreground">{t("workspace.noDiff")}</p>
-                  ) : (
-                    <pre className="max-h-64 overflow-auto p-2 font-mono text-[10px]">{diffText}</pre>
-                  )}
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        </section>
+      {props.includeGit !== false && (
+        <AcpWorkspaceGit workspaceId={workspace.id} reloadKey={props.reloadKey} onGitChange={setHasGit} />
       )}
 
       <Dialog open={deleting !== null} onOpenChange={(open) => { if (!open) setDeleting(null); }}>

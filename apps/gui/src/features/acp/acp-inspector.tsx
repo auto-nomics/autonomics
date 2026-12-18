@@ -1,6 +1,6 @@
-// ACP session inspector: the second column of the External ACP sidebar, laid
-// out after `AgentInspector` (overview card, plan, view toggles, actions) and
-// built from the same agent components.
+// ACP session inspector: overview, plan, session settings, MCP servers,
+// view toggles and actions. Shared by the left workspace inspector and the
+// right session-settings sidebar, built from the same agent components.
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { RefreshCw, Server, Square, Terminal } from "lucide-react";
@@ -159,6 +159,8 @@ export function AcpInspector(props: {
   workspaceId?: string | null;
   onNewSession?: (workspaceId: string) => void;
   onNewWorktree?: (workspaceId: string) => void;
+  /** The right settings sidebar splits the workspace file browser into its own tab. */
+  includeWorkspacePanel?: boolean;
 }) {
   const { t } = useTranslation(["acp", "agent"]);
   const { sessionId, workspaceId } = props;
@@ -295,7 +297,7 @@ export function AcpInspector(props: {
           </Card>
         </section>
 
-        {sessionWorkspace && (
+        {props.includeWorkspacePanel !== false && sessionWorkspace && (
           <section>
             <InspectorHeading>{t("workspace.title")}</InspectorHeading>
             <AcpWorkspacePanel compact workspace={sessionWorkspace} reloadKey={sessionFilesKey} />
@@ -358,6 +360,7 @@ export function AcpInspector(props: {
               <SettingRow label={t("newSessionDialog.attachMcp")}>
                 <Switch
                   size="sm"
+                  aria-label={t("newSessionDialog.attachMcp")}
                   checked={detail.attach_mcp}
                   disabled={busy}
                   onCheckedChange={(checked) => void run(() => updateAcpSession(detail.id, { attach_mcp: Boolean(checked) }))}

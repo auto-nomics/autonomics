@@ -17,6 +17,7 @@
 //! asking are stored on the session row.
 
 pub mod git;
+pub mod git_ops;
 mod outputs;
 
 use std::collections::{BTreeMap, HashSet};
