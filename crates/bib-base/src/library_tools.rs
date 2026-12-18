@@ -3619,8 +3619,10 @@ mod host_paths_tests {
             .find(|r| r["article_id"] == serde_json::json!(article.id))
             .expect("hit");
         assert!(hit["pdf_path"].as_str().is_some());
-        assert!(hit["extracted_text_path"]
-            .as_str()
-            .is_some_and(|p| p.ends_with("extracted/fulltext.md")));
+        assert!(
+            hit["extracted_text_path"]
+                .as_str()
+                .is_some_and(|p| p.ends_with("extracted/fulltext.md"))
+        );
     }
 }

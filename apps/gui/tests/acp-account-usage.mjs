@@ -284,7 +284,8 @@ try {
   const trigger = page.getByTestId('acp-usage-trigger');
   await trigger.waitFor();
 
-  // 1. Chips: the three accounts with a reading, shortest window, tone by usage.
+  // 1. Chips: every tracked account with a reading (not capped at three),
+  //    shortest window, tone by usage.
   const claudeChip = page.getByTestId('acp-usage-chip-claude');
   const codexChip = page.getByTestId('acp-usage-chip-codex');
   const geminiChip = page.getByTestId('acp-usage-chip-gemini');
@@ -298,7 +299,10 @@ try {
   assert.equal(await claudeChip.getByTestId('acp-usage-chip-claude-warn').count(), 0);
   assert.match(await geminiChip.innerText(), /75%/);
   assert.equal(await geminiChip.getAttribute('data-tone'), 'warn');
-  assert.equal(await page.getByTestId('acp-usage-chip-deepseek').count(), 0, 'only three chips when none is pinned');
+  // A fourth account with a reading is shown too, even when none is pinned.
+  const deepseekChip = page.getByTestId('acp-usage-chip-deepseek');
+  await deepseekChip.waitFor();
+  assert.match(await deepseekChip.innerText(), /\$12\.40/);
 
   // 2. The popover shows every window, its countdown, the stale note and the accounts not available.
   await trigger.click();

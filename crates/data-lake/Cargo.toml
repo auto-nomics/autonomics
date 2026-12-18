@@ -1,0 +1,25 @@
+[package]
+name = "data-lake"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Lightweight cross-machine research data lake: locations, logical assets, replicas, search, lineage, and SSH/rsync operations."
+
+[dependencies]
+turso.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs", "macros", "rt-multi-thread"] }
+uuid = { workspace = true, features = ["v4", "serde"] }
+sha2.workspace = true
+tracing.workspace = true
+jieba-rs = "=0.11.0"
+tempfile = "3"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

@@ -1,0 +1,203 @@
+{
+  "title": "数据湖",
+  "sidebar": {
+    "allAssets": "全部资产",
+    "namespaces": "命名空间",
+    "warehouses": "数据仓库",
+    "locations": "存储节点",
+    "recycleBin": "回收站",
+    "refresh": "刷新",
+    "addLocation": "添加存储节点",
+    "addNamespace": "新建命名空间",
+    "addWarehouse": "新建仓库",
+    "probe": "检测连通性",
+    "online": "在线",
+    "offline": "未连接",
+    "emptyNamespaces": "暂无命名空间",
+    "moreStorage": "更多存储操作"
+  },
+  "toolbar": {
+    "searchPlaceholder": "搜索标题、文件名、CSV 列名、标签…",
+    "clearSearch": "清空搜索",
+    "allZones": "全部网络区域",
+    "register": "注册资产",
+    "clearFilters": "清除筛选",
+    "filterWiki": "Wiki 关联",
+    "filterTrash": "仅看回收站"
+  },
+  "list": {
+    "searching": "搜索中…",
+    "count": "{{count}} 项资产",
+    "deleted": "已删除",
+    "replicasCount": "{{count}} 副本"
+  },
+  "empty": {
+    "noAssetsTitle": "还没有数据资产",
+    "noAssetsDescription": "将本机或远程服务器上的数据文件与目录注册到数据湖，即可统一检索、追踪版本与多机副本。",
+    "registerFirst": "注册第一个资产",
+    "addNode": "添加远程节点",
+    "noMatchTitle": "没有匹配的资产",
+    "noMatchDescription": "尝试调整搜索关键词，或清除当前的命名空间与节点筛选条件。",
+    "trashEmptyTitle": "回收站为空",
+    "trashEmptyDescription": "软删除的数据资产会保留在这里，随时可以恢复。",
+    "selectPrompt": "选择左侧资产以查看文件、副本与版本信息"
+  },
+  "detail": {
+    "loading": "正在加载资产详情…",
+    "loadFailed": "无法加载该资产。",
+    "copyUri": "复制数据湖 URI",
+    "copiedUri": "已复制数据湖 URI",
+    "copyPath": "复制路径",
+    "copiedPath": "已复制副本路径",
+    "restore": "恢复",
+    "moveToTrash": "移入回收站",
+    "tabs": {
+      "files": "文件与结构",
+      "replicas": "副本",
+      "versions": "版本与血缘"
+    },
+    "files": {
+      "headers": "表头字段",
+      "sample": "头部样本",
+      "fileList": "文件列表",
+      "noProfile": "暂无文件结构信息。",
+      "moreOmitted": "其余文件已省略显示。",
+      "previewTruncated": "已截断预览",
+      "closePreview": "关闭预览"
+    },
+    "replicas": {
+      "primary": "主副本",
+      "setPrimary": "设为主副本",
+      "verify": "校验",
+      "verifiedAt": "校验于 {{time}}",
+      "neverVerified": "尚未校验",
+      "syncReplica": "同步到其他节点",
+      "empty": "暂无物理副本记录。",
+      "status": {
+        "available": "可用",
+        "syncing": "同步中",
+        "stale": "过期",
+        "missing": "缺失"
+      }
+    },
+    "versions": {
+      "history": "版本历史",
+      "filesCount": "{{count}} 个文件",
+      "tags": "版本标签",
+      "addTag": "添加标签",
+      "tagPlaceholder": "如 latest / paper-v1",
+      "removeTag": "移除标签",
+      "lineage": "数据血缘",
+      "noLineage": "暂无上下游血缘关系。",
+      "parents": "上游来源",
+      "children": "下游衍生",
+      "nodes": "血缘链路",
+      "wikiLinks": "关联 Wiki",
+      "noWikiLinks": "尚未被任何 Wiki 条目引用。"
+    }
+  },
+  "storageMode": {
+    "linked": "原地链接",
+    "linkedHint": "零拷贝，直接引用现有路径",
+    "managed": "托管快照",
+    "managedHint": "复制并由数据湖统一管理"
+  },
+  "locationKind": {
+    "local": "本机",
+    "ssh_server": "SSH 服务器",
+    "hpc_cluster": "HPC 集群"
+  },
+  "picker": {
+    "browse": "选择文件…",
+    "titleFile": "选择数据文件或目录",
+    "descriptionFile": "在存储节点上浏览并选择要注册的文件或目录。",
+    "titleDirectory": "选择目录",
+    "descriptionDirectory": "在存储节点上浏览并选择目录。",
+    "select": "选择",
+    "selectDirectory": "选择此目录",
+    "localOnly": "仅支持浏览本机路径；远程节点请直接输入路径",
+    "up": "上级目录",
+    "home": "主目录",
+    "path": "路径",
+    "showHidden": "显示隐藏条目",
+    "hideHidden": "隐藏隐藏条目",
+    "truncated": "未显示全部条目",
+    "loading": "正在加载…",
+    "currentDirHint": "未选择时使用当前目录"
+  },
+  "dialogs": {
+    "cancel": "取消",
+    "register": {
+      "title": "注册数据资产",
+      "description": "将本机或远程存储节点上的文件或目录纳入数据湖管理。",
+      "path": "文件或目录路径",
+      "pathPlaceholder": "例如 ~/data/cohort.csv 或 /mnt/datasets/exp01",
+      "assetTitle": "资产名称",
+      "assetTitlePlaceholder": "留空将自动使用文件或目录名",
+      "storageMode": "接入方式",
+      "location": "所在节点",
+      "moreOptions": "更多选项",
+      "namespace": "命名空间",
+      "namespacePlaceholder": "default",
+      "kind": "资产类型",
+      "format": "数据格式",
+      "tags": "标签",
+      "tagsPlaceholder": "多个标签用逗号分隔，例如 raw, 2026",
+      "notes": "描述",
+      "notesPlaceholder": "简要说明数据来源、用途或实验批次",
+      "submit": "注册资产",
+      "success": "资产已注册"
+    },
+    "location": {
+      "title": "添加存储节点",
+      "description": "登记远程 SSH 服务器或 HPC 集群，以便追踪跨机器副本与同步数据。",
+      "name": "节点名称",
+      "namePlaceholder": "例如 GPU 集群 01",
+      "kind": "节点类型",
+      "sshHost": "SSH 主机",
+      "sshHostPlaceholder": "例如 user@cluster.example.edu 或 SSH config 别名",
+      "advanced": "高级配置",
+      "networkZone": "网络区域",
+      "networkZonePlaceholder": "例如 campus / cloud",
+      "scheduler": "调度系统",
+      "schedulerPlaceholder": "例如 slurm / pbs",
+      "scratchRoot": "默认临时目录",
+      "scratchRootPlaceholder": "例如 /scratch/lab",
+      "submit": "保存节点",
+      "success": "存储节点已添加"
+    },
+    "warehouse": {
+      "title": "新建数据仓库",
+      "description": "配置一个新的存储根目录用于托管或组织数据资产。",
+      "name": "仓库名称",
+      "namePlaceholder": "例如 实验室共享库",
+      "rootPath": "根目录路径",
+      "rootPathPlaceholder": "例如 /mnt/lab-lake",
+      "submit": "创建仓库",
+      "success": "数据仓库已创建"
+    },
+    "namespace": {
+      "title": "新建命名空间",
+      "description": "在「{{warehouse}}」下创建命名空间以分类组织数据资产。",
+      "name": "命名空间名称",
+      "namePlaceholder": "例如 genomics/rna-seq",
+      "submit": "创建",
+      "success": "命名空间已创建"
+    },
+    "sync": {
+      "title": "同步副本到其他节点",
+      "description": "将「{{title}}」({{version}}) 同步到指定存储节点。",
+      "targetLocation": "目标节点",
+      "storageMode": "存储方式",
+      "targetPath": "目标路径",
+      "targetPathPlaceholder": "例如 /scratch/lab/cohort-v1",
+      "submit": "开始同步",
+      "success": "副本同步已完成"
+    }
+  },
+  "cards": {
+    "heading": "关联数据资产",
+    "replicas": "{{count}} 副本",
+    "browse": "在数据湖中浏览"
+  }
+}

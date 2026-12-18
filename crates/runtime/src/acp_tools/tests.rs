@@ -514,10 +514,7 @@ async fn workspace_tools_create_list_and_change_workspaces() {
     assert_eq!(created["created"], true);
     let id = created["workspace"]["id"].as_str().unwrap().to_owned();
     assert_eq!(created["workspace"]["kind"], "managed");
-    assert_eq!(
-        created["workspace"]["created_by_agent"],
-        "/root/researcher"
-    );
+    assert_eq!(created["workspace"]["created_by_agent"], "/root/researcher");
 
     // A second call of the same name makes another workspace, never a merge.
     let second = parse_tool_json(
@@ -551,10 +548,7 @@ async fn workspace_tools_create_list_and_change_workspaces() {
         mounted["workspace"]["mounts"][0]["path"],
         raw.path().canonicalize().unwrap().display().to_string()
     );
-    assert_eq!(
-        mounted["workspace"]["mounts"][0]["link_skills"],
-        true
-    );
+    assert_eq!(mounted["workspace"]["mounts"][0]["link_skills"], true);
     // A mount of a directory that is not there is refused.
     assert!(
         error_of(json!({
@@ -608,8 +602,14 @@ async fn workspace_tools_create_list_and_change_workspaces() {
             .await
             .unwrap(),
     );
-    assert_eq!(outputs["outputs"]["entries"][0]["rel_path"], "outputs/plot.tsv");
-    assert_eq!(outputs["outputs"]["entries"][0]["sha256"], "2c2d61aa4b1b2e46cebc5507010bd5ca482763e103de850c8930b91ab4725788");
+    assert_eq!(
+        outputs["outputs"]["entries"][0]["rel_path"],
+        "outputs/plot.tsv"
+    );
+    assert_eq!(
+        outputs["outputs"]["entries"][0]["sha256"],
+        "2c2d61aa4b1b2e46cebc5507010bd5ca482763e103de850c8930b91ab4725788"
+    );
     parse_tool_json(
         &manage
             .implementation
@@ -633,9 +633,11 @@ async fn workspace_tools_create_list_and_change_workspaces() {
     );
     assert_eq!(removed["workspace"]["mounts"], json!([]));
     assert!(
-        error_of(json!({ "action": "remove_mount", "workspace": id, "mount_alias_or_path": "raw" }))
-            .await
-            .contains("no mount")
+        error_of(
+            json!({ "action": "remove_mount", "workspace": id, "mount_alias_or_path": "raw" })
+        )
+        .await
+        .contains("no mount")
     );
 
     let archived = parse_tool_json(
@@ -756,11 +758,16 @@ async fn acp_dispatch_in_a_managed_workspace_reports_its_layout_and_outputs() {
     let session_id = turn["session_id"].as_str().unwrap().to_owned();
     assert_eq!(turn["workspace_id"], workspace.id.as_str());
     assert_eq!(turn["cwd"], workspace.root_path);
-    assert_eq!(turn["produced_outputs"]["entries"][0]["rel_path"], "outputs/de.csv");
+    assert_eq!(
+        turn["produced_outputs"]["entries"][0]["rel_path"],
+        "outputs/de.csv"
+    );
     assert_eq!(turn["produced_outputs"]["entries"][0]["size"], 12);
-    assert!(turn["produced_outputs"]["entries"][0]["sha256"]
-        .as_str()
-        .is_some_and(|d| d.len() == 64));
+    assert!(
+        turn["produced_outputs"]["entries"][0]["sha256"]
+            .as_str()
+            .is_some_and(|d| d.len() == 64)
+    );
 
     let session = manager.get_session(&session_id).await.unwrap().summary;
     let raw = raw.path().canonicalize().unwrap().display().to_string();
@@ -785,7 +792,10 @@ async fn acp_dispatch_in_a_managed_workspace_reports_its_layout_and_outputs() {
     );
     assert_eq!(reused["workspace_id"], workspace.id.as_str());
     let listed = parse_tool_json(&list.implementation.execute(json!({})).await.unwrap());
-    assert_eq!(listed["total_matched"], 1, "one workspace serves both sessions");
+    assert_eq!(
+        listed["total_matched"], 1,
+        "one workspace serves both sessions"
+    );
     assert_eq!(listed["workspaces"][0]["session_count"], 2);
 
     // 4. Two places to run in at once is not a choice the tool makes.
@@ -799,7 +809,11 @@ async fn acp_dispatch_in_a_managed_workspace_reports_its_layout_and_outputs() {
         }))
         .await
         .unwrap();
-    assert!(refused.is_error.unwrap_or(false), "{}", refused.text_content());
+    assert!(
+        refused.is_error.unwrap_or(false),
+        "{}",
+        refused.text_content()
+    );
 
     manager.shutdown_all().await;
 }
@@ -830,7 +844,10 @@ async fn acp_manage_workspace_registers_a_repository_and_derives_a_worktree() {
             .unwrap(),
     );
     assert_eq!(local["workspace"]["kind"], "local");
-    assert_eq!(local["workspace"]["name"], repo.path().file_name().unwrap().to_str().unwrap());
+    assert_eq!(
+        local["workspace"]["name"],
+        repo.path().file_name().unwrap().to_str().unwrap()
+    );
     // Registering the same directory twice is refused.
     let again = manage
         .implementation
@@ -860,9 +877,11 @@ async fn acp_manage_workspace_registers_a_repository_and_derives_a_worktree() {
         tree["workspace"]["parent_workspace_id"],
         local["workspace"]["id"]
     );
-    assert!(std::path::Path::new(tree["workspace"]["root_path"].as_str().unwrap())
-        .join("README.md")
-        .is_file());
+    assert!(
+        std::path::Path::new(tree["workspace"]["root_path"].as_str().unwrap())
+            .join("README.md")
+            .is_file()
+    );
 
     // Outputs are a managed workspace's; asking elsewhere is an error.
     let refused = manage
@@ -873,5 +892,9 @@ async fn acp_manage_workspace_registers_a_repository_and_derives_a_worktree() {
         }))
         .await
         .unwrap();
-    assert!(refused.is_error.unwrap_or(false), "{}", refused.text_content());
+    assert!(
+        refused.is_error.unwrap_or(false),
+        "{}",
+        refused.text_content()
+    );
 }

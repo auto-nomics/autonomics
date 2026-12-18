@@ -123,6 +123,71 @@ pub struct WorkspaceMount {
     /// A line for the manifest and the session's prompt header.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// Resolved data-lake version/replica locations for a `DataPool` mount.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_pool: Option<DataPoolMountInfo>,
+}
+
+impl WorkspaceMount {
+    /// Whether this mount's `path` is reachable on this machine and should be
+    /// linked under `inputs/` and passed to local sessions.
+    pub fn is_local_mount(&self) -> bool {
+        match &self.data_pool {
+            Some(info) => info.mounts_local,
+            None => true,
+        }
+    }
+}
+
+/// How a data-pool version relates to a workspace's target location.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub enum DataPoolMountStatus {
+    #[default]
+    AvailableOnTarget,
+    AvailableElsewhere,
+    NeedsTransfer,
+}
+
+/// Resolved placement of an `AssetVersion` for a workspace mount.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct DataPoolMountInfo {
+    pub asset_id: String,
+    pub version_id: String,
+    pub version: i64,
+    #[serde(default)]
+    pub tag: Option<String>,
+    pub logical_uri: String,
+    pub status: DataPoolMountStatus,
+    /// True when `WorkspaceMount::path` is a local path usable on this host.
+    #[serde(default)]
+    pub mounts_local: bool,
+    #[serde(default)]
+    pub local_path: Option<String>,
+    #[serde(default)]
+    pub remote_path: Option<String>,
+    #[serde(default)]
+    pub target_location_id: Option<String>,
+    #[serde(default)]
+    pub location_id: Option<String>,
+    #[serde(default)]
+    pub location_name: Option<String>,
+    #[serde(default)]
+    pub ssh_host: Option<String>,
+    #[serde(default)]
+    pub network_zone: Option<String>,
+    #[serde(default)]
+    pub scheduler: Option<String>,
+    #[serde(default)]
+    pub storage_mode: Option<String>,
+    #[serde(default)]
+    pub replica_id: Option<String>,
+    #[serde(default)]
+    pub replica_status: Option<String>,
+    #[serde(default)]
+    pub wiki_entry_ids: Vec<String>,
 }
 
 /// One row of `acp_workspaces`.
@@ -153,6 +218,12 @@ pub struct Workspace {
     pub standing_instructions: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wiki_entry_id: Option<String>,
+    /// Optional data-lake storage location this workspace targets for remote execution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_location_id: Option<String>,
+    /// Working root for a workspace bound to a remote target location.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_root_path: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
     pub pinned: bool,
@@ -200,11 +271,25 @@ pub struct CreateWorkspaceInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wiki_entry_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_location_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_root_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_by_agent: Option<String>,
 }
 
 fn default_kind() -> WorkspaceKind {
     WorkspaceKind::Managed
+}
+
+fn deserialize_double_option<'de, D, T>(
+    deserializer: D,
+) -> std::result::Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
 }
 
 /// Changes to a workspace. A field left out keeps its value; a field set to
@@ -216,16 +301,40 @@ pub struct UpdateWorkspaceInput {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mounts: Option<Vec<WorkspaceMount>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_double_option"
+    )]
     pub default_harness_id: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<PermissionMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp_access: Option<McpAccessMode>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_double_option"
+    )]
     pub standing_instructions: Option<Option<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_double_option"
+    )]
     pub wiki_entry_id: Option<Option<String>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_double_option"
+    )]
+    pub target_location_id: Option<Option<String>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_double_option"
+    )]
+    pub remote_root_path: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -301,6 +410,9 @@ pub fn session_scope(
             .push(join(&workspace.root_path, INPUTS_DIR));
     }
     for mount in &workspace.mounts {
+        if !mount.is_local_mount() {
+            continue;
+        }
         push_unique(&mut scope.additional_dirs, &mount.path);
         if mount.access == MountAccess::ReadOnly {
             push_unique(&mut scope.read_only_dirs, &mount.path);
@@ -434,6 +546,8 @@ pub struct WorkspaceService {
     events: broadcast::Sender<AcpGatewayEvent>,
     /// Held across directory changes, so two creates never pick one slug.
     dir_lock: Mutex<()>,
+    /// Data lake installed by the daemon; resolves `DataPool` mounts.
+    datalake: std::sync::OnceLock<Arc<data_lake::DataLake>>,
 }
 
 impl WorkspaceService {
@@ -451,7 +565,13 @@ impl WorkspaceService {
             workspaces_dir: workspaces_dir.into(),
             events,
             dir_lock: Mutex::new(()),
+            datalake: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Install the process-wide data lake used to resolve `DataPool` mounts.
+    pub fn set_datalake(&self, lake: Arc<data_lake::DataLake>) {
+        let _ = self.datalake.set(lake);
     }
 
     fn announce(&self, workspace: &Workspace, files_changed: bool) {
@@ -543,6 +663,8 @@ impl WorkspaceService {
                         mcp_access: McpAccessMode::default(),
                         standing_instructions: None,
                         wiki_entry_id: None,
+                        target_location_id: None,
+                        remote_root_path: None,
                         tags: Vec::new(),
                         pinned: false,
                         archived: false,
@@ -637,6 +759,18 @@ impl WorkspaceService {
             ));
         }
         let now = now_ms();
+        let target_location_id =
+            non_empty(input.target_location_id.as_deref()).map(ToOwned::to_owned);
+        let remote_root_path = non_empty(input.remote_root_path.as_deref()).map(ToOwned::to_owned);
+        self.validate_target(target_location_id.as_deref(), remote_root_path.as_deref())
+            .await?;
+        let mounts = self
+            .normalize_mounts(
+                &input.mounts,
+                target_location_id.as_deref(),
+                remote_root_path.as_deref(),
+            )
+            .await?;
         let mut workspace = Workspace {
             id: uuid::Uuid::new_v4().to_string(),
             name: name.to_owned(),
@@ -646,7 +780,7 @@ impl WorkspaceService {
             parent_workspace_id: None,
             git_branch: None,
             base_branch: None,
-            mounts: self.normalize_mounts(&input.mounts).await?,
+            mounts,
             default_harness_id: non_empty(input.default_harness_id.as_deref())
                 .map(ToOwned::to_owned),
             permission_mode: input
@@ -656,6 +790,8 @@ impl WorkspaceService {
             standing_instructions: non_empty(input.standing_instructions.as_deref())
                 .map(ToOwned::to_owned),
             wiki_entry_id: non_empty(input.wiki_entry_id.as_deref()).map(ToOwned::to_owned),
+            target_location_id,
+            remote_root_path,
             tags: input.tags.clone(),
             pinned: false,
             archived: false,
@@ -742,8 +878,38 @@ impl WorkspaceService {
             }
             workspace.name = name.trim().to_owned();
         }
+        let mut target_changed = false;
+        if let Some(value) = &input.target_location_id {
+            workspace.target_location_id = non_empty(value.as_deref()).map(ToOwned::to_owned);
+            target_changed = true;
+        }
+        if let Some(value) = &input.remote_root_path {
+            workspace.remote_root_path = non_empty(value.as_deref()).map(ToOwned::to_owned);
+            target_changed = true;
+        }
+        if target_changed {
+            self.validate_target(
+                workspace.target_location_id.as_deref(),
+                workspace.remote_root_path.as_deref(),
+            )
+            .await?;
+        }
         if let Some(mounts) = &input.mounts {
-            workspace.mounts = self.normalize_mounts(mounts).await?;
+            workspace.mounts = self
+                .normalize_mounts(
+                    mounts,
+                    workspace.target_location_id.as_deref(),
+                    workspace.remote_root_path.as_deref(),
+                )
+                .await?;
+        } else if target_changed {
+            workspace.mounts = self
+                .normalize_mounts(
+                    &workspace.mounts,
+                    workspace.target_location_id.as_deref(),
+                    workspace.remote_root_path.as_deref(),
+                )
+                .await?;
         }
         if let Some(value) = &input.default_harness_id {
             workspace.default_harness_id = non_empty(value.as_deref()).map(ToOwned::to_owned);
@@ -780,7 +946,7 @@ impl WorkspaceService {
         for session_id in self.session_ids(&workspace.id).await? {
             self.sync_session(&session_id, &workspace).await?;
         }
-        self.announce(&workspace, input.mounts.is_some());
+        self.announce(&workspace, input.mounts.is_some() || target_changed);
         Ok(workspace)
     }
 
@@ -969,6 +1135,8 @@ impl WorkspaceService {
             mcp_access: parent.mcp_access,
             standing_instructions: parent.standing_instructions.clone(),
             wiki_entry_id: None,
+            target_location_id: parent.target_location_id.clone(),
+            remote_root_path: parent.remote_root_path.clone(),
             tags: parent.tags.clone(),
             pinned: false,
             archived: false,
@@ -1044,17 +1212,209 @@ impl WorkspaceService {
         Ok(())
     }
 
-    /// Resolve paths and aliases, and refuse what cannot be mounted.
-    async fn normalize_mounts(&self, mounts: &[WorkspaceMount]) -> Result<Vec<WorkspaceMount>> {
+    async fn validate_target(
+        &self,
+        target_location_id: Option<&str>,
+        remote_root_path: Option<&str>,
+    ) -> Result<()> {
+        if let Some(id) = target_location_id {
+            let lake = self.datalake.get().ok_or_else(|| {
+                AcpError::InvalidConfig(
+                    "data lake is not available for a remote target location".to_owned(),
+                )
+            })?;
+            lake.get_location(id)
+                .await
+                .map_err(|_| AcpError::InvalidConfig(format!("unknown target location `{id}`")))?;
+        }
+        if let Some(root) = remote_root_path
+            && !root.starts_with('/')
+        {
+            return Err(AcpError::InvalidConfig(format!(
+                "remote_root_path must be absolute: {root}"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Resolve paths, aliases, and data-pool placement, and refuse what
+    /// cannot be mounted.
+    async fn normalize_mounts(
+        &self,
+        mounts: &[WorkspaceMount],
+        target_location_id: Option<&str>,
+        remote_root_path: Option<&str>,
+    ) -> Result<Vec<WorkspaceMount>> {
         let mut out: Vec<WorkspaceMount> = Vec::new();
         let mut paths: HashSet<String> = HashSet::new();
         for mount in mounts {
             let mut mount = mount.clone();
             match &mount.source {
-                MountSource::DataPool { .. } => {
-                    return Err(AcpError::InvalidConfig(
-                        "data pool mounts are not available yet".to_owned(),
-                    ));
+                MountSource::DataPool {
+                    dataset_id,
+                    version,
+                } => {
+                    let lake = self.datalake.get().ok_or_else(|| {
+                        AcpError::InvalidConfig(
+                            "data pool mounts are not available yet (data lake not installed)"
+                                .to_owned(),
+                        )
+                    })?;
+                    let resolved = lake
+                        .resolve_version_ref(dataset_id, version.as_deref())
+                        .await
+                        .map_err(|err| {
+                            AcpError::InvalidConfig(format!(
+                                "data pool mount `{dataset_id}` cannot be resolved: {err}"
+                            ))
+                        })?;
+                    let version = resolved.version.clone().ok_or_else(|| {
+                        AcpError::InvalidConfig(format!(
+                            "data pool asset `{dataset_id}` has no version"
+                        ))
+                    })?;
+                    let (_, replicas) = lake
+                        .version_replicas(
+                            &resolved.asset.id,
+                            Some(&format!("v{}", version.version)),
+                        )
+                        .await
+                        .map_err(|err| {
+                            AcpError::InvalidConfig(format!(
+                                "data pool mount `{dataset_id}` replicas unavailable: {err}"
+                            ))
+                        })?;
+                    let target_id = target_location_id.unwrap_or("local").to_owned();
+                    let target_loc = lake.get_location(&target_id).await.ok();
+                    let target_is_local = target_id == "local"
+                        || target_loc
+                            .as_ref()
+                            .is_some_and(|l| l.kind == data_lake::LocationKind::Local);
+                    let target_replica = replicas.iter().find(|r| {
+                        r.replica.location_id == target_id
+                            && r.replica.status == data_lake::ReplicaStatus::Available
+                    });
+                    let local_replica = replicas
+                        .iter()
+                        .find(|r| {
+                            r.location_kind == data_lake::LocationKind::Local
+                                && r.replica.status == data_lake::ReplicaStatus::Available
+                        })
+                        .or_else(|| {
+                            replicas
+                                .iter()
+                                .find(|r| r.location_kind == data_lake::LocationKind::Local)
+                        });
+                    let remote_candidate = target_replica.or_else(|| {
+                        replicas
+                            .iter()
+                            .find(|r| r.location_kind != data_lake::LocationKind::Local)
+                    });
+                    let status = if target_replica.is_some() {
+                        DataPoolMountStatus::AvailableOnTarget
+                    } else if target_is_local {
+                        if local_replica.is_some() {
+                            DataPoolMountStatus::AvailableOnTarget
+                        } else if replicas.is_empty() {
+                            DataPoolMountStatus::NeedsTransfer
+                        } else {
+                            DataPoolMountStatus::AvailableElsewhere
+                        }
+                    } else if local_replica.is_some() || replicas.is_empty() {
+                        DataPoolMountStatus::NeedsTransfer
+                    } else {
+                        DataPoolMountStatus::AvailableElsewhere
+                    };
+                    let default_alias = slugify(&resolved.asset.slug);
+                    let local_path = local_replica.map(|r| r.replica.path.clone());
+                    let expected_target_path = if !target_is_local {
+                        remote_root_path.map(|root| {
+                            format!(
+                                "{}/{}",
+                                root.trim_end_matches('/'),
+                                mount.alias.as_deref().unwrap_or(&default_alias)
+                            )
+                        })
+                    } else {
+                        None
+                    };
+                    let (remote_path, location_from_target) = if let Some(info) = target_replica {
+                        (Some(info.replica.path.clone()), false)
+                    } else if !target_is_local && local_replica.is_some() {
+                        (expected_target_path.clone(), true)
+                    } else if let Some(info) = remote_candidate {
+                        (Some(info.replica.path.clone()), false)
+                    } else if !target_is_local {
+                        (expected_target_path.clone(), true)
+                    } else {
+                        (None, false)
+                    };
+                    let mounts_local = target_is_local && local_path.is_some();
+                    let chosen = target_replica.or(remote_candidate).or(local_replica);
+                    if mounts_local {
+                        mount.path = local_path.clone().unwrap_or_default();
+                    } else if let Some(path) = remote_path.clone() {
+                        mount.path = path;
+                    } else if let Some(path) = local_path.clone() {
+                        mount.path = path;
+                    } else {
+                        return Err(AcpError::InvalidConfig(format!(
+                            "data pool mount `{dataset_id}` has no available replica"
+                        )));
+                    }
+                    mount.access = MountAccess::ReadOnly;
+                    if mount.alias.is_none() {
+                        mount.alias = Some(default_alias);
+                    }
+                    let tag = resolved.tag.clone().filter(|sel| {
+                        !sel.strip_prefix('v').is_some_and(|rest| {
+                            !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit())
+                        })
+                    });
+                    mount.data_pool = Some(DataPoolMountInfo {
+                        asset_id: resolved.asset.id.clone(),
+                        version_id: version.id.clone(),
+                        version: version.version,
+                        tag,
+                        logical_uri: format!("datalake://{}", resolved.asset.id),
+                        status,
+                        mounts_local,
+                        local_path,
+                        remote_path,
+                        target_location_id: target_location_id.map(ToOwned::to_owned),
+                        location_id: if location_from_target {
+                            target_loc
+                                .as_ref()
+                                .map(|l| l.id.clone())
+                                .or(Some(target_id.clone()))
+                        } else {
+                            chosen.map(|r| r.replica.location_id.clone())
+                        },
+                        location_name: if location_from_target {
+                            target_loc.as_ref().map(|l| l.name.clone())
+                        } else {
+                            chosen.map(|r| r.location_name.clone())
+                        },
+                        ssh_host: if location_from_target {
+                            target_loc.as_ref().and_then(|l| l.ssh_host.clone())
+                        } else {
+                            chosen.and_then(|r| r.ssh_host.clone())
+                        },
+                        network_zone: if location_from_target {
+                            target_loc.as_ref().and_then(|l| l.network_zone.clone())
+                        } else {
+                            chosen.and_then(|r| r.network_zone.clone())
+                        },
+                        scheduler: if location_from_target {
+                            target_loc.as_ref().and_then(|l| l.scheduler.clone())
+                        } else {
+                            chosen.and_then(|r| r.scheduler.clone())
+                        },
+                        storage_mode: chosen.map(|r| r.replica.storage_mode.as_str().to_owned()),
+                        replica_id: chosen.map(|r| r.replica.id.clone()),
+                        replica_status: chosen.map(|r| r.replica.status.as_str().to_owned()),
+                        wiki_entry_ids: resolved.asset.wiki_entry_ids.clone(),
+                    });
                 }
                 MountSource::ExternalDir => {
                     if mount.path.trim().is_empty() {
@@ -1113,7 +1473,7 @@ impl WorkspaceService {
         for mount in workspace
             .mounts
             .iter()
-            .filter(|mount| mount.access == MountAccess::ReadOnly)
+            .filter(|mount| mount.access == MountAccess::ReadOnly && mount.is_local_mount())
         {
             let base = mount.alias.clone().unwrap_or_else(|| {
                 slugify(
@@ -1179,16 +1539,51 @@ impl WorkspaceService {
         if workspace.kind != WorkspaceKind::Managed {
             return Ok(());
         }
+        let target_location = match workspace.target_location_id.as_deref() {
+            Some(id) => match self.datalake.get() {
+                Some(lake) => lake.get_location(id).await.ok().map(|loc| {
+                    serde_json::json!({
+                        "id": loc.id,
+                        "name": loc.name,
+                        "kind": loc.kind,
+                        "ssh_host": loc.ssh_host,
+                        "network_zone": loc.network_zone,
+                        "scheduler": loc.scheduler,
+                        "default_scratch_root": loc.default_scratch_root,
+                    })
+                }),
+                None => None,
+            },
+            None => None,
+        };
         let inputs: Vec<_> = workspace
             .mounts
             .iter()
             .filter(|mount| mount.access == MountAccess::ReadOnly)
             .map(|mount| {
-                serde_json::json!({
+                let info = mount.data_pool.as_ref();
+                let status = info.map(|i| serde_json::to_value(i.status).unwrap_or_default());
+                let mut value = serde_json::json!({
                     "alias": mount.alias,
                     "path": mount.path,
                     "description": mount.description,
-                })
+                    "local": mount.is_local_mount(),
+                    "local_path": info.and_then(|i| i.local_path.clone()),
+                    "remote_path": info.and_then(|i| i.remote_path.clone()),
+                    "ssh_host": info.and_then(|i| i.ssh_host.clone()),
+                    "network_zone": info.and_then(|i| i.network_zone.clone()),
+                    "scheduler": info.and_then(|i| i.scheduler.clone()),
+                    "status": status,
+                    "source": mount.source,
+                });
+                if let Some(info) = info {
+                    value["data_pool"] =
+                        serde_json::to_value(info).unwrap_or(serde_json::Value::Null);
+                    value["asset_id"] = serde_json::json!(info.asset_id);
+                    value["version_id"] = serde_json::json!(info.version_id);
+                    value["logical_uri"] = serde_json::json!(info.logical_uri);
+                }
+                value
             })
             .collect();
         let manifest = serde_json::json!({
@@ -1200,7 +1595,10 @@ impl WorkspaceService {
                 "root_path": workspace.root_path,
                 "tags": workspace.tags,
                 "wiki_entry_id": workspace.wiki_entry_id,
+                "target_location_id": workspace.target_location_id,
+                "remote_root_path": workspace.remote_root_path,
             },
+            "target_location": target_location,
             "inputs": inputs,
             "outputs_dir": OUTPUTS_DIR,
             "work_dir": WORK_DIR,

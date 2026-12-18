@@ -18,6 +18,7 @@ import type { AcpWorkspace } from "./acp-types";
 import { createAcpWorktree, createAcpWorkspace } from "./acp-workspace-api";
 import { upsertAcpWorkspace } from "./acp-workspace-store";
 import { AcpHostFolderPicker } from "./acp-host-folder-picker";
+import { AcpHostPathInput } from "./acp-host-path-input";
 
 function useSubmit(open: boolean, onDone: (workspace: AcpWorkspace) => void) {
   const [busy, setBusy] = useState(false);
@@ -79,14 +80,17 @@ export function NewAcpWorkspaceDialog(props: {
         </DialogHeader>
         {props.kind === "local" && (
           <div className="flex items-center gap-1.5">
-            <Input
+            <AcpHostPathInput
               autoFocus
-              aria-label={t("workspace.rootPath")}
+              ariaLabel={t("workspace.rootPath")}
               placeholder={t("workspace.rootPathPlaceholder")}
-              className="font-mono text-xs"
               value={rootPath}
               disabled={busy}
-              onChange={(event) => setRootPath(event.target.value)}
+              onChange={setRootPath}
+              onSelectPath={(path) => {
+                setRootPath(path);
+                if (!name.trim()) setName(path.split(/[\\/]/).filter(Boolean).pop() ?? path);
+              }}
             />
             <Button variant="outline" disabled={busy} data-testid="acp-workspace-browse" onClick={() => setBrowsing(true)}>
               {t("workspace.browse")}

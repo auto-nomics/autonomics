@@ -22,16 +22,16 @@ pub mod skills;
 pub mod storage;
 pub mod types;
 pub mod usage;
-pub mod workspace;
 pub mod version;
+pub mod workspace;
 
 pub use error::{AcpError, Result};
 pub use manager::{AcpManager, McpEndpointConfig, TrackedTurn};
 pub use storage::AcpStorage;
 pub use types::*;
-pub use workspace::{
-    CreateWorktreeInput, CreateWorkspaceInput, DeleteWorkspaceOptions, MountAccess, MountSource,
-    ProducedOutput, UpdateWorkspaceInput, Workspace, WorkspaceKind, WorkspaceMount,
-    WorkspaceOutput,
-};
 pub use workspace::git::{GitChangedFile, GitDiffSummary, GitInfo};
+pub use workspace::{
+    CreateWorkspaceInput, CreateWorktreeInput, DataPoolMountInfo, DataPoolMountStatus,
+    DeleteWorkspaceOptions, MountAccess, MountSource, ProducedOutput, UpdateWorkspaceInput,
+    Workspace, WorkspaceKind, WorkspaceMount, WorkspaceOutput,
+};

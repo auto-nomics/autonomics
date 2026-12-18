@@ -99,6 +99,7 @@ fn parse_mount(raw: Value) -> Result<acp::WorkspaceMount, String> {
             .description
             .map(|d| d.trim().to_owned())
             .filter(|d| !d.is_empty()),
+        data_pool: None,
     })
 }
 

@@ -65,6 +65,29 @@ try {
     { seq: 5, session_id: 's1', turn_id: 't2', kind: 'assistant_message', payload: { text: 'Second reply' }, created_at: now },
     { seq: 6, session_id: 's1', turn_id: 't2', kind: 'turn_end', payload: { stop_reason: 'end_turn' }, created_at: now },
   ];
+  const workspace = {
+    id: 'ws-1',
+    name: 'Fork study',
+    slug: 'Fork-study',
+    kind: 'managed',
+    root_path: '/tmp/fork-study',
+    parent_workspace_id: null,
+    git_branch: null,
+    base_branch: null,
+    mounts: [],
+    default_harness_id: null,
+    permission_mode: 'ask',
+    mcp_access: 'read_only',
+    standing_instructions: null,
+    wiki_entry_id: null,
+    tags: [],
+    pinned: false,
+    archived: false,
+    created_by_agent: null,
+    created_at: now,
+    updated_at: now,
+    session_count: 2,
+  };
   const parentSummary = {
     id: 's1',
     harness_id: 'harness-1',
@@ -72,6 +95,7 @@ try {
     title: 'Alpha',
     cwd: '/tmp/fork-study',
     additional_dirs: [],
+    workspace_id: 'ws-1',
     external_session_id: 'ext-1',
     permission_mode: 'ask',
     attach_mcp: false,
@@ -133,6 +157,7 @@ try {
         preferences: { enabled_providers: {}, pinned_providers: [], percentage_display: 'used', status_bar_mode: 'off', status_bar_windows: {}, poll_interval_secs: 60 },
       } });
     }
+    if (path === '/acp/workspaces' && method === 'GET') return route.fulfill({ json: [workspace] });
     if (path === '/acp/sessions' && method === 'GET') return route.fulfill({ json: sessions });
     if (path === '/acp/sessions/s1' && method === 'GET') return route.fulfill({ json: details.s1 });
     if (path === '/acp/sessions/s2' && method === 'GET') return route.fulfill({ json: details.s2 });
@@ -202,9 +227,29 @@ try {
   await divider.getByText('Forked from', { exact: true }).waitFor();
   await divider.getByText('Alpha', { exact: true }).waitFor();
 
-  // Clicking the divider opens the source chat again.
+  // Both chats stay listed under their workspace after the fork and after opening them.
+  const railAgain = page.locator('nav').first();
+  const visibleTab = (id) => page.locator(`[data-acp-sidebar-tab="${id}"]:visible`);
+  if (await visibleTab('workspaces').count() === 0) {
+    await railAgain.getByRole('button', { name: 'External ACP', exact: true }).click();
+  }
+  await visibleTab('workspaces').click();
+  const tree = page.locator('[data-testid="acp-workspace-tree"]:visible');
+  await tree.locator('[data-acp-workspace-row="ws-1"] [data-acp-session-row="s1"]').waitFor();
+  await tree.locator('[data-acp-workspace-row="ws-1"] [data-acp-session-row="s2"]').waitFor();
+
+  // Clicking the divider opens the source chat again, and both links survive.
+  if (!(await childPane.isVisible())) {
+    await tree.locator('[data-acp-workspace-row="ws-1"] [data-acp-session-row="s2"]').click();
+    await childPane.waitFor();
+  }
   await divider.getByRole('button').click();
   await page.locator('[data-acp-session="s1"]:visible').waitFor();
+  if (await visibleTab('workspaces').count() === 0) {
+    await railAgain.getByRole('button', { name: 'External ACP', exact: true }).click();
+  }
+  await tree.locator('[data-acp-workspace-row="ws-1"] [data-acp-session-row="s1"]').waitFor();
+  await tree.locator('[data-acp-workspace-row="ws-1"] [data-acp-session-row="s2"]').waitFor();
 
   assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
   console.log('PASS: acp-fork.mjs');

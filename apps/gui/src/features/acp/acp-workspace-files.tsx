@@ -4,19 +4,10 @@
 // search, drag-and-drop upload, context menus, info panel, and inline preview).
 // Protected entries (`inputs/`, `AUTONOMICS_MANIFEST.json`, `.git/`, read-only
 // mounts) have write actions removed in menus and blocked in interceptors.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FolderPlus, Loader2, Maximize2, RefreshCw, Upload } from "lucide-react";
 import { toast } from "sonner";
-import {
-  Filemanager,
-  type IApi,
-  type IEntity,
-  type IExtraInfo,
-  type IFileMenuOption,
-  type IParsedEntity,
-  type TContextMenuType,
-} from "@svar-ui/react-filemanager";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -36,40 +27,52 @@ import {
   fetchAcpWorkspaceFiles,
   renameAcpWorkspaceFile,
   uploadAcpWorkspaceFile,
-  type AcpWorkspaceFile,
 } from "./acp-workspace-api";
 import { AcpFilePreview, AcpPromptDialog, type AcpFilePreview as Preview } from "./acp-file-preview";
-import { AcpSvarShell, svarFileIcon } from "./acp-svar-filemanager";
+import {
+  FileManager,
+  type FileManagerActions,
+  type FileManagerEntry,
+  type FileManagerSource,
+} from "@/components/file-manager";
 
-const toSvarId = (rel: string) => (rel ? `/${rel.replace(/^\/+/, "")}` : "/");
-const toRelPath = (id: string) => id.replace(/^\/+/, "");
-const parentIdOf = (id: string) => {
-  const clean = toSvarId(toRelPath(id));
-  if (clean === "/") return "/";
-  const idx = clean.lastIndexOf("/");
-  return idx <= 0 ? "/" : clean.slice(0, idx);
-};
 const leafOf = (path: string) => path.split("/").filter(Boolean).pop() ?? path;
 const joinRel = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
 
-interface WorkspaceEntity extends IEntity {
-  writable?: boolean;
-  childrenCount?: number;
+async function downloadWorkspaceFile(workspaceId: string, rel: string) {
+  const { bytes, contentType } = await fetchAcpWorkspaceFileBytes(workspaceId, rel, Number.POSITIVE_INFINITY);
+  const url = URL.createObjectURL(new Blob([bytes], { type: contentType }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = leafOf(rel);
+  link.click();
+  URL.revokeObjectURL(url);
 }
 
-function entryToEntity(entry: AcpWorkspaceFile): WorkspaceEntity {
+function makeWorkspaceSource(workspaceId: string): FileManagerSource {
   return {
-    id: toSvarId(entry.path),
-    type: entry.is_dir ? "folder" : "file",
-    size: entry.is_dir ? undefined : entry.len,
-    date: entry.modified_at ? new Date(entry.modified_at * 1000) : undefined,
-    lazy: entry.is_dir,
-    writable: entry.writable,
-    childrenCount: entry.children ?? undefined,
+    list: async (dir) => {
+      const entries = await fetchAcpWorkspaceFiles(workspaceId, dir);
+      return entries.map((entry) => ({
+        path: entry.path,
+        isDir: entry.is_dir,
+        size: entry.len,
+        modifiedAt: entry.modified_at,
+        writable: entry.writable,
+        children: entry.children ?? undefined,
+      }));
+    },
+    createFolder: (parent, name) => createAcpWorkspaceDir(workspaceId, joinRel(parent, name)),
+    uploadFile: async (parent, name, file) => {
+      await uploadAcpWorkspaceFile(workspaceId, joinRel(parent, name), file);
+    },
+    rename: (from, to) => renameAcpWorkspaceFile(workspaceId, from, to),
+    delete: (path, isDir) => deleteAcpWorkspaceFile(workspaceId, path, isDir),
+    download: (path) => downloadWorkspaceFile(workspaceId, path),
   };
 }
 
-/** Shared SVAR Filemanager instance wired directly to the ACP workspace gateway API. */
+/** Workspace file manager: reusable SVAR component wired to the workspace gateway API. */
 function WorkspaceSvarView(props: {
   workspaceId: string;
   dir: string;
@@ -77,533 +80,36 @@ function WorkspaceSvarView(props: {
   reloadKey?: unknown;
   requestedPath?: string | null;
   onDirChange: (dir: string) => void;
-  onPreview: (entry: AcpWorkspaceFile) => void;
+  onPreview: (entry: FileManagerEntry) => void;
   onPreviewCleared: (deletedRelPaths: string[]) => void;
   onRequestedHandled?: () => void;
   onBusyChange?: (busy: boolean) => void;
-  registerActions?: (actions: { refresh: () => void; createFolder: (name: string) => Promise<void>; uploadFiles: (files: File[]) => Promise<void> } | null) => void;
+  registerActions?: (actions: FileManagerActions | null) => void;
 }) {
   const { t } = useTranslation("acp");
-  const [seed, setSeed] = useState<{
-    key: number;
-    data: WorkspaceEntity[];
-    path: string;
-    panels: [{ path: string; selected: string[] }, { path: string; selected: string[] }];
-  } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const apiRef = useRef<IApi | null>(null);
-  const entriesMapRef = useRef<Map<string, AcpWorkspaceFile>>(new Map());
-  const loadedDirsRef = useRef<Set<string>>(new Set());
-  const activeDirRef = useRef<string>(toSvarId(props.dir));
-  const seedKeyRef = useRef(0);
-  const loadSeqRef = useRef(0);
-
-  const isProtected = useCallback((id: string): boolean => {
-    const norm = toSvarId(toRelPath(id));
-    if (norm === "/") return false;
-    const direct = entriesMapRef.current.get(norm);
-    if (direct && !direct.writable) return true;
-    // Anything nested inside a protected folder (e.g. `/inputs/...`, `/.git/...`) is also protected.
-    let cursor = parentIdOf(norm);
-    while (cursor !== "/") {
-      const ancestor = entriesMapRef.current.get(cursor);
-      if (ancestor && !ancestor.writable) return true;
-      cursor = parentIdOf(cursor);
-    }
-    return false;
-  }, []);
-
-  const recordEntries = useCallback((entries: AcpWorkspaceFile[]) => {
-    for (const entry of entries) {
-      entriesMapRef.current.set(toSvarId(entry.path), entry);
-    }
-  }, []);
-
-  const fetchAndProvide = useCallback(
-    async (folderId: string, api?: IApi | null) => {
-      const targetId = toSvarId(toRelPath(folderId));
-      const rel = toRelPath(targetId);
-      const list = await fetchAcpWorkspaceFiles(props.workspaceId, rel);
-      recordEntries(list);
-      loadedDirsRef.current.add(targetId);
-      const targetApi = api ?? apiRef.current;
-      if (targetApi) {
-        targetApi.exec("provide-data", {
-          id: targetId,
-          data: list.map(entryToEntity),
-        });
-      }
-      return list;
-    },
-    [props.workspaceId, recordEntries],
-  );
-
-  // Initial seed whenever workspaceId changes (or compact/full instance mounts).
-  useEffect(() => {
-    const seq = ++loadSeqRef.current;
-    entriesMapRef.current.clear();
-    loadedDirsRef.current.clear();
-    setError(null);
-    const initialDirId = toSvarId(props.dir);
-
-    const bootstrap = async () => {
-      const rootEntries = await fetchAcpWorkspaceFiles(props.workspaceId, "");
-      if (seq !== loadSeqRef.current) return;
-      recordEntries(rootEntries);
-      loadedDirsRef.current.add("/");
-
-      const allEntities: WorkspaceEntity[] = rootEntries.map(entryToEntity);
-      const seen = new Set(allEntities.map((item) => item.id));
-
-      // If starting inside a subfolder, preload its chain so breadcrumbs & listing appear immediately.
-      if (initialDirId !== "/") {
-        const parts = toRelPath(initialDirId).split("/").filter(Boolean);
-        let acc = "";
-        for (const part of parts) {
-          acc = acc ? `${acc}/${part}` : part;
-          const accId = toSvarId(acc);
-          if (!seen.has(accId)) {
-            seen.add(accId);
-            allEntities.push({ id: accId, type: "folder", open: true, writable: !isProtected(accId) });
-          } else {
-            const existing = allEntities.find((item) => item.id === accId);
-            if (existing) {
-              existing.open = true;
-              existing.lazy = false;
-            }
-          }
-          const sub = await fetchAcpWorkspaceFiles(props.workspaceId, acc);
-          if (seq !== loadSeqRef.current) return;
-          recordEntries(sub);
-          loadedDirsRef.current.add(accId);
-          for (const entry of sub) {
-            const eid = toSvarId(entry.path);
-            if (!seen.has(eid)) {
-              seen.add(eid);
-              allEntities.push(entryToEntity(entry));
-            }
-          }
-        }
-      }
-
-      activeDirRef.current = initialDirId;
-      setSeed({
-        key: ++seedKeyRef.current,
-        data: allEntities,
-        path: initialDirId,
-        panels: [
-          { path: initialDirId, selected: [] },
-          { path: initialDirId, selected: [] },
-        ],
-      });
-    };
-
-    bootstrap().catch((cause) => {
-      if (seq !== loadSeqRef.current) return;
-      setError(cause instanceof Error ? cause.message : String(cause));
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.workspaceId]);
-
-  // Reload the active folder when external SSE / workspace actions bump `reloadKey`.
-  const prevReloadKeyRef = useRef(props.reloadKey);
-  useEffect(() => {
-    if (prevReloadKeyRef.current === props.reloadKey) return;
-    prevReloadKeyRef.current = props.reloadKey;
-    if (!apiRef.current) return;
-    void fetchAndProvide(activeDirRef.current).catch(() => {});
-  }, [props.reloadKey, fetchAndProvide]);
-
-  // Navigate & preview when an Output item is clicked in the Workspace panel.
-  useEffect(() => {
-    if (!props.requestedPath || !apiRef.current) return;
-    const targetRel = props.requestedPath;
-    const targetId = toSvarId(targetRel);
-    const parentId = parentIdOf(targetId);
-    const api = apiRef.current;
-
-    void (async () => {
-      try {
-        const list = await fetchAndProvide(parentId, api);
-        activeDirRef.current = parentId;
-        props.onDirChange(toRelPath(parentId));
-        await api.exec("set-path", { id: parentId, selected: [targetId] });
-        const found = list.find((entry) => entry.path === targetRel);
-        if (found && !found.is_dir) {
-          props.onPreview(found);
-        }
-        props.onRequestedHandled?.();
-      } catch (cause) {
-        toast.error(cause instanceof Error ? cause.message : String(cause));
-      }
-    })();
-  }, [props.requestedPath, fetchAndProvide, props.onDirChange, props.onPreview, props.onRequestedHandled]);
-
-  const runMutation = useCallback(
-    async (task: () => Promise<void>) => {
-      props.onBusyChange?.(true);
-      try {
-        await task();
-      } catch (cause) {
-        toast.error(cause instanceof Error ? cause.message : String(cause));
-      } finally {
-        props.onBusyChange?.(false);
-      }
-    },
-    [props.onBusyChange],
-  );
-
-  // Expose quick-toolbar actions (Refresh, New Folder, Upload) to the parent header.
-  useEffect(() => {
-    if (!props.registerActions) return;
-    props.registerActions({
-      refresh: () => {
-        void runMutation(async () => {
-          await fetchAndProvide(activeDirRef.current);
-        });
-      },
-      createFolder: async (name: string) => {
-        const parentId = activeDirRef.current;
-        if (isProtected(parentId)) {
-          toast.error(t("workspace.protectedHint"));
-          return;
-        }
-        const trimmed = name.trim().replace(/^\/+|\/+$/g, "");
-        if (!trimmed) return;
-        await runMutation(async () => {
-          await createAcpWorkspaceDir(props.workspaceId, joinRel(toRelPath(parentId), trimmed));
-          await fetchAndProvide(parentId);
-        });
-      },
-      uploadFiles: async (files: File[]) => {
-        const parentId = activeDirRef.current;
-        if (isProtected(parentId)) {
-          toast.error(t("workspace.protectedHint"));
-          return;
-        }
-        await runMutation(async () => {
-          for (const file of files) {
-            const safeName = file.name.replace(/[\\/]/g, "_");
-            await uploadAcpWorkspaceFile(props.workspaceId, joinRel(toRelPath(parentId), safeName), file);
-          }
-          toast.success(t("workspace.uploaded", { count: files.length }));
-          await fetchAndProvide(parentId);
-        });
-      },
-    });
-    return () => props.registerActions?.(null);
-  }, [props.registerActions, props.workspaceId, fetchAndProvide, isProtected, runMutation, t]);
-
-  const downloadById = useCallback(
-    async (id: string) => {
-      const rel = toRelPath(id);
-      try {
-        const { bytes, contentType } = await fetchAcpWorkspaceFileBytes(props.workspaceId, rel, Number.POSITIVE_INFINITY);
-        const url = URL.createObjectURL(new Blob([bytes], { type: contentType }));
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = leafOf(rel);
-        link.click();
-        URL.revokeObjectURL(url);
-      } catch (cause) {
-        toast.error(cause instanceof Error ? cause.message : String(cause));
-      }
-    },
-    [props.workspaceId],
-  );
-
-  const menuOptions = useCallback(
-    (mode: TContextMenuType, item?: IParsedEntity): IFileMenuOption[] | false => {
-      const state = apiRef.current?.getState();
-      const activePanel = state?.panels?.[state.activePanel ?? 0];
-      const currentPanelId = activePanel?.path ?? activeDirRef.current;
-
-      if (mode === "add") {
-        if (isProtected(currentPanelId)) return [];
-        return [
-          { icon: "wxi-folder", text: "Add new folder", id: "add-folder" },
-          { icon: "wxi-upload", text: "Upload file", id: "upload", comp: "upload" },
-        ];
-      }
-
-      if (mode === "body") {
-        if (isProtected(currentPanelId)) return false;
-        return [{ icon: "wxi-content-paste", text: "Paste", hotkey: "Ctrl+V", id: "paste" }];
-      }
-
-      if (mode === "file") {
-        if (!item) return false;
-        if (isProtected(item.id)) {
-          return [{ icon: "wxi-download", text: "Download", hotkey: "Ctrl+D", id: "download" }];
-        }
-        return [
-          { icon: "wxi-download", text: "Download", hotkey: "Ctrl+D", id: "download" },
-          { icon: "wxi-content-cut", text: "Cut", hotkey: "Ctrl+X", id: "move" },
-          { comp: "separator" },
-          { icon: "wxi-edit", text: "Rename", hotkey: "Ctrl+R", id: "rename" },
-          { icon: "wxi-delete-outline", text: "Delete", hotkey: "Delete", id: "delete" },
-        ];
-      }
-
-      if (mode === "folder") {
-        if (!item || isProtected(item.id)) return false;
-        return [
-          { icon: "wxi-content-cut", text: "Cut", hotkey: "Ctrl+X", id: "move" },
-          { icon: "wxi-content-paste", text: "Paste", hotkey: "Ctrl+V", id: "paste" },
-          { comp: "separator" },
-          { icon: "wxi-edit", text: "Rename", hotkey: "Ctrl+R", id: "rename" },
-          { icon: "wxi-delete-outline", text: "Delete", hotkey: "Delete", id: "delete" },
-        ];
-      }
-
-      if (mode === "multiselect") {
-        const ids: string[] = activePanel?.selected ?? [];
-        if (ids.some((id) => isProtected(id))) return false;
-        return [
-          { icon: "wxi-content-cut", text: "Cut", hotkey: "Ctrl+X", id: "move" },
-          { comp: "separator" },
-          { icon: "wxi-delete-outline", text: "Delete", hotkey: "Delete", id: "delete" },
-        ];
-      }
-
-      return false;
-    },
-    [isProtected],
-  );
-
-  const extraInfo = useCallback(
-    (file: IParsedEntity): IExtraInfo | null => {
-      const entry = entriesMapRef.current.get(file.id);
-      if (!entry) return null;
-      if (entry.is_dir && entry.children != null) {
-        return {
-          Size: "—",
-          Count: String(entry.children),
-        };
-      }
-      return null;
-    },
-    [],
-  );
-
-  const latestRef = useRef({
-    workspaceId: props.workspaceId,
-    onDirChange: props.onDirChange,
-    onPreview: props.onPreview,
-    onPreviewCleared: props.onPreviewCleared,
-    fetchAndProvide,
-    downloadById,
-    isProtected,
-    runMutation,
-    t,
-  });
-  latestRef.current = {
-    workspaceId: props.workspaceId,
-    onDirChange: props.onDirChange,
-    onPreview: props.onPreview,
-    onPreviewCleared: props.onPreviewCleared,
-    fetchAndProvide,
-    downloadById,
-    isProtected,
-    runMutation,
-    t,
-  };
-
-  // Keep `init` referentially stable so SVAR never re-initializes and drops selection on parent re-renders.
-  const handleInit = useCallback((api: IApi) => {
-    apiRef.current = api;
-
-    api.on("request-data", (ev) => {
-      void latestRef.current.fetchAndProvide(ev.id, api).catch((cause) => {
-        toast.error(cause instanceof Error ? cause.message : String(cause));
-      });
-    });
-
-    api.on("open-tree-folder", (ev) => {
-      const target = toSvarId(toRelPath(ev.id));
-      if (ev.mode && !loadedDirsRef.current.has(target)) {
-        void latestRef.current.fetchAndProvide(target, api).catch((cause) => {
-          toast.error(cause instanceof Error ? cause.message : String(cause));
-        });
-      }
-    });
-
-    api.on("set-path", (ev) => {
-      const target = toSvarId(toRelPath(ev.id));
-      activeDirRef.current = target;
-      latestRef.current.onDirChange(toRelPath(target));
-      if (!loadedDirsRef.current.has(target)) {
-        void latestRef.current.fetchAndProvide(target, api).catch((cause) => {
-          toast.error(cause instanceof Error ? cause.message : String(cause));
-        });
-      }
-    });
-
-    api.on("select-file", (ev) => {
-      if (!ev.id) return;
-      const entry = entriesMapRef.current.get(toSvarId(toRelPath(ev.id)));
-      if (entry && !entry.is_dir) {
-        latestRef.current.onPreview(entry);
-      }
-    });
-
-    api.on("open-file", (ev) => {
-      const entry = entriesMapRef.current.get(toSvarId(toRelPath(ev.id)));
-      if (entry && !entry.is_dir) {
-        latestRef.current.onPreview(entry);
-      }
-    });
-
-    api.on("download-file", (ev) => {
-      void latestRef.current.downloadById(ev.id);
-    });
-
-    // Intercept all mutations so the gateway remains the single source of truth.
-    api.intercept("create-file", (ev) => {
-      const { workspaceId, isProtected: checkProtected, runMutation: exec, fetchAndProvide: reload, t: tr } =
-        latestRef.current;
-      const parentId = toSvarId(toRelPath(ev.parent || "/"));
-      if (checkProtected(parentId)) {
-        toast.error(tr("workspace.protectedHint"));
-        return false;
-      }
-      const rawName = (ev.file?.name ?? "").trim();
-      if (!rawName) return false;
-      void exec(async () => {
-        if (ev.file.type === "folder") {
-          const rel = joinRel(toRelPath(parentId), rawName.replace(/^\/+|\/+$/g, ""));
-          await createAcpWorkspaceDir(workspaceId, rel);
-        } else if (ev.file.file instanceof File) {
-          const safeName = rawName.replace(/[\\/]/g, "_");
-          await uploadAcpWorkspaceFile(workspaceId, joinRel(toRelPath(parentId), safeName), ev.file.file);
-          toast.success(tr("workspace.uploaded", { count: 1 }));
-        } else {
-          const safeName = rawName.replace(/[\\/]/g, "_");
-          await uploadAcpWorkspaceFile(workspaceId, joinRel(toRelPath(parentId), safeName), new Blob([]));
-        }
-        await reload(parentId, api);
-      });
-      return false;
-    });
-
-    api.intercept("rename-file", (ev) => {
-      const { workspaceId, isProtected: checkProtected, runMutation: exec, fetchAndProvide: reload, t: tr } =
-        latestRef.current;
-      const fromId = toSvarId(toRelPath(ev.id));
-      if (checkProtected(fromId)) {
-        toast.error(tr("workspace.protectedHint"));
-        return false;
-      }
-      const nextName = (ev.name ?? "").trim();
-      if (!nextName) return false;
-      const parentId = parentIdOf(fromId);
-      const toRel = nextName.includes("/")
-        ? nextName.replace(/^\/+/, "")
-        : joinRel(toRelPath(parentId), nextName);
-      if (checkProtected(toSvarId(toRel))) {
-        toast.error(tr("workspace.protectedHint"));
-        return false;
-      }
-      void exec(async () => {
-        await renameAcpWorkspaceFile(workspaceId, toRelPath(fromId), toRel);
-        await reload(parentId, api);
-        const destParentId = parentIdOf(toSvarId(toRel));
-        if (destParentId !== parentId) {
-          await reload(destParentId, api);
-        }
-      });
-      return false;
-    });
-
-    api.intercept("move-files", (ev) => {
-      const { workspaceId, isProtected: checkProtected, runMutation: exec, fetchAndProvide: reload, t: tr } =
-        latestRef.current;
-      const targetId = toSvarId(toRelPath(ev.target || "/"));
-      if (checkProtected(targetId) || ev.ids.some((id) => checkProtected(id))) {
-        toast.error(tr("workspace.protectedHint"));
-        return false;
-      }
-      void exec(async () => {
-        const parentsToReload = new Set<string>([targetId]);
-        for (const rawId of ev.ids) {
-          const fromId = toSvarId(toRelPath(rawId));
-          const fromParent = parentIdOf(fromId);
-          if (fromParent === targetId) continue;
-          parentsToReload.add(fromParent);
-          const toRel = joinRel(toRelPath(targetId), leafOf(fromId));
-          await renameAcpWorkspaceFile(workspaceId, toRelPath(fromId), toRel);
-        }
-        for (const dirId of parentsToReload) {
-          await reload(dirId, api);
-        }
-      });
-      return false;
-    });
-
-    api.intercept("copy-files", () => false);
-
-    api.intercept("delete-files", (ev) => {
-      const { workspaceId, isProtected: checkProtected, runMutation: exec, fetchAndProvide: reload, onPreviewCleared: clearDeleted, t: tr } =
-        latestRef.current;
-      if (ev.ids.some((id) => checkProtected(id))) {
-        toast.error(tr("workspace.protectedHint"));
-        return false;
-      }
-      void exec(async () => {
-        const parentsToReload = new Set<string>();
-        const deletedRels: string[] = [];
-        for (const rawId of ev.ids) {
-          const id = toSvarId(toRelPath(rawId));
-          const rel = toRelPath(id);
-          const entry = entriesMapRef.current.get(id);
-          const isDir = entry ? entry.is_dir : api.getFile(id)?.type === "folder";
-          await deleteAcpWorkspaceFile(workspaceId, rel, isDir);
-          deletedRels.push(rel);
-          parentsToReload.add(parentIdOf(id));
-          entriesMapRef.current.delete(id);
-        }
-        clearDeleted(deletedRels);
-        for (const dirId of parentsToReload) {
-          await reload(dirId, api);
-        }
-      });
-      return false;
-    });
-  }, []);
-
-  if (error) {
-    return (
-      <div role="alert" className="p-3 text-xs text-destructive">
-        {error}
-      </div>
-    );
-  }
-
-  if (!seed) {
-    return (
-      <div className="flex h-full min-h-40 items-center justify-center gap-1.5 text-xs text-muted-foreground">
-        <Loader2 aria-hidden className="size-4 animate-spin" />
-        <span>{t("workspace.loading")}</span>
-      </div>
-    );
-  }
-
+  const source = useMemo(() => makeWorkspaceSource(props.workspaceId), [props.workspaceId]);
   return (
-    <AcpSvarShell rootLabel={t("workspace.filesRoot")} compact={props.compact} portalRoot={!props.compact}>
-      <Filemanager
-        key={seed.key}
-        data={seed.data}
-        panels={seed.panels}
-        activePanel={0}
-        mode="table"
-        preview={!props.compact}
-        icons={svarFileIcon}
-        menuOptions={menuOptions}
-        extraInfo={extraInfo}
-        init={handleInit}
-      />
-    </AcpSvarShell>
+    <FileManager
+      source={source}
+      resetKey={props.workspaceId}
+      initialPath={props.dir}
+      reloadKey={props.reloadKey}
+      requestedPath={props.requestedPath}
+      onRequestedHandled={props.onRequestedHandled}
+      onDirectoryChange={props.onDirChange}
+      onSelect={(entry) => {
+        if (entry && !entry.isDir) props.onPreview(entry);
+      }}
+      onOpenFile={(entry) => {
+        if (!entry.isDir) props.onPreview(entry);
+      }}
+      onDeleted={props.onPreviewCleared}
+      onBusyChange={props.onBusyChange}
+      onReady={props.registerActions}
+      compact={props.compact}
+      rootLabel={t("workspace.filesRoot")}
+      portalRoot={!props.compact}
+    />
   );
 }
 
@@ -635,11 +141,7 @@ export function AcpWorkspaceFiles(props: {
     [props.onBusyChange],
   );
 
-  const actionsRef = useRef<{
-    refresh: () => void;
-    createFolder: (name: string) => Promise<void>;
-    uploadFiles: (files: File[]) => Promise<void>;
-  } | null>(null);
+  const actionsRef = useRef<FileManagerActions | null>(null);
   const previewUrlRef = useRef<string | null>(null);
   const previewSeqRef = useRef(0);
 
@@ -660,13 +162,7 @@ export function AcpWorkspaceFiles(props: {
   const downloadRel = useCallback(
     async (rel: string) => {
       try {
-        const { bytes, contentType } = await fetchAcpWorkspaceFileBytes(props.workspaceId, rel, Number.POSITIVE_INFINITY);
-        const url = URL.createObjectURL(new Blob([bytes], { type: contentType }));
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = leafOf(rel);
-        link.click();
-        URL.revokeObjectURL(url);
+        await downloadWorkspaceFile(props.workspaceId, rel);
       } catch (cause) {
         toast.error(cause instanceof Error ? cause.message : String(cause));
       }
@@ -675,7 +171,7 @@ export function AcpWorkspaceFiles(props: {
   );
 
   const openPreview = useCallback(
-    async (entry: AcpWorkspaceFile) => {
+    async (entry: FileManagerEntry) => {
       const seq = ++previewSeqRef.current;
       clearPreview();
       const kind = acpPreviewKind(entry.path);
@@ -684,7 +180,7 @@ export function AcpWorkspaceFiles(props: {
         return;
       }
       const limit = kind === "image" ? ACP_PREVIEW_IMAGE_LIMIT : ACP_PREVIEW_TEXT_LIMIT;
-      if (entry.len > limit) {
+      if ((entry.size ?? 0) > limit) {
         setPreview({ kind: "none", path: entry.path });
         return;
       }

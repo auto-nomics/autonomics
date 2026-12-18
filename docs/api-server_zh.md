@@ -267,20 +267,6 @@ GUI 的 Source order 控制发给供应商的排序，改变后提交新查询�
 `fetch_fulltext:true` 在写元数据前检查 VFS 配置和队列容量；缺文件存储返回 503，队列满返回 429。成功响应的 `acquisition` 为任务快照或 null（没有可获取的成功项）。后台复用现有 PMC PDF/VFS/附件提取链路，已有 PDF 优先复用；`available` 只说明原始附件可用，提取/索引另由附件状态报告。全进程最多 16 个活动任务、2 个同时获取，每项最长 120 秒、整个任务预算 15 分钟。取消不会删除元数据或已保存附件。进度为进程内状态，重启不自动重放；完成后保留最多 30 分钟，最多保留 64 个任务，容量回收时较旧完成任务可能提前失效。删除检索会话不取消全文任务，也不删除已存来源。所有这些接口均继承鉴权并返回 `Cache-Control: no-store`。
 
 
-## P5 引文与相似论文列表（当前开发树）
-
-`POST /api/v1/bib/search/explore` 继承现有鉴权；浏览器和桌面均可带 `x-search-request-id`，通过既有 `/search/cancel` 取消。请求示例：
-
-```json
-{"seed":"DOI:10.1234/example","kind":{"kind":"references"},"page_size":25,"cursor":null,"deadline_ms":15000}
-```
-
-`kind` 可为 `{"kind":"references"}`、`{"kind":"citations"}` 或 `{"kind":"similar","pool":"recent"}` / `{"kind":"similar","pool":"all-cs"}`。种子支持 S2、DOI、PMID、未指定版本的 arXiv 和 CorpusId；后四者先走与 P3 相同的精确身份验证。页大小 1–100；整体期限 100–120000ms，缺省 15000，包含共享限流等待与身份查找。每页不进行隐藏重试；推荐端点没有下一页。
-
-响应包含 `seed`（规范 S2 ID）、`kind`、`source`、`retrieved_at`、`items`、`unresolved_records`、`next_cursor`、`upstream_snapshot:false`。每项保留上游 `position`、可导入结构的 `article` 或 `unresolved` 元数据、引用 `citation`、原始 `contexts` / `intents` / `is_influential`。未解析身份没有 article 或引用边；推荐没有引用边。引用边明确记录 citing/cited ID、来源和抓取时间。items 是来源窗口，不能当作全网总数；后续页可能受上游更新影响。
-
-无效输入 400，游标不匹配 409，取消 499，上游限流 429，期限耗尽 504，认证配置不可用 503，其他上游错误 502；非法 JSON/枚举由框架返回 4xx。上游失败额外提供结构化 `failure`（kind、retryable、retry_after_seconds），不回传上游原始 body。429 保留 Retry-After。该接口不写入文献，不接受客户端回传条目直接导入；导入预览交接、执行快照与订阅接口仍在 P5 后续工作中。
-
 ## P5 固定检索快照（当前开发树）
 
 磁盘模式快照保存在规范文献数据库中；原始附件文件不复制。所有接口返回 `Cache-Control: no-store`。

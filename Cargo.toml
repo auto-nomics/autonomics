@@ -41,6 +41,7 @@ members = [
   "crates/wiki",
   "crates/acp",
   "crates/config",
+  "crates/data-lake",
 ]
 resolver = "3"
 

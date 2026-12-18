@@ -800,6 +800,35 @@ async fn host_directories_are_listed_for_the_folder_browser() {
         .unwrap();
     assert_eq!(with_hidden["entries"].as_array().unwrap().len(), 3);
 
+    let with_files = api
+        .request(
+            reqwest::Method::GET,
+            format!("{base}?path={}&files=true", dir.path().display()),
+        )
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let entries = with_files["entries"].as_array().unwrap();
+    let listed: Vec<(&str, bool)> = entries
+        .iter()
+        .map(|entry| {
+            (
+                entry["name"].as_str().unwrap(),
+                entry["is_dir"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        listed,
+        [("alpha", true), ("notes.txt", false), ("zeta", true)],
+        "files are included when asked for and flagged as non-folders"
+    );
+
     let (status, _) = api
         .status(
             reqwest::Method::GET,

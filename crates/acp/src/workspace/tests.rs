@@ -54,6 +54,7 @@ impl Fixture {
             source: MountSource::ExternalDir,
             link_skills: false,
             description: None,
+            data_pool: None,
         }
     }
 }
@@ -1010,4 +1011,168 @@ async fn archiving_hides_a_workspace_without_touching_its_files() {
     assert!(fx.service.list(false).await.unwrap().is_empty());
     assert_eq!(fx.service.list(true).await.unwrap().len(), 1);
     assert!(Path::new(&ws.root_path).join(OUTPUTS_DIR).is_dir());
+}
+
+#[tokio::test]
+async fn data_pool_mounts_resolve_local_and_remote_target_manifest() {
+    let fx = Fixture::new().await;
+    let state = tempfile::tempdir().unwrap();
+    let lake = std::sync::Arc::new(
+        data_lake::DataLake::open_with_root(
+            state.path().join("datalake.db"),
+            state.path().join("store"),
+        )
+        .await
+        .unwrap(),
+    );
+    fx.service.set_datalake(lake.clone());
+    let data_dir = fx.host_dir("raw-cohort");
+    std::fs::write(data_dir.join("cohort.csv"), "sample,group\n1,case\n").unwrap();
+    let registered = lake
+        .register(data_lake::RegisterRequest {
+            namespace: "raw.ukb".into(),
+            title: "Cohort".into(),
+            format: "csv".into(),
+            path: data_dir.display().to_string(),
+            storage_mode: Some(data_lake::StorageMode::Linked),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    let ws = fx
+        .service
+        .create(&CreateWorkspaceInput {
+            name: "Pool local".into(),
+            mounts: vec![WorkspaceMount {
+                path: String::new(),
+                source: MountSource::DataPool {
+                    dataset_id: registered.asset.id.clone(),
+                    version: Some("v1".into()),
+                },
+                ..Default::default()
+            }],
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let mount = &ws.mounts[0];
+    assert_eq!(mount.access, MountAccess::ReadOnly);
+    assert!(mount.is_local_mount());
+    let info = mount.data_pool.as_ref().unwrap();
+    assert_eq!(info.status, DataPoolMountStatus::AvailableOnTarget);
+    assert_eq!(info.version, 1);
+    assert_eq!(info.logical_uri, registered.logical_uri);
+    assert_eq!(info.wiki_entry_ids, Vec::<String>::new());
+    assert_eq!(mount.alias.as_deref(), Some(registered.asset.slug.as_str()));
+    let link = Path::new(&ws.root_path)
+        .join(INPUTS_DIR)
+        .join(&registered.asset.slug);
+    assert_eq!(
+        std::fs::read_link(&link).unwrap(),
+        PathBuf::from(data_dir.canonicalize().unwrap())
+    );
+    let manifest: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(Path::new(&ws.root_path).join(MANIFEST_FILE)).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(manifest["inputs"][0]["status"], "available_on_target");
+    assert_eq!(manifest["inputs"][0]["local"], true);
+    assert_eq!(
+        manifest["inputs"][0]["data_pool"]["asset_id"],
+        registered.asset.id
+    );
+
+    // A workspace bound to a remote target reports target metadata and
+    // needs_transfer when only the local replica exists.
+    let hpc = lake
+        .register_location(data_lake::LocationInput {
+            id: Some("hpc-a".into()),
+            name: "HPC A".into(),
+            kind: data_lake::LocationKind::HpcCluster,
+            ssh_host: Some("hpc-a".into()),
+            network_zone: Some("campus-vpn".into()),
+            scheduler: Some("slurm".into()),
+            default_scratch_root: Some("/scratch/wjx".into()),
+            notes: String::new(),
+        })
+        .await
+        .unwrap();
+    let remote_ws = fx
+        .service
+        .create(&CreateWorkspaceInput {
+            name: "Pool remote".into(),
+            target_location_id: Some(hpc.id.clone()),
+            remote_root_path: Some("/scratch/ws".into()),
+            mounts: vec![WorkspaceMount {
+                path: String::new(),
+                source: MountSource::DataPool {
+                    dataset_id: registered.asset.id.clone(),
+                    version: Some("v1".into()),
+                },
+                ..Default::default()
+            }],
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let mount = &remote_ws.mounts[0];
+    assert!(!mount.is_local_mount());
+    let info = mount.data_pool.as_ref().unwrap();
+    assert_eq!(info.status, DataPoolMountStatus::NeedsTransfer);
+    assert_eq!(info.ssh_host.as_deref(), Some("hpc-a"));
+    assert_eq!(info.network_zone.as_deref(), Some("campus-vpn"));
+    assert_eq!(info.scheduler.as_deref(), Some("slurm"));
+    assert_eq!(
+        info.remote_path.as_deref(),
+        Some(format!("/scratch/ws/{}", registered.asset.slug).as_str())
+    );
+    assert!(info.local_path.is_some());
+    assert!(
+        !Path::new(&remote_ws.root_path)
+            .join(INPUTS_DIR)
+            .join(&registered.asset.slug)
+            .exists()
+    );
+    let manifest: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(Path::new(&remote_ws.root_path).join(MANIFEST_FILE)).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(manifest["workspace"]["target_location_id"], "hpc-a");
+    assert_eq!(manifest["workspace"]["remote_root_path"], "/scratch/ws");
+    assert_eq!(manifest["target_location"]["ssh_host"], "hpc-a");
+    assert_eq!(manifest["target_location"]["network_zone"], "campus-vpn");
+    assert_eq!(manifest["target_location"]["scheduler"], "slurm");
+    assert_eq!(
+        manifest["inputs"][0]["remote_path"],
+        format!("/scratch/ws/{}", registered.asset.slug)
+    );
+    assert_eq!(manifest["inputs"][0]["ssh_host"], "hpc-a");
+    assert_eq!(manifest["inputs"][0]["status"], "needs_transfer");
+    assert_eq!(manifest["inputs"][0]["local"], false);
+
+    // Unknown target locations are refused before creating anything.
+    let err = fx
+        .service
+        .create(&CreateWorkspaceInput {
+            name: "Bad target".into(),
+            target_location_id: Some("missing-node".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AcpError::InvalidConfig(_)), "{err}");
+}
+
+#[test]
+fn update_input_distinguishes_missing_null_and_value() {
+    let missing: UpdateWorkspaceInput = serde_json::from_value(serde_json::json!({})).unwrap();
+    assert!(missing.target_location_id.is_none());
+    assert!(missing.wiki_entry_id.is_none());
+    let cleared: UpdateWorkspaceInput =
+        serde_json::from_value(serde_json::json!({ "target_location_id": null })).unwrap();
+    assert_eq!(cleared.target_location_id, Some(None));
+    let set: UpdateWorkspaceInput =
+        serde_json::from_value(serde_json::json!({ "target_location_id": "hpc-a" })).unwrap();
+    assert_eq!(set.target_location_id, Some(Some("hpc-a".into())));
 }

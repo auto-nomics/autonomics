@@ -14,6 +14,7 @@ import {
   BookOpen,
   Bot,
   Compass,
+  Database,
   FilePlus2,
   FileText,
   Library,
@@ -29,6 +30,7 @@ import {
 } from "lucide-react";
 import { AcpSessionTabIcon, AcpSessionView, AcpSidebar, openAcpHarnessesTab, registerAcpOpeners } from "@/features/acp";
 import type { BibliographyWorkspace } from "@/features/bibliography";
+import { DatalakeView } from "@/features/datalake";
 import { BibliographyView } from "@/features/bibliography";
 import { registerBibRecordOpener } from "@/features/bibliography/bib-record-opener";
 import {
@@ -60,6 +62,7 @@ import { useEditorSidebarToggle } from "./sidebar-toggle-registry";
 import { openBibliographyRecordEditor } from "./static-commands";
 import { WikiLocalGraph } from "./wiki-local-graph";
 import {
+  activateEditorById,
   allGroups,
   closeEditor,
   editorKey,
@@ -67,6 +70,7 @@ import {
   openConfigEditor,
   openEditor,
   openWikiEntryEditor,
+  patchEditorParams,
   patchEditorState,
   pruneUnknownEditors,
   useWorkbenchState,
@@ -125,6 +129,12 @@ function AcpWorkspaceBody({ editor }: EditorContext) {
   const { t } = useTranslation(["workbench", "acp"]);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   useEditorSidebarToggle(editor.id, () => setSidebarOpen((open) => !open));
+  const focusWorkspaceId =
+    typeof editor.params.workspaceId === "string" ? editor.params.workspaceId : null;
+  const focusWorkspaceNonce = Number(editor.params.focusNonce ?? 0) || 0;
+  useEffect(() => {
+    if (focusWorkspaceNonce > 0) setSidebarOpen(true);
+  }, [focusWorkspaceNonce]);
   return (
     <ContainerSidebarLayout
       open={sidebarOpen}
@@ -133,7 +143,12 @@ function AcpWorkspaceBody({ editor }: EditorContext) {
       storageKey="autonomics.acp.sidebar.width"
       defaultWidth={260}
       openInitiallyAsDrawer
-      sidebar={<AcpSidebar />}
+      sidebar={
+        <AcpSidebar
+          focusWorkspaceId={focusWorkspaceId}
+          focusWorkspaceNonce={focusWorkspaceNonce}
+        />
+      }
     >
       <div className="flex h-9 shrink-0 items-center gap-2 border-b px-2">
         <Button
@@ -166,7 +181,7 @@ function AcpWorkspaceBody({ editor }: EditorContext) {
 function AcpSessionEditorBody({ editor, tab }: EditorContext) {
   const { t } = useTranslation("workbench");
   const sessionId = String(editor.params.sessionId ?? "");
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   useEditorSidebarToggle(editor.id, () => setSidebarOpen((open) => !open));
   const onTitleChange = useCallback(
     (title: string) => {
@@ -183,6 +198,7 @@ function AcpSessionEditorBody({ editor, tab }: EditorContext) {
       sidebarLabel={t("views.acp")}
       storageKey="autonomics.acp.sidebar.width"
       defaultWidth={260}
+      openInitiallyAsDrawer
       sidebar={<AcpSidebar sessionId={sessionId} />}
     >
       <AcpSessionView
@@ -498,6 +514,18 @@ function WikiEntryEditorBody({ editor, tab }: EditorContext) {
   );
 }
 
+function DataLakeEditorBody({ editor }: EditorContext) {
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <DatalakeView
+        editorId={editor.id}
+        initialAssetId={String(editor.params.assetId ?? "") || null}
+        initialWikiEntryId={String(editor.params.wikiEntryId ?? "") || null}
+      />
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Registration + bridges
 // ---------------------------------------------------------------------------
@@ -652,6 +680,14 @@ export function registerWorkbenchEditorKinds(): void {
     openBibliographyRecordEditor(spec.articleId);
   });
   registerEditorKind({
+    kind: "datalake",
+    title: () => i18n.t("workbench:views.datalake"),
+    name: () => "Data Lake",
+    icon: () => Database,
+    body: DataLakeEditorBody,
+    mount: "keep-alive",
+  });
+  registerEditorKind({
     kind: "config",
     title: () => i18n.t("workbench:activityBar.configTitle"),
     name: () => "Settings",
@@ -667,6 +703,7 @@ export function registerWorkbenchEditorKinds(): void {
   registerAttachmentViewerEditorKind();
 
   // Independent external ACP harnesses & sessions
+  let acpWorkspaceFocusSeq = 0;
   registerAcpOpeners({
     openSession: (sessionId, title) => {
       openEditor({
@@ -674,6 +711,19 @@ export function registerWorkbenchEditorKinds(): void {
         params: { sessionId },
         state: title ? { title } : undefined,
       });
+    },
+    openWorkspace: (workspaceId) => {
+      const focusNonce = ++acpWorkspaceFocusSeq;
+      const existing = allGroups(getWorkbenchState().groups)
+        .flatMap(([, group]) => group.editors)
+        .find((editor) => editor.kind === "acp");
+      if (existing) {
+        patchEditorParams(existing.id, { workspaceId, focusNonce });
+        activateEditorById(existing.id);
+      } else {
+        const id = openEditor({ kind: "acp" });
+        patchEditorParams(id, { workspaceId, focusNonce });
+      }
     },
     openHarnesses: () => {
       openConfigEditor("acp");

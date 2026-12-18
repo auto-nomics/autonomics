@@ -45,7 +45,12 @@ import { NewAcpSessionDialog } from "./acp-launch-dialog";
 
 export { NewAcpSessionDialog };
 
-export function AcpSidebar(props: { headerEnd?: ReactNode; sessionId?: string | null }) {
+export function AcpSidebar(props: {
+  headerEnd?: ReactNode;
+  sessionId?: string | null;
+  focusWorkspaceId?: string | null;
+  focusWorkspaceNonce?: number;
+}) {
   const { t } = useTranslation("acp");
   const acp = useAcpState();
   const { editor } = useActiveEditorContext();
@@ -70,6 +75,13 @@ export function AcpSidebar(props: { headerEnd?: ReactNode; sessionId?: string | 
     ensureAcpLoaded();
     void ensureAcpWorkspacesLoaded();
   }, []);
+
+  // A palette pick (or other opener) focuses one workspace in the inspector.
+  useEffect(() => {
+    if (!props.focusWorkspaceId || !props.focusWorkspaceNonce) return;
+    setInspectedWorkspaceId(props.focusWorkspaceId);
+    setView("overview");
+  }, [props.focusWorkspaceId, props.focusWorkspaceNonce]);
 
   const activeSessionId = editor?.kind === "acp-session" ? String(editor.params.sessionId ?? "") : null;
   // The workspace tab hangs each workspace's sessions under it.
@@ -224,7 +236,6 @@ export function AcpSidebar(props: { headerEnd?: ReactNode; sessionId?: string | 
                     harnesses={acp.harnesses}
                     onOpen={(target) => {
                     openAcpSessionTab(target.id, target.title);
-                    closeIfDrawer();
                     }}
                     onStop={(target) =>
                     void stopAcpSession(target.id).then(() => refreshAcpOverview()).catch((cause) => reportAcpSessionError(target.id, cause))
@@ -276,7 +287,6 @@ export function AcpSidebar(props: { headerEnd?: ReactNode; sessionId?: string | 
                                   harnesses={acp.harnesses}
                                   onOpen={(target) => {
                                   openAcpSessionTab(target.id, target.title);
-                                  closeIfDrawer();
                                   }}
                                   onStop={(target) =>
                                   void stopAcpSession(target.id).then(() => refreshAcpOverview()).catch((cause) => reportAcpSessionError(target.id, cause))

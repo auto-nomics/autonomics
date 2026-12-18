@@ -140,6 +140,14 @@ try {
     }
     if (path === "/acp/presets") return route.fulfill({ json: [] });
     if (path === "/acp/harnesses") return route.fulfill({ json: [] });
+    if (path === "/acp/usage") {
+      return route.fulfill({
+        json: {
+          providers: {}, credentials: {}, refreshing: false,
+          preferences: { enabled_providers: {}, pinned_providers: [], percentage_display: "used", status_bar_mode: "off", status_bar_windows: {}, poll_interval_secs: 60 },
+        },
+      });
+    }
     if (path === "/acp/sessions") {
       return route.fulfill({
         json: [{ id: "s1", harness_id: "h1", harness_name: "Claude", title: "Analysis Run", cwd: "/tmp", status: "idle", live: false, pending_permissions_count: 0, created_at: "2026-12-01", updated_at: "2026-12-01" }],
@@ -213,11 +221,14 @@ try {
   await rail.getByRole("button", { name: "Agent", exact: true }).click();
   assert.equal(await page.locator("aside[data-container-sidebar]:visible").count(), 0);
 
-  // 7. ACP workspace has its sidebar open; acp-session tab toggles its own sidebar on demand.
+  // 7. ACP workspace has its sidebar open; opening a session keeps the sidebar
+  //    open, and the session tab still toggles it on demand.
   await rail.getByRole("button", { name: "External ACP", exact: true }).click();
   await page.locator('[data-acp-sidebar-tab="list"]').click();
   await page.locator("aside[data-container-sidebar]:visible").getByText("Analysis Run").click();
   await page.locator('[data-acp-session="s1"]').waitFor();
+  await page.locator("aside[data-container-sidebar]:visible").getByRole("tab", { name: "Session settings" }).waitFor();
+  await page.keyboard.press("Control+b");
   assert.equal(await page.locator("aside[data-container-sidebar]:visible").count(), 0);
   await page.keyboard.press("Control+b");
   await page.locator("aside[data-container-sidebar]:visible").getByRole("tab", { name: "Session settings" }).waitFor();

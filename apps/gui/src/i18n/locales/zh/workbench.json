@@ -2,18 +2,20 @@
   "palette": {
     "title": "搜索与命令面板",
     "description": "Ctrl+K 打开 · 统一搜索标签页、命令、知识库与文献 · Tab 筛选 · Enter 执行。",
-    "placeholderAll": "搜索标签页、命令、知识库或 Agent…（> 命令，# 知识库，@ 标签页，& Agent，/ 文献）",
+    "placeholderAll": "搜索标签页、命令、知识库或 Agent…（> 命令，# 知识库，@ 标签页，& Agent，/ 文献，: ACP）",
     "placeholderCommands": "输入并执行命令…",
     "placeholderWiki": "搜索知识库（BM25 全文，支持 tag:标签）…",
     "placeholderTabs": "跳转到已打开的标签页…",
     "placeholderAgents": "搜索 Agent（按名称模糊匹配）…",
     "placeholderLiterature": "搜索文献库（标题、作者、期刊等元数据）…",
+    "placeholderAcp": "搜索 ACP 会话、工作区与 Harness…",
     "empty": "没有匹配的结果",
     "emptyCommands": "没有匹配的命令",
     "emptyWiki": "没有匹配的知识库词条",
     "emptyTabs": "没有匹配的已打开标签页",
     "emptyAgents": "没有匹配的 Agent",
     "emptyLiterature": "没有匹配的文献",
+    "emptyAcp": "没有匹配的 ACP 结果",
     "emptyHint": "尝试更换关键词，或按 Tab 调整筛选范围。",
     "emptyTagsHint": "没有同时包含全部所选标签的词条。",
     "searchingWiki": "正在检索知识库…",
@@ -26,6 +28,7 @@
     "moreWiki": "还有 {{count}} 条知识库词条",
     "moreAgents": "还有 {{count}} 个 Agent",
     "moreLiterature": "还有 {{count}} 篇文献",
+    "moreAcp": "还有 {{count}} 项 ACP 结果",
     "clearScopeAria": "{{scope}}，点击显示全部",
     "createEntry": "新建词条「{{title}}」",
     "editorCategory": "editor",
@@ -36,7 +39,8 @@
       "commands": "命令",
       "wiki": "知识库",
       "agents": "Agent",
-      "literature": "文献"
+      "literature": "文献",
+      "acp": "ACP"
     },
     "sections": {
       "tabs": "打开的标签页",
@@ -45,14 +49,24 @@
       "wikiRecent": "最近知识库词条",
       "agents": "Agent",
       "literature": "文献",
-      "literatureRecent": "最新文献"
+      "literatureRecent": "最新文献",
+      "acp": "ACP"
+    },
+    "acpKinds": {
+      "session": "会话",
+      "workspace": "工作区",
+      "harness": "Harness"
     },
     "badges": {
       "currentTab": "当前标签",
       "split": "分屏",
       "doesNotExist": "尚不存在",
       "agent": "Agent",
-      "pdf": "PDF"
+      "pdf": "PDF",
+      "acpSession": "会话",
+      "acpWorkspace": "工作区",
+      "acpHarnes": "Harness",
+      "disabled": "已停用"
     },
     "categories": {
       "view": "视图",
@@ -87,7 +101,8 @@
       "commands": "命令",
       "wiki": "知识库",
       "agents": "Agent",
-      "literature": "文献"
+      "literature": "文献",
+      "acp": "ACP"
     }
   },
   "commandCenter": {
@@ -138,6 +153,7 @@
     "wiki": "知识库",
     "agents": "Agent",
     "acp": "外部 ACP",
+    "datalake": "数据湖",
     "events": "事件流",
     "notices": "通知",
     "view": "视图",

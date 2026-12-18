@@ -308,6 +308,9 @@ async fn start_model_gateway(
     )
     .await
     .unwrap();
+    acp_manager
+        .workspaces()
+        .set_datalake(host.infra().datalake.clone());
     let config_store = Arc::new(
         autonomics_config::ConfigStore::open(&config.app_db_path).expect("open config store"),
     );

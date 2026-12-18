@@ -1,0 +1,7 @@
+{
+  "rootLabel": "文件",
+  "loading": "正在加载文件…",
+  "protectedHint": "受保护路径:只读",
+  "uploaded": "已上传 {{count}} 个文件",
+  "unreadable": "无法打开"
+}

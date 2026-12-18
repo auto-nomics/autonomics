@@ -60,6 +60,7 @@ pub const MCP_MAX_BODY_HARD_LIMIT_BYTES: usize = 128 * 1024 * 1024;
 pub enum McpDomain {
     Wiki,
     Bibliography,
+    DataLake,
 }
 
 /// Minimum access tier required to list and invoke a tool.
@@ -151,6 +152,7 @@ impl EffectiveMcpPolicy {
         match domain {
             McpDomain::Wiki => self.enable_wiki_write,
             McpDomain::Bibliography => self.enable_bib_write,
+            McpDomain::DataLake => false,
         }
     }
 
@@ -255,6 +257,16 @@ impl McpServer {
             bib_base::bib_destructive_registrations(Arc::clone(&infra.bib)),
             McpDomain::Bibliography,
             McpTier::Full,
+        );
+
+        // Data lake read-only discovery: locations, search, inspect.
+        push_group(
+            runtime::datalake_tools::datalake_read_registrations(
+                Arc::clone(&infra.datalake),
+                Some(Arc::clone(&infra.wiki)),
+            ),
+            McpDomain::DataLake,
+            McpTier::ReadOnly,
         );
 
         let mut registry = ToolRegistry::new();
@@ -598,6 +610,7 @@ fn denial_message(name: &str, meta: McpToolMeta, policy: EffectiveMcpPolicy) -> 
     let domain_label = match meta.domain {
         McpDomain::Wiki => ("Wiki", "runtime.mcp.enable_wiki_write"),
         McpDomain::Bibliography => ("Bibliography", "runtime.mcp.enable_bib_write"),
+        McpDomain::DataLake => ("Data Lake", "runtime.mcp"),
     };
     if !policy.domain_write_enabled(meta.domain) && meta.tier != McpTier::ReadOnly {
         format!(

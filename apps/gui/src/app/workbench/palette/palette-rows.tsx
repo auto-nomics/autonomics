@@ -12,9 +12,12 @@ import {
   Compass,
   FilePlus2,
   FileText,
+  FolderKanban,
   LayoutGrid,
   Library,
+  MessagesSquare,
   NotebookText,
+  Plug,
   Settings,
   Sparkles,
   Terminal,
@@ -457,6 +460,64 @@ export function PaletteAgentRow({
         </div>
         <span className="shrink-0 text-[11px] font-medium tabular-nums text-muted-foreground/70">
           {t("palette.badges.agent")}
+        </span>
+      </div>
+    </CommandItem>
+  );
+}
+
+export type PaletteAcpKind = "session" | "workspace" | "harness";
+
+export type PaletteAcpItem = {
+  id: string;
+  kind: PaletteAcpKind;
+  title: string;
+  subtitle: string;
+  titleRanges: MatchRange[];
+  secondaryRanges: MatchRange[];
+  run: () => void;
+};
+
+const ACP_KIND_ICONS: Record<PaletteAcpKind, LucideIcon> = {
+  session: MessagesSquare,
+  workspace: FolderKanban,
+  harness: Plug,
+};
+
+/** One external ACP entity: a session, workspace, or harness config. */
+export function PaletteAcpRow({
+  item,
+  onSelect,
+}: {
+  item: PaletteAcpItem;
+  onSelect: () => void;
+}) {
+  const { t } = useTranslation("workbench");
+  const Icon = ACP_KIND_ICONS[item.kind];
+  const badgeKey =
+    item.kind === "session"
+      ? "palette.badges.acpSession"
+      : item.kind === "workspace"
+        ? "palette.badges.acpWorkspace"
+        : "palette.badges.acpHarnes";
+  return (
+    <CommandItem value={item.id} shape="palette-row" onSelect={onSelect}>
+      <div className="flex h-5 w-4 shrink-0 items-center justify-center text-muted-foreground/85">
+        <Icon className="size-3.5" aria-hidden="true" />
+      </div>
+      <div className="flex min-w-0 flex-1 items-center justify-between gap-2.5 overflow-hidden">
+        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+          <span className="truncate text-[13.5px] font-semibold tracking-[-0.01em] text-foreground">
+            <HighlightedText text={item.title} matchRanges={item.titleRanges} />
+          </span>
+          {item.subtitle ? (
+            <span className="hidden min-w-0 truncate text-[11px] text-muted-foreground/75 sm:inline">
+              <HighlightedText text={item.subtitle} matchRanges={item.secondaryRanges} />
+            </span>
+          ) : null}
+        </div>
+        <span className="shrink-0 rounded-[6px] border border-border/60 bg-background/55 px-1.5 py-px text-[9.5px] font-medium leading-normal text-muted-foreground/90">
+          {t(badgeKey)}
         </span>
       </div>
     </CommandItem>

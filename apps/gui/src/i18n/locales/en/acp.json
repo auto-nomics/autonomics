@@ -239,6 +239,8 @@
     "slashForkDesc": "Fork a new session from the latest finished response",
     "handoffLabel": "Hand off to another harness",
     "handoffTitle": "Hand off to another harness. The conversation is carried over as context on your next message.",
+    "handOffFromHere": "Hand off from here",
+    "handOffFromHereTitle": "Start a new chat on another harness with the conversation up to here as context",
     "handoffPick": "Hand off to…",
     "handoffNoOthers": "No other enabled harness to hand off to.",
     "handoffBusy": "Wait for the running turn to finish before switching harness.",

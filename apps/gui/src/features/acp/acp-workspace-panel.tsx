@@ -3,7 +3,7 @@
 // `outputs/`, and its Git changes.
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Copy, FolderOpen, GitFork, Hammer, Link2, Lock, Pin, PinOff, Plus, Trash2 } from "lucide-react";
+import { Copy, Database, FolderOpen, GitFork, Hammer, Link2, Lock, Pin, PinOff, Plus, Server, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -21,6 +21,14 @@ import { Input } from "@/components/ui/input";
 import { InspectorHeading } from "@/features/agent";
 import { cn } from "@/lib/utils";
 import type { AcpMountAccess, AcpWorkspace } from "./acp-types";
+import {
+  fetchDatalakeLocations,
+  promoteToDatalake,
+  searchDatalakeAssets,
+  type DatalakeAssetSummary,
+  type DatalakeLocation,
+} from "@/features/datalake/datalake-api";
+import { AcpHostPathInput } from "./acp-host-path-input";
 import { AcpWorkspaceFiles } from "./acp-workspace-files";
 import {
   cleanAcpWorkspace,
@@ -58,6 +66,35 @@ export function AcpWorkspacePanel(props: {
   const [addingMount, setAddingMount] = useState(false);
   const [mountForm, setMountForm] = useState({ path: "", alias: "", access: "read_only" as AcpMountAccess, link_skills: false, description: "" });
   const [deleting, setDeleting] = useState<{ delete_files: boolean; force: boolean; delete_branch: boolean } | null>(null);
+  const [locations, setLocations] = useState<DatalakeLocation[]>([]);
+  const [targetLocationId, setTargetLocationId] = useState(workspace.target_location_id ?? "");
+  const [remoteRootPath, setRemoteRootPath] = useState(workspace.remote_root_path ?? "");
+  const [dataAssets, setDataAssets] = useState<DatalakeAssetSummary[]>([]);
+  const [mountKind, setMountKind] = useState<"external" | "data_pool">("external");
+  const [poolAssetId, setPoolAssetId] = useState("");
+  const [poolVersion, setPoolVersion] = useState("");
+
+  useEffect(() => {
+    setTargetLocationId(workspace.target_location_id ?? "");
+    setRemoteRootPath(workspace.remote_root_path ?? "");
+  }, [workspace.target_location_id, workspace.remote_root_path]);
+
+  useEffect(() => {
+    let active = true;
+    void fetchDatalakeLocations()
+      .then((found) => {
+        if (active) setLocations(found);
+      })
+      .catch(() => {});
+    void searchDatalakeAssets({ limit: 200 })
+      .then((found) => {
+        if (active) setDataAssets(found);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const run = async (action: () => Promise<unknown>, after?: () => Promise<void> | void) => {
     setBusy(true);
@@ -196,6 +233,61 @@ export function AcpWorkspacePanel(props: {
         </Card>
       </section>
 
+      <section data-testid="acp-workspace-target">
+        <InspectorHeading><span className="inline-flex items-center gap-1"><Server className="size-3" />Remote target & data pool</span></InspectorHeading>
+        <Card size="sm" className="gap-0 py-0">
+          <CardContent className="space-y-1.5 p-2.5 text-xs">
+            <select
+              aria-label="Target data-lake location"
+              className={selectClass}
+              value={targetLocationId}
+              onChange={(event) => setTargetLocationId(event.target.value)}
+            >
+              <option value="">Local machine only</option>
+              {locations.map((loc) => (
+                <option key={loc.id} value={loc.id}>
+                  {loc.name}{loc.network_zone ? ` · ${loc.network_zone}` : ""}{loc.ssh_host ? ` (${loc.ssh_host})` : ""}
+                </option>
+              ))}
+            </select>
+            {targetLocationId && targetLocationId !== "local" && (
+              <Input
+                aria-label="Remote root path"
+                placeholder="/scratch/workspaces/..."
+                value={remoteRootPath}
+                onChange={(event) => setRemoteRootPath(event.target.value)}
+              />
+            )}
+            <Button
+              size="xs"
+              variant="secondary"
+              className="w-full"
+              disabled={busy}
+              onClick={() =>
+                void run(
+                  () =>
+                    updateAcpWorkspace(workspace.id, {
+                      target_location_id: targetLocationId || null,
+                      remote_root_path: targetLocationId && targetLocationId !== "local" ? (remoteRootPath.trim() || null) : null,
+                    }),
+                  () => {
+                    toast.success("Workspace target updated");
+                  },
+                )
+              }
+            >
+              Save target
+            </Button>
+            {workspace.target_location_id && (
+              <div className="text-[11px] text-muted-foreground">
+                Target: <span className="font-mono">{workspace.target_location_id}</span>
+                {workspace.remote_root_path && <> · <span className="font-mono">{workspace.remote_root_path}</span></>}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </section>
+
       <section>
         <InspectorHeading>{t("workspace.mounts")}</InspectorHeading>
         <Card size="sm" className="gap-0 py-0">
@@ -211,6 +303,26 @@ export function AcpWorkspacePanel(props: {
                     {mount.link_skills && <Badge variant="outline" className="shrink-0 px-1 py-0 text-[9px]">{t("workspace.linkSkills")}</Badge>}
                   </div>
                   <div className="truncate text-[11px] text-muted-foreground" title={mount.path}>{mount.path}</div>
+                  {mount.data_pool && (
+                    <div className="mt-1 space-y-0.5 text-[10px] text-muted-foreground">
+                      <div className="flex flex-wrap items-center gap-1">
+                        <Badge variant="outline" className="px-1 py-0 text-[9px]">
+                          {mount.data_pool.status.replaceAll("_", " ")}
+                        </Badge>
+                        <span className="font-mono">{mount.data_pool.logical_uri}@v{mount.data_pool.version}</span>
+                      </div>
+                      {mount.data_pool.remote_path && (
+                        <div className="truncate font-mono" title={mount.data_pool.remote_path}>
+                          remote: {mount.data_pool.remote_path}
+                        </div>
+                      )}
+                      {(mount.data_pool.ssh_host || mount.data_pool.network_zone || mount.data_pool.scheduler) && (
+                        <div className="truncate">
+                          {[mount.data_pool.ssh_host, mount.data_pool.network_zone, mount.data_pool.scheduler].filter(Boolean).join(" · ")}
+                        </div>
+                      )}
+                    </div>
+                  )}
                   {mount.description && !props.compact && <div className="text-[11px] text-muted-foreground/80">{mount.description}</div>}
                 </div>
                 <Button
@@ -234,7 +346,29 @@ export function AcpWorkspacePanel(props: {
             {!props.compact && (
               addingMount ? (
                 <div className="space-y-1.5 rounded-md border p-2" data-testid="acp-workspace-mount-form">
-                  <Input aria-label={t("workspace.mountPath")} placeholder={t("workspace.mountPathPlaceholder")} value={mountForm.path} onChange={(event) => setMountForm({ ...mountForm, path: event.target.value })} />
+                  <div className="flex gap-1">
+                    <Button size="xs" variant={mountKind === "external" ? "secondary" : "ghost"} onClick={() => setMountKind("external")}>Directory</Button>
+                    <Button size="xs" variant={mountKind === "data_pool" ? "secondary" : "ghost"} onClick={() => setMountKind("data_pool")}>Data lake asset</Button>
+                  </div>
+                  {mountKind === "external" ? (
+                    <AcpHostPathInput
+                      ariaLabel={t("workspace.mountPath")}
+                      placeholder={t("workspace.mountPathPlaceholder")}
+                      value={mountForm.path}
+                      onChange={(path) => setMountForm({ ...mountForm, path })}
+                      onSelectPath={(path) => setMountForm({ ...mountForm, path })}
+                    />
+                  ) : (
+                    <div className="space-y-1.5">
+                      <select className={selectClass} value={poolAssetId} onChange={(event) => setPoolAssetId(event.target.value)}>
+                        <option value="">Pick a data lake asset…</option>
+                        {dataAssets.map((asset) => (
+                          <option key={asset.id} value={asset.id}>{asset.title} ({asset.namespace}/{asset.slug})</option>
+                        ))}
+                      </select>
+                      <Input placeholder="version or tag (e.g. v1 / paper-v1; empty = latest)" value={poolVersion} onChange={(event) => setPoolVersion(event.target.value)} />
+                    </div>
+                  )}
                   <div className="flex gap-1.5">
                     <Input aria-label={t("workspace.mountAlias")} placeholder={t("workspace.mountAliasPlaceholder")} value={mountForm.alias} onChange={(event) => setMountForm({ ...mountForm, alias: event.target.value })} />
                     <select aria-label={t("workspace.mountAccess")} className={cn(selectClass, "shrink-0")} value={mountForm.access} onChange={(event) => setMountForm({ ...mountForm, access: event.target.value as AcpMountAccess })}>
@@ -251,30 +385,46 @@ export function AcpWorkspacePanel(props: {
                     <Button size="xs" variant="ghost" disabled={busy} onClick={() => setAddingMount(false)}>{t("workspace.cancel")}</Button>
                     <Button
                       size="xs"
-                      disabled={busy || mountForm.path.trim().length === 0}
+                      disabled={busy || (mountKind === "external" ? mountForm.path.trim().length === 0 : !poolAssetId)}
                       onClick={() =>
                         void run(
                           () =>
                             updateAcpWorkspace(workspace.id, {
                               mounts: [
                                 ...workspace.mounts,
-                                {
-                                  path: mountForm.path.trim(),
-                                  alias: mountForm.alias.trim() || null,
-                                  access: mountForm.access,
-                                  source: { kind: "external_dir" },
-                                  link_skills: mountForm.link_skills,
-                                  description: mountForm.description.trim() || null,
-                                },
+                                mountKind === "data_pool"
+                                  ? {
+                                      path: "",
+                                      alias: mountForm.alias.trim() || null,
+                                      access: "read_only" as AcpMountAccess,
+                                      source: {
+                                        kind: "data_pool" as const,
+                                        dataset_id: poolAssetId,
+                                        version: poolVersion.trim() || null,
+                                      },
+                                      link_skills: mountForm.link_skills,
+                                      description: mountForm.description.trim() || null,
+                                    }
+                                  : {
+                                      path: mountForm.path.trim(),
+                                      alias: mountForm.alias.trim() || null,
+                                      access: mountForm.access,
+                                      source: { kind: "external_dir" as const },
+                                      link_skills: mountForm.link_skills,
+                                      description: mountForm.description.trim() || null,
+                                    },
                               ],
                             }),
                           () => {
                             setAddingMount(false);
                             setMountForm({ path: "", alias: "", access: "read_only", link_skills: false, description: "" });
+                            setPoolAssetId("");
+                            setPoolVersion("");
                           },
                         )
                       }
                     >
+                      {mountKind === "data_pool" ? <Database className="size-3" /> : <Link2 className="size-3" />}
                       {t("workspace.addMount")}
                     </Button>
                   </div>
@@ -331,6 +481,26 @@ export function AcpWorkspacePanel(props: {
                   </button>
                 ))
               )}
+              <Button
+                size="xs"
+                variant="secondary"
+                className="mt-1.5 w-full"
+                data-testid="acp-workspace-promote"
+                disabled={busy || outputs === null || outputs.length === 0}
+                onClick={() =>
+                  void run(async () => {
+                    const result = await promoteToDatalake({
+                      workspace_id: workspace.id,
+                      namespace: workspace.tags[0] || "promoted",
+                    });
+                    const uri = result.logical_uri ?? (result.asset?.id ? `datalake://${result.asset.id}` : "");
+                    toast.success(`Promoted to data lake: ${uri}`);
+                    return result;
+                  })
+                }
+              >
+                <Database className="size-3" /> Promote to Data Lake
+              </Button>
             </CardContent>
           </Card>
         </section>

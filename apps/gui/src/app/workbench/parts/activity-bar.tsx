@@ -9,6 +9,7 @@ import {
   BookOpen,
   Bot,
   Compass,
+  Database,
   FileText,
   Library,
   LogOut,
@@ -101,6 +102,7 @@ export function ActivityBar(props: {
     activeEditor?.kind === "acp" ||
     activeEditor?.kind === "acp-session" ||
     activeEditor?.kind === "acp-harnesses";
+  const datalakeActive = activeEditor?.kind === "datalake";
   const pendingNotices =
     state.panel.unreadNotices > 0 && (!state.panel.visible || state.panel.tab !== "notices");
   const pendingAcpApprovals = useAcpPendingPermissionCount();
@@ -186,6 +188,14 @@ export function ActivityBar(props: {
           active={acpActive}
           badge={pendingAcpApprovals > 0}
           onClick={() => openEditor({ kind: "acp" })}
+        />
+        <RailButton
+          mobile={props.mobile}
+          label={t("views.datalake")}
+          title={t("views.datalake")}
+          icon={Database}
+          active={datalakeActive}
+          onClick={() => openEditor({ kind: "datalake" })}
         />
       </div>
       <div

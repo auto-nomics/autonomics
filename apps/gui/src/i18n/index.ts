@@ -28,6 +28,10 @@ import zhContext from "./locales/zh/context.json";
 import enContext from "./locales/en/context.json";
 import zhAcp from "./locales/zh/acp.json";
 import enAcp from "./locales/en/acp.json";
+import zhDatalake from "./locales/zh/datalake.json";
+import enDatalake from "./locales/en/datalake.json";
+import zhFileManager from "./locales/zh/file-manager.json";
+import enFileManager from "./locales/en/file-manager.json";
 
 export const defaultNS = "common";
 export const resources = {
@@ -42,6 +46,8 @@ export const resources = {
     system: zhSystem,
     context: zhContext,
     acp: zhAcp,
+    datalake: zhDatalake,
+    "file-manager": zhFileManager,
   },
   en: {
     common: enCommon,
@@ -54,6 +60,8 @@ export const resources = {
     system: enSystem,
     context: enContext,
     acp: enAcp,
+    datalake: enDatalake,
+    "file-manager": enFileManager,
   },
 } as const;
 

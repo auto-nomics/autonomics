@@ -1950,10 +1950,7 @@ async fn acp_handoff_switches_harness_and_carries_context_once() {
         done
     "#;
 
-    let log = std::env::temp_dir().join(format!(
-        "acp-handoff-{}.log",
-        uuid::Uuid::new_v4()
-    ));
+    let log = std::env::temp_dir().join(format!("acp-handoff-{}.log", uuid::Uuid::new_v4()));
     let mut harness_ids = Vec::new();
     for name in ["Alpha", "Beta"] {
         let harness: Value = http

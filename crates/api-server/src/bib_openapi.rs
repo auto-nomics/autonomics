@@ -148,7 +148,6 @@ pub(crate) struct CollectionPatch {
         crate::bib::export,
         crate::bib::search_external,
         crate::bib::search_local_v2,
-        crate::bib::explore_literature,
         crate::bib::parse_search_query,
         crate::bib::cancel_search_request,
         crate::bib::export_search,

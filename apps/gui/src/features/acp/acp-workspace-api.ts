@@ -16,6 +16,8 @@ export type AcpCreateWorkspaceInput = {
   standing_instructions?: string | null;
   tags?: string[];
   wiki_entry_id?: string | null;
+  target_location_id?: string | null;
+  remote_root_path?: string | null;
 };
 
 /** A field left out keeps its value; a field set to `null` clears it. */
@@ -27,6 +29,8 @@ export type AcpUpdateWorkspaceInput = {
   mcp_access?: string;
   standing_instructions?: string | null;
   wiki_entry_id?: string | null;
+  target_location_id?: string | null;
+  remote_root_path?: string | null;
   tags?: string[];
   pinned?: boolean;
   archived?: boolean;
@@ -187,22 +191,4 @@ export function acpPreviewKind(name: string): "image" | "text" | "none" {
   return "none";
 }
 
-export type HostDirectoryEntry = { path: string; name: string; readable: boolean };
 
-/** One host directory as the folder picker lists it. */
-export type HostDirectory = {
-  path: string;
-  parent: string | null;
-  entries: HostDirectoryEntry[];
-  home: string;
-  truncated: boolean;
-};
-
-/** The subfolders of a host directory; the home directory when `path` is left out. */
-export function fetchHostDirectory(path?: string, hidden = false): Promise<HostDirectory> {
-  const params = new URLSearchParams();
-  if (path) params.set("path", path);
-  if (hidden) params.set("hidden", "true");
-  const query = params.toString();
-  return gatewayRequest("GET", `/acp/host-directories${query ? `?${query}` : ""}`);
-}

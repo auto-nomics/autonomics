@@ -1,19 +1,21 @@
 {
   "palette": {
     "title": "Search & command palette",
-    "description": "Ctrl+K to open · search tabs, commands, knowledge base, and literature · Tab to filter · Enter to open.",
-    "placeholderAll": "Search tabs, commands, knowledge base or agents… (> commands, # wiki, @ tabs, & agents, / literature)",
+    "description": "Ctrl+K to open · search tabs, commands, knowledge base, or literature · Tab to filter · Enter to open.",
+    "placeholderAll": "Search tabs, commands, knowledge base or agents… (> commands, # wiki, @ tabs, & agents, / literature, : ACP)",
     "placeholderCommands": "Run a command…",
     "placeholderWiki": "Search knowledge base (BM25 full-text, or tag:name)…",
     "placeholderTabs": "Jump to an open tab…",
     "placeholderAgents": "Search agents (fuzzy name match)…",
     "placeholderLiterature": "Search literature (title, authors, journal, and other metadata)…",
+    "placeholderAcp": "Search ACP sessions, workspaces, and harnesses…",
     "empty": "No matching results",
     "emptyCommands": "No matching commands",
     "emptyWiki": "No matching knowledge base entries",
     "emptyTabs": "No matching open tabs",
     "emptyAgents": "No matching agents",
     "emptyLiterature": "No matching literature",
+    "emptyAcp": "No matching ACP results",
     "emptyHint": "Try another keyword, or press Tab to adjust filters.",
     "emptyTagsHint": "No entries matched all selected tags.",
     "searchingWiki": "Searching knowledge base…",
@@ -26,6 +28,7 @@
     "moreWiki": "{{count}} more knowledge base entries",
     "moreAgents": "{{count}} more agents",
     "moreLiterature": "{{count}} more articles",
+    "moreAcp": "{{count}} more ACP results",
     "clearScopeAria": "{{scope}}, show everything",
     "createEntry": "Create entry \"{{title}}\"",
     "editorCategory": "editor",
@@ -36,7 +39,8 @@
       "commands": "Commands",
       "wiki": "Knowledge Base",
       "agents": "Agents",
-      "literature": "Literature"
+      "literature": "Literature",
+      "acp": "ACP"
     },
     "sections": {
       "tabs": "Open Tabs",
@@ -45,14 +49,24 @@
       "wikiRecent": "Recent Knowledge Base",
       "agents": "Agents",
       "literature": "Literature",
-      "literatureRecent": "Newest Literature"
+      "literatureRecent": "Newest Literature",
+      "acp": "ACP"
+    },
+    "acpKinds": {
+      "session": "Session",
+      "workspace": "Workspace",
+      "harness": "Harness"
     },
     "badges": {
       "currentTab": "Current Tab",
       "split": "Split",
       "doesNotExist": "New",
       "agent": "Agent",
-      "pdf": "PDF"
+      "pdf": "PDF",
+      "acpSession": "Session",
+      "acpWorkspace": "Workspace",
+      "acpHarnes": "Harness",
+      "disabled": "Disabled"
     },
     "categories": {
       "view": "View",
@@ -87,7 +101,8 @@
       "commands": "Commands",
       "wiki": "Wiki",
       "agents": "Agents",
-      "literature": "Literature"
+      "literature": "Literature",
+      "acp": "ACP"
     }
   },
   "commandCenter": {
@@ -138,6 +153,7 @@
     "wiki": "Knowledge base",
     "agents": "Agent",
     "acp": "External ACP",
+    "datalake": "Data Lake",
     "events": "Events",
     "notices": "Notices",
     "view": "view",

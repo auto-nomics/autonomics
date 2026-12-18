@@ -239,6 +239,8 @@
     "slashForkDesc": "从最新完成的回复创建分支会话",
     "handoffLabel": "转交给其他 Harness",
     "handoffTitle": "转交给其他 Harness。已有对话将作为上下文随下一条消息带过去。",
+    "handOffFromHere": "从此处转交",
+    "handOffFromHereTitle": "在另一个 Harness 上新开会话，把到这里为止的对话作为上下文带过去",
     "handoffPick": "转交给…",
     "handoffNoOthers": "没有其他已启用的 Harness 可转交。",
     "handoffBusy": "请等待当前回合结束再切换 Harness。",

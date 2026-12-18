@@ -191,6 +191,9 @@ pub async fn run_daemon(
     )
     .await
     .map_err(|error| DaemonError::Message(format!("init ACP manager: {error}")))?;
+    acp_manager
+        .workspaces()
+        .set_datalake(host.infra().datalake.clone());
     let config_store = Arc::new(autonomics_config::ConfigStore::open(&config.app_db_path)?);
     let initial_mcp_config = config_store
         .section_typed::<autonomics_config::RuntimeMcpConfig>()

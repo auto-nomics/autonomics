@@ -1,0 +1,7 @@
+{
+  "rootLabel": "Files",
+  "loading": "Loading files…",
+  "protectedHint": "Protected: read-only",
+  "uploaded": "{{count}} file(s) uploaded",
+  "unreadable": "Cannot be opened"
+}

@@ -1,7 +1,7 @@
 /**
  * Orca-inspired Filter Popover & Active Filter Chips for the unified Ctrl+K
  * palette. Supports switching search scope (All / Tabs / Commands / Wiki / Agents /
- * Literature), adding/toggling Knowledge Base tag filters (AND semantics), and
+ * Literature / ACP), adding/toggling Knowledge Base tag filters (AND semantics), and
  * widening the Literature search from metadata to full text and annotations.
  */
 
@@ -21,6 +21,7 @@ import {
   Layers,
   Library,
   ListFilter,
+  Plug,
   Plus,
   Tag,
   Terminal,
@@ -52,6 +53,7 @@ const SCOPE_OPTIONS: readonly ScopeOption[] = [
   { id: "wiki", labelKey: "palette.scopes.wiki", shortcut: "#", icon: BookOpen },
   { id: "agents", labelKey: "palette.scopes.agents", shortcut: "&", icon: Bot },
   { id: "literature", labelKey: "palette.scopes.literature", shortcut: "/", icon: Library },
+  { id: "acp", labelKey: "palette.scopes.acp", shortcut: ":", icon: Plug },
 ];
 
 export const PaletteFilterMenu = forwardRef<

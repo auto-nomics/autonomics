@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowLeftRight, ChevronDown, GitFork, Square } from "lucide-react";
+import { ArrowLeftRight, GitFork, Square } from "lucide-react";
 import { toast } from "sonner";
 import { useWorkbenchRuntime } from "@/app/workbench/runtime-context";
 import { AgentComposer, AgentStatusIcon, AgentTranscript, QueuedMessages, summarizeReportedUsage, type SlashCommandItem } from "@/features/agent";
@@ -9,14 +9,6 @@ import { parseContextMessage, serializeContext, type ContextResource } from "@/f
 import type { ChatItem, QueuedMessage } from "@/types";
 import { useAgentContextBinding } from "@/app/workbench/agent-context-binding";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import {
   cancelAcpTurn,
   handoffAcpSession,
@@ -29,6 +21,7 @@ import {
   updateAcpSession,
 } from "./acp-api";
 import { AcpAgentIcon, resolveHarnessIconProps } from "./acp-agent-icon";
+import { AcpHandOffMenu, type HandOffPoint } from "./acp-hand-off-menu";
 import { acpEffortSource, acpModelSource, reportAcpSessionError } from "./acp-inspector";
 import { AcpPermissionGate } from "./acp-permission-gate";
 import { acpAgentStatus, acpMessages } from "./acp-transcript";
@@ -131,7 +124,6 @@ export function AcpSessionBody({
   const [probingCommands, setProbingCommands] = useState(false);
   const [forking, setForking] = useState(false);
   const forkingRef = useRef(false);
-  const [handingOff, setHandingOff] = useState(false);
 
   const runFork = useCallback(
     async (through?: { seq?: number; turnId?: string }) => {
@@ -154,24 +146,64 @@ export function AcpSessionBody({
     },
     [detail.id],
   );
-  // Move the chat to another harness. The transcript stays; the incoming
-  // harness receives the earlier conversation as context on the next prompt.
+  // Hand the conversation through a message to another harness: a new chat
+  // starts there with everything up to that message as context. The source
+  // chat is left as it is, so this needs no idle session.
   const runHandoff = useCallback(
-    async (harnessId: string) => {
-      setHandingOff(true);
+    async (harnessId: string, point: HandOffPoint) => {
       try {
-        const switched = await handoffAcpSession(detail.id, harnessId);
-        cacheAcpSessionDetail(switched);
-        if (switched.handoff === null || switched.handoff === undefined) {
-          toast.info(t("session.handoffRestored", { name: switched.harness_name }));
-        }
+        const handed = await handoffAcpSession(detail.id, harnessId, point);
+        cacheAcpSessionDetail(handed);
+        openAcpSessionTab(handed.id, handed.title);
       } catch (cause) {
         reportAcpSessionError(detail.id, cause);
-      } finally {
-        setHandingOff(false);
       }
     },
-    [detail.id, t],
+    [detail.id],
+  );
+
+  // Where a hand-off through each message ends. An assistant row hands off
+  // through its own finished response; a user row through the finished
+  // response before it, so the question is asked anew over there.
+  const handOffPoints = useMemo(() => {
+    const points = new Map<number, HandOffPoint>();
+    const settledTurns = new Set<string>();
+    for (const event of detail.events) {
+      if (event.turn_id && (event.kind === "turn_end" || event.kind === "error")) {
+        settledTurns.add(event.turn_id);
+      }
+    }
+    let previous: { turnId: string } | null = null;
+    for (const event of detail.events) {
+      if (event.kind === "user_prompt" && previous) {
+        points.set(event.seq * 4, { through_turn_id: previous.turnId });
+      }
+      if (event.kind === "assistant_message" && event.turn_id && settledTurns.has(event.turn_id)) {
+        previous = { turnId: event.turn_id };
+      }
+    }
+    return points;
+  }, [detail.events]);
+  const renderHandOff = useCallback(
+    (message: ChatItem) => {
+      const point =
+        message.sourceSeq === undefined
+          ? undefined
+          : message.forkable
+            ? { through_seq: message.sourceSeq }
+            : handOffPoints.get(message.id);
+      if (!point) return undefined;
+      return (
+        <AcpHandOffMenu
+          sessionId={detail.id}
+          point={point}
+          harnesses={acpState.harnesses}
+          currentHarnessId={detail.harness_id}
+          onHandedOff={runHandoff}
+        />
+      );
+    },
+    [acpState.harnesses, detail.harness_id, detail.id, handOffPoints, runHandoff],
   );
 
   const handleForkResponse = useCallback(
@@ -240,12 +272,6 @@ export function AcpSessionBody({
     }
     return items;
   }, [detail.available_commands, detail.id, forking, runFork, t]);
-
-  // Harnesses this chat can be handed to: every other enabled one.
-  const handoffTargets = useMemo(
-    () => acpState.harnesses.filter((harness) => harness.enabled && harness.id !== detail.harness_id),
-    [acpState.harnesses, detail.harness_id],
-  );
 
   const handleSlashOpen = () => {
     if (detail.live) return;
@@ -425,50 +451,14 @@ export function AcpSessionBody({
         )}
         <span className="min-w-0 truncate font-medium text-foreground">{detail.title}</span>
         <span className="shrink-0">·</span>
-        {/* The harness badge is the hand-off control: picking another harness
-            moves the chat there and carries the conversation over as context. */}
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-6 max-w-36 gap-1.5 px-1.5 font-normal sm:max-w-none"
-                aria-label={t("session.handoffLabel")}
-                title={handoffTargets.length > 0 ? t("session.handoffTitle") : detail.harness_name}
-                data-acp-harness-badge=""
-                disabled={handoffTargets.length === 0}
-              />
-            }
-          >
-            <AcpAgentIcon {...harnessIcon} variant="inline" size={14} />
-            <span className="truncate">{detail.harness_name}</span>
-            <ChevronDown aria-hidden className="size-3 shrink-0 opacity-60" />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-64 p-0" data-acp-handoff-menu="">
-            <DropdownMenuGroup>
-              <DropdownMenuLabel className="px-2 py-1.5">{t("session.handoffPick")}</DropdownMenuLabel>
-            </DropdownMenuGroup>
-            {handoffTargets.map((harness) => (
-              <DropdownMenuItem
-                key={harness.id}
-                data-acp-handoff-to={harness.id}
-                disabled={handingOff}
-                onClick={() => void runHandoff(harness.id)}
-                className="py-1.5"
-              >
-                <AcpAgentIcon
-                  preset={harness.preset}
-                  name={harness.name}
-                  variant="inline"
-                  size={14}
-                  custom={!harness.preset}
-                />
-                <span className="min-w-0 flex-1 truncate">{harness.name}</span>
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <span
+          className="inline-flex max-w-36 shrink-0 items-center gap-1.5 sm:max-w-none"
+          title={detail.cwd}
+          data-acp-harness-badge=""
+        >
+          <AcpAgentIcon {...harnessIcon} variant="inline" size={14} />
+          <span className="truncate">{detail.harness_name}</span>
+        </span>
         {detail.handoff?.context_pending && (
           <span
             className="inline-flex min-w-0 max-w-48 shrink items-center gap-1 text-primary sm:max-w-none"
@@ -494,6 +484,7 @@ export function AcpSessionBody({
         streaming={transcript.streaming}
         status={status}
         onFork={handleForkResponse}
+        renderHandOff={renderHandOff}
         onOpenForkSource={handleOpenForkSource}
         workingLabel={t("agent:work.waitingFor", { agent: detail.harness_name })}
         display={runtime.display}

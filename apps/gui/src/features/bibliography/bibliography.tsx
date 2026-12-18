@@ -94,7 +94,6 @@ import { SemanticSearchControls, RecallLabel } from "./semantic-search";
 import {
   DiscoveryProvenance,
   DiscoveryView,
-  LiteratureExploration,
   RssSubscriptions,
 } from "@/features/discovery";
 import { hasFilters, formatExpression, quickFields, type SearchEvidence, type SearchField, type SearchExpr, type SearchRequest, type SavedSearch, type SearchFilters, type SearchFacets, type SearchHit, type SearchSort, type SearchMode, type SearchRetrieval } from "./bib-search-model";
@@ -1911,8 +1910,6 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
                   </div>
                 )}
               </Section>
-
-              <LiteratureExploration article={selected} importTarget={selectedCollection && selectedCollection !== "@unfiled" ? { collection_id: selectedCollection } : { library_id: libraryId ?? 1 }} targetLabel={scopeLabel} onImported={() => { invalidateMetadata(); void loadLibrary(query); }} />
 
               <Section title={t("main.detailsSection")}>
                 <MetadataTable>

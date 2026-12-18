@@ -56,20 +56,30 @@ import {
   type UsageProviderId,
 } from "./acp-types";
 
-/** How many accounts the status bar shows when none is pinned. */
-const AUTO_CHIP_LIMIT = 3;
-
-
-/** The accounts the status bar shows. */
+/** The accounts the status bar shows: pinned accounts first, then every other
+ * tracked account with a reading. No fixed cap — all configured accounts fit. */
 function chipProviders(state: AccountUsageState | null): UsageProviderId[] {
   if (!state) return [];
-  const pinned = state.preferences.pinned_providers.filter(
-    (id) => usageTracked(state, id) && state.providers[id]?.status !== "idle",
-  );
-  if (pinned.length) return pinned.slice(0, AUTO_CHIP_LIMIT + 2);
-  return USAGE_PROVIDERS.filter(
-    (id) => usageTracked(state, id) && state.providers[id] && usageHasData(state.providers[id]!),
-  ).slice(0, AUTO_CHIP_LIMIT);
+  const pinned: UsageProviderId[] = [];
+  const seen = new Set<UsageProviderId>();
+  for (const id of state.preferences.pinned_providers) {
+    const snapshot = state.providers[id];
+    if (
+      !seen.has(id) &&
+      usageTracked(state, id) &&
+      snapshot &&
+      snapshot.status !== "idle"
+    ) {
+      seen.add(id);
+      pinned.push(id);
+    }
+  }
+  const unpinned = USAGE_PROVIDERS.filter((id) => {
+    if (seen.has(id) || !usageTracked(state, id)) return false;
+    const snapshot = state.providers[id];
+    return !!snapshot && snapshot.status !== "idle" && usageHasData(snapshot);
+  });
+  return [...pinned, ...unpinned];
 }
 
 /** `5h`, `7d`, `30d`: the name of a window. Buckets keep their own name. */

@@ -35,6 +35,7 @@ export {
   loadAcpSessionDetail,
   openAcpHarnessesTab,
   openAcpSessionTab,
+  openAcpWorkspaceTab,
   recordAcpSessionError,
   refreshAcpOverview,
   registerAcpOpeners,

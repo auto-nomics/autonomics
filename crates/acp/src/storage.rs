@@ -183,6 +183,8 @@ CREATE TABLE IF NOT EXISTS acp_workspaces (
     default_mcp_access      TEXT NOT NULL DEFAULT 'read_only',
     standing_instructions   TEXT,
     wiki_entry_id           TEXT,
+    target_location_id      TEXT,
+    remote_root_path        TEXT,
     tags_json               TEXT NOT NULL DEFAULT '[]',
     pinned                  INTEGER NOT NULL DEFAULT 0,
     archived                INTEGER NOT NULL DEFAULT 0,
@@ -209,6 +211,8 @@ const MIGRATION_ALTERS: &[&str] = &[
     "ALTER TABLE acp_sessions ADD COLUMN models_json TEXT",
     "ALTER TABLE acp_sessions ADD COLUMN created_by_agent TEXT",
     "ALTER TABLE acp_sessions ADD COLUMN wiki_entry_id TEXT",
+    "ALTER TABLE acp_workspaces ADD COLUMN target_location_id TEXT",
+    "ALTER TABLE acp_workspaces ADD COLUMN remote_root_path TEXT",
     "ALTER TABLE acp_sessions ADD COLUMN mcp_delivered_json TEXT",
     "ALTER TABLE acp_sessions ADD COLUMN mcp_resume_cursor TEXT",
     "ALTER TABLE acp_sessions ADD COLUMN linked_skill_roots_json TEXT NOT NULL DEFAULT '[]'",
@@ -746,7 +750,8 @@ impl AcpStorage {
     }
 
     /// Move a chat onto another harness (or back to the one it was switched
-    /// from). Negotiated per-process state does not carry across harnesses, so
+    /// from). A recorded switch context supersedes a portable fork's, so the
+    /// next prompt does not carry the transcript twice. Negotiated per-process state does not carry across harnesses, so
     /// it is cleared; `external_session_id` is what the new row keeps.
     pub async fn switch_session_harness(
         &self,
@@ -766,7 +771,8 @@ impl AcpStorage {
                  permission_mode = ?4, attach_mcp = ?5, mcp_access = ?6,
                  agent_info_json = NULL, capabilities_json = NULL, config_options_json = '[]',
                  modes_json = NULL, models_json = NULL, last_error = NULL,
-                 status = 'stopped', handoff_json = ?7, updated_at = ?8
+                 status = 'stopped', handoff_json = ?7, updated_at = ?8,
+                 fork_context_pending = CASE WHEN ?7 IS NULL THEN fork_context_pending ELSE 0 END
              WHERE id = ?9",
             (
                 harness.id.as_str(),
@@ -1366,7 +1372,7 @@ impl AcpStorage {
                         base_branch, mounts_json, default_harness_id,
                         default_permission_mode, default_mcp_access, standing_instructions,
                         wiki_entry_id, tags_json, pinned, archived, created_by_agent,
-                        created_at, updated_at
+                        created_at, updated_at, target_location_id, remote_root_path
                  FROM acp_workspaces
                  WHERE ?1 OR archived = 0
                  ORDER BY pinned DESC, updated_at DESC, created_at DESC",
@@ -1389,7 +1395,7 @@ impl AcpStorage {
                         base_branch, mounts_json, default_harness_id,
                         default_permission_mode, default_mcp_access, standing_instructions,
                         wiki_entry_id, tags_json, pinned, archived, created_by_agent,
-                        created_at, updated_at
+                        created_at, updated_at, target_location_id, remote_root_path
                  FROM acp_workspaces WHERE id = ?1",
                 [id],
             )
@@ -1409,7 +1415,7 @@ impl AcpStorage {
                         base_branch, mounts_json, default_harness_id,
                         default_permission_mode, default_mcp_access, standing_instructions,
                         wiki_entry_id, tags_json, pinned, archived, created_by_agent,
-                        created_at, updated_at
+                        created_at, updated_at, target_location_id, remote_root_path
                  FROM acp_workspaces WHERE root_path = ?1",
                 [root_path],
             )
@@ -1446,6 +1452,8 @@ impl AcpStorage {
             opt_sql_text(ws.created_by_agent.as_deref()),
             SqlValue::Integer(ws.created_at),
             SqlValue::Integer(ws.updated_at),
+            opt_sql_text(ws.target_location_id.as_deref()),
+            opt_sql_text(ws.remote_root_path.as_deref()),
         ];
         let conn = self.conn.lock().await;
         conn.execute(
@@ -1453,9 +1461,10 @@ impl AcpStorage {
                 id, name, slug, kind, root_path, parent_workspace_id, git_branch,
                 base_branch, mounts_json, default_harness_id, default_permission_mode,
                 default_mcp_access, standing_instructions, wiki_entry_id, tags_json,
-                pinned, archived, created_by_agent, created_at, updated_at
+                pinned, archived, created_by_agent, created_at, updated_at,
+                target_location_id, remote_root_path
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
-                       ?15, ?16, ?17, ?18, ?19, ?20)",
+                       ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
             params,
         )
         .await
@@ -1767,6 +1776,8 @@ fn decode_workspace(row: &turso::Row) -> Result<Workspace> {
         created_by_agent: col_opt_text(row, 17)?,
         created_at: col_i64(row, 18)?,
         updated_at: col_i64(row, 19)?,
+        target_location_id: col_opt_text(row, 20)?,
+        remote_root_path: col_opt_text(row, 21)?,
     })
 }
 

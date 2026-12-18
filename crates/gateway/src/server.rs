@@ -9,6 +9,7 @@ mod agents;
 mod auth;
 mod config;
 mod context;
+mod datalake;
 mod docs;
 mod error;
 mod events;

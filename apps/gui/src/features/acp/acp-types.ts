@@ -354,6 +354,28 @@ export type UpdateSessionRequest = {
 export type AcpWorkspaceKind = "managed" | "local" | "worktree";
 export type AcpMountAccess = "read_only" | "read_write";
 
+export type AcpDataPoolMountInfo = {
+  asset_id: string;
+  version_id: string;
+  version: number;
+  tag?: string | null;
+  logical_uri: string;
+  status: "available_on_target" | "available_elsewhere" | "needs_transfer";
+  mounts_local: boolean;
+  local_path?: string | null;
+  remote_path?: string | null;
+  target_location_id?: string | null;
+  location_id?: string | null;
+  location_name?: string | null;
+  ssh_host?: string | null;
+  network_zone?: string | null;
+  scheduler?: string | null;
+  storage_mode?: string | null;
+  replica_id?: string | null;
+  replica_status?: string | null;
+  wiki_entry_ids: string[];
+};
+
 export type AcpWorkspaceMount = {
   path: string;
   alias?: string | null;
@@ -364,6 +386,7 @@ export type AcpWorkspaceMount = {
     | { kind: "data_pool"; dataset_id: string; version?: string | null };
   link_skills?: boolean;
   description?: string | null;
+  data_pool?: AcpDataPoolMountInfo | null;
 };
 
 /** One row of `acp_workspaces`: the directory harness sessions run in. */
@@ -382,6 +405,8 @@ export type AcpWorkspace = {
   mcp_access: McpAccessMode;
   standing_instructions?: string | null;
   wiki_entry_id?: string | null;
+  target_location_id?: string | null;
+  remote_root_path?: string | null;
   tags: string[];
   pinned: boolean;
   archived: boolean;

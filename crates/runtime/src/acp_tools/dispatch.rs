@@ -166,8 +166,10 @@ async fn workspace_layout_header(
 </workspace>
 
 ",
-        lines.join("
-")
+        lines.join(
+            "
+"
+        )
     ))
 }
 
@@ -419,9 +421,15 @@ impl AcpDispatchTool {
                                 .and_then(|dir| {
                                     dir.file_name().map(|n| n.to_string_lossy().into_owned())
                                 })
-                                .unwrap_or_else(|| acp::workspace::slugify(named.unwrap_or_default()));
+                                .unwrap_or_else(|| {
+                                    acp::workspace::slugify(named.unwrap_or_default())
+                                });
                             service
-                                .ensure_managed(named.unwrap_or_default(), &legacy, Some(&self.caller_path))
+                                .ensure_managed(
+                                    named.unwrap_or_default(),
+                                    &legacy,
+                                    Some(&self.caller_path),
+                                )
                                 .await
                                 .map(|(workspace, _)| workspace)
                         }

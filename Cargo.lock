@@ -11,6 +11,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "chrono",
+ "data-lake",
  "flate2",
  "futures",
  "hmac 0.12.1",
@@ -2368,6 +2369,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 
 [[package]]
+name = "data-lake"
+version = "0.1.0"
+dependencies = [
+ "jieba-rs",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "turso",
+ "uuid",
+]
+
+[[package]]
 name = "datasketches"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3280,6 +3297,7 @@ dependencies = [
  "bib-base",
  "bib-types",
  "chrono",
+ "data-lake",
  "eventsource-stream",
  "futures",
  "gateway",
@@ -7912,6 +7930,7 @@ dependencies = [
  "browser-use",
  "chembl",
  "chrono",
+ "data-lake",
  "futures",
  "globset",
  "gwascatalog-sdk",

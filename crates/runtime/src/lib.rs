@@ -8,6 +8,7 @@
 pub mod acp_tools;
 pub mod config;
 pub mod control;
+pub mod datalake_tools;
 pub mod error;
 pub mod fs_tools;
 pub mod host;

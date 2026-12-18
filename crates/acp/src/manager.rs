@@ -6823,6 +6823,7 @@ done
                 &sid,
                 HandoffRequest {
                     harness_id: beta.id.clone(),
+                    ..Default::default()
                 },
             )
             .await
@@ -6841,6 +6842,7 @@ done
                 &sid,
                 HandoffRequest {
                     harness_id: alpha.id.clone(),
+                    ..Default::default()
                 },
             )
             .await
@@ -6851,6 +6853,7 @@ done
                 &sid,
                 HandoffRequest {
                     harness_id: "no-such-harness".into(),
+                    ..Default::default()
                 },
             )
             .await
@@ -6861,6 +6864,7 @@ done
                 &sid,
                 HandoffRequest {
                     harness_id: "Off".into(),
+                    ..Default::default()
                 },
             )
             .await
@@ -6873,6 +6877,7 @@ done
                 &sid,
                 HandoffRequest {
                     harness_id: "Beta".into(),
+                    ..Default::default()
                 },
             )
             .await
@@ -6910,6 +6915,7 @@ done
                 &sid,
                 HandoffRequest {
                     harness_id: alpha.id.clone(),
+                    ..Default::default()
                 },
             )
             .await
@@ -6948,6 +6954,7 @@ done
                 &sid,
                 HandoffRequest {
                     harness_id: "Beta".into(),
+                    ..Default::default()
                 },
             )
             .await
@@ -7000,6 +7007,7 @@ done
                 &sid,
                 HandoffRequest {
                     harness_id: alpha.id.clone(),
+                    ..Default::default()
                 },
             )
             .await

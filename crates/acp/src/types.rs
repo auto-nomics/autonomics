@@ -864,6 +864,13 @@ pub struct ForkSessionRequest {
 pub struct HandoffRequest {
     /// Harness (id, name, or unique preset) the chat continues on.
     pub harness_id: String,
+    /// Hand off from a finished response instead of moving the whole chat: a
+    /// new chat on the target harness receives the conversation through it.
+    /// Either its event seq, or its turn id.
+    #[serde(default)]
+    pub through_seq: Option<i64>,
+    #[serde(default)]
+    pub through_turn_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

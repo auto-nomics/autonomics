@@ -39,6 +39,7 @@ walkdir = "2"
 zip.workspace = true
 # Workspace file operations on a harness session's directory.
 local-fs = { path = "../local-fs" }
+data-lake = { path = "../data-lake" }
 
 [features]
 default = []

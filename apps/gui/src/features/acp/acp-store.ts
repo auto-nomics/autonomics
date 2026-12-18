@@ -269,6 +269,7 @@ export function submitAcpPrompt(
 
 type AcpOpeners = {
   openSession: (sessionId: string, title?: string) => void;
+  openWorkspace?: (workspaceId: string) => void;
   openHarnesses: () => void;
   openUsage?: () => void;
   closeSession: (sessionId: string) => void;
@@ -282,6 +283,11 @@ export function registerAcpOpeners(impl: AcpOpeners): void {
 
 export function openAcpSessionTab(sessionId: string, title?: string): void {
   openers?.openSession(sessionId, title);
+}
+
+/** Open (or focus) the ACP workspace tab on one workspace's inspector. */
+export function openAcpWorkspaceTab(workspaceId: string): void {
+  openers?.openWorkspace?.(workspaceId);
 }
 
 /** Open Settings at the account usage section. */
@@ -958,6 +964,8 @@ function extractSummary(detail: SessionDetail): SessionSummary {
     title: detail.title,
     cwd: detail.cwd,
     additional_dirs: detail.additional_dirs ?? [],
+    workspace_id: detail.workspace_id,
+    read_only_dirs: detail.read_only_dirs,
     external_session_id: detail.external_session_id,
     permission_mode: detail.permission_mode,
     attach_mcp: detail.attach_mcp,
@@ -967,6 +975,11 @@ function extractSummary(detail: SessionDetail): SessionSummary {
     live: detail.live,
     pending_permissions_count: detail.pending_permissions_count,
     last_error: detail.last_error,
+    linked_skill_roots: detail.linked_skill_roots,
+    standing_instructions: detail.standing_instructions,
+    tools_off: detail.tools_off,
+    forked_from: detail.forked_from,
+    handoff: detail.handoff,
     created_at: detail.created_at,
     updated_at: detail.updated_at,
   };

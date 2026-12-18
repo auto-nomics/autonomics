@@ -1,6 +1,6 @@
-// ACP harness hand-off UI test: hand a chat with history to another harness,
-// verify the request, the "switched" divider, the pending-context notice, and
-// that handing back before sending resumes the original session.
+// ACP harness hand-off UI test: the per-message "Hand off from here" button
+// beside copy / branch / fork starts a new chat on another harness through a
+// finished response, or through the response before a user message.
 // Run with: node tests/acp-handoff.mjs
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
@@ -52,6 +52,9 @@ try {
     { seq: 1, session_id: 's1', turn_id: 't1', kind: 'user_prompt', payload: { text: 'Plan the study' }, created_at: now },
     { seq: 2, session_id: 's1', turn_id: 't1', kind: 'assistant_message', payload: { text: 'Here is the plan' }, created_at: now },
     { seq: 3, session_id: 's1', turn_id: 't1', kind: 'turn_end', payload: { stop_reason: 'end_turn' }, created_at: now },
+    { seq: 4, session_id: 's1', turn_id: 't2', kind: 'user_prompt', payload: { text: 'What about validation?' }, created_at: now },
+    { seq: 5, session_id: 's1', turn_id: 't2', kind: 'assistant_message', payload: { text: 'Validate in MESA' }, created_at: now },
+    { seq: 6, session_id: 's1', turn_id: 't2', kind: 'turn_end', payload: { stop_reason: 'end_turn' }, created_at: now },
   ];
   const summary = {
     id: 's1', harness_id: alpha.id, harness_name: alpha.name, title: 'Handoff chat',
@@ -70,6 +73,7 @@ try {
   let current = detail;
   const sessions = [summary];
   const calls = [];
+  const handed = [];
 
   await page.route(`${origin}/api/session`, (r) => r.fulfill({ json: {} }));
   await page.route('**/api/v1/**', async (route) => {
@@ -102,31 +106,27 @@ try {
     }
     if (path === '/acp/sessions' && method === 'GET') return route.fulfill({ json: sessions });
     if (path === '/acp/sessions/s1' && method === 'GET') return route.fulfill({ json: current });
+    if (/^\/acp\/sessions\/handed-\d+$/.test(path) && method === 'GET') {
+      return route.fulfill({ json: handed.find((item) => item.id === path.split('/').pop()) });
+    }
     if (path === '/acp/sessions/s1/handoff' && method === 'POST') {
+      // Mirror the backend: a new chat on the target harness with the transcript through the point.
       const body = req.postDataJSON();
-      calls.push({ path, body });
-      const from = current.harness_id === alpha.id ? alpha : beta;
+      const throughSeq = body.through_seq ?? baseEvents.filter((e) => e.turn_id === body.through_turn_id).at(-1).seq;
       const to = body.harness_id === alpha.id ? alpha : beta;
-      // Handing back before any prompt resumes the original native session.
-      const restored = current.handoff && current.handoff.from_harness_id === to.id;
-      const seq = current.events[current.events.length - 1].seq + 1;
-      const divider = {
-        seq, session_id: 's1', turn_id: null, kind: 'harness_switched', created_at: now + seq,
-        payload: { from_harness_id: from.id, from_harness_name: from.name, to_harness_id: to.id, to_harness_name: to.name, restored },
+      const id = `handed-${calls.length + 1}`;
+      calls.push({ path, body });
+      const chat = {
+        ...detail,
+        id, harness_id: to.id, harness_name: to.name, external_session_id: null,
+        updated_at: now + calls.length,
+        forked_from: { session_id: 's1', through_seq: throughSeq, kind: 'portable', source_name: 'Handoff chat', source_forked: false, source_missing: false },
+        handoff: { from_harness_id: current.harness_id, from_harness_name: current.harness_name, switched_at: now, switch_seq: throughSeq + 1, context_pending: true },
+        events: baseEvents.filter((e) => e.seq <= throughSeq).map((e) => ({ ...e, session_id: id })),
       };
-      current = {
-        ...current,
-        harness_id: to.id,
-        harness_name: to.name,
-        external_session_id: restored ? current.handoff.external_session_id : null,
-        handoff: restored ? null : {
-          from_harness_id: from.id, from_harness_name: from.name,
-          external_session_id: current.external_session_id,
-          switched_at: now + seq, switch_seq: seq, context_pending: true,
-        },
-        events: [...current.events, divider],
-      };
-      return route.fulfill({ status: 200, json: current });
+      handed.push(chat);
+      sessions.push({ ...summary, id, harness_id: to.id, harness_name: to.name, forked_from: chat.forked_from, handoff: chat.handoff, updated_at: now + calls.length });
+      return route.fulfill({ status: 200, json: chat });
     }
     return route.fulfill({ status: 404, json: { error: 'Not mocked: ' + path } });
   });
@@ -143,47 +143,65 @@ try {
   const pane = page.locator('[data-acp-session="s1"]');
   await pane.getByText('Here is the plan', { exact: true }).waitFor();
 
-  // No switch yet: no divider, no pending notice.
-  assert.equal(await pane.locator('[data-harness-switch]').count(), 0);
-  assert.equal(await pane.locator('[data-acp-handoff-pending]').count(), 0);
+  const chat = pane;
+  await chat.getByText('Validate in MESA', { exact: true }).waitFor();
+  const handOffButton = (text) => chat
+    .getByText(text, { exact: true })
+    .locator('xpath=ancestor::div[contains(@class,"group")][1]')
+    .getByRole('button', { name: 'Hand off from here', exact: true });
 
-  // The harness badge opens the hand-off menu, which lists every other harness.
-  const badge = pane.locator('[data-acp-harness-badge]');
-  await badge.getByText('Alpha', { exact: true }).waitFor();
-  await badge.click();
+  // The header badge is a plain label again; hand-off lives in the message row.
+  assert.equal(await pane.locator('[data-acp-harness-badge]').evaluate((el) => el.tagName), 'SPAN');
+
+  // The first message has nothing before it to hand over, so it has no button.
+  await chat.getByText('Plan the study', { exact: true }).hover();
+  await chat.getByText('Plan the study', { exact: true })
+    .locator('xpath=ancestor::div[contains(@class,"group")][1]')
+    .getByRole('button', { name: 'Copy message', exact: true }).waitFor();
+  assert.equal(await handOffButton('Plan the study').count(), 0);
+
+  // A finished assistant response hands off through itself, beside copy / branch / fork.
+  await chat.getByText('Here is the plan', { exact: true }).hover();
+  const fromReply = handOffButton('Here is the plan');
+  await fromReply.waitFor();
+  const row = fromReply.first().locator('xpath=ancestor::div[contains(@class,"mt-0.5")][1]');
+  // The row starts with copy and ends with hand-off, whatever of branch / fork
+  // the message also offers.
+  const labels = await row.locator('button').evaluateAll((buttons) =>
+    buttons.map((button) => button.getAttribute('aria-label')),
+  );
+  assert.ok(labels[0].startsWith('Copy'), labels.join(', '));
+  assert.equal(labels.at(-1), 'Hand off from here');
+  assert.ok(labels.length >= 2);
+
+  await fromReply.click();
   const menu = page.locator('[data-acp-handoff-menu]');
   await menu.waitFor();
   assert.equal(await menu.locator('[data-acp-handoff-to="harness-2"]').count(), 1, 'Beta can be picked');
   assert.equal(await menu.locator('[data-acp-handoff-to="harness-1"]').count(), 0, 'the current harness is not offered');
-
   await menu.locator('[data-acp-handoff-to="harness-2"]').click();
   for (let attempt = 0; attempt < 100 && calls.length === 0; attempt++) await page.waitForTimeout(50);
-  assert.equal(calls.length, 1, 'one POST to /acp/sessions/s1/handoff');
-  assert.deepEqual(calls[0].body, { harness_id: 'harness-2' });
+  assert.deepEqual(calls[0].body, { harness_id: 'harness-2', through_seq: 2 });
 
-  // The same chat now runs on Beta: a divider marks the switch, the transcript
-  // stays, and the next message is flagged to carry the context over.
-  const divider = pane.locator('[data-harness-switch]');
-  await divider.waitFor();
-  await divider.getByText('Alpha', { exact: true }).waitFor();
-  await divider.getByText('Beta', { exact: true }).waitFor();
-  await pane.getByText('Plan the study', { exact: true }).waitFor();
-  await pane.getByText('Here is the plan', { exact: true }).waitFor();
-  await badge.getByText('Beta', { exact: true }).waitFor();
-  const pending = pane.locator('[data-acp-handoff-pending]');
-  await pending.waitFor();
-  assert.match(await pending.innerText(), /Context will be handed to Beta on your next message/);
-  assert.equal(await pane.locator('[data-acp-session="s2"]').count(), 0, 'no new tab: the chat keeps its identity');
+  // The new chat opens on Beta with the transcript through that response; the source stays.
+  const handedPane = page.locator('[data-acp-session="handed-1"]');
+  await handedPane.waitFor();
+  await handedPane.getByText('Here is the plan', { exact: true }).waitFor();
+  assert.equal(await handedPane.getByText('What about validation?', { exact: true }).count(), 0, 'later turn is not carried');
+  await handedPane.locator('[data-forked-from="s1"]').waitFor();
+  // The source chat is one click away through the divider.
+  await handedPane.locator('[data-forked-from="s1"]').getByRole('button').click();
+  await page.locator('[data-acp-session="s1"]:visible').waitFor();
+  await chat.getByText('Validate in MESA', { exact: true }).waitFor();
 
-  // Hand back before sending: the original session resumes and nothing is pending.
-  await badge.click();
-  await menu.locator('[data-acp-handoff-to="harness-1"]').click();
+  // A user message hands off through the finished response before it.
+  await chat.getByText('What about validation?', { exact: true }).hover();
+  const fromQuestion = handOffButton('What about validation?');
+  await fromQuestion.waitFor();
+  await fromQuestion.click();
+  await menu.locator('[data-acp-handoff-to="harness-2"]').click();
   for (let attempt = 0; attempt < 100 && calls.length < 2; attempt++) await page.waitForTimeout(50);
-  assert.deepEqual(calls[1].body, { harness_id: 'harness-1' });
-  await badge.getByText('Alpha', { exact: true }).waitFor();
-  assert.equal(await pane.locator('[data-harness-switch]').count(), 2, 'each switch has its own divider');
-  assert.equal(await pane.locator('[data-acp-handoff-pending]').count(), 0);
-  assert.equal(await pane.locator('[data-acp-handoff-menu]').count(), 0, 'menu closed after picking');
+  assert.deepEqual(calls[1].body, { harness_id: 'harness-2', through_turn_id: 't1' });
 
   assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
   console.log('PASS: acp-handoff.mjs');

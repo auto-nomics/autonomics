@@ -40,7 +40,6 @@ pub mod http_options;
 mod hybrid_search;
 mod legacy_index;
 pub mod library_tools;
-pub mod literature_exploration;
 pub mod literature_files;
 mod local_index;
 pub mod managed_fulltext;

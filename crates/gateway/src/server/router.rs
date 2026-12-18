@@ -12,8 +12,8 @@ use super::auth::{self, AuthContext, bearer_or_session};
 use super::docs::ApiDoc;
 use super::state::GatewayState;
 use super::{
-    acp, agents, config, context, events, gui, hydration, lifecycle, mcp, mcp_relay, model_config,
-    settings, storage,
+    acp, agents, config, context, datalake, events, gui, hydration, lifecycle, mcp, mcp_relay,
+    model_config, settings, storage,
 };
 
 /// Build the gateway API router. Routes are relative and mounted by the
@@ -21,6 +21,7 @@ use super::{
 pub fn api_router(state: GatewayState) -> Router {
     Router::new()
         .merge(acp::routes())
+        .merge(datalake::routes())
         // ── daemon lifecycle ──
         // No shutdown route: stopping the daemon goes through SIGTERM
         // (`autonomics serve stop`), never the API.

@@ -1,0 +1,203 @@
+{
+  "title": "Data Lake",
+  "sidebar": {
+    "allAssets": "All assets",
+    "namespaces": "Namespaces",
+    "warehouses": "Warehouses",
+    "locations": "Locations",
+    "recycleBin": "Recycle bin",
+    "refresh": "Refresh",
+    "addLocation": "Add location",
+    "addNamespace": "New namespace",
+    "addWarehouse": "New warehouse",
+    "probe": "Check connectivity",
+    "online": "Online",
+    "offline": "Offline",
+    "emptyNamespaces": "No namespaces yet",
+    "moreStorage": "More storage options"
+  },
+  "toolbar": {
+    "searchPlaceholder": "Search title, filename, CSV header, tag…",
+    "clearSearch": "Clear search",
+    "allZones": "All zones",
+    "register": "Register",
+    "clearFilters": "Clear filters",
+    "filterWiki": "Wiki",
+    "filterTrash": "Recycle bin"
+  },
+  "list": {
+    "searching": "Searching…",
+    "count": "{{count}} assets",
+    "deleted": "Deleted",
+    "replicasCount": "{{count}} replicas"
+  },
+  "empty": {
+    "noAssetsTitle": "No data assets yet",
+    "noAssetsDescription": "Register files or directories from this machine or remote servers to search schemas, track versions, and manage replicas.",
+    "registerFirst": "Register first asset",
+    "addNode": "Add remote location",
+    "noMatchTitle": "No matching assets",
+    "noMatchDescription": "Try adjusting your search query or clearing the active filters.",
+    "trashEmptyTitle": "Recycle bin is empty",
+    "trashEmptyDescription": "Soft-deleted assets appear here and can be restored anytime.",
+    "selectPrompt": "Select an asset to inspect files, replicas, and versions"
+  },
+  "detail": {
+    "loading": "Loading asset…",
+    "loadFailed": "Asset could not be loaded.",
+    "copyUri": "Copy datalake URI",
+    "copiedUri": "Copied datalake URI",
+    "copyPath": "Copy path",
+    "copiedPath": "Copied replica path",
+    "restore": "Restore",
+    "moveToTrash": "Move to trash",
+    "tabs": {
+      "files": "Files",
+      "replicas": "Replicas",
+      "versions": "Versions & Lineage"
+    },
+    "files": {
+      "headers": "Columns",
+      "sample": "Sample preview",
+      "fileList": "Files",
+      "noProfile": "No file profile available.",
+      "moreOmitted": "More files omitted from the profile.",
+      "previewTruncated": "preview truncated",
+      "closePreview": "Close preview"
+    },
+    "replicas": {
+      "primary": "Primary",
+      "setPrimary": "Set primary",
+      "verify": "Verify",
+      "verifiedAt": "Verified {{time}}",
+      "neverVerified": "Never verified",
+      "syncReplica": "Sync to another location",
+      "empty": "No physical replicas recorded.",
+      "status": {
+        "available": "Available",
+        "syncing": "Syncing",
+        "stale": "Stale",
+        "missing": "Missing"
+      }
+    },
+    "versions": {
+      "history": "Version history",
+      "filesCount": "{{count}} files",
+      "tags": "Version tags",
+      "addTag": "Add tag",
+      "tagPlaceholder": "e.g. latest / paper-v1",
+      "removeTag": "Remove tag",
+      "lineage": "Lineage",
+      "noLineage": "No lineage edges recorded.",
+      "parents": "Parents",
+      "children": "Children",
+      "nodes": "Chain",
+      "wikiLinks": "Wiki entries",
+      "noWikiLinks": "Not referenced by any Wiki entry yet."
+    }
+  },
+  "storageMode": {
+    "linked": "Link in place",
+    "linkedHint": "Zero copy, references existing path",
+    "managed": "Managed snapshot",
+    "managedHint": "Copied and managed by the data lake"
+  },
+  "locationKind": {
+    "local": "Local",
+    "ssh_server": "SSH Server",
+    "hpc_cluster": "HPC Cluster"
+  },
+  "picker": {
+    "browse": "Browse…",
+    "titleFile": "Select data file or directory",
+    "descriptionFile": "Browse the storage node and choose a file or directory to register.",
+    "titleDirectory": "Select directory",
+    "descriptionDirectory": "Browse the storage node and choose a directory.",
+    "select": "Select",
+    "selectDirectory": "Select folder",
+    "localOnly": "Local paths can be browsed; type remote node paths directly",
+    "up": "Parent directory",
+    "home": "Home directory",
+    "path": "Path",
+    "showHidden": "Show hidden entries",
+    "hideHidden": "Hide hidden entries",
+    "truncated": "Not all entries are shown",
+    "loading": "Loading…",
+    "currentDirHint": "Uses the current folder when nothing is selected"
+  },
+  "dialogs": {
+    "cancel": "Cancel",
+    "register": {
+      "title": "Register data asset",
+      "description": "Add a file or directory from this machine or a remote node to the data lake.",
+      "path": "File or directory path",
+      "pathPlaceholder": "e.g. ~/data/cohort.csv or /mnt/datasets/exp01",
+      "assetTitle": "Asset title",
+      "assetTitlePlaceholder": "Auto-filled from filename if left blank",
+      "storageMode": "Storage mode",
+      "location": "Location",
+      "moreOptions": "More options",
+      "namespace": "Namespace",
+      "namespacePlaceholder": "default",
+      "kind": "Asset kind",
+      "format": "Format",
+      "tags": "Tags",
+      "tagsPlaceholder": "Comma-separated, e.g. raw, 2026",
+      "notes": "Description",
+      "notesPlaceholder": "Brief note about source, cohort, or experiment",
+      "submit": "Register asset",
+      "success": "Asset registered"
+    },
+    "location": {
+      "title": "Add storage location",
+      "description": "Register a remote SSH server or HPC cluster to track and sync cross-machine replicas.",
+      "name": "Location name",
+      "namePlaceholder": "e.g. GPU Cluster 01",
+      "kind": "Location type",
+      "sshHost": "SSH host",
+      "sshHostPlaceholder": "e.g. user@cluster.example.edu or SSH config alias",
+      "advanced": "Advanced",
+      "networkZone": "Network zone",
+      "networkZonePlaceholder": "e.g. campus / cloud",
+      "scheduler": "Scheduler",
+      "schedulerPlaceholder": "e.g. slurm / pbs",
+      "scratchRoot": "Default scratch root",
+      "scratchRootPlaceholder": "e.g. /scratch/lab",
+      "submit": "Save location",
+      "success": "Location added"
+    },
+    "warehouse": {
+      "title": "New warehouse",
+      "description": "Configure a storage root directory to organize or manage assets.",
+      "name": "Warehouse name",
+      "namePlaceholder": "e.g. Lab Shared Lake",
+      "rootPath": "Root path",
+      "rootPathPlaceholder": "e.g. /mnt/lab-lake",
+      "submit": "Create warehouse",
+      "success": "Warehouse created"
+    },
+    "namespace": {
+      "title": "New namespace",
+      "description": "Create a namespace inside \"{{warehouse}}\" to organize assets.",
+      "name": "Namespace name",
+      "namePlaceholder": "e.g. genomics/rna-seq",
+      "submit": "Create",
+      "success": "Namespace created"
+    },
+    "sync": {
+      "title": "Sync replica",
+      "description": "Sync \"{{title}}\" ({{version}}) to another storage location.",
+      "targetLocation": "Target location",
+      "storageMode": "Storage mode",
+      "targetPath": "Target path",
+      "targetPathPlaceholder": "e.g. /scratch/lab/cohort-v1",
+      "submit": "Start sync",
+      "success": "Replica synced"
+    }
+  },
+  "cards": {
+    "heading": "Data assets",
+    "replicas": "{{count}} replicas",
+    "browse": "Browse data lake"
+  }
+}

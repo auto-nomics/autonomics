@@ -838,7 +838,9 @@ pub fn evaluate_auto_permission(
 /// `roots`.
 fn path_within_any(roots: &[String], cwd: &str, target: &str) -> bool {
     let absolute = target_relative_to(cwd, target);
-    roots.iter().any(|root| path_within_workspace(root, &absolute))
+    roots
+        .iter()
+        .any(|root| path_within_workspace(root, &absolute))
 }
 
 /// `target` as an absolute path: a relative one is taken from `base`, the
@@ -1070,9 +1072,11 @@ mod tests {
         };
         let extra = ["/extra/data".into()];
         let read_only = ["/extra/readonly".into()];
-        let allowed = || Some(PermissionDecision::Selected {
-            option_id: "allow-1".into(),
-        });
+        let allowed = || {
+            Some(PermissionDecision::Selected {
+                option_id: "allow-1".into(),
+            })
+        };
 
         // A read-only mount is refused before the writable directories are
         // consulted, even when the same directory is listed as writable.
@@ -1104,7 +1108,11 @@ mod tests {
                 "/work/project",
                 &extra,
                 &read_only,
-                &edit(&["/work/project/notes.md", "scripts/run.sh", "/extra/data/x.tsv"])
+                &edit(&[
+                    "/work/project/notes.md",
+                    "scripts/run.sh",
+                    "/extra/data/x.tsv"
+                ])
             ),
             allowed()
         );
@@ -1178,9 +1186,11 @@ mod tests {
             }],
             created_at: 0,
         };
-        let allowed = || Some(PermissionDecision::Selected {
-            option_id: "allow-1".into(),
-        });
+        let allowed = || {
+            Some(PermissionDecision::Selected {
+                option_id: "allow-1".into(),
+            })
+        };
         for path in [
             format!("{project}/inputs/raw/raw.tsv"),
             "inputs/raw/raw.tsv".to_owned(),

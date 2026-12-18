@@ -134,19 +134,24 @@ type MessageItemProps = {
   onBranch?: (role: "user" | "assistant", text: string) => void;
   /** Fork a new chat from this assistant response. */
   onFork?: (message: ChatItem) => void;
+  /** Hand the conversation through a message to another harness. Returns the
+   *  row's control (a menu trigger), or nothing where that is not possible. */
+  renderHandOff?: (message: ChatItem) => ReactNode;
   /** Open the source chat a "Forked from" divider names. */
   onOpenForkSource?: (sessionId: string) => void;
 };
 
 /** The row under a message: copy it, or start a branch/fork of the conversation
  *  from it. It stays out of sight until the message is hovered. */
-function MessageActions({ copyLabel, onCopy, onBranch, onFork }: {
+function MessageActions({ copyLabel, onCopy, onBranch, onFork, handOff }: {
   copyLabel: string;
   onCopy: () => void;
   /** Absent while the message is still being written: there is nothing to branch from yet. */
   onBranch?: () => void;
   /** Absent while the response is running, or when the harness cannot fork. */
   onFork?: () => void;
+  /** The harness hand-off control, built by the owner for this message. */
+  handOff?: ReactNode;
 }) {
   const { t } = useTranslation("agent");
   // Icon-only on every breakpoint: the padding stays so the hit target does not
@@ -162,6 +167,7 @@ function MessageActions({ copyLabel, onCopy, onBranch, onFork }: {
     {onFork && <button type="button" className={action} title={t("message.forkFromResponse")} aria-label={t("message.forkFromResponse")} onClick={onFork}>
       <GitFork className="size-3.5" />
     </button>}
+    {handOff}
   </div>;
 }
 
@@ -223,7 +229,7 @@ function ThinkingTrace({
  *  identity (see appendStreamDelta's immutability note), so every other row
  *  bails here instead of re-running markdown/tool rendering per token. All
  *  props must keep stable identities across renders for this to hold. */
-export const MessageItem = memo(function MessageItem({ message, streamingId, display, expanded, onToggle, onCopy, onBranch, onFork, onOpenForkSource }: MessageItemProps) {
+export const MessageItem = memo(function MessageItem({ message, streamingId, display, expanded, onToggle, onCopy, onBranch, onFork, renderHandOff, onOpenForkSource }: MessageItemProps) {
   const { t } = useTranslation("agent");
   const isStreaming = message.id === streamingId;
 
@@ -298,7 +304,8 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, dis
           </details>}
         </div>
         {message.text.trim() && <MessageActions copyLabel={t("message.copyMessage")} onCopy={() => onCopy(attached?.text ?? message.text)}
-          onBranch={isStreaming || !onBranch ? undefined : () => onBranch("user", message.text)} />}
+          onBranch={isStreaming || !onBranch ? undefined : () => onBranch("user", message.text)}
+          handOff={isStreaming ? undefined : renderHandOff?.(message)} />}
       </div>
     );
   }
@@ -315,7 +322,8 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, dis
         <IntelligentResponse text={message.text} streaming={isStreaming} fallback={<AssistantMarkdown text={message.text} streaming={isStreaming} />} />
         {message.text.trim() && <MessageActions copyLabel={t("message.copyReply")} onCopy={() => onCopy(message.text)}
           onBranch={isStreaming || !onBranch ? undefined : () => onBranch("assistant", message.text)}
-          onFork={isStreaming || !onFork || !message.forkable ? undefined : () => onFork(message)} />}
+          onFork={isStreaming || !onFork || !message.forkable ? undefined : () => onFork(message)}
+          handOff={isStreaming ? undefined : renderHandOff?.(message)} />}
       </div>
     );
   }
@@ -467,6 +475,7 @@ export type TranscriptAreaProps = {
   onCopy: (text: string) => void;
   onBranch?: (role: "user" | "assistant", text: string) => void;
   onFork?: (message: ChatItem) => void;
+  renderHandOff?: (message: ChatItem) => ReactNode;
   onOpenForkSource?: (sessionId: string) => void;
   empty: boolean;
   emptyMessage?: ReactNode;
@@ -503,6 +512,7 @@ export function TranscriptArea({
   onCopy,
   onBranch,
   onFork,
+  renderHandOff,
   onOpenForkSource,
   empty,
   emptyMessage,
@@ -567,6 +577,7 @@ export function TranscriptArea({
             onCopy={onCopy}
             onBranch={onBranch}
             onFork={onFork}
+            renderHandOff={renderHandOff}
             onOpenForkSource={onOpenForkSource}
           />
         );
@@ -654,6 +665,7 @@ export function AgentTranscript({
   display,
   onBranch,
   onFork,
+  renderHandOff,
   onOpenForkSource,
   emptyMessage,
   autoHeight,
@@ -670,6 +682,7 @@ export function AgentTranscript({
   display: DisplaySettings;
   onBranch?: (role: "user" | "assistant", text: string) => void;
   onFork?: (message: ChatItem) => void;
+  renderHandOff?: (message: ChatItem) => ReactNode;
   onOpenForkSource?: (sessionId: string) => void;
   emptyMessage?: ReactNode;
   autoHeight?: boolean;
@@ -844,6 +857,7 @@ export function AgentTranscript({
         onCopy={copyMessage}
         onBranch={onBranch}
         onFork={onFork}
+        renderHandOff={renderHandOff}
         onOpenForkSource={onOpenForkSource}
         empty={!messages.length && !streaming}
         emptyMessage={emptyMessage}

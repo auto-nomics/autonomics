@@ -85,6 +85,8 @@ pub struct SharedInfra {
     /// `file_storage` 的 `wiki-attachments` 虚拟目录)。无条件启用:
     /// 每个 agent 挂读组工具,REST 端点始终可用。
     pub wiki: Arc<WikiHandle>,
+    /// Process-wide cross-machine data lake (`state_dir/datalake.db`).
+    pub datalake: Arc<data_lake::DataLake>,
     /// Optional external ACP harness & session manager, installed by the
     /// daemon (or test harness) via [`RuntimeHost::set_acp`]. Stored in an
     /// `ArcSwapOption` so clones of `SharedInfra` observe late installation
@@ -151,6 +153,11 @@ impl SharedInfra {
         bib.apply_external_credentials(&bib_external_credentials(&config.external_resources));
         let wiki = open_wiki(config, storage.clone()).await?;
         spawn_wiki_agent_sync(&turso_store, &wiki);
+        let datalake = Arc::new(
+            data_lake::DataLake::open(config.state_dir.join("datalake.db"))
+                .await
+                .map_err(|error| Error::Other(format!("open data lake: {error}")))?,
+        );
 
         tracing::info!("SharedInfra::open: all infrastructure ready");
 
@@ -178,6 +185,7 @@ impl SharedInfra {
             bib,
             memory,
             wiki,
+            datalake,
             acp: Arc::new(ArcSwapOption::empty()),
             runtime_handle: tokio::runtime::Handle::current(),
             host_control: None,
@@ -469,6 +477,12 @@ impl SharedInfra {
                 workspace: Some(self.workspace.clone()),
                 browser_downloads: Some(self.browser_downloads.clone()),
             },
+        ));
+
+        tools.extend(crate::datalake_tools::datalake_tool_registrations(
+            self.datalake.clone(),
+            Some(self.wiki.clone()),
+            self.acp_manager(),
         ));
 
         // Host control tools (spawn_agent, delegate_to, list_agents, etc.)

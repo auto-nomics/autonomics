@@ -201,14 +201,14 @@ try {
   await rail.getByRole('button', { name: 'External ACP', exact: true }).click();
   // Opening a workspace shows its panel in the settings tab; the tree is in the list tab.
   // Sessions and workspaces are separate tabs; `backToWorkspaces` returns to the tree.
-  const workspacesTab = page.locator('[data-acp-sidebar-tab="workspaces"]');
+  const workspacesTab = page.locator('[data-acp-sidebar-tab="workspaces"]:visible');
   const backToList = async () => {
     if (!(await workspacesTab.isVisible())) await rail.getByRole('button', { name: 'External ACP', exact: true }).click();
     await workspacesTab.click();
   };
 
   // 1. Sessions hang under their workspace; one in no workspace stays in the flat list.
-  const tree = page.locator('[data-testid="acp-workspace-tree"]');
+  const tree = page.locator('[data-testid="acp-workspace-tree"]:visible');
   assert.equal(await tree.locator('[data-acp-workspace-row]').count(), 2, 'both workspaces are listed');
   // Sessions have a tab of their own, after the workspaces.
   assert.equal(await workspacesTab.getAttribute('aria-selected'), 'true', 'workspaces are the first tab');
@@ -317,13 +317,13 @@ try {
 
   // 6. The session's inspector carries the same workspace. It opens from the Sessions tab.
   await backToList();
-  await page.locator('[data-acp-sidebar-tab="list"]').click();
-  await page.locator('#acp-sidebar-list [data-acp-session-row="s1"]').click();
-  // Opening the session hides the drawer; the sidebar comes back from the rail.
-  const overviewTab = page.locator('[data-acp-sidebar-tab="overview"]');
-  if (!(await overviewTab.isVisible())) await rail.getByRole('button', { name: 'External ACP', exact: true }).click();
+  await page.locator('[data-acp-sidebar-tab="list"]:visible').click();
+  await page.locator('#acp-sidebar-list:visible [data-acp-session-row="s1"]').click();
+  // Opening the session keeps the sidebar open.
+  const overviewTab = page.locator('[data-acp-sidebar-tab="overview"]:visible');
+  if (await overviewTab.count() === 0) await rail.getByRole('button', { name: 'External ACP', exact: true }).click();
   await overviewTab.click();
-  const sessionPanel = page.locator('[data-testid="acp-workspace-panel"][data-workspace-kind="managed"]');
+  const sessionPanel = page.locator('[data-testid="acp-workspace-panel"][data-workspace-kind="managed"]:visible');
   await sessionPanel.waitFor();
   // Under a session the panel is compact: it offers no mount form of its own.
   assert.equal(await sessionPanel.getByTestId('acp-workspace-mount-form').count(), 0);
@@ -331,7 +331,7 @@ try {
   // 7. "+" on a workspace row unfolds the configured harnesses; picking one
   //    starts a session in that workspace right away, with the harness's saved options.
   await backToList();
-  await page.locator('[data-acp-workspace-row="ws-2"]').waitFor({ state: 'visible' });
+  await page.locator('[data-acp-workspace-row="ws-2"]:visible').waitFor({ state: 'visible' });
   await tree.locator('[data-acp-workspace-row="ws-2"]').hover();
   await tree.locator('[data-acp-workspace-row="ws-2"]').getByRole('button', { name: 'New session' }).click();
   const rowPicker = page.locator('[data-acp-harness-picker="ws-2"]');
@@ -349,10 +349,10 @@ try {
 
   // The header "+" runs in the active session's workspace; the full form stays reachable from it.
   // Opening the session hid the drawer; the sidebar comes back from the rail.
-  if (!(await workspacesTab.isVisible())) await rail.getByRole('button', { name: 'External ACP', exact: true }).click();
+  if (await workspacesTab.count() === 0) await rail.getByRole('button', { name: 'External ACP', exact: true }).click();
   const headerTrigger = page.getByRole('button', { name: 'New ACP session', exact: true });
   await headerTrigger.click();
-  const headerMenu = page.locator('[data-acp-harness-picker=""]');
+  const headerMenu = page.locator('[data-acp-harness-picker="ws-2"]:visible');
   await headerMenu.waitFor();
   await headerMenu.locator('[data-acp-pick-harness="harness-1"]').waitFor();
   await headerMenu.getByText('Custom new session…').click();
@@ -362,7 +362,7 @@ try {
 
   // 8. A new research workspace is created from the sidebar.
   await backToList();
-  await page.getByTestId('acp-new-managed-workspace').click();
+  await page.getByTestId('acp-new-managed-workspace').locator('visible=true').click();
   const newDialog = page.getByTestId('acp-new-workspace-dialog');
   await newDialog.waitFor();
   await newDialog.getByRole('textbox', { name: 'Name' }).fill('New study');
@@ -371,12 +371,32 @@ try {
   assert.deepEqual(calls.find((call) => call.method === 'POST' && call.path === '/acp/workspaces')?.body, { kind: 'managed', name: 'New study' });
   await tree.locator('[data-acp-workspace-row="ws-new"]').waitFor();
 
-  // 9. Registering a local folder through the SVAR folder browser: double-click enters,
-  //    a click selects, and the chosen path fills the dialog and names the workspace.
+  // 9. Registering a local folder: typing in the path input offers live shadcn
+  //    select-style autocompletion (Tab drills down, click selects), and the SVAR
+  //    folder browser also fills the dialog and names the workspace.
   await backToList();
-  await page.getByTestId('acp-register-local-workspace').click();
+  await page.getByTestId('acp-register-local-workspace').locator('visible=true').click();
   const localDialog = page.locator('[data-testid="acp-new-workspace-dialog"][data-kind="local"]');
   await localDialog.waitFor();
+
+  // 9a. Type `/home/me/p` in the path combobox -> shadcn dropdown suggests `projects`.
+  const pathCombo = localDialog.getByRole('combobox', { name: 'Folder path' });
+  await pathCombo.click();
+  await pathCombo.fill('/home/me/p');
+  const suggestions = page.getByTestId('acp-path-suggestions');
+  await suggestions.locator('[data-path-suggestion="/home/me/projects"]').waitFor();
+  assert.equal(await suggestions.locator('[data-path-suggestion="/home/me/data"]').count(), 0, 'non-matching folders are filtered out');
+  // Tab completes to `/home/me/projects/` and lists its children.
+  await pathCombo.press('Tab');
+  assert.equal(await pathCombo.inputValue(), '/home/me/projects/');
+  await suggestions.locator('[data-path-suggestion="/home/me/projects/analysis"]').waitFor();
+  await suggestions.locator('[data-path-suggestion="/home/me/projects/analysis"]').click();
+  assert.equal(await pathCombo.inputValue(), '/home/me/projects/analysis');
+  assert.equal(await localDialog.getByRole('textbox', { name: 'Name' }).inputValue(), 'analysis');
+
+  // Clear inputs before exercising the full SVAR folder browser.
+  await pathCombo.fill('');
+  await localDialog.getByRole('textbox', { name: 'Name' }).fill('');
   await localDialog.getByTestId('acp-workspace-browse').click();
   const picker = page.getByTestId('acp-folder-picker');
   const pickerTable = picker.locator('.wx-grid');
@@ -392,7 +412,7 @@ try {
   assert.equal(await picker.getByTestId('acp-folder-picker-current').textContent(), '/home/me/projects/papers');
   await picker.getByTestId('acp-folder-picker-select').click();
   await picker.waitFor({ state: 'detached' }).catch(() => {});
-  assert.equal(await localDialog.getByRole('textbox', { name: 'Folder path' }).inputValue(), '/home/me/projects/papers');
+  assert.equal(await pathCombo.inputValue(), '/home/me/projects/papers');
   // The folder's name becomes the workspace name unless one was typed.
   assert.equal(await localDialog.getByRole('textbox', { name: 'Name' }).inputValue(), 'papers');
   await localDialog.getByRole('button', { name: 'Cancel', exact: true }).click();

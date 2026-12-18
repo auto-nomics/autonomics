@@ -671,28 +671,29 @@ pub(crate) async fn create_dir(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// One folder inside a host directory, as a folder picker lists it.
+/// One entry inside a host directory, as a path picker lists it.
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub(crate) struct HostDirectoryEntry {
     /// Absolute path.
     pub path: String,
     pub name: String,
-    /// The folder exists but cannot be entered by this process.
+    pub is_dir: bool,
+    /// The entry exists but cannot be opened by this process.
     pub readable: bool,
 }
 
-/// One host directory, for choosing a local workspace's folder.
+/// One host directory, for choosing a local file or folder.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub(crate) struct HostDirectory {
     /// The directory asked for, with symlinks resolved when it exists.
     pub path: String,
     /// `None` at the filesystem root.
     pub parent: Option<String>,
-    /// Subfolders, by name, hidden ones only when asked for.
+    /// Entries, by name, hidden ones only when asked for.
     pub entries: Vec<HostDirectoryEntry>,
     /// The signed-in user's home directory.
     pub home: String,
-    /// Whether more subfolders exist than are listed.
+    /// Whether more entries exist than are listed.
     pub truncated: bool,
 }
 
@@ -701,10 +702,13 @@ pub(crate) struct HostDirectoryQuery {
     /// The directory to list; the home directory when left out.
     #[serde(default)]
     pub path: Option<String>,
-    /// Also list folders whose name starts with a dot.
+    /// Also list entries whose name starts with a dot.
     #[serde(default)]
     pub hidden: bool,
-    /// At most this many subfolders (default 500, at most 5000).
+    /// Also list files, not just subfolders.
+    #[serde(default)]
+    pub files: bool,
+    /// At most this many entries (default 500, at most 5000).
     #[serde(default)]
     pub limit: Option<usize>,
 }
@@ -726,15 +730,27 @@ fn list_directory(query: HostDirectoryQuery, home: String) -> std::io::Result<Ho
         .collect();
     // One sort by name serves both the listing and the cut-off count.
     entries.sort_by_key(|entry| entry.file_name());
-    let folders = entries.iter().filter(|entry| entry.path().is_dir()).count();
-    let entries = entries
+    let matching = entries
         .iter()
-        .filter(|entry| entry.path().is_dir())
+        .filter(|entry| query.files || entry.path().is_dir())
+        .collect::<Vec<_>>();
+    let total = matching.len();
+    let entries = matching
+        .into_iter()
         .take(limit)
-        .map(|entry| HostDirectoryEntry {
-            readable: std::fs::read_dir(entry.path()).is_ok(),
-            name: entry.file_name().to_string_lossy().into_owned(),
-            path: entry.path().display().to_string(),
+        .map(|entry| {
+            let is_dir = entry.path().is_dir();
+            let readable = if is_dir {
+                std::fs::read_dir(entry.path()).is_ok()
+            } else {
+                std::fs::File::open(entry.path()).is_ok()
+            };
+            HostDirectoryEntry {
+                readable,
+                is_dir,
+                name: entry.file_name().to_string_lossy().into_owned(),
+                path: entry.path().display().to_string(),
+            }
         })
         .collect();
     Ok(HostDirectory {
@@ -742,7 +758,7 @@ fn list_directory(query: HostDirectoryQuery, home: String) -> std::io::Result<Ho
         parent: path.parent().map(|parent| parent.display().to_string()),
         entries,
         home,
-        truncated: folders > limit,
+        truncated: total > limit,
     })
 }
 
@@ -752,8 +768,9 @@ fn list_directory(query: HostDirectoryQuery, home: String) -> std::io::Result<Ho
     tag = "acp",
     params(
         ("path" = Option<String>, Query, description = "Directory to list; the home directory when left out"),
-        ("hidden" = Option<bool>, Query, description = "Also list dotfolders"),
-        ("limit" = Option<usize>, Query, description = "At most this many subfolders (default 500, at most 5000)"),
+        ("hidden" = Option<bool>, Query, description = "Also list dot-entries"),
+        ("files" = Option<bool>, Query, description = "Also list files, not just subfolders"),
+        ("limit" = Option<usize>, Query, description = "At most this many entries (default 500, at most 5000)"),
     ),
     responses(
         (status = 200, body = HostDirectory),
@@ -761,8 +778,8 @@ fn list_directory(query: HostDirectoryQuery, home: String) -> std::io::Result<Ho
         (status = 403, description = "The directory cannot be read by this process"),
     )
 )]
-/// List the subfolders of a host directory, so a folder can be chosen in a
-/// browser. Names only: nothing is read from the folders themselves.
+/// List the entries of a host directory, so a file or folder can be chosen in a
+/// browser. Names only: nothing is read from files or folders themselves.
 pub(crate) async fn list_host_directories(
     Query(query): Query<HostDirectoryQuery>,
 ) -> GatewayResult<Json<HostDirectory>> {

@@ -7,8 +7,8 @@ import { useTranslation } from "react-i18next";
 import { Locale } from "@svar-ui/react-core";
 import { Willow, WillowDark, type FilePreview } from "@svar-ui/react-filemanager";
 import "@svar-ui/react-filemanager/all.css";
-import "@/assets/svar-icons/wx-icons.css";
-import "./acp-svar-filemanager.css";
+import "./svar-icons/wx-icons.css";
+import "./svar-shell.css";
 
 /** Tracks Autonomics' `.dark` class on `<html>` so SVAR switches themes live. */
 export function useIsDarkTheme(): boolean {
@@ -235,7 +235,7 @@ function fileIconUri(ext: string, locked: boolean): string {
 }
 
 /** Local offline icon resolver for SVAR `<Filemanager icons={...} />`. */
-export function svarFileIcon(file: FilePreview, _size: "big" | "small"): string | false {
+export function fileManagerIcon(file: FilePreview, _size: "big" | "small"): string | false {
   const meta = file as FilePreview & { writable?: boolean; readable?: boolean };
   const locked = meta.writable === false || meta.readable === false;
   if (file.type === "folder") return folderIconUri(locked);
@@ -246,15 +246,17 @@ export function svarFileIcon(file: FilePreview, _size: "big" | "small"): string 
   return false;
 }
 
-export function AcpSvarShell(props: {
+export interface FileManagerShellProps {
   rootLabel: string;
   compact?: boolean;
   /** Mount SVAR popups/modals inside this shell (needed inside Base UI Dialogs so focus traps stay happy). */
   portalRoot?: boolean;
   className?: string;
   children: ReactNode;
-}) {
-  const { i18n } = useTranslation("acp");
+}
+
+export function FileManagerShell(props: FileManagerShellProps) {
+  const { i18n } = useTranslation();
   const isDark = useIsDarkTheme();
   const words = useMemo(
     () => buildLocaleWords(i18n.language || "en", props.rootLabel),
@@ -263,9 +265,9 @@ export function AcpSvarShell(props: {
   const Theme = isDark ? WillowDark : Willow;
   return (
     <div
-      className={`acp-svar-fm ${props.className ?? ""}`}
+      className={`fm-svar-shell ${props.className ?? ""}`}
       data-compact={props.compact ? "true" : undefined}
-      data-wx-portal-root={props.portalRoot ? "acp-svar" : undefined}
+      data-wx-portal-root={props.portalRoot ? "fm-svar" : undefined}
       // Allow SVAR's own ContextMenu to see un-prevented contextmenu events
       // (ContextMenuPolicy runs in capture phase), while still suppressing the
       // browser fallback menu in bubble phase if SVAR has no menu for a target.

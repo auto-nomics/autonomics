@@ -18,6 +18,7 @@ wiki = { path = "../wiki" }
 acp = { path = "../acp", features = ["schema"] }
 # Workspace file operations behind `/api/v1/acp/workspaces/*/files`.
 local-fs = { path = "../local-fs" }
+data-lake = { path = "../data-lake" }
 bib-base = { path = "../bib-base" }
 bib-types = { path = "../bib-types" }
 axum = { version = "0.8", features = ["macros", "ws"] }

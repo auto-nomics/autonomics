@@ -31,6 +31,15 @@ import { gatewayRequest } from "@/gateway";
 import type { StoredAgent } from "@/types";
 import { getEntry, listEntries, searchEntries } from "@/features/wiki/wiki-api";
 import { createWikiEntry } from "@/features/wiki";
+import {
+  ensureAcpLoaded,
+  ensureAcpWorkspacesLoaded,
+  openAcpHarnessesTab,
+  openAcpSessionTab,
+  openAcpWorkspaceTab,
+  useAcpState,
+  useAcpWorkspaces,
+} from "@/features/acp";
 import { searchLibraryForPalette, snippetRanges } from "@/features/bibliography";
 import { openBibRecordEditor } from "@/features/bibliography/bib-record-opener";
 import type { PaletteLiteratureResult } from "@/features/bibliography";
@@ -64,6 +73,7 @@ import {
 } from "./palette/palette-filter-menu";
 import {
   FooterKey,
+  PaletteAcpRow,
   PaletteAgentRow,
   PaletteCommandRow,
   PaletteCreateEntryRow,
@@ -74,6 +84,7 @@ import {
   PaletteSeeMoreRow,
   PaletteTabRow,
   PaletteWikiRow,
+  type PaletteAcpItem,
   type PaletteAgentItem,
   type PaletteCommandItem,
   type PaletteLiteratureItem,
@@ -93,6 +104,8 @@ const CAP_WIKI_QUERY = 8;
 const CAP_AGENTS_QUERY = 4;
 const CAP_LITERATURE_EMPTY = 3;
 const CAP_LITERATURE_QUERY = 4;
+const CAP_ACP_EMPTY = 3;
+const CAP_ACP_QUERY = 5;
 
 const LITERATURE_DEBOUNCE_MS = 200;
 
@@ -114,6 +127,7 @@ type ExpandedSections = {
   wiki: boolean;
   agents: boolean;
   literature: boolean;
+  acp: boolean;
 };
 
 
@@ -134,9 +148,11 @@ function CommandPaletteContent({
   initialMode: PaletteMode;
   onOpenAgent: (agent: StoredAgent) => void;
 }) {
-  const { t } = useTranslation("workbench");
+  const { t } = useTranslation(["workbench", "acp"]);
   const commands = useAllCommands();
   const state = useWorkbenchState();
+  const acp = useAcpState();
+  const acpWorkspaces = useAcpWorkspaces();
   const isMac = useMemo(() => isMacPlatform(), []);
 
   const [scope, setScope] = useState<PaletteMode>(initialMode);
@@ -148,6 +164,7 @@ function CommandPaletteContent({
     wiki: false,
     agents: false,
     literature: false,
+    acp: false,
   });
   const [selectedValue, setSelectedValue] = useState<string>("");
 
@@ -232,6 +249,13 @@ function CommandPaletteContent({
     return () => {
       cancelled = true;
     };
+  }, []);
+
+  // ACP lists are client-side over the shared store; make sure both overview
+  // and workspace rows have been fetched even if the palette opened first.
+  useEffect(() => {
+    ensureAcpLoaded();
+    void ensureAcpWorkspacesLoaded();
   }, []);
 
   // Debounced BM25 full-text + tag search for Knowledge Base entries.
@@ -529,6 +553,190 @@ function CommandPaletteContent({
     }));
   }, [scope, hasTagFilter, agentResults, parsedQuery.tokens]);
 
+  // Build ACP rows: sessions, workspaces, and harnesses from the shared ACP
+  // stores. In "all" scope a wiki tag filter narrows to entries, so ACP steps
+  // aside there; the ACP scope always lists them.
+  const acpItems = useMemo<PaletteAcpItem[]>(() => {
+    if (scope !== "all" && scope !== "acp") return [];
+    if (scope === "all" && hasTagFilter) return [];
+
+    const workspaces = Array.isArray(acpWorkspaces.workspaces)
+      ? acpWorkspaces.workspaces
+      : [];
+    const workspaceById = new Map(workspaces.map((workspace) => [workspace.id, workspace]));
+    const sessions = Array.isArray(acp.sessions) ? acp.sessions : [];
+    const harnesses = Array.isArray(acp.harnesses) ? acp.harnesses : [];
+    const sessionKind = t("palette.acpKinds.session");
+    const workspaceKind = t("palette.acpKinds.workspace");
+    const harnessKind = t("palette.acpKinds.harness");
+    const kindKeywords = `acp ${t("palette.scopes.acp")} ${sessionKind} ${workspaceKind} ${harnessKind} session workspace harness`;
+    const disabledLabel = t("palette.badges.disabled");
+
+    const candidates: Array<{
+      item: PaletteAcpItem;
+      score: number;
+      order: number;
+    }> = [];
+    let order = 0;
+
+    const sortedSessions = [...sessions].sort(
+      (a, b) => (b.updated_at ?? 0) - (a.updated_at ?? 0),
+    );
+    for (const session of sortedSessions) {
+      const workspace = session.workspace_id
+        ? workspaceById.get(session.workspace_id)
+        : undefined;
+      const title = session.title?.trim() || session.id;
+      const statusLabel = t(`acp:status.${session.status}`, {
+        defaultValue: session.status,
+      });
+      const location = workspace?.name || session.cwd || "";
+      const subtitle = [statusLabel, session.harness_name, location]
+        .filter(Boolean)
+        .join(" · ");
+      const keywords = [
+        kindKeywords,
+        session.id,
+        session.harness_id,
+        session.harness_name,
+        session.cwd,
+        workspace?.id,
+        workspace?.name,
+        workspace?.root_path,
+        session.status,
+        statusLabel,
+        session.permission_mode,
+        session.pending_permissions_count > 0 ? "permission pending" : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      const match = matchPaletteItem(parsedQuery.tokens, {
+        title,
+        secondary: subtitle,
+        keywords,
+      });
+      if (!match) continue;
+      candidates.push({
+        order: order++,
+        score: match.score,
+        item: {
+          id: `acp:session:${session.id}`,
+          kind: "session",
+          title,
+          subtitle,
+          titleRanges: match.titleRanges,
+          secondaryRanges: match.secondaryRanges,
+          run: () => openAcpSessionTab(session.id, session.title || title),
+        },
+      });
+    }
+
+    const sortedWorkspaces = [...workspaces].sort(
+      (a, b) =>
+        Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) ||
+        (b.updated_at ?? 0) - (a.updated_at ?? 0),
+    );
+    for (const workspace of sortedWorkspaces) {
+      const title = workspace.name || workspace.slug || workspace.id;
+      const subtitle = workspace.root_path || workspace.slug || "";
+      const keywords = [
+        kindKeywords,
+        workspace.id,
+        workspace.slug,
+        workspace.kind,
+        workspace.root_path,
+        workspace.git_branch,
+        workspace.base_branch,
+        ...(workspace.tags ?? []),
+        workspace.permission_mode,
+        workspace.archived ? "archived" : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      const match = matchPaletteItem(parsedQuery.tokens, {
+        title,
+        secondary: subtitle,
+        keywords,
+      });
+      if (!match) continue;
+      candidates.push({
+        order: order++,
+        score: match.score,
+        item: {
+          id: `acp:workspace:${workspace.id}`,
+          kind: "workspace",
+          title,
+          subtitle,
+          titleRanges: match.titleRanges,
+          secondaryRanges: match.secondaryRanges,
+          run: () => openAcpWorkspaceTab(workspace.id),
+        },
+      });
+    }
+
+    const sortedHarnesses = [...harnesses].sort(
+      (a, b) =>
+        Number(Boolean(b.enabled)) - Number(Boolean(a.enabled)) ||
+        (a.name ?? "").localeCompare(b.name ?? ""),
+    );
+    for (const harness of sortedHarnesses) {
+      const title = harness.name || harness.id;
+      const commandLine = [harness.command, ...(harness.args ?? [])]
+        .filter(Boolean)
+        .join(" ");
+      const subtitle = [commandLine, harness.enabled ? "" : disabledLabel]
+        .filter(Boolean)
+        .join(" · ");
+      const keywords = [
+        kindKeywords,
+        harness.id,
+        harness.name,
+        harness.preset,
+        harness.command,
+        ...(harness.args ?? []),
+        harness.default_cwd,
+        harness.auth_method,
+        harness.permission_mode,
+        harness.enabled ? "enabled" : "disabled",
+        harness.enabled ? "" : disabledLabel,
+      ]
+        .filter(Boolean)
+        .join(" ");
+      const match = matchPaletteItem(parsedQuery.tokens, {
+        title,
+        secondary: subtitle,
+        keywords,
+      });
+      if (!match) continue;
+      candidates.push({
+        order: order++,
+        score: match.score,
+        item: {
+          id: `acp:harness:${harness.id}`,
+          kind: "harness",
+          title,
+          subtitle,
+          titleRanges: match.titleRanges,
+          secondaryRanges: match.secondaryRanges,
+          run: () => openAcpHarnessesTab(),
+        },
+      });
+    }
+
+    if (parsedQuery.tokens.length > 0) {
+      candidates.sort((a, b) => b.score - a.score || a.order - b.order);
+    }
+    return candidates.map((entry) => entry.item);
+  }, [
+    scope,
+    hasTagFilter,
+    acpWorkspaces.workspaces,
+    acp.sessions,
+    acp.harnesses,
+    parsedQuery.tokens,
+    t,
+  ]);
+
   // In wiki scope a typed name is also a title the user may want to create,
   // whether or not the search found it.
   const createEntryTitle =
@@ -570,6 +778,13 @@ function CommandPaletteContent({
   }, [scope, expanded.literature, literatureItems, hasTextQuery]);
   const hiddenLiteratureCount = literatureItems.length - visibleLiterature.length;
 
+  const visibleAcp = useMemo(() => {
+    if (scope === "acp" || expanded.acp) return acpItems;
+    const cap = hasTextQuery ? CAP_ACP_QUERY : CAP_ACP_EMPTY;
+    return acpItems.slice(0, cap);
+  }, [scope, expanded.acp, acpItems, hasTextQuery]);
+  const hiddenAcpCount = acpItems.length - visibleAcp.length;
+
   // Ordered selectable item IDs for controlled cmdk selection.
   const selectableIds = useMemo(() => {
     const ids: string[] = [];
@@ -579,6 +794,8 @@ function CommandPaletteContent({
     if (hiddenCommandsCount > 0) ids.push("more:commands");
     for (const item of visibleAgents) ids.push(item.id);
     if (hiddenAgentsCount > 0) ids.push("more:agents");
+    for (const item of visibleAcp) ids.push(item.id);
+    if (hiddenAcpCount > 0) ids.push("more:acp");
     if (createEntryTitle !== null) ids.push(CREATE_ENTRY_ID);
     for (const item of visibleWiki) ids.push(item.id);
     if (hiddenWikiCount > 0) ids.push("more:wiki");
@@ -592,6 +809,8 @@ function CommandPaletteContent({
     hiddenCommandsCount,
     visibleAgents,
     hiddenAgentsCount,
+    visibleAcp,
+    hiddenAcpCount,
     createEntryTitle,
     visibleWiki,
     hiddenWikiCount,
@@ -663,6 +882,11 @@ function CommandPaletteContent({
         setQuery("");
         return;
       }
+      if (next === ":") {
+        setScope("acp");
+        setQuery("");
+        return;
+      }
     }
     setQuery(next);
   };
@@ -696,6 +920,7 @@ function CommandPaletteContent({
     tabItems.length +
     commandItems.length +
     agentItems.length +
+    acpItems.length +
     wikiItems.length +
     literatureItems.length +
     (createEntryTitle !== null ? 1 : 0);
@@ -710,6 +935,7 @@ function CommandPaletteContent({
     visibleTabs.length > 0 ||
     visibleCommands.length > 0 ||
     visibleAgents.length > 0 ||
+    visibleAcp.length > 0 ||
     visibleWiki.length > 0 ||
     visibleLiterature.length > 0 ||
     createEntryTitle !== null;
@@ -725,6 +951,8 @@ function CommandPaletteContent({
           ? t("palette.placeholderTabs")
           : scope === "literature"
             ? t("palette.placeholderLiterature")
+          : scope === "acp"
+            ? t("palette.placeholderAcp")
           : t("palette.placeholderAll");
 
   const scopeChipLabel =
@@ -738,6 +966,8 @@ function CommandPaletteContent({
             ? t("palette.scopes.tabs")
             : scope === "literature"
               ? t("palette.scopes.literature")
+              : scope === "acp"
+                ? t("palette.scopes.acp")
               : null;
 
   return (
@@ -839,6 +1069,7 @@ function CommandPaletteContent({
                       tabs: false,
                       commands: false,
                       agents: false,
+                      acp: false,
                       wiki: false,
                       literature: false,
                     });
@@ -877,6 +1108,8 @@ function CommandPaletteContent({
                           ? t("palette.emptyAgents")
                           : scope === "literature"
                             ? t("palette.emptyLiterature")
+                            : scope === "acp"
+                              ? t("palette.emptyAcp")
                             : t("palette.empty")
                 }
                 subtitle={
@@ -963,6 +1196,32 @@ function CommandPaletteContent({
                         label={t("palette.moreAgents", { count: hiddenAgentsCount })}
                         onSelect={() => {
                           setExpanded((prev) => ({ ...prev, agents: true }));
+                          focusInput();
+                        }}
+                      />
+                    ) : null}
+                  </>
+                ) : null}
+
+                {visibleAcp.length > 0 ? (
+                  <>
+                    <PaletteSectionHeader
+                      label={t("palette.sections.acp")}
+                      count={acpItems.length}
+                    />
+                    {visibleAcp.map((item) => (
+                      <PaletteAcpRow
+                        key={item.id}
+                        item={item}
+                        onSelect={() => runAndClose(item.run)}
+                      />
+                    ))}
+                    {hiddenAcpCount > 0 ? (
+                      <PaletteSeeMoreRow
+                        value="more:acp"
+                        label={t("palette.moreAcp", { count: hiddenAcpCount })}
+                        onSelect={() => {
+                          setExpanded((prev) => ({ ...prev, acp: true }));
                           focusInput();
                         }}
                       />
@@ -1101,6 +1360,10 @@ function CommandPaletteContent({
                   <span className="hidden items-center gap-[3px] whitespace-nowrap @[520px]/palette:inline-flex">
                     <FooterKey>/</FooterKey>
                     <span>{t("palette.footer.literature")}</span>
+                  </span>
+                  <span className="hidden items-center gap-[3px] whitespace-nowrap @[520px]/palette:inline-flex">
+                    <FooterKey>:</FooterKey>
+                    <span>{t("palette.footer.acp")}</span>
                   </span>
                 </>
               )}

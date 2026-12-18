@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { ReadingView } from "./reading-view";
+import { DataLakeAssetCards } from "@/features/datalake/datalake-asset-cards";
 import type { VersionSummary, WikiEntry, WikiLinkRef } from "./wiki-types";
 import {
   createEntry,
@@ -123,7 +124,7 @@ export function WikiEntrySurface({
         <ReadingView
           entry={entry}
           navigation={navigation}
-          footer={<SidePanel entry={entry} onNavigate={onNavigate} />}
+          footer={<><SidePanel entry={entry} onNavigate={onNavigate} /><DataLakeAssetCards entryId={entry.id} /></>}
           onChanged={saved => {
             if (saved) {
               setEntry(saved);

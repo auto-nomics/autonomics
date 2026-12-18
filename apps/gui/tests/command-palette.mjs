@@ -91,6 +91,61 @@ const ARTICLES = [
     snippet: "",
   },
 ];
+const ACP_SESSIONS = [
+  {
+    id: "sess-1",
+    harness_id: "harness-1",
+    harness_name: "Claude Code",
+    title: "Refactor transcript pipeline",
+    cwd: "/work/transcript-run",
+    workspace_id: "ws-1",
+    additional_dirs: [],
+    permission_mode: "ask",
+    attach_mcp: true,
+    mcp_access: "read_only",
+    mcp_attached: true,
+    status: "running",
+    live: true,
+    pending_permissions_count: 0,
+    created_at: 1700000200,
+    updated_at: 1700000300,
+  },
+];
+const ACP_WORKSPACES = [
+  {
+    id: "ws-1",
+    name: "Autonomics GUI",
+    slug: "autonomics-gui",
+    kind: "managed",
+    root_path: "/work/autonomics-gui",
+    mounts: [],
+    permission_mode: "ask",
+    mcp_access: "read_only",
+    tags: ["palette-ws"],
+    pinned: true,
+    archived: false,
+    created_at: 1700000100,
+    updated_at: 1700000200,
+    session_count: 1,
+  },
+];
+const ACP_HARNESSES = [
+  {
+    id: "harness-1",
+    name: "Claude Code",
+    preset: "claude",
+    command: "claude-acp-binary",
+    args: ["--stdio"],
+    env: {},
+    env_remove: [],
+    permission_mode: "ask",
+    attach_mcp: true,
+    mcp_access: "read_only",
+    enabled: true,
+    created_at: 1700000000,
+    updated_at: 1700000100,
+  },
+];
 const wordsOf = (text) => new Set(text.toLowerCase().split(/[^a-z0-9]+/));
 const queryTerms = (expression) => {
   if (!expression) return [];
@@ -252,13 +307,50 @@ try {
         },
       });
     }
+    if (path === "/acp/sessions/sess-1") {
+      return route.fulfill({
+        json: {
+          ...ACP_SESSIONS[0],
+          pending_permissions: [],
+          plan: [],
+          stderr: [],
+          events: [],
+          available_commands: [],
+          config_options: [],
+        },
+      });
+    }
+    if (path.startsWith("/acp/workspaces/") && path.endsWith("/outputs")) {
+      return route.fulfill({ json: { workspace_id: "ws-1", entries: [], truncated: false } });
+    }
+    if (path.startsWith("/acp/workspaces/") && path.endsWith("/git/diff")) {
+      return route.fulfill({ json: { branch: null, head_short: "", dirty_count: 0, files: [] } });
+    }
+    if (path.startsWith("/acp/workspaces/") && path.endsWith("/git")) {
+      return route.fulfill({
+        json: { repo_root: "", branch: null, head_short: "", dirty_count: 0, ahead: null, behind: null, is_worktree: false },
+      });
+    }
+    if (path.startsWith("/acp/workspaces/") && path.endsWith("/files")) {
+      return route.fulfill({ json: [] });
+    }
     const defaults = {
       "/bib/collections": { collections: [] },
       "/bib/articles": { articles: [], total: 0 },
       "/bib/health": { article_count: 0 },
       "/bib/search/status": { engine: "legacy" },
-      "/acp/sessions": [],
-      "/acp/harnesses": [],
+      "/acp/presets": [],
+      "/acp/sessions": ACP_SESSIONS,
+      "/acp/workspaces": ACP_WORKSPACES,
+      "/acp/harnesses": ACP_HARNESSES,
+      "/model-config": { providers: [], models: [], groups: [], active_model: null },
+      "/embedding-config": {
+        enabled: true,
+        base_url: "http://127.0.0.1:11434",
+        model: "qwen3-embedding:0.6b",
+        batch_size: 32,
+        timeout_secs: 30,
+      },
       // The status bar reads usage preferences; `{}` crashes it before Ctrl+K.
       "/acp/usage": {
         preferences: { status_bar_mode: "compact", pinned_providers: [], enabled_providers: {} },
@@ -558,6 +650,45 @@ try {
   // 9. Ctrl+1 quick-jumps to the first open tab.
   await page.keyboard.press("Control+1");
   await dialog.waitFor({ state: "detached" });
+
+  // 9b. ':' opens the ACP scope, searching sessions, workspaces, and harnesses.
+  await page.keyboard.press("Control+k");
+  await dialog.waitFor();
+  await input.fill(":");
+  await dialog.getByRole("button", { name: /ACP.*显示全部/ }).waitFor();
+  await dialog.getByRole("option", { name: /Refactor transcript pipeline/ }).waitFor();
+  await dialog.getByRole("option", { name: /Autonomics GUI.*工作区/ }).waitFor();
+  await dialog.getByRole("option", { name: /Claude Code.*Harness/ }).waitFor();
+  await input.fill("Refactor");
+  const sessionRow = dialog.getByRole("option", { name: /Refactor transcript pipeline/ });
+  await sessionRow.waitFor();
+  await sessionRow.click();
+  await dialog.waitFor({ state: "detached" });
+  await page.getByRole("tab", { name: /Refactor transcript pipeline/ }).waitFor();
+  await page.locator('[data-acp-session="sess-1"]').waitFor();
+
+  // Selecting a workspace focuses it in the ACP workspace tab's inspector.
+  await page.keyboard.press("Control+k");
+  await dialog.waitFor();
+  await input.fill(":");
+  await input.fill("palette-ws");
+  const workspaceRow = dialog.getByRole("option", { name: /Autonomics GUI/ });
+  await workspaceRow.waitFor();
+  await workspaceRow.click();
+  await dialog.waitFor({ state: "detached" });
+  await page.getByRole("tab", { name: /外部 ACP/ }).waitFor();
+  await page.locator('[data-testid="acp-workspace-panel"]').getByText("Autonomics GUI").waitFor();
+
+  // Selecting a harness opens its configuration tab.
+  await page.keyboard.press("Control+k");
+  await dialog.waitFor();
+  await input.fill(":");
+  await input.fill("claude-acp-binary");
+  const harnessRow = dialog.getByRole("option", { name: /Claude Code/ });
+  await harnessRow.waitFor();
+  await harnessRow.click();
+  await dialog.waitFor({ state: "detached" });
+  await page.getByRole("tab", { name: /设置/ }).waitFor();
 
   // 10. Selecting a library record opens (or focuses) the library tab on it and
   // closes the palette. Last, because the library moves focus to the record
