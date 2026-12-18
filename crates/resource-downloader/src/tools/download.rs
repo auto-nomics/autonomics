@@ -10,7 +10,7 @@ use crate::manager::{DownloadManager, DownloadRequest, DownloadSource};
 
 #[tool(
     name = "resource_download",
-    description = "Download an allowlisted HTTP(S) URL or host-managed S3/OSS object into the agent VFS. \
+    description = "Download an allowlisted HTTP(S) URL or host-managed S3/OSS object into the agent workspace under downloads/. \
                   The transfer streams in the background, reports byte progress, verifies \
                   SHA-256 when provided, and installs the file atomically under \
                   /downloads. Poll view_task_status for progress and use wait_task or \
@@ -25,7 +25,7 @@ pub struct ResourceDownloadInput {
     pub bucket: Option<String>,
     #[desc = "Object key beginning with /; required with profile and restricted by the profile prefixes."]
     pub key: Option<String>,
-    #[desc = "Destination VFS path; must start with /downloads/."]
+    #[desc = "Workspace-relative destination path; must start with /downloads/."]
     pub destination: String,
     #[desc = "Overwrite an existing destination file. Default false."]
     #[default = false]

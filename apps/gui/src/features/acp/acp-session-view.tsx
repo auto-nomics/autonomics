@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { GitFork, Square } from "lucide-react";
+import { ArrowLeftRight, ChevronDown, GitFork, Square } from "lucide-react";
 import { toast } from "sonner";
 import { useWorkbenchRuntime } from "@/app/workbench/runtime-context";
 import { AgentComposer, AgentStatusIcon, AgentTranscript, QueuedMessages, summarizeReportedUsage, type SlashCommandItem } from "@/features/agent";
@@ -10,7 +10,16 @@ import type { ChatItem, QueuedMessage } from "@/types";
 import { useAgentContextBinding } from "@/app/workbench/agent-context-binding";
 import { Button } from "@/components/ui/button";
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
   cancelAcpTurn,
+  handoffAcpSession,
   forkAcpSession,
   restartAcpSession,
   setAcpConfigOption,
@@ -122,6 +131,7 @@ export function AcpSessionBody({
   const [probingCommands, setProbingCommands] = useState(false);
   const [forking, setForking] = useState(false);
   const forkingRef = useRef(false);
+  const [handingOff, setHandingOff] = useState(false);
 
   const runFork = useCallback(
     async (through?: { seq?: number; turnId?: string }) => {
@@ -144,6 +154,26 @@ export function AcpSessionBody({
     },
     [detail.id],
   );
+  // Move the chat to another harness. The transcript stays; the incoming
+  // harness receives the earlier conversation as context on the next prompt.
+  const runHandoff = useCallback(
+    async (harnessId: string) => {
+      setHandingOff(true);
+      try {
+        const switched = await handoffAcpSession(detail.id, harnessId);
+        cacheAcpSessionDetail(switched);
+        if (switched.handoff === null || switched.handoff === undefined) {
+          toast.info(t("session.handoffRestored", { name: switched.harness_name }));
+        }
+      } catch (cause) {
+        reportAcpSessionError(detail.id, cause);
+      } finally {
+        setHandingOff(false);
+      }
+    },
+    [detail.id, t],
+  );
+
   const handleForkResponse = useCallback(
     (message: ChatItem) => {
       if (message.sourceSeq === undefined) return;
@@ -162,8 +192,9 @@ export function AcpSessionBody({
         lastError: detail.status === "error" ? detail.last_error : null,
         localErrors,
         forkedFrom: detail.forked_from,
+        harnesses: acpState.harnesses,
       }),
-    [detail.events, detail.forked_from, detail.last_error, detail.status, localErrors, stream],
+    [detail.events, detail.forked_from, detail.last_error, detail.status, localErrors, stream, acpState.harnesses],
   );
 
   // Map harness-reported commands & disk-scanned skills plus session lifecycle
@@ -209,6 +240,12 @@ export function AcpSessionBody({
     }
     return items;
   }, [detail.available_commands, detail.id, forking, runFork, t]);
+
+  // Harnesses this chat can be handed to: every other enabled one.
+  const handoffTargets = useMemo(
+    () => acpState.harnesses.filter((harness) => harness.enabled && harness.id !== detail.harness_id),
+    [acpState.harnesses, detail.harness_id],
+  );
 
   const handleSlashOpen = () => {
     if (detail.live) return;
@@ -388,14 +425,60 @@ export function AcpSessionBody({
         )}
         <span className="min-w-0 truncate font-medium text-foreground">{detail.title}</span>
         <span className="shrink-0">·</span>
-        <span
-          className="inline-flex max-w-36 shrink-0 items-center gap-1.5 sm:max-w-none"
-          title={detail.cwd}
-          data-acp-harness-badge=""
-        >
-          <AcpAgentIcon {...harnessIcon} variant="inline" size={14} />
-          <span className="truncate">{detail.harness_name}</span>
-        </span>
+        {/* The harness badge is the hand-off control: picking another harness
+            moves the chat there and carries the conversation over as context. */}
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-6 max-w-36 gap-1.5 px-1.5 font-normal sm:max-w-none"
+                aria-label={t("session.handoffLabel")}
+                title={handoffTargets.length > 0 ? t("session.handoffTitle") : detail.harness_name}
+                data-acp-harness-badge=""
+                disabled={handoffTargets.length === 0}
+              />
+            }
+          >
+            <AcpAgentIcon {...harnessIcon} variant="inline" size={14} />
+            <span className="truncate">{detail.harness_name}</span>
+            <ChevronDown aria-hidden className="size-3 shrink-0 opacity-60" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-64 p-0" data-acp-handoff-menu="">
+            <DropdownMenuGroup>
+              <DropdownMenuLabel className="px-2 py-1.5">{t("session.handoffPick")}</DropdownMenuLabel>
+            </DropdownMenuGroup>
+            {handoffTargets.map((harness) => (
+              <DropdownMenuItem
+                key={harness.id}
+                data-acp-handoff-to={harness.id}
+                disabled={handingOff}
+                onClick={() => void runHandoff(harness.id)}
+                className="py-1.5"
+              >
+                <AcpAgentIcon
+                  preset={harness.preset}
+                  name={harness.name}
+                  variant="inline"
+                  size={14}
+                  custom={!harness.preset}
+                />
+                <span className="min-w-0 flex-1 truncate">{harness.name}</span>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+        {detail.handoff?.context_pending && (
+          <span
+            className="inline-flex min-w-0 max-w-48 shrink items-center gap-1 text-primary sm:max-w-none"
+            title={t("session.handoffPending", { name: detail.harness_name })}
+            data-acp-handoff-pending=""
+          >
+            <ArrowLeftRight aria-hidden className="size-3 shrink-0" />
+            <span className="truncate">{t("session.handoffPending", { name: detail.harness_name })}</span>
+          </span>
+        )}
         <span className="hidden sm:inline">·</span>
         <span className="hidden truncate sm:inline">{currentModelName ?? t("agent:header.noModel")}</span>
         <span className="hidden sm:inline">·</span>

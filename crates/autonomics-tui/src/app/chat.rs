@@ -1,9 +1,5 @@
-//! Chat navigation, composer handling, history search, and copy tools.
+//! Chat navigation, composer handling, and copy tools.
 
-use super::history::{
-    compute_search_matches, end_history_search, load_selected_history_match,
-    recompute_history_search,
-};
 use super::*;
 use crate::widgets::input_area::history_clear_recall;
 
@@ -124,31 +120,8 @@ impl App {
     pub(super) fn handle_input_key(&mut self, key: &KeyEvent) {
         use crate::widgets::input_area::{history_down, history_should_recall, history_up};
 
-        // While an incremental Ctrl+R search is active, every keystroke
-        // drives the search instead of editing the buffer.
-        if self.state.active_tab_state_mut().in_history_search {
-            self.handle_history_search_key(key);
-            return;
-        }
-
         let active_idx = self.state.active_agent_idx;
         let ts = self.state.active_tab_state_mut();
-
-        // Ctrl+R opens the footer query first; only a non-empty query
-        // produces a preview. Clearing normal recall here prevents an old
-        // traversal cursor from leaking into the accepted search result.
-        if !ts.input_history.is_empty()
-            && key.modifiers.contains(KeyModifiers::CONTROL)
-            && key.code == KeyCode::Char('r')
-        {
-            history_clear_recall(&mut ts.input_draft, &mut ts.input_recall);
-            ts.in_history_search = true;
-            ts.history_search_query.clear();
-            ts.history_search_draft = Some(ts.input.value());
-            ts.history_search_matches.clear();
-            ts.history_search_selected = 0;
-            return;
-        }
 
         // Every submitted message is delivered after the `ts` borrow ends. For
         // busy agents the pending queue tracks acknowledgement/rendering only.
@@ -256,58 +229,6 @@ impl App {
         }
     }
 
-    /// Key handling while a Ctrl+R incremental history search is active.
-    pub(super) fn handle_history_search_key(&mut self, key: &KeyEvent) {
-        let ts = self.state.active_tab_state_mut();
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        match key.code {
-            // Esc: cancel the search, restore the original draft buffer.
-            KeyCode::Esc => {
-                let draft = ts.history_search_draft.take().unwrap_or_default();
-                ts.input.clear();
-                ts.input.insert_str(&draft);
-                history_clear_recall(&mut ts.input_draft, &mut ts.input_recall);
-                end_history_search(ts);
-            }
-            // Enter: accept the currently-previewed match into the buffer
-            // and resume normal input editing.
-            KeyCode::Enter => {
-                let accepted = ts.input_recall.is_none();
-                history_clear_recall(&mut ts.input_draft, &mut ts.input_recall);
-                end_history_search(ts);
-                if !accepted {
-                    return;
-                }
-                ts.input.move_cursor_to_end();
-            }
-            // Up: move to the next-older match.
-            KeyCode::Up => {
-                if !ts.history_search_matches.is_empty() {
-                    ts.history_search_selected =
-                        (ts.history_search_selected + 1).min(ts.history_search_matches.len() - 1);
-                    load_selected_history_match(ts);
-                }
-            }
-            // Down: move toward the newest match.
-            KeyCode::Down => {
-                if !ts.history_search_matches.is_empty() {
-                    ts.history_search_selected = ts.history_search_selected.saturating_sub(1);
-                    load_selected_history_match(ts);
-                }
-            }
-            // Backspace: drop the last query character and refilter.
-            KeyCode::Backspace => {
-                ts.history_search_query.pop();
-                recompute_history_search(ts);
-            }
-            // Type into the query (plain chars only).
-            KeyCode::Char(c) if !ctrl => {
-                ts.history_search_query.push(c);
-                recompute_history_search(ts);
-            }
-            _ => {}
-        }
-    }
     /// Open the message-copy picker. Snapshots every text-bearing chat
     /// line from the active session so the picker survives mid-stream
     /// mutations of the underlying `Vec`. No-op when there are no

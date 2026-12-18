@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 export type LifecycleStatus =
   | "Idle"
   | "Waiting"
@@ -62,6 +64,12 @@ export type ChatItem = {
   turnId?: string;
   /** True when this assistant response is the finished last reply of its turn and can be forked. */
   forkable?: boolean;
+  /** Present on the divider row where the chat switched from one harness to
+   *  another. `icon` is the harness's brand glyph, rendered by its owner. */
+  harnessSwitch?: {
+    from: { name: string; icon?: ReactNode };
+    to: { name: string; icon?: ReactNode };
+  };
   /** Present on the divider row a forked chat inherits from its source. */
   forkedFrom?: {
     sessionId: string;

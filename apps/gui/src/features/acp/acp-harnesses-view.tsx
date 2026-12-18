@@ -831,18 +831,6 @@ function AgentRow({
         </button>
 
         <div className="flex shrink-0 items-center gap-2">
-          {h && h.enabled && (
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              onClick={onNewSession}
-            >
-              <Play className="size-3" />
-              <span className="hidden sm:inline">{t("harnesses.newSession")}</span>
-            </Button>
-          )}
-
           <Switch
             aria-label={row.name}
             checked={switchChecked}

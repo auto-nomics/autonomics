@@ -1913,3 +1913,194 @@ async fn acp_create_session_auto_start_loads_models_without_prompt() {
         .await
         .unwrap();
 }
+
+/// `POST /acp/sessions/{id}/handoff` moves a chat to another harness: the
+/// transcript stays, the next prompt carries it to the new harness once, and
+/// the divider records the switch.
+#[tokio::test]
+async fn acp_handoff_switches_harness_and_carries_context_once() {
+    let daemon = start_mock_gateway("unused").await;
+    let base = format!("http://{}/api/v1", daemon.addr);
+    let http = reqwest::Client::new();
+    let auth = format!("Bearer {}", daemon.token);
+
+    let script = r#"
+        IFS= read -r init_line
+        printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"handoff-mock","version":"1.0"},"agentCapabilities":{"sessionCapabilities":{"close":{}}},"authMethods":[]}}'
+        while IFS= read -r req; do
+            case "$req" in
+                *'"method":"session/prompt"'*)
+                    printf '%s\n' "$req" >> "$HANDOFF_LOG"
+                    req_id=$(printf '%s' "$req" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+                    printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"x","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}}}}}'
+                    printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$req_id"
+                    ;;
+                *)
+                    req_id=$(printf '%s' "$req" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+                    if [ -n "$req_id" ]; then
+                        case "$req" in
+                            *'"method":"session/new"'*)
+                                printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"%s"}}\n' "$req_id" "$NAME"
+                                ;;
+                            *) printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$req_id" ;;
+                        esac
+                    fi
+                    ;;
+            esac
+        done
+    "#;
+
+    let log = std::env::temp_dir().join(format!(
+        "acp-handoff-{}.log",
+        uuid::Uuid::new_v4()
+    ));
+    let mut harness_ids = Vec::new();
+    for name in ["Alpha", "Beta"] {
+        let harness: Value = http
+            .post(format!("{base}/acp/harnesses"))
+            .header("Authorization", &auth)
+            .json(&json!({
+                "name": name,
+                "command": "sh",
+                "args": ["-c", script],
+                "env": { "NAME": name, "HANDOFF_LOG": log.display().to_string() },
+                "attach_mcp": false,
+                "enabled": true
+            }))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        harness_ids.push(harness["id"].as_str().unwrap().to_string());
+    }
+
+    let created: Value = http
+        .post(format!("{base}/acp/sessions"))
+        .header("Authorization", &auth)
+        .json(&json!({ "harness_id": harness_ids[0] }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let session_id = created["id"].as_str().unwrap().to_string();
+    assert!(created["handoff"].is_null(), "a fresh chat owes nothing");
+
+    let prompt = |text: &str| {
+        let http = http.clone();
+        let url = format!("{base}/acp/sessions/{session_id}/prompt");
+        let auth = auth.clone();
+        let body = json!({ "text": text }).to_string();
+        async move {
+            http.post(url)
+                .header("Authorization", auth)
+                .header("Content-Type", "application/json")
+                .body(body)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap()
+        }
+    };
+    let settled = |turn_id: String| {
+        let http = http.clone();
+        let url = format!("{base}/acp/sessions/{session_id}");
+        let auth = auth.clone();
+        async move {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+            loop {
+                let detail: Value = http
+                    .get(&url)
+                    .header("Authorization", &auth)
+                    .send()
+                    .await
+                    .unwrap()
+                    .json()
+                    .await
+                    .unwrap();
+                if detail["events"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|event| event["kind"] == "turn_end" && event["turn_id"] == turn_id)
+                {
+                    return detail;
+                }
+                assert!(tokio::time::Instant::now() < deadline, "turn never settled");
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        }
+    };
+
+    let first = prompt("question on Alpha").await;
+    settled(first["turn_id"].as_str().unwrap().to_string()).await;
+
+    let handoff_url = format!("{base}/acp/sessions/{session_id}/handoff");
+    let same = http
+        .post(&handoff_url)
+        .header("Authorization", &auth)
+        .json(&json!({ "harness_id": harness_ids[0] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(same.status(), reqwest::StatusCode::BAD_REQUEST);
+
+    let switched: Value = http
+        .post(&handoff_url)
+        .header("Authorization", &auth)
+        .json(&json!({ "harness_id": harness_ids[1] }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(switched["id"], session_id);
+    assert_eq!(switched["harness_id"], harness_ids[1]);
+    assert_eq!(switched["external_session_id"], json!(null));
+    assert_eq!(switched["handoff"]["context_pending"], true);
+    assert_eq!(switched["handoff"]["from_harness_id"], harness_ids[0]);
+    let divider = switched["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|event| event["kind"] == "harness_switched")
+        .expect("switch divider");
+    assert_eq!(divider["payload"]["to_harness_name"], "Beta");
+    assert_eq!(divider["payload"]["restored"], false);
+
+    let second = prompt("question on Beta").await;
+    let after = settled(second["turn_id"].as_str().unwrap().to_string()).await;
+    assert_eq!(after["external_session_id"], "Beta");
+    assert_eq!(after["handoff"]["context_pending"], false);
+
+    let third = prompt("follow-up on Beta").await;
+    settled(third["turn_id"].as_str().unwrap().to_string()).await;
+
+    let log_text = std::fs::read_to_string(&log).unwrap();
+    let _ = std::fs::remove_file(&log);
+    let lines: Vec<&str> = log_text.lines().collect();
+    assert_eq!(lines.len(), 3);
+    assert!(!lines[0].contains("Conversation context carried over"));
+    assert!(lines[1].contains("Conversation context carried over"));
+    assert!(lines[1].contains("question on Alpha"));
+    assert!(lines[1].contains("question on Beta"));
+    assert!(!lines[2].contains("Conversation context carried over"));
+
+    tokio::time::timeout(Duration::from_secs(10), daemon.stop())
+        .await
+        .unwrap();
+}

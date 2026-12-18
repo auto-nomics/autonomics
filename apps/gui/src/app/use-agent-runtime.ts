@@ -33,7 +33,6 @@ import type { DisplaySettings } from "@/features/agent";
 
 type MessageMap = Record<string, ChatItem[]>;
 type RawMessageMap = Record<string, BackendMessage[]>;
-type PromptHistoryMap = Record<string, string[]>;
 type PlanMap = Record<string, { revision: number; update: any }>;
 type UsageMap = Record<string, { input: number; output: number; cache: number; cacheCreation: number }>;
 
@@ -210,7 +209,6 @@ export function useAgentRuntime() {
   const [historyLoading, setHistoryLoading] = useState<Record<string, boolean>>({});
   const [streaming, setStreaming] = useState<Record<string, ChatItem | null>>({});
   const [rawMessages, setRawMessages] = useState<RawMessageMap>({});
-  const [promptHistories, setPromptHistories] = useState<PromptHistoryMap>({});
   const [plans, setPlans] = useState<PlanMap>({});
   const [usage, setUsage] = useState<UsageMap>({});
   const [display, setDisplay] = useState<DisplaySettings>({
@@ -633,12 +631,6 @@ export function useAgentRuntime() {
           return index < 0 ? current : { ...current, [agent]: queue.filter((_, position) => position !== index) };
         });
         appendMessage(agent, makeItem("user", event.UserMessageAcknowledged));
-        // Only user-authored prompts belong in the Ctrl+R history;
-        // MessageInjected items are non-user (delegate/background/harness).
-        setPromptHistories((current) => {
-          const history = current[agent] ?? [];
-          return history.includes(event.UserMessageAcknowledged) ? current : { ...current, [agent]: [...history, event.UserMessageAcknowledged].slice(-200) };
-        });
       } else if (event.MessageInjected !== undefined) {
         const injected = event.MessageInjected;
         appendMessage(agent, makeItem("system", injected.text, undefined, normalizeOrigin(injected.origin)));
@@ -1103,7 +1095,6 @@ export function useAgentRuntime() {
     historyLoading,
     streaming,
     rawMessages,
-    promptHistories,
     plans,
     usage,
     display,

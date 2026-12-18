@@ -223,17 +223,6 @@ pub struct AgentTabState {
     pub pending_queue: VecDeque<PendingUserMessage>,
     /// When true, `clamp_scroll` forces offset to the bottom each frame.
     pub auto_scroll: bool,
-    /// True while an incremental Ctrl+R history search is in progress.
-    pub in_history_search: bool,
-    /// The current Ctrl+R search query (typed by the user).
-    pub history_search_query: String,
-    /// Indices into `input_history` that match `history_search_query`,
-    /// newest-first. Recomputed whenever the query changes.
-    pub history_search_matches: Vec<usize>,
-    /// Selected position within `history_search_matches` (0 = newest match).
-    pub history_search_selected: usize,
-    /// Snapshot of the input buffer saved when Ctrl+R starts, restored on Esc.
-    pub history_search_draft: Option<String>,
     /// Cached total visual row count (updated every frame).
     pub content_line_count: usize,
     /// Per-message content version (parallel to `messages`). Bumped whenever
@@ -331,11 +320,6 @@ impl Default for AgentTabState {
             input_mode: InputMode::Browse,
             pending_queue: VecDeque::new(),
             auto_scroll: true,
-            in_history_search: false,
-            history_search_query: String::new(),
-            history_search_matches: Vec::new(),
-            history_search_selected: 0,
-            history_search_draft: None,
             content_line_count: 0,
             msg_versions: Vec::new(),
             msg_version_counter: 0,

@@ -15,7 +15,7 @@ use crate::service::WikiHandle;
     name = "wiki_edit",
     description = "Edit a single Markdown (md) or annotation (note) cell: replace an exact old_string \
                    with new_string (fuzzy line matching: exact / rstrip / trim / \
-                   Unicode-normalised, same engine as the VFS edit tool). Fails without \
+                   Unicode-normalised). Fails without \
                    writing when the pattern is not found or is ambiguous. Keep the \
                    replacement in the entry's fact-first, third-person, structured style."
 )]

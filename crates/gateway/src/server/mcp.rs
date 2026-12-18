@@ -620,7 +620,11 @@ fn instructions_for_policy(policy: EffectiveMcpPolicy) -> String {
                 Use wiki_* tools to search and read curated Wiki entries/canvases, \
                 bib_* tools to search local literature and resolve citekeys, \
                 and wiki_attach_artifact to register generated figures, tables, \
-                or scripts back into a Wiki entry."
+                or scripts back into a Wiki entry. \
+                Local PDFs are text-extracted automatically: bib_search_library and \
+                bib_get_article return the host file paths (`pdf_path`, \
+                `extracted_text_path`) — read them with your own file tools \
+                instead of re-extracting."
             .to_string();
     }
 

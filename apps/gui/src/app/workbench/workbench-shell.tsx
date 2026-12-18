@@ -408,11 +408,8 @@ export function WorkbenchShell({ runtime }: { runtime: AgentRuntime }) {
           ))}
 
           <AgentDialogs
-            activeAgent={activeAgent}
             agents={runtime.agents}
             messages={runtime.messages[activeAgent] ?? []}
-            promptHistory={runtime.promptHistories[activeAgent] ?? []}
-            onDraftChange={runtime.setDraft}
             onResumeAgent={runtime.resumeAgent}
             onShutdownAgent={runtime.shutdownAgent}
             onCloseTab={runtime.closeTab}

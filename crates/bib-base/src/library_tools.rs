@@ -25,7 +25,7 @@
 //! | `bib_request_fulltext`      | Mark an article as needing full-text upload.            |
 //! | `bib_add_note`              | Highlight a verified quote and attach the note to it (one record). |
 //! | `bib_read_figure`           | Read a figure image out of stored full text.             |
-//! | `bib_export`                | Render citation formats and write them to the agent VFS. |
+//! | `bib_export`                | Render citation formats; write them to the agent workspace or return inline. |
 
 use crate::LiteratureFiles;
 use std::sync::Arc;
@@ -42,6 +42,7 @@ use bib_types::{
 };
 
 use crate::Error;
+use crate::FullTextFileRef;
 use crate::bib_base::BibBase;
 use crate::collections::CollectionAddOutcome;
 use crate::managed_fulltext::{ImportMode, ManagedImport};
@@ -766,9 +767,16 @@ struct SearchQueryResult {
                   you want to find articles matching several independent terms in one \
                   call instead of N separate tool calls. \
                   \
-                  Use this to find articles you've already saved (via a `bib_save` DAG node). \
-                  For searching external databases, use the DAG evidence channel \
-                  (`source_literature`) instead. \
+                  Every hit that has a stored file carries host filesystem paths you \
+                  can read directly with your own file tools (no dedicated reader): \
+                  `pdf_path` is the uploaded original (PDF, or the HTML/TXT that \
+                  was stored) and `extracted_text_path` is the plain-text or \
+                  Markdown extraction Autonomics already produced from it. \
+                  Extraction is automatic: prefer `extracted_text_path` over \
+                  re-extracting the PDF, and never treat the full text as \
+                  unavailable while either path is present. \
+                  \
+                  For searching external databases, use `literature_search`. \
                   \
                   **Examples**: \
                   • queries=[\"Mendelian randomization\"] — single search \
@@ -783,6 +791,8 @@ pub struct BibSearchLibraryInput {
 
 pub struct BibSearchLibraryTool {
     pub bib: Arc<BibBase>,
+    /// Resolves stored-file addresses to host paths; `None` omits them.
+    pub storage: Option<Arc<LiteratureFiles>>,
 }
 
 #[async_trait]
@@ -843,19 +853,27 @@ impl BibSearchLibraryTool {
         // address articles by the short key from here on.
         let ids: Vec<String> = hits.iter().map(|h| h.article_id.clone()).collect();
         let citekeys = self.bib.get_citekeys(&ids).await.unwrap_or_default();
+        let file_refs = self
+            .bib
+            .get_fulltext_file_refs(&ids)
+            .await
+            .unwrap_or_else(|_| vec![None; ids.len()]);
 
-        let results: Vec<serde_json::Value> = hits
-            .iter()
-            .enumerate()
-            .map(|(i, h)| {
-                serde_json::json!({
-                    "article_id": h.article_id,
-                    "citekey": citekeys.get(i).cloned().flatten(),
-                    "title": h.title,
-                    "snippet": h.snippet,
-                })
-            })
-            .collect();
+        let mut results: Vec<serde_json::Value> = Vec::with_capacity(hits.len());
+        for (i, h) in hits.iter().enumerate() {
+            let (pdf_path, extracted_text_path) = match file_refs.get(i) {
+                Some(Some(file_ref)) => host_file_paths(self.storage.as_deref(), file_ref).await,
+                _ => (None, None),
+            };
+            results.push(serde_json::json!({
+                "article_id": h.article_id,
+                "citekey": citekeys.get(i).cloned().flatten(),
+                "title": h.title,
+                "pdf_path": pdf_path,
+                "extracted_text_path": extracted_text_path,
+                "snippet": h.snippet,
+            }));
+        }
         let total = results.len();
 
         SearchQueryResult {
@@ -865,6 +883,44 @@ impl BibSearchLibraryTool {
             results,
         }
     }
+}
+
+/// Host filesystem paths of a stored full text's files, for callers that
+/// read them with ordinary file tools: `(original, extracted text)`. Each is
+/// `Some` only when the file exists on disk, so a caller never receives a
+/// dangling path. The extracted object is addressed by the same convention
+/// as `bib_get_article`'s `fulltext_path`.
+pub(crate) async fn host_file_paths(
+    storage: Option<&LiteratureFiles>,
+    file_ref: &FullTextFileRef,
+) -> (Option<String>, Option<String>) {
+    let Some(storage) = storage else {
+        return (None, None);
+    };
+    let existing = |address: &str| {
+        storage
+            .host_path(address)
+            .ok()
+            .filter(|path| path.is_file())
+            .map(|path| path.to_string_lossy().into_owned())
+    };
+    let original = existing(&file_ref.file_path);
+    let extracted =
+        if file_ref.extract_status == Some(ExtractStatus::Done) && file_ref.text_format.is_some() {
+            let format = file_ref.text_format.unwrap_or(TextFormat::Plain);
+            let address = match file_ref.attachment_key.as_deref() {
+                Some(key) => crate::stored_files::extracted_attachment_object_path(
+                    &file_ref.article_id,
+                    key,
+                    format,
+                ),
+                None => crate::stored_files::extracted_object_path(&file_ref.article_id, format),
+            };
+            existing(&address)
+        } else {
+            None
+        };
+    (original, extracted)
 }
 
 /// Resolve an article reference for tool inputs: exact internal id first,
@@ -927,9 +983,17 @@ struct GetArticleResult {
     /// The agent-readable full-text object: the canonical extracted text
     /// (`local://literature/{id}/extracted/fulltext.{md|txt}`) for
     /// extracted rows with binary originals, or the stored file itself
-    /// when it is already readable text. Read with the `vfs` tool.
+    /// when it is already readable text (a `local://` URI).
     #[serde(skip_serializing_if = "Option::is_none")]
     fulltext_path: Option<String>,
+    /// Host filesystem path of the uploaded original (PDF, or the
+    /// HTML/TXT that was stored). Present only when the file exists.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pdf_path: Option<String>,
+    /// Host filesystem path of the extraction Autonomics already produced
+    /// (`fulltext.md` / `fulltext.txt`). Present only when the file exists.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    extracted_text_path: Option<String>,
     /// The uploaded original (`pdf`/`html`/`txt`) the extraction came
     /// from. Same object as `fulltext_path` when there is no separate
     /// extraction.
@@ -981,6 +1045,8 @@ impl GetArticleResult {
             has_fulltext: false,
             fulltext_source: None,
             fulltext_path: None,
+            pdf_path: None,
+            extracted_text_path: None,
             fulltext_original_path: None,
             fulltext_format: None,
             fulltext_hash: None,
@@ -998,21 +1064,27 @@ impl GetArticleResult {
     name = "bib_get_article",
     description = "Retrieve one or more articles from the local library, including metadata \
                   (title, authors, abstract, journal, identifiers) and a full-text **file \
-                  reference** (VFS path, format, sha256, extraction status) when one is \
+                  reference** (file paths, format, sha256, extraction status) when one is \
                   stored. \
                   \
                   Pass a list of article references — internal IDs or stable \
                   citekeys (e.g. `smith2024a-k3x9`, returned as `citekey` by \
                   import/search) — each is fetched concurrently from the local \
-                  database. Articles must have been saved via a `bib_save` DAG \
-                  node first; missing IDs are returned with `found: false` rather \
+                  database; missing IDs are returned with `found: false` rather \
                   than failing the whole call. \
                   \
-                  Full text is returned as the `fulltext_path` VFS URI, not inline \
-                  text — read it with the `vfs` tool (`read`/`cat`/`grep` with \
-                  offset+limit paging). Check `fulltext_extract_status` before \
-                  reading: `pending`/`running` means extraction is still in flight, \
-                  `failed` means no text could be extracted from the file. \
+                  Full text is never returned inline. Autonomics extracts text from \
+                  every uploaded PDF automatically, so read it with your own file \
+                  tools — there is no dedicated reader: \
+                  • `extracted_text_path` — host path of the ready-to-read \
+                  `fulltext.md`/`fulltext.txt`. Prefer this; do not re-extract. \
+                  • `pdf_path` — host path of the original (PDF, or the \
+                  HTML/TXT that was stored). \
+                  Both are present only when the file exists on disk. Without \
+                  either, check `fulltext_extract_status`: `pending`/`running` \
+                  means extraction is still in flight, `failed` means no text \
+                  could be extracted. `fulltext_path` names the same files as \
+                  `local://` URIs. \
                   \
                   **Examples**: \
                   • article_ids=[\"a1\"] — fetch a single article \
@@ -1025,6 +1097,8 @@ pub struct BibGetArticleInput {
 
 pub struct BibGetArticleTool {
     pub bib: Arc<BibBase>,
+    /// Resolves stored-file addresses to host paths; `None` omits them.
+    pub storage: Option<Arc<LiteratureFiles>>,
 }
 
 #[async_trait]
@@ -1081,7 +1155,7 @@ impl BibGetArticleTool {
                     format!(
                         "Article '{article_id}' not found in local library \
                          (looked up by internal ID, then citekey). \
-                         Import it with a `bib_save` DAG node first."
+                         Import it with `literature_import` first."
                     ),
                 );
             }
@@ -1093,7 +1167,7 @@ impl BibGetArticleTool {
         // The full-text row is the pointer: VFS path (or a legacy synthetic
         // pointer), format, hash, size, and the extraction lifecycle. The
         // inline `text_content` stays in the DB (FTS index food) — the agent
-        // reads the file through the `vfs` tool instead.
+        // reads the file from disk instead.
         let fulltext = match self.bib.get_fulltext(article_id).await {
             Ok(ft) => ft,
             Err(e) => return GetArticleResult::err(article_id, false, e.to_string()),
@@ -1101,6 +1175,22 @@ impl BibGetArticleTool {
         let has_fulltext = fulltext.is_some();
         let fulltext_source = fulltext.as_ref().map(|ft| ft.source.as_str().to_owned());
         let fulltext_original_path = fulltext.as_ref().map(|ft| ft.file_path.clone());
+        let (pdf_path, extracted_text_path) = match fulltext.as_ref() {
+            Some(ft) => {
+                host_file_paths(
+                    self.storage.as_deref(),
+                    &FullTextFileRef {
+                        article_id: ft.article_id.clone(),
+                        attachment_key: ft.attachment_key.clone(),
+                        file_path: ft.file_path.clone(),
+                        extract_status: ft.extract_status,
+                        text_format: ft.text_format,
+                    },
+                )
+                .await
+            }
+            None => (None, None),
+        };
         // Route `fulltext_path` at what the agent can actually read: any
         // extracted row (pdf/html *and* txt/html originals) points at the
         // canonical extracted-text object. The extracted text is the one
@@ -1187,6 +1277,8 @@ impl BibGetArticleTool {
             has_fulltext,
             fulltext_source,
             fulltext_path,
+            pdf_path,
+            extracted_text_path,
             fulltext_original_path,
             fulltext_format,
             fulltext_hash,
@@ -1275,11 +1367,12 @@ impl ToolFunction for BibRequestFulltextTool {
     description = "Highlight a passage of the article's text and attach your note to it — one \
                   call, one record: the highlight and the note are never separate. `quote` is \
                   REQUIRED: a passage copied verbatim from the article's full text — read it \
-                  via `bib_get_article` (`fulltext_path`) with the `vfs` tool (`read`/`grep`). \
+                  via `bib_get_article` (`extracted_text_path`, a host file you read \
+                  with your own file tools). \
                   The server verifies the quote exists and refuses fabricated or drifted \
                   wording, returning the closest matching text instead; when a quote matches \
-                  several locations it lists them — pass `near_line` (the 1-based line from \
-                  your `vfs read`/`grep` output) to disambiguate. `note` is REQUIRED: your \
+                  several locations it lists them — pass `near_line` (the 1-based line of \
+                  the quote in the extracted text) to disambiguate. `note` is REQUIRED: your \
                   observation, finding, or critique, stored as the highlight's comment and \
                   rendered under the highlighted passage. Articles without extracted full \
                   text are refused — request it with bib_request_fulltext first (the abstract \
@@ -1296,7 +1389,7 @@ pub struct BibAddNoteInput {
     pub quote: String,
     #[desc = "Your observation, finding, or critique — attached to the highlighted quote"]
     pub note: String,
-    #[desc = "1-based line number (from your vfs read/grep output) near the quote, used to disambiguate repeated passages"]
+    #[desc = "1-based line number of the quote in the extracted text, used to disambiguate repeated passages"]
     pub near_line: Option<u32>,
     #[desc = "Highlight color (used by the PDF reader)"]
     pub color: Option<String>,
@@ -1624,15 +1717,15 @@ const MAX_INLINE_EXPORT_BYTES: usize = 2 * 1024 * 1024;
     name = "bib_export",
     description = "Export articles from a collection (or the entire library) in a standard \
                   citation format: BibTeX, RIS, Markdown, or CSL-JSON. \
-                  When `output_path` is provided (and VFS write access is enabled), the \
-                  rendered output is written directly to `output_path` in the agent-visible \
-                  VFS (replacing existing files). When `output_path` is omitted, the \
+                  When `output_path` is provided, the \
+                  rendered output is written to that path in the agent workspace \
+                  (replacing existing files; not available over MCP). When `output_path` is omitted, the \
                   rendered citation text is returned inline (up to 2 MiB)."
 )]
 pub struct BibExportInput {
     #[desc = "Include subcollection articles; default false"]
     pub include_descendants: Option<bool>,
-    #[desc = "Optional destination path in the agent VFS, e.g. \"/outputs/references.bib\". Omit to receive inline citation text."]
+    #[desc = "Optional workspace-relative destination path, e.g. \"outputs/references.bib\". Omit to receive inline citation text."]
     pub output_path: Option<String>,
     #[desc = "Collection ID to export. If omitted, exports entire library."]
     pub collection_id: Option<String>,
@@ -1745,8 +1838,8 @@ const MAX_TOOL_FIGURE_BYTES: usize = 10 * 1024 * 1024;
                   as an image block, for use with vision-capable models. \
                   \
                   Figure names appear inside the article's markdown full-text \
-                  file (see its `fulltext_path` from `bib_get_article`, then read \
-                  it with the `vfs` tool) as `images/<name>.jpg` references — \
+                  file (see its `extracted_text_path` from `bib_get_article`, \
+                  read with your own file tools) as `images/<name>.jpg` references — \
                   pass either the bare name or the `images/`-prefixed \
                   form copied verbatim from the markdown. \
                   \
@@ -1824,7 +1917,7 @@ impl ToolFunction for BibReadFigureTool {
             .storage
             .as_deref()
             .ok_or_else(|| ToolError::ExecutionFailed {
-                source: "bibliography VFS storage is not configured in this host".into(),
+                source: "bibliography file storage is not configured in this host".into(),
             })?;
         let object = match fulltext.attachment_key.as_deref() {
             Some(key) => {
@@ -1834,7 +1927,7 @@ impl ToolFunction for BibReadFigureTool {
         };
         let path = crate::stored_files::literature_address(&object).ok_or_else(|| {
             ToolError::ExecutionFailed {
-                source: "figure object path is not VFS-addressable".into(),
+                source: "figure object path is not a stored-file address".into(),
             }
         })?;
         let length = storage.content_length(&path).await.map_err(|error| {
@@ -1842,7 +1935,7 @@ impl ToolFunction for BibReadFigureTool {
                 ToolError::ExecutionFailed {
                     source: format!(
                         "figure '{name}' not found — copy the exact name from the markdown's \
-                         images/ references (read the fulltext_path file via the vfs tool)"
+                         images/ references (read the extracted_text_path file with your file tools)"
                     )
                     .into(),
                 }
@@ -1908,8 +2001,14 @@ pub fn bib_library_registrations(
         R::from(BibAddToCollectionTool { bib: bib.clone() }),
         R::from(BibRemoveFromCollectionTool { bib: bib.clone() }),
         R::from(BibListCollectionTool { bib: bib.clone() }),
-        R::from(BibSearchLibraryTool { bib: bib.clone() }),
-        R::from(BibGetArticleTool { bib: bib.clone() }),
+        R::from(BibSearchLibraryTool {
+            bib: bib.clone(),
+            storage: Some(file_storage.clone()),
+        }),
+        R::from(BibGetArticleTool {
+            bib: bib.clone(),
+            storage: Some(file_storage.clone()),
+        }),
         R::from(BibResolveCitekeysTool { bib: bib.clone() }),
         R::from(BibRequestFulltextTool { bib: bib.clone() }),
         R::from(BibAddNoteTool {
@@ -1957,16 +2056,18 @@ pub fn bib_read_registrations(shared: Arc<BibShared>) -> Vec<ToolRegistration> {
         }),
         R::from(BibSearchLibraryTool {
             bib: shared.bib.clone(),
+            storage: file_storage.clone(),
         }),
         R::from(BibGetArticleTool {
             bib: shared.bib.clone(),
+            storage: file_storage.clone(),
         }),
         R::from(BibResolveCitekeysTool {
             bib: shared.bib.clone(),
         }),
         R::from(BibReadFigureTool {
             bib: shared.bib.clone(),
-            storage: file_storage,
+            storage: file_storage.clone(),
         }),
     ]
 }
@@ -3291,9 +3392,12 @@ mod tests {
             .await
             .unwrap();
 
-        let result = BibGetArticleTool { bib: bib.clone() }
-            .get_one(&article.id)
-            .await;
+        let result = BibGetArticleTool {
+            bib: bib.clone(),
+            storage: None,
+        }
+        .get_one(&article.id)
+        .await;
         let path = result.fulltext_path.expect("routed fulltext path");
         assert!(
             path.ends_with("/extracted/fulltext.txt"),
@@ -3371,9 +3475,12 @@ mod tests {
         );
 
         // Read-back through bib_get_article: anchored flag, comment, tags.
-        let projection = BibGetArticleTool { bib: bib.clone() }
-            .get_one(&article.id)
-            .await;
+        let projection = BibGetArticleTool {
+            bib: bib.clone(),
+            storage: None,
+        }
+        .get_one(&article.id)
+        .await;
         assert_eq!(projection.n_annotations, 1);
         let listed = &projection.annotations[0];
         assert_eq!(listed["anchored"], serde_json::json!(true));
@@ -3399,5 +3506,121 @@ mod tests {
         let message = error.to_string();
         assert!(message.contains("not found"), "{message}");
         assert!(message.contains("first words"), "{message}");
+    }
+}
+
+// ── host filesystem paths for get/search ───────────────────────────────
+
+#[cfg(test)]
+mod host_paths_tests {
+    use super::*;
+
+    fn fulltext_row(article_id: &str, file_path: &str) -> bib_types::FullText {
+        bib_types::FullText {
+            article_id: article_id.to_owned(),
+            attachment_key: None,
+            file_path: file_path.to_owned(),
+            file_format: bib_types::FileFormat::Pdf,
+            text_content: None,
+            source: bib_types::FullTextSource::UserUpload,
+            file_hash: None,
+            file_size: None,
+            uploaded_at: None,
+            extract_status: None,
+            text_format: None,
+            extracted_by: None,
+            extract_error: None,
+        }
+    }
+
+    async fn seeded() -> (Arc<BibBase>, Arc<LiteratureFiles>, bib_types::Article) {
+        let bib = Arc::new(BibBase::open_in_memory().await.unwrap());
+        let storage = Arc::new(LiteratureFiles::new_temp());
+        let article = bib_types::Article::new("doi:10.1/host-paths", "Host paths");
+        bib.upsert_article(&article).await.unwrap();
+        let original = "local://literature/h/paper.pdf";
+        storage
+            .write_bytes(original, b"%PDF-1.7".to_vec())
+            .await
+            .unwrap();
+        bib.upsert_fulltext(&fulltext_row(&article.id, original))
+            .await
+            .unwrap();
+        bib.record_extraction_success(&article.id, "extracted body", TextFormat::Markdown, "test")
+            .await
+            .unwrap();
+        (bib, storage, article)
+    }
+
+    #[tokio::test]
+    async fn get_article_reports_only_files_that_exist() {
+        let (bib, storage, article) = seeded().await;
+        let tool = BibGetArticleTool {
+            bib: bib.clone(),
+            storage: Some(storage.clone()),
+        };
+
+        // Extraction is done but its object was never written: only the
+        // original is reported, never a dangling extracted path.
+        let result = tool.get_one(&article.id).await;
+        let pdf_path = result.pdf_path.expect("original exists");
+        assert!(pdf_path.ends_with("h/paper.pdf"));
+        assert!(std::path::Path::new(&pdf_path).is_file());
+        assert_eq!(result.extracted_text_path, None);
+
+        // `upsert_fulltext` mirrors the row onto a managed attachment item,
+        // so the canonical extraction lives under that key's directory.
+        let extracted = result
+            .fulltext_path
+            .clone()
+            .expect("extracted rows route at the canonical object");
+        storage
+            .write_bytes(&extracted, b"extracted body".to_vec())
+            .await
+            .unwrap();
+        let result = tool.get_one(&article.id).await;
+        let text_path = result.extracted_text_path.expect("extraction exists");
+        assert!(text_path.ends_with("extracted/fulltext.md"));
+        assert!(std::path::Path::new(&text_path).is_file());
+
+        // Without storage the host paths are omitted altogether.
+        let bare = BibGetArticleTool { bib, storage: None }
+            .get_one(&article.id)
+            .await;
+        assert_eq!(bare.pdf_path, None);
+        assert_eq!(bare.extracted_text_path, None);
+    }
+
+    #[tokio::test]
+    async fn search_reports_host_paths_alongside_snippets() {
+        let (bib, storage, article) = seeded().await;
+        let extracted = BibGetArticleTool {
+            bib: bib.clone(),
+            storage: Some(storage.clone()),
+        }
+        .get_one(&article.id)
+        .await
+        .fulltext_path
+        .expect("extracted rows route at the canonical object");
+        storage
+            .write_bytes(&extracted, b"extracted body".to_vec())
+            .await
+            .unwrap();
+        let tool = BibSearchLibraryTool {
+            bib,
+            storage: Some(storage),
+        };
+
+        let group = tool.search_one("extracted", 10).await;
+        assert_eq!(group.error, None);
+        let hit = group
+            .results
+            .iter()
+            .find(|r| r["article_id"] == serde_json::json!(article.id))
+            .expect("hit");
+        assert!(hit["pdf_path"].as_str().is_some());
+        assert!(hit["extracted_text_path"]
+            .as_str()
+            .is_some_and(|p| p.ends_with("extracted/fulltext.md")));
     }
 }

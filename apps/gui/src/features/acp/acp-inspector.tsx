@@ -24,6 +24,8 @@ import {
 } from "./acp-api";
 import { AcpAgentIcon, resolveHarnessIconProps } from "./acp-agent-icon";
 import { loadAcpSessionDetail, recordAcpSessionError, useAcpState } from "./acp-store";
+import { AcpWorkspacePanel } from "./acp-workspace-panel";
+import { useAcpWorkspaces } from "./acp-workspace-store";
 import type {
   ConfigOption,
   McpAccessMode,
@@ -151,9 +153,20 @@ function DiagnosticsDialog({ detail, open, onOpenChange }: { detail: SessionDeta
 
 /** Session-level controls for the open ACP session; renders the same
  *  "nothing selected" placeholder as the agent inspector when none is open. */
-export function AcpInspector({ sessionId }: { sessionId: string | null }) {
+export function AcpInspector(props: {
+  sessionId: string | null;
+  /** The workspace shown when no session is selected. */
+  workspaceId?: string | null;
+  onNewSession?: (workspaceId: string) => void;
+  onNewWorktree?: (workspaceId: string) => void;
+}) {
   const { t } = useTranslation(["acp", "agent"]);
+  const { sessionId, workspaceId } = props;
   const acp = useAcpState();
+  const workspaceState = useAcpWorkspaces();
+  const inspectedWorkspace = workspaceId
+    ? (workspaceState.workspaces ?? []).find((item) => item.id === workspaceId)
+    : undefined;
   const runtime = useWorkbenchRuntime();
   const detail = sessionId ? acp.details[sessionId] : undefined;
   const [busy, setBusy] = useState(false);
@@ -185,6 +198,19 @@ export function AcpInspector({ sessionId }: { sessionId: string | null }) {
   }, [sessionId, acp.mcpRevision, detail?.live, detail?.attach_mcp]);
 
   if (!sessionId) {
+    // A workspace with no session yet is inspected on its own.
+    if (inspectedWorkspace) {
+      return (
+        <ScrollArea className="min-h-0 flex-1" contentClassName="space-y-4 p-3">
+          <AcpWorkspacePanel
+            workspace={inspectedWorkspace}
+            reloadKey={workspaceState.filesRevision[inspectedWorkspace.id] ?? 0}
+            onNewSession={props.onNewSession}
+            onNewWorktree={props.onNewWorktree}
+          />
+        </ScrollArea>
+      );
+    }
     return (
       <ScrollArea className="min-h-0 flex-1" contentClassName="space-y-4 p-3">
         <div className="rounded-md border border-dashed p-2 text-xs text-muted-foreground">
@@ -210,6 +236,13 @@ export function AcpInspector({ sessionId }: { sessionId: string | null }) {
   const models = acpModelSource(detail);
   const hasModeConfigOption = detail.config_options.some((opt) => opt.category === "mode" || opt.id === "mode");
   const harnessIcon = resolveHarnessIconProps(detail, acp.harnesses);
+  const sessionWorkspace = detail.workspace_id
+    ? (workspaceState.workspaces ?? []).find((item) => item.id === detail.workspace_id)
+    : undefined;
+  // A harness changes files while it runs: the listing follows each finished
+  // tool call, each status change, and every change made from this panel.
+  const toolCalls = detail.events.filter((event) => event.kind === "tool_call").length;
+  const sessionFilesKey = `${workspaceState.filesRevision[detail.workspace_id ?? ""] ?? 0}:${detail.status}:${toolCalls}`;
 
   return (
     <>
@@ -261,6 +294,13 @@ export function AcpInspector({ sessionId }: { sessionId: string | null }) {
             </div>
           </Card>
         </section>
+
+        {sessionWorkspace && (
+          <section>
+            <InspectorHeading>{t("workspace.title")}</InspectorHeading>
+            <AcpWorkspacePanel compact workspace={sessionWorkspace} reloadKey={sessionFilesKey} />
+          </section>
+        )}
 
         <AgentPlan steps={detail.plan.map((entry) => ({ step: entry.content, status: entry.status }))} />
 

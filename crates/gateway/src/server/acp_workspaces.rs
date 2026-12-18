@@ -53,6 +53,7 @@ pub(super) fn routes() -> Router<GatewayState> {
         .route("/acp/workspaces/{id}/files/rename", post(rename_file))
         .route("/acp/workspaces/{id}/dirs", post(create_dir))
         .route("/acp/workspaces/{id}/file", get(get_file))
+        .route("/acp/host-directories", get(list_host_directories))
 }
 
 /// A workspace with how many sessions were opened in it.
@@ -71,6 +72,8 @@ pub(crate) struct WorkspaceFileEntry {
     pub is_dir: bool,
     /// `0` for a directory.
     pub len: u64,
+    /// How many entries a directory holds; `None` for a file.
+    pub children: Option<usize>,
     /// Modification time in milliseconds since the Unix epoch.
     pub modified_at: Option<i64>,
     /// Whether the file panel may rename, delete or write through this entry.
@@ -462,11 +465,23 @@ pub(crate) async fn list_files(
     let mut out = Vec::with_capacity(entries.len());
     for entry in entries {
         let writable = files.check_writable(&entry.path).is_ok();
+        // A folder shows how many items it holds where a file shows its size.
+        // A folder that cannot be read is still listed, without a count.
+        let children = if entry.is_dir {
+            files
+                .list(&entry.path)
+                .await
+                .ok()
+                .map(|inside| inside.len())
+        } else {
+            None
+        };
         out.push(WorkspaceFileEntry {
             writable,
             path: entry.path,
             is_dir: entry.is_dir,
             len: entry.len,
+            children,
             modified_at: to_millis(entry.modified),
         });
     }
@@ -562,6 +577,7 @@ pub(crate) async fn upload_file(
             path: entry.path,
             is_dir: entry.is_dir,
             len: entry.len,
+            children: None,
             modified_at: to_millis(entry.modified),
         }),
     ))
@@ -653,4 +669,119 @@ pub(crate) async fn create_dir(
         .map_err(fs_err)?;
     state.acp.workspaces().announce_files_changed(&workspace);
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// One folder inside a host directory, as a folder picker lists it.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub(crate) struct HostDirectoryEntry {
+    /// Absolute path.
+    pub path: String,
+    pub name: String,
+    /// The folder exists but cannot be entered by this process.
+    pub readable: bool,
+}
+
+/// One host directory, for choosing a local workspace's folder.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub(crate) struct HostDirectory {
+    /// The directory asked for, with symlinks resolved when it exists.
+    pub path: String,
+    /// `None` at the filesystem root.
+    pub parent: Option<String>,
+    /// Subfolders, by name, hidden ones only when asked for.
+    pub entries: Vec<HostDirectoryEntry>,
+    /// The signed-in user's home directory.
+    pub home: String,
+    /// Whether more subfolders exist than are listed.
+    pub truncated: bool,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct HostDirectoryQuery {
+    /// The directory to list; the home directory when left out.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// Also list folders whose name starts with a dot.
+    #[serde(default)]
+    pub hidden: bool,
+    /// At most this many subfolders (default 500, at most 5000).
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+fn list_directory(query: HostDirectoryQuery, home: String) -> std::io::Result<HostDirectory> {
+    // `~` and `~/rest` name the home directory; anything else is a plain path.
+    let raw = query.path.unwrap_or_default();
+    let raw = raw.trim();
+    let path = match raw.strip_prefix('~') {
+        Some("") | None if raw.is_empty() || raw == "~" => std::path::PathBuf::from(&home),
+        Some(rest) => std::path::PathBuf::from(&home).join(rest.strip_prefix('/').unwrap_or(rest)),
+        None => std::path::PathBuf::from(raw),
+    };
+    let path = path.canonicalize()?;
+    let limit = query.limit.unwrap_or(500).min(5000);
+    let mut entries: Vec<std::fs::DirEntry> = std::fs::read_dir(&path)?
+        .flatten()
+        .filter(|entry| query.hidden || !entry.file_name().to_string_lossy().starts_with('.'))
+        .collect();
+    // One sort by name serves both the listing and the cut-off count.
+    entries.sort_by_key(|entry| entry.file_name());
+    let folders = entries.iter().filter(|entry| entry.path().is_dir()).count();
+    let entries = entries
+        .iter()
+        .filter(|entry| entry.path().is_dir())
+        .take(limit)
+        .map(|entry| HostDirectoryEntry {
+            readable: std::fs::read_dir(entry.path()).is_ok(),
+            name: entry.file_name().to_string_lossy().into_owned(),
+            path: entry.path().display().to_string(),
+        })
+        .collect();
+    Ok(HostDirectory {
+        path: path.display().to_string(),
+        parent: path.parent().map(|parent| parent.display().to_string()),
+        entries,
+        home,
+        truncated: folders > limit,
+    })
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/acp/host-directories",
+    tag = "acp",
+    params(
+        ("path" = Option<String>, Query, description = "Directory to list; the home directory when left out"),
+        ("hidden" = Option<bool>, Query, description = "Also list dotfolders"),
+        ("limit" = Option<usize>, Query, description = "At most this many subfolders (default 500, at most 5000)"),
+    ),
+    responses(
+        (status = 200, body = HostDirectory),
+        (status = 404, description = "No such directory"),
+        (status = 403, description = "The directory cannot be read by this process"),
+    )
+)]
+/// List the subfolders of a host directory, so a folder can be chosen in a
+/// browser. Names only: nothing is read from the folders themselves.
+pub(crate) async fn list_host_directories(
+    Query(query): Query<HostDirectoryQuery>,
+) -> GatewayResult<Json<HostDirectory>> {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let directory = tokio::task::spawn_blocking(move || list_directory(query, home))
+        .await
+        .map_err(|error| GatewayError::Message(format!("list directory: {error}")))?;
+    match directory {
+        Ok(directory) => Ok(Json(directory)),
+        Err(error) => {
+            let status = match error.kind() {
+                std::io::ErrorKind::NotFound => StatusCode::NOT_FOUND,
+                std::io::ErrorKind::PermissionDenied => StatusCode::FORBIDDEN,
+                _ => StatusCode::INTERNAL_SERVER_ERROR,
+            };
+            Err(GatewayError::Status(
+                status,
+                format!("list directory: {error}"),
+            ))
+        }
+    }
 }

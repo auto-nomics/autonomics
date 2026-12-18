@@ -19,6 +19,12 @@ export { acpAgentStatus } from "./acp-transcript";
 export { AcpUsageSettings } from "./acp-usage-settings";
 export { AcpUsageStatusSegment } from "./acp-usage-status-segment";
 export { createAcpSession } from "./acp-api";
+export { AcpWorkspacePanel } from "./acp-workspace-panel";
+export {
+  ensureAcpWorkspacesLoaded,
+  refreshAcpWorkspaces,
+  useAcpWorkspaces,
+} from "./acp-workspace-store";
 export { reportAcpError, reportAcpSessionError } from "./acp-inspector";
 export {
   applyAcpEvent,

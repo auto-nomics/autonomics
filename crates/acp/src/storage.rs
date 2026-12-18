@@ -11,9 +11,9 @@ use turso::{Connection, Value as SqlValue};
 use crate::error::{AcpError, Result};
 use crate::mcp::types::{HostServerDef, McpTransport, McpWorkspaces};
 use crate::types::{
-    AgentCapabilitiesView, AgentInfo, ConfigOption, HarnessConfig, HarnessInput, McpAccessMode,
-    PermissionMode, SessionForkKind, SessionModelsState, SessionModesState, SessionStatus,
-    StoredSessionEvent,
+    AgentCapabilitiesView, AgentInfo, ConfigOption, HarnessConfig, HarnessHandoff, HarnessInput,
+    McpAccessMode, PermissionMode, SessionForkKind, SessionModelsState, SessionModesState,
+    SessionStatus, StoredSessionEvent,
 };
 use crate::usage::types::{AccountUsagePreferences, ProviderUsageSnapshot, UsageProviderId};
 use crate::workspace::{Workspace, WorkspaceKind, WorkspaceMount};
@@ -104,6 +104,7 @@ CREATE TABLE IF NOT EXISTS acp_sessions (
     forked_from_event_seq  INTEGER,
     fork_kind              TEXT,
     fork_context_pending   INTEGER NOT NULL DEFAULT 0,
+    handoff_json         TEXT,
     created_at           INTEGER NOT NULL,
     updated_at           INTEGER NOT NULL
 );
@@ -220,6 +221,7 @@ const MIGRATION_ALTERS: &[&str] = &[
     "ALTER TABLE acp_sessions ADD COLUMN forked_from_event_seq INTEGER",
     "ALTER TABLE acp_sessions ADD COLUMN fork_kind TEXT",
     "ALTER TABLE acp_sessions ADD COLUMN fork_context_pending INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE acp_sessions ADD COLUMN handoff_json TEXT",
 ];
 
 /// Stored row for `acp_sessions`.
@@ -266,6 +268,8 @@ pub struct StoredSessionRow {
     pub fork_kind: Option<SessionForkKind>,
     /// A portable fork still owes its harness the inherited history as context.
     pub fork_context_pending: bool,
+    /// Pending state of an in-chat harness switch, if any.
+    pub handoff: Option<HarnessHandoff>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -548,7 +552,7 @@ impl AcpStorage {
                         mcp_delivered_json, mcp_resume_cursor, linked_skill_roots_json,
                         standing_instructions, mcp_access, workspace_id,
                         read_only_dirs_json, forked_from_session_id, forked_from_event_seq,
-                        fork_kind, fork_context_pending
+                        fork_kind, fork_context_pending, handoff_json
                  FROM acp_sessions
                  ORDER BY updated_at DESC, created_at DESC",
                 (),
@@ -574,7 +578,7 @@ impl AcpStorage {
                         mcp_delivered_json, mcp_resume_cursor, linked_skill_roots_json,
                         standing_instructions, mcp_access, workspace_id,
                         read_only_dirs_json, forked_from_session_id, forked_from_event_seq,
-                        fork_kind, fork_context_pending
+                        fork_kind, fork_context_pending, handoff_json
                  FROM acp_sessions WHERE id = ?1",
                 [id],
             )
@@ -670,6 +674,14 @@ impl AcpStorage {
                 .unwrap_or(SqlValue::Null),
             opt_sql_text(row.fork_kind.map(|kind| kind.as_str())),
             SqlValue::Integer(bool_i64(row.fork_context_pending)),
+            opt_sql_text(
+                row.handoff
+                    .as_ref()
+                    .map(serde_json::to_string)
+                    .transpose()
+                    .map_err(storage_err)?
+                    .as_deref(),
+            ),
         ];
         conn.execute(
             "INSERT INTO acp_sessions (
@@ -680,8 +692,9 @@ impl AcpStorage {
                 wiki_entry_id, created_at, updated_at,
                 mcp_delivered_json, mcp_resume_cursor, linked_skill_roots_json,
                 standing_instructions, mcp_access, workspace_id, read_only_dirs_json,
-                forked_from_session_id, forked_from_event_seq, fork_kind, fork_context_pending
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31)",
+                forked_from_session_id, forked_from_event_seq, fork_kind, fork_context_pending,
+                handoff_json
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32)",
             params,
         )
         .await
@@ -730,6 +743,68 @@ impl AcpStorage {
             .map_err(storage_err)?;
         }
         Ok(pending)
+    }
+
+    /// Move a chat onto another harness (or back to the one it was switched
+    /// from). Negotiated per-process state does not carry across harnesses, so
+    /// it is cleared; `external_session_id` is what the new row keeps.
+    pub async fn switch_session_harness(
+        &self,
+        id: &str,
+        harness: &HarnessConfig,
+        external_session_id: Option<&str>,
+        handoff: Option<&HarnessHandoff>,
+    ) -> Result<()> {
+        let handoff_json = handoff
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(storage_err)?;
+        let conn = self.conn.lock().await;
+        conn.execute(
+            "UPDATE acp_sessions
+             SET harness_id = ?1, harness_name = ?2, external_session_id = ?3,
+                 permission_mode = ?4, attach_mcp = ?5, mcp_access = ?6,
+                 agent_info_json = NULL, capabilities_json = NULL, config_options_json = '[]',
+                 modes_json = NULL, models_json = NULL, last_error = NULL,
+                 status = 'stopped', handoff_json = ?7, updated_at = ?8
+             WHERE id = ?9",
+            (
+                harness.id.as_str(),
+                harness.name.as_str(),
+                external_session_id,
+                harness.permission_mode.as_str(),
+                bool_i64(harness.attach_mcp),
+                harness.mcp_access.as_str(),
+                handoff_json.as_deref(),
+                now_ms(),
+                id,
+            ),
+        )
+        .await
+        .map_err(storage_err)?;
+        Ok(())
+    }
+
+    /// Mark whether a chat's harness switch still owes its context. No-op without a switch.
+    pub async fn set_handoff_context_pending(&self, id: &str, pending: bool) -> Result<()> {
+        let mut handoff = self
+            .get_session(id)
+            .await?
+            .and_then(|row| row.handoff)
+            .ok_or_else(|| AcpError::NotFound(format!("session `{id}` not found")))?;
+        if handoff.context_pending == pending {
+            return Ok(());
+        }
+        handoff.context_pending = pending;
+        let handoff_json = serde_json::to_string(&handoff).map_err(storage_err)?;
+        let conn = self.conn.lock().await;
+        conn.execute(
+            "UPDATE acp_sessions SET handoff_json = ?1 WHERE id = ?2",
+            (handoff_json.as_str(), id),
+        )
+        .await
+        .map_err(storage_err)?;
+        Ok(())
     }
 
     pub async fn set_fork_context_pending(&self, id: &str, pending: bool) -> Result<()> {
@@ -1659,6 +1734,10 @@ fn decode_session(row: &turso::Row) -> Result<StoredSessionRow> {
         forked_from_event_seq: col_opt_i64(row, 28)?,
         fork_kind: col_opt_text(row, 29)?.map(|s| SessionForkKind::parse(&s)),
         fork_context_pending: col_i64(row, 30)? != 0,
+        handoff: col_opt_text(row, 31)?
+            .map(|raw| serde_json::from_str(&raw))
+            .transpose()
+            .map_err(storage_err)?,
     })
 }
 
@@ -1874,6 +1953,7 @@ mod tests {
             forked_from_event_seq: None,
             fork_kind: None,
             fork_context_pending: false,
+            handoff: None,
             created_at: now,
             updated_at: now,
         };

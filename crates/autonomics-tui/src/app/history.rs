@@ -1,63 +1,7 @@
-//! Input-history search and persisted transcript conversion helpers.
-
-// ── Ctrl+R history search helpers ──────────────────────────
-//
-// Free functions operating on `AgentTabState`. Search state lives on the
-// state struct (see `state.rs`); these compute matches and drive previews.
-
-use std::collections::VecDeque;
+//! Persisted transcript conversion helpers.
 
 use crate::state;
 use agentik_sdk::types::messages::{ContentBlock, Message, Role};
-
-/// Return indices into `history` (newest-first) whose text case-insensitively
-/// contains `query`. An empty query matches everything, so the user starts at
-/// the most recent entry and narrows as they type.
-pub(super) fn compute_search_matches(history: &VecDeque<String>, query: &str) -> Vec<usize> {
-    let needle = query.to_lowercase();
-    history
-        .iter()
-        .enumerate()
-        .rev()
-        .filter(|(_, s)| needle.is_empty() || s.to_lowercase().contains(&needle))
-        .map(|(i, _)| i)
-        .collect()
-}
-
-/// Load the match at `history_search_selected` into the input buffer so the
-/// user sees a live preview as they navigate matches. Clears the buffer when
-/// no match is selected.
-pub(super) fn load_selected_history_match(ts: &mut crate::state::AgentTabState) {
-    if let Some(&idx) = ts.history_search_matches.get(ts.history_search_selected) {
-        if let Some(entry) = ts.input_history.get(idx).cloned() {
-            ts.input.clear();
-            ts.input.insert_str(&entry);
-        }
-    } else {
-        ts.input.clear();
-    }
-    ts.input.move_cursor_to_end();
-}
-
-/// Recompute the match list for the current query, reset selection to the
-/// newest match, and load its preview into the buffer.
-pub(super) fn recompute_history_search(ts: &mut crate::state::AgentTabState) {
-    let q = ts.history_search_query.clone();
-    ts.history_search_matches = compute_search_matches(&ts.input_history, &q);
-    ts.history_search_selected = 0;
-    load_selected_history_match(ts);
-}
-
-/// Leave history search mode, clearing transient search state. The buffer
-/// retains whatever was previewed (on Enter) or the restored draft (on Esc);
-/// the caller is responsible for buffer contents on the way in.
-pub(super) fn end_history_search(ts: &mut crate::state::AgentTabState) {
-    ts.in_history_search = false;
-    ts.history_search_query.clear();
-    ts.history_search_matches.clear();
-    ts.history_search_selected = 0;
-    ts.history_search_draft = None;
-}
 
 /// Convert a flat list of SDK `Message`s (as returned by
 /// `Session::render_context()`) into TUI `ChatLine`s for display.

@@ -3,9 +3,16 @@
 // so external harness sessions render through the same message rows, trace
 // grouping and work containers as internal agents.
 import i18next from "i18next";
+import { createElement, type ReactNode } from "react";
 import { parseContextMessage } from "@/features/context/context-model";
 import type { ChatItem, CompactionView } from "@/types";
-import type { SessionDetail, SessionForkedFrom, StoredSessionEvent } from "./acp-types";
+import { AcpAgentIcon, resolveHarnessIconProps } from "./acp-agent-icon";
+import type {
+  HarnessConfig,
+  SessionDetail,
+  SessionForkedFrom,
+  StoredSessionEvent,
+} from "./acp-types";
 
 /** ACP `toolCall.kind` → the agent-side tool name. The name drives the work
  *  container's summary ("read 2 files, ran 1 command"); the human title
@@ -247,11 +254,26 @@ export function acpMessages(
     lastError?: string | null;
     localErrors?: readonly { id: number; message: string; time: number; afterSeq: number }[];
     forkedFrom?: SessionForkedFrom | null;
+    /** Configured harnesses, for the brand glyphs on harness-switch dividers. */
+    harnesses?: readonly HarnessConfig[];
   },
 ): { messages: ChatItem[]; streaming: ChatItem | null } {
   const messages: ChatItem[] = [];
   const localErrors = options?.localErrors ?? [];
   const forkedFrom = options?.forkedFrom;
+  const harnesses = options?.harnesses ?? [];
+  /** The brand glyph of the harness a divider names. */
+  const harnessBadge = (id: unknown, name: unknown): { name: string; icon?: ReactNode } => {
+    const label = typeof name === "string" && name.trim() ? name.trim() : String(name ?? "");
+    const props = resolveHarnessIconProps(
+      { harness_id: String(id ?? ""), harness_name: label },
+      harnesses,
+    );
+    return {
+      name: label,
+      icon: createElement(AcpAgentIcon, { ...props, variant: "inline", size: 12 }),
+    };
+  };
   const settledTurns = new Set<string>();
   const lastAssistantSeqByTurn = new Map<string, number>();
   for (const ev of events) {
@@ -376,6 +398,19 @@ export function acpMessages(
         });
         break;
       }
+      case "harness_switched":
+        // A quiet divider: the chat moved from one harness to another here.
+        messages.push({
+          ...base,
+          id: ev.seq * 4,
+          role: "status",
+          text: "",
+          harnessSwitch: {
+            from: harnessBadge(payload.from_harness_id, payload.from_harness_name),
+            to: harnessBadge(payload.to_harness_id, payload.to_harness_name),
+          },
+        });
+        break;
       case "notice":
         messages.push({ ...base, id: ev.seq * 4, role: "system", text: String(payload.message ?? "") });
         break;

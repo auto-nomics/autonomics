@@ -31,6 +31,7 @@ pub(super) fn routes() -> Router<GatewayState> {
         )
         .route("/acp/sessions/{id}/start", post(start_session))
         .route("/acp/sessions/{id}/fork", post(fork_session))
+        .route("/acp/sessions/{id}/handoff", post(handoff_session))
         // Prompt bodies carry base64 attachments.
         .route(
             "/acp/sessions/{id}/prompt",
@@ -340,6 +341,23 @@ pub(crate) async fn fork_session(
     Json(req): Json<acp::ForkSessionRequest>,
 ) -> GatewayResult<Json<acp::SessionDetail>> {
     let detail = state.acp.fork_session(&id, req).await.map_err(map_err)?;
+    Ok(Json(detail))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/sessions/{id}/handoff",
+    tag = "acp",
+    params(("id" = String, Path, description = "ACP Session ID")),
+    request_body = acp::HandoffRequest,
+    responses((status = 200, body = acp::SessionDetail))
+)]
+pub(crate) async fn handoff_session(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+    Json(req): Json<acp::HandoffRequest>,
+) -> GatewayResult<Json<acp::SessionDetail>> {
+    let detail = state.acp.handoff_session(&id, req).await.map_err(map_err)?;
     Ok(Json(detail))
 }
 

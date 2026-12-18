@@ -165,11 +165,6 @@ pub(super) const LEADER_ROOT: &[LeaderNode] = &[
         action: CommandAction::AgentConfig,
     },
     LeaderNode::Leaf {
-        key: 'h',
-        label: "tui.leader.historySearch",
-        action: CommandAction::HistorySearch,
-    },
-    LeaderNode::Leaf {
         key: 'y',
         label: "tui.leader.copyMessage",
         action: CommandAction::CopyMessage,

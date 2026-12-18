@@ -25,6 +25,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { createAcpSession } from "./acp-api";
+import { ensureAcpWorkspacesLoaded, useAcpWorkspaces } from "./acp-workspace-store";
 import { AcpAgentIcon } from "./acp-agent-icon";
 import {
   cacheAcpSessionDetail,
@@ -81,6 +82,8 @@ export function NewAcpSessionDialog(props: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   initialHarnessId?: string;
+  /** Opens the session in this workspace: its directory, mounts and defaults apply. */
+  initialWorkspaceId?: string;
   /** When supplied, receives the newly created session instead of opening a workbench tab. */
   onCreated?: (detail: SessionDetail) => void;
   /** Mirrors the in-flight create so the triggering harness row can show it. */
@@ -109,6 +112,7 @@ export function NewAcpSessionDialog(props: {
   const [prompt, setPrompt] = useState("");
   const [title, setTitle] = useState("");
   const [cwd, setCwd] = useState("");
+  const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [additionalDirsText, setAdditionalDirsText] = useState("");
   const [permissionMode, setPermissionMode] = useState<PermissionMode>("ask");
   const [mcpChoice, setMcpChoice] = useState<McpChoice>("read_only");
@@ -118,6 +122,13 @@ export function NewAcpSessionDialog(props: {
 
   const harness = enabledHarnesses.find((h) => h.id === harnessId);
   const wasOpen = useRef(false);
+  const workspaces = useAcpWorkspaces().workspaces ?? [];
+  const chosenWorkspace = workspaceId ? workspaces.find((item) => item.id === workspaceId) : undefined;
+  // Workspaces without a session are still places to start one.
+  const recentWorkspaces = useMemo(
+    () => workspaces.filter((item) => !item.archived).slice(0, 6),
+    [workspaces],
+  );
 
   const applyHarness = (target: HarnessConfig) => {
     setHarnessId(target.id);
@@ -134,13 +145,16 @@ export function NewAcpSessionDialog(props: {
       return;
     }
     ensureAcpLoaded();
+    void ensureAcpWorkspacesLoaded();
     if (!wasOpen.current) {
       wasOpen.current = true;
       setPrompt("");
       setTitle("");
       setAdditionalDirsText("");
-      setPanel(null);
+      // A session started from a workspace shows which directory it binds to.
+      setPanel(props.initialWorkspaceId ? "cwd" : null);
       setRailQuery("");
+      setWorkspaceId(props.initialWorkspaceId ?? null);
       const chosen =
         enabledHarnesses.find((h) => h.id === props.initialHarnessId) ??
         enabledHarnesses[0];
@@ -174,10 +188,12 @@ export function NewAcpSessionDialog(props: {
         .split(/\r?\n/)
         .map((line) => line.trim())
         .filter(Boolean);
+      // A workspace names the directory; a loose `cwd` is for a session in none.
       const detail = await createAcpSession({
         harness_id: harness.id,
+        workspace_id: workspaceId ?? undefined,
         title: title.trim() || undefined,
-        cwd: cwd.trim() || undefined,
+        cwd: workspaceId ? undefined : cwd.trim() || undefined,
         additional_dirs,
         permission_mode: permissionMode,
         attach_mcp: mcpChoice !== "off",
@@ -453,17 +469,51 @@ export function NewAcpSessionDialog(props: {
             {panel === "cwd" && (
               <div className="grid gap-1.5 rounded-lg border border-border/60 p-2">
                 <Input
-                  value={cwd}
+                  value={chosenWorkspace ? chosenWorkspace.root_path : cwd}
                   onChange={(e) => setCwd(e.target.value)}
+                  disabled={Boolean(chosenWorkspace)}
                   placeholder={t("newSessionDialog.cwdPlaceholder")}
                   aria-label={t("newSessionDialog.cwd")}
                   data-acp-launch-cwd=""
+                  data-acp-launch-workspace={chosenWorkspace?.id ?? ""}
                   className="h-8 font-mono text-xs"
                   autoCapitalize="none"
                   autoCorrect="off"
                   spellCheck={false}
                   autoFocus
                 />
+                {recentWorkspaces.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1" data-testid="acp-launch-workspaces">
+                    <span className="text-[11px] text-muted-foreground">
+                      {t("newSessionDialog.workspaces")}:
+                    </span>
+                    {chosenWorkspace && (
+                      <button
+                        type="button"
+                        className="rounded border bg-muted/50 px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                        onClick={() => { setWorkspaceId(null); setCwd(harness?.default_cwd ?? ""); }}
+                      >
+                        {t("newSessionDialog.noWorkspace")}
+                      </button>
+                    )}
+                    {recentWorkspaces.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        title={item.root_path}
+                        aria-pressed={workspaceId === item.id}
+                        data-acp-launch-workspace-pick={item.id}
+                        onClick={() => setWorkspaceId(item.id)}
+                        className={cn(
+                          "rounded border px-1.5 py-0.5 text-[11px] hover:bg-accent hover:text-foreground",
+                          workspaceId === item.id ? "border-primary bg-accent text-foreground" : "bg-muted/50 text-muted-foreground",
+                        )}
+                      >
+                        {item.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 {recentCwds.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1">
                     <span className="text-[11px] text-muted-foreground">

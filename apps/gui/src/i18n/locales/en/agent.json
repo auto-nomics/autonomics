@@ -72,7 +72,8 @@
     "copyMessage": "Copy message",
     "forkFromResponse": "Fork from this response",
     "forkedFrom": "Forked from",
-    "forkedFromUnknown": "Forked from another chat"
+    "forkedFromUnknown": "Forked from another chat",
+    "harnessSwitched": "Switched from {{from}} to {{to}}"
   },
   "transcript": {
     "loadEarlier": "Load earlier messages ({{count}})",
@@ -161,7 +162,7 @@
     "compact": "Compact conversation",
     "compactTitle": "Compact conversation (Compact)",
     "runningDefault": "running",
-    "inputPlaceholder": "{{prompt}} Ctrl+Enter to send · Ctrl+R to search prompt history",
+    "inputPlaceholder": "{{prompt}} Ctrl+Enter to send",
     "permissionLabel": "Permissions",
     "permissionTitle": "Permission policy: {{policy}}",
     "slashCommands": "Slash commands",
@@ -198,7 +199,6 @@
     "loadFailed": "Failed to load persisted agents: {{reason}}",
     "noTextMessages": "No text messages available",
     "cmdResume": "Resume agent",
-    "cmdHistory": "Search prompt history",
     "cmdCopy": "Copy message",
     "resumeTitle": "Resume persisted agent",
     "resumeDescription": "Restore a stored agent. Existing runtime instances are focused.",
@@ -217,11 +217,7 @@
     "filterMessages": "Filter messages",
     "roleUser": "YOU",
     "roleAssistant": "AI",
-    "noMatchingMessages": "No matching messages",
-    "historyTitle": "Prompt history",
-    "historyDescription": "Select a previous prompt to restore it in the composer.",
-    "filterPrompts": "Filter prompts",
-    "noMatchingPrompts": "No matching prompts"
+    "noMatchingMessages": "No matching messages"
   },
   "inspector": {
     "overview": "Overview",
@@ -247,7 +243,6 @@
     "collapseToolResults": "Collapse tool results",
     "actions": "Actions",
     "copy": "Copy",
-    "history": "History",
     "refresh": "Refresh"
   },
   "browser": {

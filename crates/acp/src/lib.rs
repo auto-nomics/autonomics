@@ -10,6 +10,7 @@ pub mod client;
 pub mod dialect;
 pub mod error;
 pub mod freehand;
+pub mod handoff;
 pub mod instructions;
 pub mod jsonc;
 pub mod manager;

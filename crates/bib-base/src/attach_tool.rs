@@ -17,12 +17,12 @@ const MAX_BYTES: u64 = 64 * 1024 * 1024;
 
 #[tool(
     name = "literature_attach",
-    description = "Add a file attachment to an existing literature-library record. Copies a VFS file (up to 64 MiB) into library-managed storage; use the article_id returned by literature_import or bib_search_library. Accepts canonical domain://path URIs or VFS paths, not HTTP URLs or host filesystem paths. Preserves existing attachments. The first attachment becomes preferred; otherwise preferred defaults to false. PDF, HTML and TXT files are extracted in the background; other files are stored without extraction. Returns the attachment key and managed file path."
+    description = "Add a file attachment to an existing literature-library record. Copies a file from the agent workspace (up to 64 MiB) into library-managed storage; use the article_id returned by literature_import or bib_search_library. Accepts workspace-relative paths and `local://` URIs, not HTTP URLs or host filesystem paths. Preserves existing attachments. The first attachment becomes preferred; otherwise preferred defaults to false. PDF, HTML and TXT files are extracted in the background; other files are stored without extraction. Returns the attachment key and managed file path."
 )]
 pub struct LiteratureAttachInput {
     #[desc = "Existing library article id"]
     pub article_id: String,
-    #[desc = "Source file URI/path in VFS, e.g. local://browser-downloads/paper.pdf"]
+    #[desc = "Source file path in the agent workspace, e.g. browser-downloads/paper.pdf or work/paper.pdf"]
     pub file_path: String,
     #[desc = "Optional attachment filename; defaults to the source basename"]
     pub filename: Option<String>,
@@ -59,7 +59,7 @@ impl LiteratureAttachTool {
         }
         if input.file_path.starts_with("http://") || input.file_path.starts_with("https://") {
             return Err(Error::Unknown(
-                "download the file to VFS before attaching it".into(),
+                "download the file into the workspace (e.g. with browser_download) before attaching it".into(),
             ));
         }
         let storage =

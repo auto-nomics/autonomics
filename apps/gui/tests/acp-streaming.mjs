@@ -155,6 +155,7 @@ try {
 
   await page.goto(origin);
   await page.getByRole('button', { name: 'ACP' }).click();
+  await page.locator('[data-acp-sidebar-tab="list"]').click();
   await page.getByText('Streaming Check').first().click();
 
   const sessionView = page.locator('[data-acp-session="sess-stream"]');

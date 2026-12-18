@@ -75,6 +75,7 @@ use crate::proto::*;
         acp_routes::delete_session,
         acp_routes::start_session,
         acp_routes::fork_session,
+        acp_routes::handoff_session,
         acp_routes::send_prompt,
         acp_routes::cancel_turn,
         acp_routes::stop_session,
@@ -103,6 +104,7 @@ use crate::proto::*;
         acp_workspace_routes::rename_file,
         acp_workspace_routes::delete_file,
         acp_workspace_routes::create_dir,
+        acp_workspace_routes::list_host_directories,
     ),
     components(schemas(
         GatewayStatus,
@@ -221,6 +223,8 @@ use crate::proto::*;
         acp_workspace_routes::GitDiffResponse,
         acp_workspace_routes::RenameFileRequest,
         acp_workspace_routes::CreateDirRequest,
+        acp_workspace_routes::HostDirectory,
+        acp_workspace_routes::HostDirectoryEntry,
     )),
     tags(
         (name = "gateway", description = "Daemon lifecycle and health"),

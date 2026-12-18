@@ -1,8 +1,8 @@
 /**
- * Agent dialogs: resume persisted agent, copy message, prompt history.
+ * Agent dialogs: resume persisted agent, copy message.
  * Relocated from the retired AgentView so they exist independently of any
  * view; mounted once by the workbench shell. Registers their commands
- * (owner "agent-dialogs") and the Ctrl+R prompt-history shortcut.
+ * (owner "agent-dialogs").
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -22,19 +22,15 @@ type PickerItem = { id: string; role: "user" | "assistant"; text: string };
 
 /** Imperative open hooks: the shell's inspector buttons and commands can
  *  open a dialog without prop drilling through the pane. */
-export type AgentDialogKind = "resume" | "copy" | "history";
+export type AgentDialogKind = "resume" | "copy";
 const dialogOpenListeners = new Set<(kind: AgentDialogKind) => void>();
 export function openAgentDialog(kind: AgentDialogKind): void {
   for (const listener of dialogOpenListeners) listener(kind);
 }
 
 export type AgentDialogsProps = {
-  activeAgent: string;
   agents: AgentInfo[];
   messages: ChatItem[];
-  promptHistory: string[];
-  /** Restores a prompt into the workspace composer. */
-  onDraftChange: (value: string) => void;
   onResumeAgent: (agent: StoredAgent) => Promise<void>;
   /** Admin shutdown used by the delete flow (delete-agent only). */
   onShutdownAgent: (path: string) => Promise<void>;
@@ -51,8 +47,6 @@ export function AgentDialogs(props: AgentDialogsProps) {
   const [renameAgent, setRenameAgent] = useState<{ id: string; name: string } | null>(null);
   const [deleteAgent, setDeleteAgent] = useState<{ id: string; confirm: string } | null>(null);
   const [picker, setPicker] = useState<{ open: boolean; query: string }>({ open: false, query: "" });
-  const [historyOpen, setHistoryOpen] = useState(false);
-  const [historyQuery, setHistoryQuery] = useState("");
   const [toast, setToast] = useState<string | null>(null);
 
   const showToast = useCallback((message: string) => {
@@ -93,8 +87,6 @@ export function AgentDialogs(props: AgentDialogsProps) {
     setPicker({ open: true, query: "" });
   }, [props.messages, showToast]);
 
-  const openHistory = useCallback(() => setHistoryOpen(true), []);
-
   const selectPickerItem = async (item: PickerItem) => {
     setPicker((current) => ({ ...current, open: false }));
     showToast(await copyText(item.text));
@@ -105,8 +97,7 @@ export function AgentDialogs(props: AgentDialogsProps) {
   useEffect(() => {
     const listener = (kind: AgentDialogKind) => {
       if (kind === "resume") openResume();
-      else if (kind === "copy") openCopy();
-      else setHistoryOpen(true);
+      else openCopy();
     };
     dialogOpenListeners.add(listener);
     return () => {
@@ -117,20 +108,8 @@ export function AgentDialogs(props: AgentDialogsProps) {
   // Commands behind the palette; revoked on unmount or when handlers change.
   useEffect(() => registerCommands("agent-dialogs", [
     { id: "resume-agent", title: t("dialogs.cmdResume"), category: "agent", keywords: "restore reconnect continue previous", run: openResume },
-    { id: "history", title: t("dialogs.cmdHistory"), category: "agent", keywords: "ctrl r recall previous prompt", run: openHistory },
     { id: "copy", title: t("dialogs.cmdCopy"), category: "clipboard", keywords: "clipboard transcript text", run: openCopy },
-  ]), [openResume, openHistory, openCopy]);
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "r" && props.activeAgent) {
-        event.preventDefault();
-        setHistoryOpen(true);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [props.activeAgent]);
+  ]), [openResume, openCopy]);
 
   const pickerItems = useMemo(() => {
     return [...props.messages]
@@ -150,11 +129,6 @@ export function AgentDialogs(props: AgentDialogsProps) {
       .filter((agent) => !needle || agent.name.toLowerCase().includes(needle))
       .sort((left, right) => right.last_active - left.last_active);
   }, [resumeQuery, storedAgents]);
-
-  const filteredHistory = useMemo(() => {
-    const needle = historyQuery.trim().toLowerCase();
-    return [...props.promptHistory].reverse().filter((item) => typeof item === "string" && (!needle || item.toLowerCase().includes(needle)));
-  }, [historyQuery, props.promptHistory]);
 
   return (
     <>
@@ -270,32 +244,6 @@ export function AgentDialogs(props: AgentDialogsProps) {
               </button>
             ))}
             {!filteredPickerItems.length && <div className="p-4 text-sm text-muted-foreground">{t("dialogs.noMatchingMessages")}</div>}
-          </ScrollArea>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={historyOpen} onOpenChange={setHistoryOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t("dialogs.historyTitle")}</DialogTitle>
-            <DialogDescription>{t("dialogs.historyDescription")}</DialogDescription>
-          </DialogHeader>
-          <Input value={historyQuery} placeholder={t("dialogs.filterPrompts")} onChange={(event) => setHistoryQuery(event.target.value)} />
-          <ScrollArea className="max-h-[60vh] min-h-0" contentClassName="space-y-1">
-            {filteredHistory.map((item, index) => (
-              <button
-                key={`${index}-${item}`}
-                type="button"
-                onClick={() => {
-                  props.onDraftChange(item);
-                  setHistoryOpen(false);
-                }}
-                className="w-full truncate rounded-md border p-2 text-left text-sm hover:bg-accent"
-              >
-                {preview(item)}
-              </button>
-            ))}
-            {!filteredHistory.length && <div className="p-4 text-sm text-muted-foreground">{t("dialogs.noMatchingPrompts")}</div>}
           </ScrollArea>
         </DialogContent>
       </Dialog>

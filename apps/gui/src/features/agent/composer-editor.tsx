@@ -42,7 +42,7 @@ export type ComposerEditorProps = {
  *   revealing editable source when the caret enters a link.
  * - Attaches rich wikilink hover preview cards and Ctrl/Cmd+Click navigation.
  * - Keeps raw markdown (`[[...]]`) in the controlled `value` prop so outgoing
- *   messages, prompt history, and context serialization remain plain markdown.
+ *   messages and context serialization remain plain markdown.
  */
 export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorProps>(
   function ComposerEditor(props, ref) {
@@ -242,7 +242,7 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
       });
     }, [props.ariaLabel, props.placeholder]);
 
-    // Sync external draft changes (send clear, agent switch, Ctrl+R history, failed-send restore).
+    // Sync external draft changes (send clear, agent switch, failed-send restore).
     useEffect(() => {
       const view = viewRef.current;
       if (!view) return;

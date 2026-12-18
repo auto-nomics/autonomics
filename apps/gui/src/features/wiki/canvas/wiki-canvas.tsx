@@ -32,6 +32,7 @@ import { WikiMarkdownEditor } from "../markdown-editor";
 import {
   getCells,
   patchCanvas,
+  uploadAttachment,
   putCells,
   type CanvasEdge,
   type CanvasEdgeInput,
@@ -194,6 +195,16 @@ const NON_TEXT_INPUT_TYPES = new Set([
   "image",
 ]);
 
+/** The image files on a clipboard, as files rather than inline data. */
+function clipboardImageFiles(data: DataTransfer | null): File[] {
+  if (!data) return [];
+  const fromItems = Array.from(data.items ?? [])
+    .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
+    .map((item) => item.getAsFile())
+    .filter((file): file is File => file !== null);
+  return fromItems.length > 0 ? fromItems : Array.from(data.files ?? []).filter((file) => file.type.startsWith("image/"));
+}
+
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   if (target.isContentEditable) return true;
@@ -279,6 +290,8 @@ export function WikiCanvas({
   const preMaximizeViewportRef = useRef<ViewportState | null>(null);
   const maximizeAnchorRef = useRef<{ cellId: string; cx: number; cy: number } | null>(null);
   const pointerInsideRef = useRef(false);
+  // Last screen position over the canvas; pasted or dropped files land here.
+  const lastPointerRef = useRef<Point | null>(null);
   const hoveredCellIdRef = useRef<string | null>(null);
   const [draft, setDraft] = useState("");
   const [uploading, setUploading] = useState(false);
@@ -1121,6 +1134,59 @@ export function WikiCanvas({
     },
     [createCellAt, entry.id],
   );
+
+  // Pasting or dropping image files on the canvas itself (not inside an open
+  // editor, which handles its own paste) uploads each and creates an Image cell
+  // under the cursor. Serialized on the same chain as editor uploads so they
+  // never collide on writeCells.
+  const handleCanvasImageFiles = useCallback(
+    (files: File[], screenPos: Point | null) => {
+      const images = files.filter((file) => file.type.startsWith("image/"));
+      if (images.length === 0) return false;
+      const base = screenPos ? screenToWorld(screenPos.x, screenPos.y) : { x: vpRef.current.x, y: vpRef.current.y };
+      setUploading(true);
+      const run = async (index: number) => {
+        try {
+          const meta = await uploadAttachment(entry.id, images[index]);
+          const attachmentId = meta.attachment_id ?? meta.id ?? "";
+          if (!attachmentId) throw new Error("empty attachment id");
+          const def = defaultNodeDimensions("image");
+          const offset = index * 40;
+          await createCellAt("image", { x: base.x - def.width / 2 + offset, y: base.y - def.height / 2 + offset }, {
+            body: { entry_id: entry.id, attachment_id: attachmentId, filename: meta.filename },
+            openEditor: false,
+          });
+        } catch (cause) {
+          toast.error(`${images[index].name}: ${(cause as Error).message}`);
+        }
+      };
+      const next = images.reduce(
+        (chain, _, index) => chain.then(() => run(index)),
+        uploadInsertChainRef.current.catch(() => undefined),
+      );
+      uploadInsertChainRef.current = next.then(() => undefined, () => undefined);
+      void next.finally(() => setUploading(false));
+      return true;
+    },
+    [createCellAt, entry.id, screenToWorld],
+  );
+
+  useEffect(() => {
+    if (readonly || viewMode !== "canvas") return;
+    const onPaste = (e: ClipboardEvent) => {
+      const wrapper = wrapperRef.current;
+      if (!wrapper || e.defaultPrevented) return;
+      if (wrapper.closest("[hidden], [inert], [aria-hidden='true']")) return;
+      const target = e.target instanceof Element ? e.target : null;
+      // Inside an editor or an interactive cell the component owns the paste.
+      if (isEditableTarget(e.target) || isEditableTarget(document.activeElement)) return;
+      if (target?.closest("[data-canvas-interactive='true'], .wiki-tiling-view")) return;
+      if (!pointerInsideRef.current || maximizedCellId) return;
+      if (handleCanvasImageFiles(clipboardImageFiles(e.clipboardData), lastPointerRef.current)) e.preventDefault();
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [handleCanvasImageFiles, maximizedCellId, readonly, viewMode]);
 
   // Hyprland-style window maximize: focus the cell at 1:1 scale and expand it in-place
   // to fill the canvas window without unmounting its content or mutating saved layout.
@@ -2760,15 +2826,27 @@ export function WikiCanvas({
       }}
       onPointerMove={(e) => {
         pointerInsideRef.current = true;
+        lastPointerRef.current = { x: e.clientX, y: e.clientY };
         const cellEl = e.target instanceof Element ? e.target.closest<HTMLElement>("[data-cell-id]") : null;
         hoveredCellIdRef.current = cellEl?.dataset.cellId ?? null;
       }}
       onPointerLeave={() => {
         pointerInsideRef.current = false;
+        lastPointerRef.current = null;
         hoveredCellIdRef.current = null;
       }}
       onPointerDown={viewMode === "canvas" ? handleCanvasPointerDown : undefined}
       onDoubleClick={viewMode === "canvas" ? handleCanvasDoubleClick : undefined}
+      onDragOver={(e) => {
+        if (viewMode === "canvas" && !readonly && e.dataTransfer.types.includes("Files")) e.preventDefault();
+      }}
+      onDrop={(e) => {
+        if (viewMode !== "canvas" || readonly || maximizedCellId || !e.dataTransfer.types.includes("Files")) return;
+        const target = e.target instanceof Element ? e.target : null;
+        if (e.defaultPrevented || target?.closest("[data-canvas-interactive='true'], .wiki-tiling-view")) return;
+        const handled = handleCanvasImageFiles(Array.from(e.dataTransfer.files), { x: e.clientX, y: e.clientY });
+        if (handled) e.preventDefault();
+      }}
       onContextMenu={viewMode === "canvas" ? (e) => e.preventDefault() : undefined}
     >
       {viewMode === "tiling" ? (

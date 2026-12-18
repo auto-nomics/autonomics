@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import {
   AlertTriangle,
   ArrowDown,
+  ArrowRight,
   ArrowUp,
   Brain,
   CheckCircle2,
@@ -252,6 +253,28 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, dis
       <div data-forked-from={message.forkedFrom.sessionId} className="flex items-center gap-3 py-2 text-xs text-muted-foreground">
         <span aria-hidden className="h-px min-w-6 flex-1 bg-border" />
         {content}
+        <span aria-hidden className="h-px min-w-6 flex-1 bg-border" />
+      </div>
+    );
+  }
+
+  if (message.harnessSwitch) {
+    const { from, to } = message.harnessSwitch;
+    const badge = (harness: { name: string; icon?: ReactNode }, strong?: boolean) => (
+      <span className={cn("inline-flex min-w-0 items-center gap-1", strong && "font-medium text-foreground")}>
+        {harness.icon}
+        <span className="truncate">{harness.name}</span>
+      </span>
+    );
+    return (
+      <div data-harness-switch={message.id} className="flex items-center gap-3 py-2 text-xs text-muted-foreground">
+        <span aria-hidden className="h-px min-w-6 flex-1 bg-border" />
+        <span className="inline-flex min-w-0 items-center gap-1.5">
+          {badge(from)}
+          <ArrowRight aria-hidden className="size-3 shrink-0 opacity-60" />
+          {badge(to, true)}
+        </span>
+        <span className="sr-only">{t("message.harnessSwitched", { from: from.name, to: to.name })}</span>
         <span aria-hidden className="h-px min-w-6 flex-1 bg-border" />
       </div>
     );

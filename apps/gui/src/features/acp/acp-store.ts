@@ -17,6 +17,7 @@ import {
   sendAcpPrompt,
   updateAcpUsagePreferences,
 } from "./acp-api";
+import { applyAcpWorkspaceEvent, refreshAcpWorkspaces } from "./acp-workspace-store";
 import type {
   AccountUsagePreferences,
   AcpGatewayEvent,
@@ -320,6 +321,8 @@ export async function refreshAcpOverview(options: { silent?: boolean } = {}): Pr
         harnesses: Array.isArray(harnesses) ? harnesses : [],
         sessions: Array.isArray(sessions) ? sessions : [],
       });
+      // Session counts live on the workspace rows, so they follow the sessions.
+      void refreshAcpWorkspaces();
     } catch (cause) {
       if (options.silent) return;
       emit({
@@ -597,6 +600,7 @@ export async function patchAcpAccountUsagePreferences(
 
 export function applyAcpEvent(event: AcpGatewayEvent): void {
   if (!event || typeof event !== "object" || !("kind" in event)) return;
+  if (applyAcpWorkspaceEvent(event)) return;
 
   switch (event.kind) {
     case "harnesses_changed": {

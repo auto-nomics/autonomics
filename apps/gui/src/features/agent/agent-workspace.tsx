@@ -139,13 +139,6 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
   const workspaceSlashCommands = useMemo<SlashCommandItem[]>(
     () => [
       {
-        name: "history",
-        kind: "command",
-        description: t("dialogs.cmdHistory"),
-        builtin: true,
-        onRun: () => openAgentDialog("history"),
-      },
-      {
         name: "copy",
         kind: "command",
         description: t("dialogs.cmdCopy"),

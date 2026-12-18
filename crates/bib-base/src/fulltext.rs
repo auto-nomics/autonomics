@@ -21,6 +21,17 @@ use crate::bib_base::{BibBase, BibCore};
 use crate::error::Result;
 use bib_types::{ExtractStatus, FileFormat, FullText, FullTextSource, TextFormat};
 
+/// File-pointer view of a stored full text: where the original and (once
+/// extracted) the derived text object live, without loading `text_content`.
+#[derive(Debug, Clone)]
+pub struct FullTextFileRef {
+    pub article_id: String,
+    pub attachment_key: Option<String>,
+    pub file_path: String,
+    pub extract_status: Option<ExtractStatus>,
+    pub text_format: Option<TextFormat>,
+}
+
 /// A bounded view of a stored full text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FullTextPage {
@@ -737,6 +748,51 @@ impl BibCore {
         }))
     }
 
+    /// File pointers for a batch of articles, in request order (`None` for
+    /// articles without a stored full text). Skips the text column.
+    pub(crate) async fn get_fulltext_file_refs(
+        &self,
+        ids: &[String],
+    ) -> Result<Vec<Option<FullTextFileRef>>> {
+        let conn = self.conn();
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            let mut rows = conn
+                .query(
+                    "SELECT article_id, file_path, extract_status, text_format \
+                     FROM fulltexts WHERE article_id = ?1",
+                    turso::params![id.clone()],
+                )
+                .await?;
+            let row = match rows.next().await? {
+                Some(row) => row,
+                None => {
+                    drop(rows);
+                    out.push(None);
+                    continue;
+                }
+            };
+            let mut file_ref = FullTextFileRef {
+                article_id: row.get::<String>(0)?,
+                file_path: row.get::<String>(1)?,
+                extract_status: opt_string(row.get_value(2)?)
+                    .as_deref()
+                    .map(ExtractStatus::from_str),
+                text_format: opt_string(row.get_value(3)?)
+                    .as_deref()
+                    .map(TextFormat::from_str),
+                attachment_key: None,
+            };
+            drop(rows);
+            file_ref.attachment_key =
+                crate::zotero_model::attachment_for_article(&conn, &file_ref.article_id)
+                    .await?
+                    .map(|attachment| attachment.key);
+            out.push(Some(file_ref));
+        }
+        Ok(out)
+    }
+
     /// Read one bounded character page of a full text.
     ///
     /// The database extracts only the requested substring, so API and agent
@@ -1017,6 +1073,19 @@ impl BibBase {
     pub async fn finish_text_normalize_repair(&self) -> Result<()> {
         self.call(|reply| BibCommand::FinishTextNormalizeRepair { reply })
             .await
+    }
+
+    /// File pointers for a batch of articles (see
+    /// [`BibCore::get_fulltext_file_refs`]).
+    pub async fn get_fulltext_file_refs(
+        &self,
+        ids: &[String],
+    ) -> Result<Vec<Option<FullTextFileRef>>> {
+        self.call(|reply| BibCommand::GetFulltextFileRefs {
+            ids: ids.to_owned(),
+            reply,
+        })
+        .await
     }
 
     /// Retrieve the full-text record for an article, if one exists.

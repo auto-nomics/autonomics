@@ -1,6 +1,5 @@
 /**
- * Global workbench keybindings. Installed once by the shell; agent-scoped
- * keys (Ctrl+R prompt history) stay with the agent dialogs component.
+ * Global workbench keybindings. Installed once by the shell.
  * Browser-reserved combinations (Ctrl+T/W/N…) are deliberately untouched.
  */
 
@@ -64,7 +63,6 @@ export function useWorkbenchKeybindings(): void {
         event.preventDefault();
         togglePanel();
       }
-      // Ctrl+R stays with the prompt-history dialog.
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);

@@ -41,7 +41,6 @@ pub enum CommandAction {
     ToggleAutoScroll,
     ScrollToBottom,
     ScrollToTop,
-    HistorySearch,
     ReloadConfig,
     NewAgent,
     /// Open the model config popup for the active agent.
@@ -378,12 +377,6 @@ fn default_commands() -> Vec<Command> {
             keywords: "wiki entry entries knowledge notes links backlinks 词条 知识库".into(),
             category: t!("tui.commandPalette.catResearch").to_string(),
             action: CommandAction::WikiBrowser,
-        },
-        Command {
-            title: t!("tui.commandPalette.searchHistory").to_string(),
-            keywords: "ctrl r recall previous prompt".into(),
-            category: t!("tui.commandPalette.catAgent").to_string(),
-            action: CommandAction::HistorySearch,
         },
         Command {
             title: t!("tui.commandPalette.cancelAgent").to_string(),

@@ -60,7 +60,8 @@
     "copyMessage": "复制消息",
     "forkFromResponse": "从此回复创建分支",
     "forkedFrom": "分支来源",
-    "forkedFromUnknown": "分支来源：另一个聊天"
+    "forkedFromUnknown": "分支来源：另一个聊天",
+    "harnessSwitched": "已从 {{from}} 转交到 {{to}}"
   },
   "transcript": {
     "loadEarlier": "加载更早的消息（{{count}}）",
@@ -149,7 +150,7 @@
     "compact": "压缩对话",
     "compactTitle": "压缩对话（Compact）",
     "runningDefault": "运行中",
-    "inputPlaceholder": "{{prompt}} Ctrl+Enter 发送 · Ctrl+R 搜索 prompt 历史",
+    "inputPlaceholder": "{{prompt}} Ctrl+Enter 发送",
     "permissionLabel": "权限",
     "permissionTitle": "权限策略：{{policy}}",
     "slashCommands": "斜杠命令",
@@ -186,7 +187,6 @@
     "loadFailed": "加载已持久化的 agent 失败：{{reason}}",
     "noTextMessages": "没有可复制的文本消息",
     "cmdResume": "恢复 agent",
-    "cmdHistory": "搜索 prompt 历史",
     "cmdCopy": "复制消息",
     "resumeTitle": "恢复已持久化的 agent",
     "resumeDescription": "还原一个已存储的 agent。已存在的运行实例会被聚焦。",
@@ -205,11 +205,7 @@
     "filterMessages": "过滤消息",
     "roleUser": "你",
     "roleAssistant": "AI",
-    "noMatchingMessages": "没有匹配的消息",
-    "historyTitle": "Prompt 历史",
-    "historyDescription": "选择一条历史 prompt，恢复到 composer 中。",
-    "filterPrompts": "过滤 prompt",
-    "noMatchingPrompts": "没有匹配的 prompt"
+    "noMatchingMessages": "没有匹配的消息"
   },
   "inspector": {
     "overview": "概览",
@@ -235,7 +231,6 @@
     "collapseToolResults": "折叠工具结果",
     "actions": "操作",
     "copy": "复制",
-    "history": "历史",
     "refresh": "刷新"
   },
   "browser": {

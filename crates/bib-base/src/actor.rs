@@ -405,6 +405,10 @@ pub(crate) enum BibCommand {
         article_id: String,
         reply: oneshot::Sender<Result<Option<FullText>>>,
     },
+    GetFulltextFileRefs {
+        ids: Vec<String>,
+        reply: oneshot::Sender<Result<Vec<Option<crate::FullTextFileRef>>>>,
+    },
     GetFulltextPage {
         article_id: String,
         offset: usize,
@@ -951,6 +955,9 @@ impl BibCommand {
             }
             Self::FinishTextNormalizeRepair { reply } => {
                 let _ = reply.send(core.finish_text_normalize_repair().await);
+            }
+            Self::GetFulltextFileRefs { ids, reply } => {
+                let _ = reply.send(core.get_fulltext_file_refs(&ids).await);
             }
             Self::GetFulltext { article_id, reply } => {
                 let _ = reply.send(core.get_fulltext(&article_id).await);

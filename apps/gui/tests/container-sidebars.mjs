@@ -215,6 +215,7 @@ try {
 
   // 7. ACP workspace has its sidebar open; acp-session tab toggles its own sidebar on demand.
   await rail.getByRole("button", { name: "External ACP", exact: true }).click();
+  await page.locator('[data-acp-sidebar-tab="list"]').click();
   await page.locator("aside[data-container-sidebar]:visible").getByText("Analysis Run").click();
   await page.locator('[data-acp-session="s1"]').waitFor();
   assert.equal(await page.locator("aside[data-container-sidebar]:visible").count(), 0);

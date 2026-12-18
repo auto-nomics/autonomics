@@ -8,7 +8,7 @@ import { BrowserMonitor } from "./browser-monitor";
 import { Fragment, type ComponentProps } from "react";
 import { useTranslation } from "react-i18next";
 import i18next from "i18next";
-import { Check, Circle, CircleDashed, Copy, History, RefreshCw, X } from "lucide-react";
+import { Check, Circle, CircleDashed, Copy, RefreshCw, X } from "lucide-react";
 import type { AgentInfo, ChatItem } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -132,7 +132,6 @@ export type AgentInspectorProps = {
   inspectorOpen: boolean;
   onToggleDisplay: (key: keyof DisplaySettings) => void;
   onOpenCopy: () => void;
-  onOpenHistory: () => void;
   onRefreshHistory: () => void;
 };
 
@@ -185,7 +184,6 @@ export function AgentInspector(props: AgentInspectorProps) {
               {/* Cancel(终止)与 Compact(压缩)已移入 composer:
                   终止合并进发送按钮的运行态,压缩是 composer 图标。 */}
               <Button size="xs" variant="secondary" onClick={props.onOpenCopy}><Copy />{t("inspector.copy")}</Button>
-              <Button size="xs" variant="secondary" onClick={props.onOpenHistory}><History />{t("inspector.history")}</Button>
               <Button size="xs" variant="secondary" onClick={props.onRefreshHistory}><RefreshCw />{t("inspector.refresh")}</Button>
             </div>
           </CardContent>

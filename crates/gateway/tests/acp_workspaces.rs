@@ -245,7 +245,7 @@ async fn the_file_panel_reads_writes_and_keeps_to_the_workspace() {
     // Read-only mount: a link under inputs/, listed but never writable.
     let raw = tempfile::tempdir().unwrap();
     std::fs::write(raw.path().join("raw.tsv"), "sample\n").unwrap();
-    api.request(reqwest::Method::PATCH, format!("{base}"))
+    api.request(reqwest::Method::PATCH, &base)
         .json(&json!({ "mounts": [{ "path": raw.path().display().to_string(), "description": "Raw reads" }] }))
         .send()
         .await
@@ -324,7 +324,7 @@ async fn the_file_panel_reads_writes_and_keeps_to_the_workspace() {
     let response = api
         .request(
             reqwest::Method::GET,
-            &format!("{base}/file?path=outputs%2Fa.txt"),
+            format!("{base}/file?path=outputs%2Fa.txt"),
         )
         .send()
         .await
@@ -347,7 +347,7 @@ async fn the_file_panel_reads_writes_and_keeps_to_the_workspace() {
         "a body is required"
     );
     let made = api
-        .request(reqwest::Method::POST, &format!("{base}/dirs"))
+        .request(reqwest::Method::POST, format!("{base}/dirs"))
         .json(&json!({ "path": "outputs/notes" }))
         .send()
         .await
@@ -378,7 +378,7 @@ async fn the_file_panel_reads_writes_and_keeps_to_the_workspace() {
         .await
         .error_for_status()
         .unwrap_err();
-    api.request(reqwest::Method::POST, &format!("{base}/files/rename"))
+    api.request(reqwest::Method::POST, format!("{base}/files/rename"))
         .json(
             &json!({ "from": "outputs/a.txt", "to": "outputs/notes/deep.txt", "overwrite": true }),
         )
@@ -643,7 +643,7 @@ async fn a_worktree_is_derived_from_a_registered_repository() {
     let made = api
         .request(
             reqwest::Method::POST,
-            &format!(
+            format!(
                 "/acp/workspaces/{}/worktrees",
                 parent["id"].as_str().unwrap()
             ),
@@ -661,7 +661,7 @@ async fn a_worktree_is_derived_from_a_registered_repository() {
     let tree = api
         .request(
             reqwest::Method::POST,
-            &format!(
+            format!(
                 "/acp/workspaces/{}/worktrees",
                 parent["id"].as_str().unwrap()
             ),
@@ -721,5 +721,91 @@ async fn a_worktree_is_derived_from_a_registered_repository() {
     .unwrap();
     assert!(!root.exists());
     assert!(repo.path().join("README.md").is_file());
+    daemon.stop().await;
+}
+
+/// The folder browser's listing: subfolders by name, dotfolders only on
+/// request, `~` for the home directory, and a typed status for a bad path.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn host_directories_are_listed_for_the_folder_browser() {
+    let daemon = start_mock_gateway("unused").await;
+    let api = Api {
+        http: reqwest::Client::new(),
+        base: format!("http://{}", daemon.addr),
+        auth: format!("Bearer {}", daemon.token),
+    };
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("zeta")).unwrap();
+    std::fs::create_dir(dir.path().join("alpha")).unwrap();
+    std::fs::create_dir(dir.path().join(".hidden")).unwrap();
+    std::fs::write(dir.path().join("notes.txt"), "a file, not listed").unwrap();
+    let shown = dir.path().canonicalize().unwrap().display().to_string();
+
+    let base = "/acp/host-directories";
+    let listed = api
+        .request(
+            reqwest::Method::GET,
+            format!("{base}?path={}", dir.path().display()),
+        )
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let names: Vec<&str> = listed["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        ["alpha", "zeta"],
+        "folders only, by name, no dotfolders"
+    );
+    assert_eq!(
+        listed["path"], shown,
+        "the path comes back with symlinks resolved"
+    );
+    assert_eq!(
+        listed["parent"],
+        dir.path().parent().unwrap().display().to_string()
+    );
+    assert_eq!(listed["truncated"], false);
+    let home = std::env::var("HOME").unwrap();
+    assert_eq!(
+        listed["home"],
+        std::path::Path::new(&home)
+            .canonicalize()
+            .unwrap()
+            .display()
+            .to_string()
+    );
+
+    let with_hidden = api
+        .request(
+            reqwest::Method::GET,
+            format!("{base}?path={}&hidden=true", dir.path().display()),
+        )
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(with_hidden["entries"].as_array().unwrap().len(), 3);
+
+    let (status, _) = api
+        .status(
+            reqwest::Method::GET,
+            &format!("{base}?path={}", dir.path().join("missing").display()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
     daemon.stop().await;
 }

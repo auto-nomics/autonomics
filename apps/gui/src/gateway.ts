@@ -325,6 +325,27 @@ function parseSseEvent(raw: string): {
   }
 }
 
+/** A request that carries or returns bytes rather than JSON: the body goes
+ *  out as given and the response comes back unread. Like `gatewayRequest`,
+ *  it relies on the gateway session cookie, so the token never reaches a page. */
+export async function gatewayBinaryRequest(
+  method: string, path: string, body?: BodyInit, signal?: AbortSignal,
+): Promise<Response> {
+  signal?.throwIfAborted();
+  // A body this call did not build itself (a `File`) must not be re-labelled.
+  const headers: Record<string, string> = {};
+  if (typeof body === "string") headers["Content-Type"] = "text/plain; charset=utf-8";
+  const response = await fetch(webApiPath(path), {
+    method, credentials: "same-origin", cache: "no-store", headers, body, signal,
+  });
+  if (!response.ok) {
+    let message = `${response.status} ${response.statusText}`;
+    try { message = (await response.json())?.error ?? message; } catch { /* not JSON */ }
+    throw new GatewayHttpError(response.status, message);
+  }
+  return response;
+}
+
 export async function pickUploadFiles(): Promise<Array<File | string>> {
   if (!isTauri) {
     return new Promise<File[]>((resolve) => {

@@ -680,8 +680,31 @@ pub struct SessionSummary {
     /// Present on a forked chat: the source and where its inherited history ends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forked_from: Option<SessionForkedFrom>,
+    /// This chat was switched from another harness: what it still owes that switch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handoff: Option<HarnessHandoff>,
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+/// State of an in-chat harness switch. The chat keeps its transcript; the
+/// incoming harness starts a fresh native session and is handed the prior
+/// conversation as budgeted context on its first ordinary prompt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct HarnessHandoff {
+    pub from_harness_id: String,
+    pub from_harness_name: String,
+    /// Native session the original harness owned. Kept so switching back
+    /// before sending resumes it instead of handing context over again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_session_id: Option<String>,
+    pub switched_at: i64,
+    /// Seq of the `harness_switched` divider event of this switch; the handed
+    /// context covers the transcript before it.
+    pub switch_seq: i64,
+    /// The next ordinary prompt carries the prior conversation as context.
+    pub context_pending: bool,
 }
 
 /// One persisted timeline record for an ACP session.
@@ -833,6 +856,14 @@ pub struct ForkSessionRequest {
     /// Title of the fork; defaults to the source chat's title.
     #[serde(default)]
     pub title: Option<String>,
+}
+
+/// Switch a chat to another harness, handing its conversation over.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct HandoffRequest {
+    /// Harness (id, name, or unique preset) the chat continues on.
+    pub harness_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

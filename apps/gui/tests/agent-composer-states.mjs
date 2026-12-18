@@ -111,7 +111,7 @@ try {
   const ring = page.locator('[data-status-ring]');
   await ring.waitFor({ state: 'visible' });
   const form = page.locator('form').filter({ has: composer });
-  const hint = 'Ctrl+Enter 发送 · Ctrl+R 搜索 prompt 历史';
+  const hint = 'Ctrl+Enter 发送';
   assert.equal(await composer.getAttribute('placeholder'), `输入消息… ${hint}`);
   assert.equal(await form.getByText(hint, { exact: true }).count(), 0);
   const assertStatusColor = async (color) => {

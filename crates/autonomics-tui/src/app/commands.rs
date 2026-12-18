@@ -1,6 +1,5 @@
 //! Command palette dispatch and shortcut actions.
 
-use super::history::compute_search_matches;
 use super::*;
 use i18n::t;
 
@@ -86,21 +85,6 @@ impl App {
                     let ts = self.state.active_tab_state_mut();
                     ts.scroll_offset = 0;
                     ts.auto_scroll = false;
-                }
-            }
-            CommandAction::HistorySearch => {
-                // Trigger the same flow as Ctrl+R: only meaningful in the
-                // Agent tab when there is history and the agent is idle.
-                let is_agent_tab = true;
-                let ts = self.state.active_tab_state_mut();
-                let can = is_agent_tab && !ts.status.is_active() && !ts.input_history.is_empty();
-                if can {
-                    ts.input_mode = InputMode::Input;
-                    ts.in_history_search = true;
-                    ts.history_search_query.clear();
-                    ts.history_search_draft = Some(ts.input.value());
-                    ts.history_search_matches.clear();
-                    ts.history_search_selected = 0;
                 }
             }
             CommandAction::ReloadConfig => {

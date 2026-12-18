@@ -104,7 +104,6 @@ export function AgentSidebar({
           inspectorOpen={view === "overview"}
           onToggleDisplay={(key) => void runtime.toggleDisplay(key)}
           onOpenCopy={() => openAgentDialog("copy")}
-          onOpenHistory={() => openAgentDialog("history")}
           onRefreshHistory={runtime.refreshHistory}
         />
       </div>

@@ -185,6 +185,7 @@ try {
 
   // Open the running ACP session from the sidebar.
   await page.locator('nav').first().getByRole('button', { name: '外部 ACP', exact: true }).click();
+  await page.locator('[data-acp-sidebar-tab="list"]').click();
   await page.getByText('Queue Check').first().click();
 
   const sessionPane = page.locator('[data-acp-session="sess-queue"]');

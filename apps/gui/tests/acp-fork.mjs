@@ -170,6 +170,8 @@ try {
 
   const rail = page.locator('nav').first();
   await rail.getByRole('button', { name: 'External ACP', exact: true }).click();
+  // The Workspaces tab opens first; the sessions are in their own tab.
+  await page.locator('[data-acp-sidebar-tab="list"]').click();
   await page.getByRole('listitem', { name: /Alpha/ }).first().click();
 
   const parentPane = page.locator('[data-acp-session="s1"]');

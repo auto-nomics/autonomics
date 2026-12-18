@@ -35,6 +35,7 @@ async fn bib_get_article_resolves_citekey_and_echoes_it() {
     let (db, key) = seeded_db().await;
     let tool = BibGetArticleTool {
         bib: std::sync::Arc::new(db),
+        storage: None,
     };
 
     let out = tool
@@ -59,6 +60,7 @@ async fn bib_get_article_reports_misses_for_unknown_citekeys() {
     let (db, _) = seeded_db().await;
     let tool = BibGetArticleTool {
         bib: std::sync::Arc::new(db),
+        storage: None,
     };
 
     let out = tool

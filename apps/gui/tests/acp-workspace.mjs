@@ -416,10 +416,12 @@ try {
   assert.equal(await page.getByRole('button', { name: /Add DeepSeek ACP/i }).count(), 0);
   assert.equal(await page.getByRole('button', { name: /Add Claude Code ACP/i }).count(), 0);
 
-  // 2. External ACP sidebar -> Configure ACP harnesses routes into the same unified Settings -> ACP section.
+  // 2. External ACP sidebar header -> Manage harnesses routes into the same unified Settings -> ACP section.
+  //    The sidebar has no harnesses tab of its own.
   await rail.getByRole('button', { name: 'External ACP', exact: true }).click();
-  await page.locator('[data-acp-sidebar-tab="harnesses"]').click();
-  await page.getByRole('button', { name: 'Configure ACP harnesses' }).click();
+  await page.locator('[data-acp-sidebar-tab="harnesses"]').waitFor({ state: 'detached' });
+  // The header gear is the one that carries a title as well as an aria-label.
+  await page.locator('button[aria-label="Manage harnesses"][title="Manage harnesses"]').click();
   const acpBlock = page.locator('[data-settings-block="acp"]');
   await acpBlock.getByRole('heading', { name: 'ACP Harnesses' }).waitFor();
   await acpBlock.getByRole('heading', { name: 'Installed' }).waitFor();
@@ -488,28 +490,13 @@ try {
   // Open the session's own collapsible sidebar, then switch to Session settings to mount AcpInspector.
   await sessionView.getByRole('button', { name: 'Toggle side bar' }).click();
   const visibleSidebar = page.locator('aside[data-container-sidebar]:visible').first();
-  // Configured harnesses live on their own sidebar tab, not under the session list.
-  const harnessRows = visibleSidebar.locator('#acp-sidebar-harnesses [role="list"][aria-label="Configured harnesses"] [role="listitem"]');
+  // The sidebar only lists sessions; harnesses are launched from the "+" picker.
   assert.equal(
-    await visibleSidebar.locator('#acp-sidebar-list [role="list"][aria-label="Configured harnesses"]').count(),
+    await visibleSidebar.locator('[role="list"][aria-label="Configured harnesses"]').count(),
     0,
-    'harness list is not rendered in the sessions tab',
+    'no harness list in the sidebar',
   );
-  await visibleSidebar.locator('[data-acp-sidebar-tab="harnesses"]').click();
-  await harnessRows.first().waitFor();
-  const harnessNames = await harnessRows.allTextContents();
-  assert.ok(harnessNames.some((name) => name.includes('Claude Code')), 'Claude Code harness listed');
-  assert.ok(harnessNames.length >= 2, 'all configured harnesses listed');
-  // An enabled harness row starts a session with that harness preselected.
-  await harnessRows.filter({ hasText: 'Claude Code' }).click();
-  const launchHarness = page.locator('[role="dialog"] [role="radio"][aria-checked="true"]').first();
-  await launchHarness.waitFor();
-  assert.ok(
-    (await launchHarness.textContent()).includes('Claude Code'),
-    'new-session dialog preselects the clicked harness',
-  );
-  await page.locator('[role="dialog"]').getByRole('button', { name: 'Cancel', exact: true }).click();
-  await page.locator('[role="dialog"]').waitFor({ state: 'detached' });
+  assert.equal(await visibleSidebar.locator('[data-acp-sidebar-tab="harnesses"]').count(), 0);
   await visibleSidebar.getByRole('tab', { name: 'Session settings' }).click();
   const inspector = visibleSidebar.locator('#acp-sidebar-overview');
   await inspector.getByText('0 / 1 completed').waitFor();

@@ -80,7 +80,7 @@ pub use extraction::{
     run_attachment_extraction, run_attachment_extraction_parts, run_extraction,
     run_extraction_parts, spawn_attachment_extraction, spawn_extraction, sweep_pending,
 };
-pub use fulltext::{FullTextPage, PendingAttachmentExtraction, PendingExtraction};
+pub use fulltext::{FullTextFileRef, FullTextPage, PendingAttachmentExtraction, PendingExtraction};
 pub use http_options::BibHttpOptions;
 pub use hybrid_search::topic_expression as topic_search_expression;
 pub use library_tools::{

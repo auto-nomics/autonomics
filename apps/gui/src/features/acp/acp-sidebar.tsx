@@ -1,31 +1,22 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  Bot,
-  GitFork,
   List,
-  Plus,
-  Radar,
+  FolderOpen,
+  FolderPlus,
+  FolderTree,
   RefreshCw,
   Settings2,
   ShieldAlert,
   SlidersHorizontal,
 } from "lucide-react";
-import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
+import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useActiveEditorContext } from "@/app/workbench/active-editor-context";
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuSeparator,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu";
 import { useContainerSidebar } from "@/components/ui/container-sidebar";
 import { cn } from "@/lib/utils";
-import { deleteAcpSession, discoverAcpHarnesses, stopAcpSession } from "./acp-api";
+import { deleteAcpSession, stopAcpSession } from "./acp-api";
 import {
   closeAcpSessionTab,
   ensureAcpLoaded,
@@ -34,17 +25,19 @@ import {
   refreshAcpOverview,
   useAcpState,
 } from "./acp-store";
-import { AgentStatusIcon, leafName } from "@/features/agent";
-import { AcpAgentIcon, resolveHarnessIconProps } from "./acp-agent-icon";
 import { AcpInspector, reportAcpError, reportAcpSessionError } from "./acp-inspector";
-import { acpAgentStatus } from "./acp-transcript";
+import { AcpSessionRow, AcpWorkspaceTree } from "./acp-workspace-tree";
+import type { AcpWorkspace } from "./acp-types";
+import { NewAcpWorktreeDialog, NewAcpWorkspaceDialog } from "./acp-workspace-dialogs";
+import { AcpHarnessPicker } from "./acp-harness-picker";
+import { ensureAcpWorkspacesLoaded, refreshAcpWorkspaces, useAcpWorkspaces } from "./acp-workspace-store";
 
 
-type SidebarView = "list" | "harnesses" | "overview";
+type SidebarView = "list" | "workspaces" | "overview";
 
 const SIDEBAR_TABS = [
+  { id: "workspaces", labelKey: "sidebar.tabs.workspaces", icon: FolderTree },
   { id: "list", labelKey: "sidebar.tabs.list", icon: List },
-  { id: "harnesses", labelKey: "sidebar.tabs.harnesses", icon: Bot },
   { id: "overview", labelKey: "sidebar.tabs.overview", icon: SlidersHorizontal },
 ] as const;
 
@@ -57,12 +50,15 @@ export function AcpSidebar(props: { headerEnd?: ReactNode; sessionId?: string | 
   const acp = useAcpState();
   const { editor } = useActiveEditorContext();
   const { closeIfDrawer } = useContainerSidebar();
-  const [view, setView] = useState<SidebarView>("list");
+  const [view, setView] = useState<SidebarView>("workspaces");
   const [newOpen, setNewOpen] = useState(false);
-  // Harness preselected for the next new-session dialog; cleared for the generic "+" flow.
-  const [newHarnessId, setNewHarnessId] = useState<string | undefined>(undefined);
   const [creatingHarnessId, setCreatingHarnessId] = useState<string | null>(null);
-  const [scanning, setScanning] = useState(false);
+  const [inspectedWorkspaceId, setInspectedWorkspaceId] = useState<string | null>(null);
+  const [toggled, setToggled] = useState<Record<string, boolean | undefined>>({});
+  const [newWorkspaceKind, setNewWorkspaceKind] = useState<"managed" | "local" | null>(null);
+  const [worktreeParent, setWorktreeParent] = useState<AcpWorkspace | null>(null);
+  const [newWorkspaceId, setNewWorkspaceId] = useState<string | undefined>(undefined);
+  const workspaceState = useAcpWorkspaces();
   const inspectedSessionId =
     props.sessionId !== undefined
       ? props.sessionId
@@ -72,30 +68,33 @@ export function AcpSidebar(props: { headerEnd?: ReactNode; sessionId?: string | 
 
   useEffect(() => {
     ensureAcpLoaded();
+    void ensureAcpWorkspacesLoaded();
   }, []);
 
-  const handleScanLocal = async () => {
-    if (scanning) return;
-    setScanning(true);
-    try {
-      const result = await discoverAcpHarnesses();
-      await refreshAcpOverview();
-      if (result.added.length > 0) {
-        toast.success(
-          t("harnesses.discoveredToast", {
-            scanned: result.scanned,
-            added: result.added.length,
-            skipped: result.skipped_existing.length,
-          }),
-        );
-      } else {
-        toast.message(t("harnesses.discoveredNone", { scanned: result.scanned }));
-      }
-    } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setScanning(false);
+  const activeSessionId = editor?.kind === "acp-session" ? String(editor.params.sessionId ?? "") : null;
+  // The workspace tab hangs each workspace's sessions under it.
+  const groups = useMemo(
+    () =>
+      (workspaceState.workspaces ?? []).map((workspace) => ({
+        workspace,
+        sessions: acp.sessions.filter((session) => session.workspace_id === workspace.id),
+      })),
+    [workspaceState.workspaces, acp.sessions],
+  );
+
+  // A one-click session runs where the user is: the active session's workspace, else the harness default.
+  const activeWorkspace = useMemo(() => {
+    const session = acp.sessions.find((item) => item.id === activeSessionId);
+    if (session?.workspace_id) {
+      const bound = (workspaceState.workspaces ?? []).find((item) => item.id === session.workspace_id);
+      if (bound) return bound;
     }
+    return undefined;
+  }, [acp.sessions, activeSessionId, workspaceState.workspaces]);
+
+  const openCustomDialog = (workspaceId?: string) => {
+    setNewWorkspaceId(workspaceId);
+    setNewOpen(true);
   };
 
   const totalPending = acp.sessions.reduce(
@@ -109,7 +108,7 @@ export function AcpSidebar(props: { headerEnd?: ReactNode; sessionId?: string | 
       aria-label={t("sidebar.title")}
       className="flex min-h-0 flex-1 flex-col"
     >
-      {/* Same tab strip as the agent sidebar: session list / session inspector. */}
+      {/* Same tab strip as the agent sidebar: workspace tree / session list / inspector. */}
       <div className="flex h-9 shrink-0 items-center gap-0.5 border-b px-2">
         <div role="tablist" aria-label={t("sidebar.tabsAria")} className="flex items-center gap-0.5">
           {SIDEBAR_TABS.map(tab => {
@@ -157,15 +156,17 @@ export function AcpSidebar(props: { headerEnd?: ReactNode; sessionId?: string | 
         >
           <Settings2 className="size-4" />
         </Button>
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label={t("sidebar.newSession")}
-          title={t("sidebar.newSession")}
-          onClick={() => { setNewHarnessId(undefined); setNewOpen(true); }}
-        >
-          <Plus className="size-4" />
-        </Button>
+        <AcpHarnessPicker
+          harnesses={acp.harnesses}
+          workspace={activeWorkspace}
+          creatingHarnessId={creatingHarnessId}
+          onCreatingChange={setCreatingHarnessId}
+          onLaunched={closeIfDrawer}
+          onCustom={() => openCustomDialog(activeWorkspace?.id)}
+          label={t("sidebar.newSession")}
+          iconClassName="size-4"
+          className="size-8 [&_svg]:size-4"
+        />
         <Button
           size="icon-sm"
           variant="ghost"
@@ -216,58 +217,23 @@ export function AcpSidebar(props: { headerEnd?: ReactNode; sessionId?: string | 
               ) : (
                 // Same row shape and context menu as the agent list.
                 <div role="list" aria-label={t("sidebar.sessionsSection")}>
-                  {acp.sessions.map(session => {
-                    const harnessIcon = resolveHarnessIconProps(session, acp.harnesses);
-                    return (
-                    <ContextMenu key={session.id}>
-                      <ContextMenuTrigger render={
-                        <button
-                          type="button"
-                          role="listitem"
-                          aria-label={t("sidebar.openSession", { title: session.title, status: t(`status.${session.status}`) })}
-                          aria-current={editor?.kind === "acp-session" && String(editor.params.sessionId ?? "") === session.id ? "true" : undefined}
-                          className={cn("flex w-full items-start gap-2 rounded-sm px-2 py-2 md:py-1.5 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground", editor?.kind === "acp-session" && String(editor.params.sessionId ?? "") === session.id && "bg-accent text-foreground")}
-                          onClick={() => {
-                            openAcpSessionTab(session.id, session.title);
-                            closeIfDrawer();
-                          }}
-                        >
-                          <span className="mt-0.5 shrink-0">
-                            <AgentStatusIcon status={acpAgentStatus(session.status)} />
-                          </span>
-                          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                            <span className="flex min-w-0 items-center gap-1.5">
-                              <AcpAgentIcon {...harnessIcon} variant="inline" size={13} />
-                              {session.forked_from && (
-                                <GitFork aria-hidden className="size-3 shrink-0 text-muted-foreground" />
-                              )}
-                              <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground/90 md:text-xs md:text-inherit">{session.title}</span>
-                              {session.pending_permissions_count > 0 && (
-                                <Badge variant="destructive" className="h-4 shrink-0 px-1 text-[10px]">
-                                  {session.pending_permissions_count}
-                                </Badge>
-                              )}
-                            </span>
-                            <span className="flex min-w-0 items-center gap-1 text-[11px] md:text-[10px] tabular-nums text-muted-foreground/80">
-                              <span className="truncate">{session.harness_name}</span>
-                              <span aria-hidden>·</span>
-                              <span className="truncate">{leafName(session.cwd) || session.cwd}</span>
-                            </span>
-                          </span>
-                        </button>
-                      } />
-                      <ContextMenuContent>
-                        <ContextMenuItem disabled={!session.live} onClick={() => void stopAcpSession(session.id).then(() => refreshAcpOverview()).catch((cause) => reportAcpSessionError(session.id, cause))}>
-                          {t("sidebar.stopProcess")}
-                        </ContextMenuItem>
-                        <ContextMenuSeparator />
-                        <ContextMenuItem variant="destructive" onClick={() => void deleteAcpSession(session.id).then(() => { closeAcpSessionTab(session.id); return refreshAcpOverview(); }).catch(reportAcpError)}>
-                          {t("sidebar.deleteSession")}
-                        </ContextMenuItem>
-                      </ContextMenuContent>
-                    </ContextMenu>
-                    );
-                  })}
+                  {acp.sessions.map(session => (
+                  <AcpSessionRow
+                    session={session}
+                    active={activeSessionId === session.id}
+                    harnesses={acp.harnesses}
+                    onOpen={(target) => {
+                    openAcpSessionTab(target.id, target.title);
+                    closeIfDrawer();
+                    }}
+                    onStop={(target) =>
+                    void stopAcpSession(target.id).then(() => refreshAcpOverview()).catch((cause) => reportAcpSessionError(target.id, cause))
+                    }
+                    onDelete={(target) =>
+                    void deleteAcpSession(target.id).then(() => { closeAcpSessionTab(target.id); return refreshAcpOverview(); }).catch(reportAcpError)
+                    }
+                  />
+                  ))}
                 </div>
               )}
             </div>
@@ -275,102 +241,117 @@ export function AcpSidebar(props: { headerEnd?: ReactNode; sessionId?: string | 
         </ScrollArea>
       </div>
 
-      {/* Configured harnesses get their own tab so the session list stays short. */}
+      {/* Workspaces have their own tab: the sessions of each hang under it. */}
       <div
-        id="acp-sidebar-harnesses"
+        id="acp-sidebar-workspaces"
         role="tabpanel"
-        aria-label={t("sidebar.tabs.harnesses")}
-        hidden={view !== "harnesses"}
-        className={cn("min-h-0 flex-1 flex-col", view === "harnesses" ? "flex" : "hidden")}
+        aria-label={t("sidebar.tabs.workspaces")}
+        hidden={view !== "workspaces"}
+        className={cn("min-h-0 flex-1 flex-col", view === "workspaces" ? "flex" : "hidden")}
       >
         <ScrollArea className="min-h-0 flex-1">
-            <div className="flex flex-col gap-3 p-2">
-            <div>
-              <div className="mb-1 flex items-center justify-between px-1">
-                <span className="text-[11px] font-medium text-muted-foreground uppercase">
-                  {t("sidebar.harnessesSection")} ({acp.harnesses.length})
-                </span>
-              </div>
-              {acp.harnesses.length === 0 ? (
-                <div className="rounded-lg border border-dashed p-3 text-xs">
-                  <p className="font-medium">{t("sidebar.noHarnessesTitle")}</p>
-                  <p className="mt-1 text-muted-foreground">{t("sidebar.noHarnessesDesc")}</p>
-                  <div className="mt-2.5 flex flex-col gap-1.5">
-                    <Button size="sm" className="w-full" disabled={scanning} onClick={() => void handleScanLocal()}>
-                      <Radar className={cn("size-3.5", scanning && "animate-spin")} />
-                      {scanning ? t("sidebar.scanning") : t("sidebar.scanLocal")}
-                    </Button>
-                    <Button size="sm" variant="outline" className="w-full" onClick={openAcpHarnessesTab}>
-                      <SlidersHorizontal className="size-3.5" />
-                      {t("sidebar.configureHarness")}
-                    </Button>
-                  </div>
-                </div>
-              ) : (
-                <div role="list" aria-label={t("sidebar.harnessesSection")}>
-                  {acp.harnesses.map(harness => {
-                    // Enabled harness: primary click starts a session with its defaults.
-                    // Disabled harness: it cannot start one, so the click goes to its config.
-                    const label = harness.enabled
-                      ? t("sidebar.newSessionWith", { name: harness.name })
-                      : t("sidebar.configureHarness");
-                    const item = (
-                      <button
-                        key={harness.id}
-                        type="button"
-                        role="listitem"
-                        aria-label={label}
-                        title={label}
-                        disabled={creatingHarnessId === harness.id}
-                        onClick={() => {
-                          if (!harness.enabled) {
-                            openAcpHarnessesTab();
-                            closeIfDrawer();
-                            return;
-                          }
-                          setNewHarnessId(harness.id);
-                          setNewOpen(true);
-                        }}
-                        className={cn(
-                          "flex w-full items-center gap-2 rounded-sm px-2 py-2 md:py-1.5 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground",
-                          !harness.enabled && "opacity-60",
-                          creatingHarnessId === harness.id && "pointer-events-none opacity-60",
-                        )}
-                      >
-                        <AcpAgentIcon
-                          preset={harness.preset}
-                          name={harness.name}
-                          variant="inline"
-                          size={14}
-                          dimmed={!harness.enabled}
-                          custom={!harness.preset}
-                        />
-                        <span className="min-w-0 flex-1 truncate">{harness.name}</span>
-                        {!harness.enabled && (
-                          <Badge variant="outline" className="text-[10px]">{t("sidebar.disabled")}</Badge>
-                        )}
-                      </button>
-                    );
-                    // Config stays reachable from the row's context menu.
-                    return (
-                      <ContextMenu key={harness.id}>
-                        <ContextMenuTrigger render={item} />
-                        <ContextMenuContent>
-                          {harness.enabled && (
-                            <ContextMenuItem onClick={() => { setNewHarnessId(harness.id); setNewOpen(true); }}>
-                              {t("sidebar.newSession")}
-                            </ContextMenuItem>
-                          )}
-                          {harness.enabled && <ContextMenuSeparator />}
-                          <ContextMenuItem onClick={openAcpHarnessesTab}>{t("sidebar.configureHarness")}</ContextMenuItem>
-                        </ContextMenuContent>
-                      </ContextMenu>
-                    );
-                  })}
-                </div>
+          <div className="flex flex-col gap-3 p-2">
+            {acp.error && (
+              <p className="rounded-md border border-destructive/40 bg-destructive/10 p-2 text-xs text-destructive">
+                {acp.error}
+              </p>
+            )}
+
+            <AcpWorkspaceTree
+              groups={groups}
+              toggled={toggled}
+              onToggle={(id) => setToggled((current) => ({ ...current, [id]: !current[id] }))}
+              onInspect={(id) => {
+                setInspectedWorkspaceId(id);
+                setView("overview");
+              }}
+              inspectedWorkspaceId={inspectedSessionId ? null : inspectedWorkspaceId}
+              activeSessionId={activeSessionId}
+              harnesses={acp.harnesses}
+              renderSession={(session) => (
+                                <AcpSessionRow
+                                  session={session}
+                                  nested
+                                  active={activeSessionId === session.id}
+                                  harnesses={acp.harnesses}
+                                  onOpen={(target) => {
+                                  openAcpSessionTab(target.id, target.title);
+                                  closeIfDrawer();
+                                  }}
+                                  onStop={(target) =>
+                                  void stopAcpSession(target.id).then(() => refreshAcpOverview()).catch((cause) => reportAcpSessionError(target.id, cause))
+                                  }
+                                  onDelete={(target) =>
+                                  void deleteAcpSession(target.id).then(() => { closeAcpSessionTab(target.id); return refreshAcpOverview(); }).catch(reportAcpError)
+                                  }
+                                />
               )}
-            </div>
-            </div>
+              renderNewSessionPicker={(workspace) => (
+                <AcpHarnessPicker
+                  harnesses={acp.harnesses}
+                  workspace={workspace}
+                  creatingHarnessId={creatingHarnessId}
+                  onCreatingChange={setCreatingHarnessId}
+                  onLaunched={closeIfDrawer}
+                  onCustom={() => openCustomDialog(workspace.id)}
+                  label={t("workspace.newSession")}
+                  className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100"
+                />
+              )}
+              onNewWorktree={setWorktreeParent}
+              actions={
+                <>
+                  {[
+                    {
+                      testId: "acp-new-managed-workspace",
+                      labelKey: "sidebar.newWorkspace",
+                      titleKey: "workspace.newManaged",
+                      descriptionKey: "workspace.newManagedDesc",
+                      Icon: FolderPlus,
+                      open: () => setNewWorkspaceKind("managed"),
+                    },
+                    {
+                      testId: "acp-register-local-workspace",
+                      labelKey: "sidebar.openLocalFolder",
+                      titleKey: "workspace.registerLocal",
+                      descriptionKey: "workspace.registerLocalDesc",
+                      Icon: FolderOpen,
+                      open: () => setNewWorkspaceKind("local"),
+                    },
+                  ].map((action) => (
+                    // Hovering lights the icon up and says what the action does.
+                    <HoverCard key={action.testId}>
+                      <HoverCardTrigger
+                        render={
+                          <Button
+                            size="icon-xs"
+                            variant="ghost"
+                            className="text-muted-foreground transition-colors hover:bg-accent hover:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground"
+                            aria-label={t(action.labelKey)}
+                            data-testid={action.testId}
+                            onClick={action.open}
+                          >
+                            <action.Icon className="size-3.5" />
+                          </Button>
+                        }
+                      />
+                      <HoverCardContent side="bottom" align="start" className="w-60 space-y-1 p-2.5 text-xs" data-testid={`${action.testId}-hint`}>
+                        <div className="font-medium">{t(action.titleKey)}</div>
+                        <p className="text-muted-foreground">{t(action.descriptionKey)}</p>
+                      </HoverCardContent>
+                    </HoverCard>
+                  ))}
+                </>
+              }
+            />
+
+            {groups.length === 0 && (
+              <div className="rounded-lg border border-dashed p-3 text-xs">
+                <p className="font-medium">{t("sidebar.noWorkspacesTitle")}</p>
+                <p className="mt-1 text-muted-foreground">{t("sidebar.noWorkspacesDesc")}</p>
+              </div>
+            )}
+          </div>
         </ScrollArea>
       </div>
 
@@ -381,17 +362,46 @@ export function AcpSidebar(props: { headerEnd?: ReactNode; sessionId?: string | 
         hidden={view !== "overview"}
         className={cn("min-h-0 flex-1 flex-col overflow-hidden", view === "overview" ? "flex" : "hidden")}
       >
-        <AcpInspector sessionId={inspectedSessionId} />
+        <AcpInspector
+          sessionId={inspectedSessionId}
+          workspaceId={inspectedSessionId ? null : inspectedWorkspaceId}
+          onNewSession={openCustomDialog}
+          onNewWorktree={(workspaceId) => setWorktreeParent((workspaceState.workspaces ?? []).find((item) => item.id === workspaceId) ?? null)}
+        />
       </div>
 
       <NewAcpSessionDialog
         open={newOpen}
         onOpenChange={(open) => {
           setNewOpen(open);
-          if (!open) setCreatingHarnessId(null);
+          if (!open) {
+            setCreatingHarnessId(null);
+            setNewWorkspaceId(undefined);
+          }
         }}
-        initialHarnessId={newHarnessId}
+        initialWorkspaceId={newWorkspaceId}
         onCreatingChange={setCreatingHarnessId}
+      />
+      <NewAcpWorkspaceDialog
+        open={newWorkspaceKind !== null}
+        kind={newWorkspaceKind ?? "managed"}
+        onOpenChange={(open) => { if (!open) setNewWorkspaceKind(null); }}
+        onCreated={(workspace) => {
+          void refreshAcpWorkspaces().then(() => {
+            setInspectedWorkspaceId(workspace.id);
+            setView("overview");
+          });
+        }}
+      />
+      <NewAcpWorktreeDialog
+        open={worktreeParent !== null}
+        parent={worktreeParent}
+        onOpenChange={(open) => { if (!open) setWorktreeParent(null); }}
+        onCreated={(workspace) => {
+          void refreshAcpWorkspaces().then(() => {
+            setInspectedWorkspaceId(workspace.id);
+          });
+        }}
       />
     </div>
   );

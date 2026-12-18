@@ -67,12 +67,12 @@ use crate::skills::types::SkillDiscoveryResult;
 use crate::storage::{AcpStorage, StoredSessionRow, validate_harness_input};
 use crate::types::{
     AcpGatewayEvent, AgentCapabilitiesView, AgentInfo, AvailableCommand, ConfigOption,
-    CreateSessionRequest, DiscoverHarnessesResult, ForkSessionRequest, HarnessConfig, HarnessInput,
-    HarnessPreset, McpAccessMode, PendingPermission, PermissionDecision, PermissionMode, PlanEntry,
-    PresetAvailability, ProbeResult, PromptAttachment, QueuedPrompt, RegistryAgentEntry,
-    SessionDetail, SessionForkKind, SessionForkedFrom, SessionModelsState, SessionModesState,
-    SessionStatus, SessionSummary, StoredSessionEvent, ToolCallDigest, TurnOutcome, TurnProgress,
-    UpdateSessionRequest, UsageInfo,
+    CreateSessionRequest, DiscoverHarnessesResult, ForkSessionRequest, HandoffRequest,
+    HarnessConfig, HarnessHandoff, HarnessInput, HarnessPreset, McpAccessMode, PendingPermission,
+    PermissionDecision, PermissionMode, PlanEntry, PresetAvailability, ProbeResult,
+    PromptAttachment, QueuedPrompt, RegistryAgentEntry, SessionDetail, SessionForkKind,
+    SessionForkedFrom, SessionModelsState, SessionModesState, SessionStatus, SessionSummary,
+    StoredSessionEvent, ToolCallDigest, TurnOutcome, TurnProgress, UpdateSessionRequest, UsageInfo,
 };
 use crate::usage::AccountUsageMonitor;
 use crate::version::VersionCache;
@@ -820,6 +820,7 @@ impl AcpManager {
             forked_from_event_seq: None,
             fork_kind: None,
             fork_context_pending: false,
+            handoff: None,
             created_at: now,
             updated_at: now,
         };
@@ -994,6 +995,7 @@ impl AcpManager {
             forked_from_event_seq: Some(boundary.through_seq),
             fork_kind: Some(kind),
             fork_context_pending: kind == SessionForkKind::Portable,
+            handoff: None,
             created_at: now,
             updated_at: now,
         };
@@ -1057,6 +1059,130 @@ impl AcpManager {
                 None
             }
         }
+    }
+
+    /// Switch a chat to another harness, handing its conversation over.
+    ///
+    /// The chat keeps its transcript. The outgoing harness's process is
+    /// stopped and its native session remembered; the incoming harness starts
+    /// a fresh one, and the first ordinary prompt carries the prior
+    /// conversation as budgeted context, once. A chat with no messages yet
+    /// switches silently. Switching back before sending resumes the original
+    /// native session instead of handing the context over again.
+    pub async fn handoff_session(
+        self: &Arc<Self>,
+        session_id: &str,
+        req: HandoffRequest,
+    ) -> Result<SessionDetail> {
+        let row = self
+            .storage
+            .get_session(session_id)
+            .await?
+            .ok_or_else(|| AcpError::NotFound(format!("session `{session_id}` not found")))?;
+        let target = self.find_harness(&req.harness_id).await?;
+        if !target.enabled {
+            return Err(AcpError::InvalidConfig(format!(
+                "harness `{}` is disabled",
+                target.name
+            )));
+        }
+        if target.id == row.harness_id {
+            return Err(AcpError::InvalidConfig(format!(
+                "this chat already runs on {}",
+                target.name
+            )));
+        }
+        self.ensure_handoff_idle(session_id).await?;
+        // An earlier switch nobody has answered yet still holds the original
+        // harness's native session; a further switch carries it forward.
+        let (origin_id, origin_name, origin_external) =
+            match untouched_handoff(&row, &self.storage.list_events(session_id).await?) {
+                Some(prior) => (
+                    prior.from_harness_id.clone(),
+                    prior.from_harness_name.clone(),
+                    prior.external_session_id.clone(),
+                ),
+                None => (
+                    row.harness_id.clone(),
+                    row.harness_name.clone(),
+                    row.external_session_id.clone(),
+                ),
+            };
+        let restore = origin_id == target.id && row.handoff.is_some();
+        self.stop_session_internal(session_id, false).await?;
+        // A prompt may have slipped in while the old process shut down.
+        self.ensure_handoff_idle(session_id).await?;
+        let events = self.storage.list_events(session_id).await?;
+        let divider = if events.iter().any(|event| event.kind == "user_prompt") {
+            let event = self
+                .storage
+                .append_event(
+                    session_id,
+                    None,
+                    "harness_switched",
+                    &json!({
+                        "from_harness_id": row.harness_id,
+                        "from_harness_name": row.harness_name,
+                        "to_harness_id": target.id,
+                        "to_harness_name": target.name,
+                        "restored": restore,
+                    }),
+                )
+                .await?;
+            self.emit(AcpGatewayEvent::SessionEvent {
+                session_id: session_id.to_string(),
+                event: event.clone(),
+            });
+            Some(event.seq)
+        } else {
+            None
+        };
+        let handoff = match divider {
+            Some(switch_seq) if !restore => Some(HarnessHandoff {
+                from_harness_id: origin_id,
+                from_harness_name: origin_name,
+                external_session_id: origin_external.clone(),
+                switched_at: now_ms(),
+                switch_seq,
+                context_pending: true,
+            }),
+            _ => None,
+        };
+        self.storage
+            .switch_session_harness(
+                session_id,
+                &target,
+                origin_external.as_deref().filter(|_| restore),
+                handoff.as_ref(),
+            )
+            .await?;
+        self.emit_session_summary(session_id).await;
+        self.get_session(session_id).await
+    }
+
+    /// Refuse a harness switch while the chat owes a turn, a queued prompt,
+    /// or is still starting: any of those would send work to the wrong harness.
+    async fn ensure_handoff_idle(&self, session_id: &str) -> Result<()> {
+        if self
+            .starting
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains_key(session_id)
+        {
+            return Err(AcpError::Busy(
+                "this chat is still starting; wait for it before switching harness".into(),
+            ));
+        }
+        let live = self.live.read().await.get(session_id).cloned();
+        if let Some(live) = live {
+            let st = live.state.lock().await;
+            if st.active_turn.is_some() || !st.queued_turns.is_empty() {
+                return Err(AcpError::Busy(
+                    "wait for the running turn to finish before switching harness".into(),
+                ));
+            }
+        }
+        Ok(())
     }
 
     pub async fn update_session(
@@ -1448,29 +1574,23 @@ impl AcpManager {
             return Ok((turn_id, true));
         }
 
-        // A portable fork starts a fresh harness session; its first prompt
-        // carries the copied transcript as background context.
+        // A portable fork or a harness switch starts a fresh native session;
+        // the first ordinary prompt carries the earlier transcript as
+        // background context. A compaction command is not that prompt.
         let row = self.storage.get_session(session_id).await?;
-        let fork_context = if row.as_ref().is_some_and(|row| row.fork_context_pending)
-            && self.storage.take_fork_context_pending(session_id).await?
-        {
-            let events = self.storage.list_events(session_id).await?;
-            let through = row
-                .as_ref()
-                .and_then(|row| row.forked_from_event_seq)
-                .unwrap_or(i64::MAX);
-            build_portable_fork_context(&events, through)
-        } else {
+        let carried = if is_compact {
             None
+        } else {
+            self.take_carried_context(session_id, row.as_ref()).await?
         };
-        if fork_context.is_some()
+        if let Some((pending, _)) = &carried
             && let Ok(ev) = self
                 .storage
                 .append_event(
                     session_id,
                     None,
                     "notice",
-                    &json!({ "message": "Earlier conversation handed over as context." }),
+                    &json!({ "message": pending.notice() }),
                 )
                 .await
         {
@@ -1480,8 +1600,13 @@ impl AcpManager {
             });
         }
         let base_wire = Self::prepare_wire_text(&live, &text).await;
-        let mut wire_text = match &fork_context {
-            Some(context) => format!("{context}\n\n{base_wire}"),
+        let mut wire_text = match &carried {
+            // Historical text may quote a slash command; it must not run.
+            Some((PendingContext::Harness { .. }, context)) => format!(
+                "{}\n\n{base_wire}",
+                escape_context_commands(live.harness_preset.as_deref(), context)
+            ),
+            Some((_, context)) => format!("{context}\n\n{base_wire}"),
             None => base_wire,
         };
         if let Some(note) = &resolved.note {
@@ -1509,11 +1634,8 @@ impl AcpManager {
                 st.compaction = None;
                 st.status = SessionStatus::Idle;
                 drop(st);
-                if fork_context.is_some() {
-                    let _ = self
-                        .storage
-                        .set_fork_context_pending(session_id, true)
-                        .await;
+                if let Some((pending, _)) = &carried {
+                    let _ = pending.restore(self, session_id).await;
                 }
                 return Err(err);
             }
@@ -1546,6 +1668,47 @@ impl AcpManager {
         });
 
         Ok((turn_id, false))
+    }
+
+    /// Claim the context a chat still owes and render it. Claiming is
+    /// one-shot: a later prompt never repeats it.
+    async fn take_carried_context(
+        &self,
+        session_id: &str,
+        row: Option<&StoredSessionRow>,
+    ) -> Result<Option<(PendingContext, String)>> {
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let pending = if row.fork_context_pending {
+            if !self.storage.take_fork_context_pending(session_id).await? {
+                return Ok(None);
+            }
+            PendingContext::Fork
+        } else if let Some(handoff) = row
+            .handoff
+            .as_ref()
+            .filter(|handoff| handoff.context_pending)
+        {
+            let before_seq = handoff.switch_seq;
+            self.storage
+                .set_handoff_context_pending(session_id, false)
+                .await?;
+            PendingContext::Harness { before_seq }
+        } else {
+            return Ok(None);
+        };
+        let events = self.storage.list_events(session_id).await?;
+        let text = match &pending {
+            PendingContext::Fork => {
+                let through = row.forked_from_event_seq.unwrap_or(i64::MAX);
+                build_portable_fork_context(&events, through)
+            }
+            PendingContext::Harness { before_seq } => {
+                crate::handoff::handoff_prompt_text(&events, *before_seq)
+            }
+        };
+        Ok(text.map(|text| (pending, text)))
     }
 
     async fn execute_turn(
@@ -4353,6 +4516,7 @@ impl AcpManager {
                     standing_instructions: row.standing_instructions,
                     tools_off: live.tools_off.clone(),
                     forked_from: forked_from.clone(),
+                    handoff: row.handoff,
                     created_at: row.created_at,
                     updated_at: row.updated_at,
                 }
@@ -4381,6 +4545,7 @@ impl AcpManager {
                 standing_instructions: row.standing_instructions,
                 tools_off: None,
                 forked_from,
+                handoff: row.handoff,
                 created_at: row.created_at,
                 updated_at: row.updated_at,
             },
@@ -4433,6 +4598,44 @@ impl Drop for StartingGuard {
             let _ = tx.send(Some(Err(AcpError::Process(
                 "ACP session startup aborted".into(),
             ))));
+        }
+    }
+}
+
+/// Context a chat owes its harness before the first ordinary prompt.
+enum PendingContext {
+    /// A portable fork hands over the copied transcript.
+    Fork,
+    /// A harness switch hands over the conversation before the divider.
+    Harness { before_seq: i64 },
+}
+
+impl PendingContext {
+    fn notice(&self) -> &'static str {
+        match self {
+            Self::Fork => "Earlier conversation handed over as context.",
+            Self::Harness { .. } => {
+                "Earlier conversation handed over from the previous harness as context."
+            }
+        }
+    }
+
+    /// Give the context back when the prompt that should have carried it
+    /// was not stored, so the next one carries it instead.
+    async fn restore(&self, manager: &AcpManager, session_id: &str) -> Result<()> {
+        match self {
+            Self::Fork => {
+                manager
+                    .storage
+                    .set_fork_context_pending(session_id, true)
+                    .await
+            }
+            Self::Harness { .. } => {
+                manager
+                    .storage
+                    .set_handoff_context_pending(session_id, true)
+                    .await
+            }
         }
     }
 }
@@ -4520,6 +4723,19 @@ fn fork_boundary(events: &[StoredSessionEvent], req: &ForkSessionRequest) -> Res
     Ok(ForkBoundary {
         through_seq,
         latest,
+    })
+}
+
+/// The switch a chat still owes a first prompt to, when no prompt has been
+/// sent since it. `None` once the incoming harness has answered anything.
+fn untouched_handoff<'a>(
+    row: &'a StoredSessionRow,
+    events: &[StoredSessionEvent],
+) -> Option<&'a HarnessHandoff> {
+    row.handoff.as_ref().filter(|handoff| {
+        !events
+            .iter()
+            .any(|event| event.seq > handoff.switch_seq && event.kind == "user_prompt")
     })
 }
 
@@ -6455,6 +6671,359 @@ done
         assert!(lines[3].contains("another question"));
 
         manager.stop_session(&child_id).await.unwrap();
+        manager.stop_session(&sid).await.unwrap();
+    }
+
+    /// A mock harness per `NAME`, logging every prompt it receives, whose
+    /// native session id names the harness it ran under.
+    fn handoff_harness_script(log: &std::path::Path) -> String {
+        format!(
+            r#"
+            IFS= read -r init_line
+            printf '%s\n' '{{"jsonrpc":"2.0","id":1,"result":{{"protocolVersion":1,"agentInfo":{{"name":"$NAME","version":"1.0"}},"agentCapabilities":{{"sessionCapabilities":{{"close":{{}},"resume":{{}}}}}},"authMethods":[]}}}}'
+            while IFS= read -r req; do
+                case "$req" in
+                    *'"method":"session/prompt"'*)
+                        printf '%s %s\n' "$NAME" "$req" >> "{log}"
+                        while [ -f "{log}.hold" ]; do sleep 0.05; done
+                        req_id=$(printf '%s' "$req" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+                        printf '%s\n' '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"native-'"$NAME"'","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"Answer"}}}}}}}}'
+                        printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"end_turn"}}}}\n' "$req_id"
+                        ;;
+                    *'"method":"session/close"'*)
+                        req_id=$(printf '%s' "$req" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+                        printf '{{"jsonrpc":"2.0","id":%s,"result":{{}}}}\n' "$req_id"
+                        exit 0
+                        ;;
+                    *'"method":"session/new"'*|*'"method":"session/resume"'*)
+                        req_id=$(printf '%s' "$req" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+                        printf '{{"jsonrpc":"2.0","id":%s,"result":{{"sessionId":"native-'"$NAME"'"}}}}\n' "$req_id"
+                        ;;
+                    *)
+                        req_id=$(printf '%s' "$req" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+                        [ -n "$req_id" ] && printf '{{"jsonrpc":"2.0","id":%s,"result":{{}}}}\n' "$req_id"
+                        ;;
+                esac
+            done
+            "#,
+            log = log.display()
+        )
+    }
+
+    async fn handoff_harness(
+        manager: &AcpManager,
+        name: &str,
+        script: &str,
+        enabled: bool,
+    ) -> HarnessConfig {
+        manager
+            .create_harness(&HarnessInput {
+                name: name.into(),
+                preset: None,
+                command: "sh".into(),
+                args: vec!["-c".into(), script.to_string()],
+                env: BTreeMap::from([("NAME".into(), name.to_string())]),
+                env_remove: vec![],
+                default_cwd: None,
+                auth_method: None,
+                permission_mode: PermissionMode::Ask,
+                description: None,
+                tags: vec![],
+                attach_mcp: false,
+                mcp_access: McpAccessMode::ReadOnly,
+                enabled,
+            })
+            .await
+            .unwrap()
+    }
+
+    /// Prompts a harness received, in order.
+    fn handoff_prompt_log(path: &std::path::Path, harness: &str) -> Vec<String> {
+        std::fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .filter(|line| line.starts_with(&format!("{harness} ")))
+            .map(|line| line[harness.len() + 1..].to_string())
+            .collect()
+    }
+
+    async fn finish(turn: TrackedTurn) {
+        tokio::time::timeout(Duration::from_secs(5), turn.outcome)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn handoff_session_carries_context_once_and_restores_the_native_session_when_switching_back()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = AcpStorage::open_in_memory().await.unwrap();
+        let manager = AcpManager::new(storage, dir.path().to_path_buf(), None)
+            .await
+            .unwrap();
+        let log = dir.path().join("prompts.log");
+        let script = handoff_harness_script(&log);
+        let alpha = handoff_harness(&manager, "Alpha", &script, true).await;
+        let beta = handoff_harness(&manager, "Beta", &script, true).await;
+        let _disabled = handoff_harness(&manager, "Off", &script, false).await;
+        let session = manager
+            .create_session(CreateSessionRequest {
+                workspace_id: None,
+                harness_id: alpha.id.clone(),
+                title: Some("Handoff chat".into()),
+                cwd: Some(dir.path().display().to_string()),
+                additional_dirs: vec![],
+                permission_mode: None,
+                attach_mcp: Some(false),
+                mcp_access: None,
+                created_by_agent: None,
+                wiki_entry_id: None,
+                linked_skill_roots: vec![],
+                standing_instructions: None,
+                auto_start: false,
+            })
+            .await
+            .unwrap();
+        let sid = session.summary.id.clone();
+        finish(
+            manager
+                .send_prompt_tracked(&sid, "hello from Alpha".into())
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(
+            manager
+                .get_session(&sid)
+                .await
+                .unwrap()
+                .summary
+                .external_session_id
+                .as_deref(),
+            Some("native-Alpha")
+        );
+
+        // A turn in flight keeps the chat where it is.
+        std::fs::write(log.with_extension("log.hold"), "").unwrap();
+        let held = manager
+            .send_prompt_tracked(&sid, "held prompt".into())
+            .await
+            .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while handoff_prompt_log(&log, "Alpha").len() < 2 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "harness never got the prompt"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let err = manager
+            .handoff_session(
+                &sid,
+                HandoffRequest {
+                    harness_id: beta.id.clone(),
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AcpError::Busy(_)), "{err}");
+        assert_eq!(
+            manager.get_session(&sid).await.unwrap().summary.harness_id,
+            alpha.id
+        );
+        std::fs::remove_file(log.with_extension("log.hold")).unwrap();
+        finish(held).await;
+
+        // Refusals that would send the chat nowhere.
+        let err = manager
+            .handoff_session(
+                &sid,
+                HandoffRequest {
+                    harness_id: alpha.id.clone(),
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AcpError::InvalidConfig(_)), "{err}");
+        let err = manager
+            .handoff_session(
+                &sid,
+                HandoffRequest {
+                    harness_id: "no-such-harness".into(),
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AcpError::NotFound(_)), "{err}");
+        let err = manager
+            .handoff_session(
+                &sid,
+                HandoffRequest {
+                    harness_id: "Off".into(),
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AcpError::InvalidConfig(_)), "{err}");
+
+        // Alpha -> Beta: the chat moves, owes its context, and remembers Alpha's session.
+        let switched = manager
+            .handoff_session(
+                &sid,
+                HandoffRequest {
+                    harness_id: "Beta".into(),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(switched.summary.id, sid, "the chat keeps its identity");
+        assert_eq!(switched.summary.harness_id, beta.id);
+        assert_eq!(switched.summary.harness_name, "Beta");
+        assert_eq!(switched.summary.external_session_id, None);
+        assert!(!switched.summary.live);
+        let handoff = switched.summary.handoff.as_ref().expect("pending handoff");
+        assert_eq!(handoff.from_harness_id, alpha.id);
+        assert_eq!(handoff.external_session_id.as_deref(), Some("native-Alpha"));
+        assert!(handoff.context_pending);
+        let divider = switched
+            .events
+            .iter()
+            .find(|event| event.kind == "harness_switched")
+            .expect("switch divider");
+        assert_eq!(divider.seq, handoff.switch_seq);
+        assert_eq!(divider.payload["to_harness_name"], "Beta");
+        assert_eq!(divider.payload["restored"], false);
+        assert_eq!(
+            switched
+                .events
+                .iter()
+                .filter(|event| event.kind == "assistant_message")
+                .count(),
+            2,
+            "the transcript stays"
+        );
+
+        // Back to Alpha before sending: the native session resumes, nothing is handed over.
+        let restored = manager
+            .handoff_session(
+                &sid,
+                HandoffRequest {
+                    harness_id: alpha.id.clone(),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(restored.summary.harness_name, "Alpha");
+        assert_eq!(
+            restored.summary.external_session_id.as_deref(),
+            Some("native-Alpha")
+        );
+        assert!(restored.summary.handoff.is_none());
+        assert_eq!(
+            restored.events.iter().last().unwrap().payload["restored"],
+            true
+        );
+        finish(
+            manager
+                .send_prompt_tracked(&sid, "back on Alpha".into())
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(
+            manager
+                .get_session(&sid)
+                .await
+                .unwrap()
+                .summary
+                .external_session_id
+                .as_deref(),
+            Some("native-Alpha")
+        );
+
+        // Alpha -> Beta with a prompt: Beta starts fresh and receives the transcript once.
+        manager
+            .handoff_session(
+                &sid,
+                HandoffRequest {
+                    harness_id: "Beta".into(),
+                },
+            )
+            .await
+            .unwrap();
+        finish(
+            manager
+                .send_prompt_tracked(&sid, "question for Beta".into())
+                .await
+                .unwrap(),
+        )
+        .await;
+        let after = manager.get_session(&sid).await.unwrap();
+        assert_eq!(
+            after.summary.external_session_id.as_deref(),
+            Some("native-Beta")
+        );
+        assert!(!after.summary.handoff.as_ref().unwrap().context_pending);
+        assert!(after.events.iter().any(|event| {
+            event.kind == "notice"
+                && event.payload["message"]
+                    == "Earlier conversation handed over from the previous harness as context."
+        }));
+        let prompts = handoff_prompt_log(&log, "Beta");
+        assert_eq!(prompts.len(), 1);
+        let wire = prompts[0].replace("\\n", "\n");
+        assert!(wire.contains(crate::handoff::HANDOFF_PREAMBLE));
+        assert!(wire.contains("[user] hello from Alpha"));
+        assert!(wire.contains("[assistant] Answer"));
+        assert!(wire.contains("back on Alpha"));
+        assert!(wire.contains(crate::handoff::HANDOFF_CLOSER));
+        assert!(wire.contains("question for Beta"));
+
+        // One-shot: the next prompt carries no repeated context.
+        finish(
+            manager
+                .send_prompt_tracked(&sid, "second for Beta".into())
+                .await
+                .unwrap(),
+        )
+        .await;
+        let prompts = handoff_prompt_log(&log, "Beta");
+        assert_eq!(prompts.len(), 2);
+        assert!(!prompts[1].contains(crate::handoff::HANDOFF_PREAMBLE));
+        assert!(prompts[1].contains("second for Beta"));
+
+        // Beta answered, so returning to Alpha is a new handoff, not a resume:
+        // Alpha starts fresh and receives the conversation Beta took part in.
+        let back = manager
+            .handoff_session(
+                &sid,
+                HandoffRequest {
+                    harness_id: alpha.id.clone(),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(back.summary.external_session_id, None);
+        assert_eq!(
+            back.events.iter().last().unwrap().payload["restored"],
+            false
+        );
+        finish(
+            manager
+                .send_prompt_tracked(&sid, "final on Alpha".into())
+                .await
+                .unwrap(),
+        )
+        .await;
+        // Three prompts ran on Alpha before: the held one, the first, and the return.
+        let prompts = handoff_prompt_log(&log, "Alpha");
+        assert_eq!(prompts.len(), 4);
+        assert!(prompts[3].contains(crate::handoff::HANDOFF_PREAMBLE));
+        assert!(prompts[3].contains("[user] question for Beta"));
+        assert!(prompts[3].contains("[user] second for Beta"));
+        assert!(prompts[3].contains("final on Alpha"));
+
         manager.stop_session(&sid).await.unwrap();
     }
 

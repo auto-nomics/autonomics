@@ -67,8 +67,8 @@ impl BibCore {
 
         if input.quote.trim().is_empty() {
             return Err(Error::Anchor(
-                "`quote` is required: copy the passage verbatim from `vfs read`/`grep` \
-                 of the article's fulltext_path so the note can anchor to it"
+                "`quote` is required: copy the passage verbatim from the article's extracted \
+                 text so the note can anchor to it"
                     .into(),
             ));
         }
@@ -540,7 +540,7 @@ fn not_found_message(text: &str, hint: Option<crate::anchor::Match>) -> String {
     use crate::anchor::{LineIndex, collapse_context};
     let lines = LineIndex::new(text);
     let mut message = "quote not found in the article's fulltext; copy it verbatim from \
-         `vfs read`/`grep` of the article's fulltext_path (whitespace may differ, \
+         the article's extracted text (whitespace may differ, \
          wording may not)"
         .to_string();
     match hint {

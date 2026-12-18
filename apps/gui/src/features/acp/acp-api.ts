@@ -107,6 +107,14 @@ export function forkAcpSession(
   return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(id)}/fork`, req);
 }
 
+/** Switch a chat to another harness. The transcript stays; the incoming
+ *  harness gets the earlier conversation as context on the next prompt. */
+export function handoffAcpSession(id: string, harnessId: string): Promise<SessionDetail> {
+  return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(id)}/handoff`, {
+    harness_id: harnessId,
+  });
+}
+
 export function sendAcpPrompt(
   id: string,
   text: string,

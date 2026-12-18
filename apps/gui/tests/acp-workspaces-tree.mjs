@@ -1,0 +1,405 @@
+// ACP workspace UI test: the sidebar's workspace tree, the workspace panel's
+// file browser with its protected rows and light writes, and the new-session
+// dialog bound to a workspace.
+// Run with: node tests/acp-workspaces-tree.mjs
+import { chromium } from 'playwright';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+
+const origin = 'http://127.0.0.1:1452';
+const server = spawn(
+  process.execPath,
+  ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1452', '--strictPort', '--bypass-lock'],
+  { stdio: ['ignore', 'pipe', 'pipe'] },
+);
+
+let output = '';
+let browser;
+const errors = [];
+server.stdout.on('data', (chunk) => { output += chunk; });
+server.stderr.on('data', (chunk) => { output += chunk; });
+
+try {
+  for (let n = 0; !output.includes(origin); n++) {
+    if (server.exitCode !== null || n > 1200) throw new Error(output);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+
+  browser = await chromium.launch({
+    executablePath:
+      process.env.PDF_TEST_CHROMIUM ||
+      (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined),
+    args: ['--no-sandbox'],
+  });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
+  page.setDefaultTimeout(15000);
+  page.on('pageerror', (e) => {
+    errors.push(e.message);
+    console.error('PAGE ERROR', e.stack);
+  });
+  await page.addInitScript(() => localStorage.setItem('autonomics.lang', 'en'));
+
+  const now = Date.now();
+  const harness = {
+    id: 'harness-1', name: 'Tree Harness', preset: null, command: 'mock-acp', args: [], env: {},
+    env_remove: [], default_cwd: null, auth_method: null, permission_mode: 'ask',
+    attach_mcp: false, mcp_access: 'read_only', enabled: true, created_at: now, updated_at: now,
+  };
+  const workspace = (overrides) => ({
+    id: 'ws-x', name: 'QC report', slug: 'QC-report', kind: 'managed',
+    root_path: '/data/workspaces/QC-report', parent_workspace_id: null, git_branch: null,
+    base_branch: null, mounts: [], default_harness_id: null, permission_mode: 'auto_allow_workspace',
+    mcp_access: 'read_only', standing_instructions: null, wiki_entry_id: null, tags: [],
+    pinned: false, archived: false, created_by_agent: null, created_at: now, updated_at: now,
+    ...overrides,
+  });
+  const workspaces = [
+    { ...workspace({ id: 'ws-1', name: 'QC report' }), session_count: 1 },
+    { ...workspace({ id: 'ws-2', name: 'Legacy repo', kind: 'local', root_path: '/home/me/repo' }), session_count: 0 },
+  ];
+  const summary = (id, title, extra) => ({
+    id, harness_id: 'harness-1', harness_name: 'Tree Harness', title,
+    cwd: '/data/workspaces/QC-report', additional_dirs: [], permission_mode: 'ask', attach_mcp: false,
+    mcp_access: 'read_only', mcp_attached: false, status: 'stopped', live: false,
+    pending_permissions_count: 0, queued_prompts: [], config_options: [], available_commands: [],
+    plan: [], created_at: now, updated_at: now, ...extra,
+  });
+  const sessions = [
+    summary('s1', 'Alpha run', { workspace_id: 'ws-1', read_only_dirs: ['/data/workspaces/QC-report/inputs'] }),
+    summary('s9', 'Loose session', { cwd: '/tmp/loose' }),
+  ];
+  const file = (path, is_dir = false, writable = true, len = 0) => ({
+    path, is_dir, len, modified_at: now, writable,
+  });
+  // What the gateway lists for the root of `ws-1`.
+  let rootEntries = () => [
+    file('AUTONOMICS_MANIFEST.json', false, false, 412),
+    file('inputs', true, false),
+    file('notes.txt', false, true, 12),
+    file('outputs', true, true),
+    file('work', true, true),
+  ];
+  const calls = [];
+  const created = [];
+
+  await page.route(`${origin}/api/session`, (r) => r.fulfill({ json: {} }));
+  await page.route('**/api/v1/**', async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const path = url.pathname.replace('/api/v1', '');
+    const method = req.method();
+    if (path === '/events') return;
+    if (path === '/state') {
+      return route.fulfill({ json: {
+        last_seq: 0, agents: [], contexts: {},
+        display_settings: { collapse_thinking: false, collapse_tool_calls: false, collapse_tool_results: false },
+        model_catalog: { providers: [], models: [], groups: [], active_model: null },
+      } });
+    }
+    if (path === '/model-config') return route.fulfill({ json: { providers: [], models: [], groups: [], active_model: null } });
+    if (path === '/embedding-config') return route.fulfill({ json: { enabled: false, base_url: 'http://127.0.0.1:11434', model: 'qwen3-embedding:0.6b', batch_size: 32, timeout_secs: 30 } });
+    if (path === '/storage/agents') return route.fulfill({ json: [] });
+    if (path === '/settings') return route.fulfill({ json: {} });
+    if (path === '/gateway/status') return route.fulfill({ json: { running: true } });
+    if (path.startsWith('/bib/')) return route.fulfill({ json: { collections: [], articles: [], sources: [], rules: [], items: [], total: 0 } });
+    if (path === '/acp/presets') return route.fulfill({ json: [] });
+    if (path === '/acp/registry') return route.fulfill({ json: [] });
+    if (path === '/acp/harnesses') return route.fulfill({ json: [harness] });
+    if (path === '/acp/usage') {
+      return route.fulfill({ json: {
+        providers: {}, credentials: {}, refreshing: false,
+        preferences: { enabled_providers: {}, pinned_providers: [], percentage_display: 'used', status_bar_mode: 'off', status_bar_windows: {}, poll_interval_secs: 60 },
+      } });
+    }
+    if (path === '/acp/sessions' && method === 'GET') return route.fulfill({ json: sessions });
+    if (path === '/acp/sessions/s1' && method === 'GET') {
+      return route.fulfill({ json: {
+        ...sessions[0], agent_info: { name: 'mock-acp', version: '1.0' },
+        capabilities: { load_session: false, resume_session: false, close_session: true, fork_session: false, additional_directories: false, prompt_image: false, prompt_embedded_context: false, mcp_http: false, mcp_sse: false },
+        modes: null, models: null, usage: null, pending_permissions: [], stderr: [], events: [],
+      } });
+    }
+    if (path === '/acp/sessions' && method === 'POST') {
+      const body = req.postDataJSON();
+      calls.push({ method, path, body });
+      return route.fulfill({ status: 201, json: {
+        ...summary('s-new', 'Fresh run', { workspace_id: body.workspace_id ?? null, cwd: '/data/workspaces/QC-report' }),
+        events: [], agent_info: { name: 'mock-acp', version: '1.0' },
+        capabilities: { load_session: false, resume_session: false, close_session: true, fork_session: false, additional_directories: false, prompt_image: false, prompt_embedded_context: false, mcp_http: false, mcp_sse: false },
+        modes: null, models: null, usage: null,
+        pending_permissions: [], stderr: [],
+      } });
+    }
+    if (path === '/acp/host-directories' && method === 'GET') {
+      const dir = url.searchParams.get('path') || '/home/me';
+      calls.push({ method, path, dir });
+      const hidden = url.searchParams.get('hidden') === 'true';
+      const folders = {
+        '/home/me': [['projects', true], ['data', true], ['.config', true], ['locked', false]],
+        '/home/me/projects': [['analysis', true], ['papers', true]],
+        '/home/me/projects/analysis': [],
+      };
+      return route.fulfill({ json: {
+        path: dir, parent: dir === '/home/me' ? '/home' : dir.split('/').slice(0, -1).join('/'), home: '/home/me', truncated: false,
+        entries: (folders[dir] ?? []).filter(([name]) => hidden || !name.startsWith('.')).map(([name, readable]) => ({ path: `${dir}/${name}`, name, readable })),
+      } });
+    }
+    if (path === '/acp/workspaces' && method === 'GET') {
+      const withArchived = url.searchParams.get('include_archived') === 'true';
+      return route.fulfill({ json: [...workspaces, ...(withArchived ? [] : []), ...created].filter((item) => withArchived || !item.archived) });
+    }
+    if (path === '/acp/workspaces' && method === 'POST') {
+      const body = req.postDataJSON();
+      calls.push({ method, path, body });
+      const item = { ...workspace({ id: 'ws-new', name: body.name, slug: 'New-study' }), session_count: 0 };
+      created.push(item);
+      return route.fulfill({ status: 201, json: item });
+    }
+    if (path === '/acp/workspaces/ws-1/files' && method === 'GET') {
+      const dir = url.searchParams.get('path') ?? '';
+      calls.push({ method, path, dir });
+      if (dir === 'outputs') return route.fulfill({ json: [file('outputs/plot.png', false, true, 2048)] });
+      return route.fulfill({ json: rootEntries() });
+    }
+    if (path === '/acp/workspaces/ws-1/dirs' && method === 'POST') {
+      calls.push({ method, path, body: req.postDataJSON() });
+      return route.fulfill({ status: 204 });
+    }
+    if (path === '/acp/workspaces/ws-1/files' && method === 'DELETE') {
+      calls.push({ method, path, pathParam: url.searchParams.get('path'), recursive: url.searchParams.get('recursive') });
+      const previous = rootEntries;
+      rootEntries = () => previous().filter((entry) => entry.path !== url.searchParams.get('path'));
+      return route.fulfill({ status: 204 });
+    }
+    if (path === '/acp/workspaces/ws-1/files/rename' && method === 'POST') {
+      calls.push({ method, path, body: req.postDataJSON() });
+      const previous = rootEntries;
+      rootEntries = () => previous().map((entry) => (entry.path === 'work' ? { ...entry, path: 'scratch' } : entry));
+      return route.fulfill({ status: 204 });
+    }
+    if (path === '/acp/workspaces/ws-1/outputs' && method === 'GET') {
+      return route.fulfill({ json: { workspace_id: 'ws-1', truncated: false, entries: [
+        { rel_path: 'outputs/plot.png', host_path: '/data/workspaces/QC-report/outputs/plot.png', size: 2048, sha256: null, modified_at: now },
+      ] } });
+    }
+    if (path === '/acp/workspaces/ws-1/git' && method === 'GET') return route.fulfill({ json: null });
+    if (path === '/acp/workspaces/ws-2/files' && method === 'GET') {
+      return route.fulfill({ json: [file('README.md', false, true, 40), file('.git', true, false)] });
+    }
+    if (path === '/acp/workspaces/ws-2/git' && method === 'GET') return route.fulfill({ json: null });
+    if (/^\/acp\/workspaces\/[^/]+\/(outputs|git)$/.test(path)) return route.fulfill({ json: null });
+    if (/^\/acp\/workspaces\/[^/]+\/files$/.test(path) && method === 'GET') return route.fulfill({ json: [] });
+    return route.fulfill({ status: 404, json: { error: 'Not mocked: ' + method + ' ' + path } });
+  });
+  await page.route('**/api/v1/events', () => new Promise(() => {}));
+
+  await page.goto(origin, { waitUntil: 'domcontentloaded' });
+  await page.locator('main[data-workbench]').waitFor();
+
+  const rail = page.locator('nav').first();
+  await rail.getByRole('button', { name: 'External ACP', exact: true }).click();
+  // Opening a workspace shows its panel in the settings tab; the tree is in the list tab.
+  // Sessions and workspaces are separate tabs; `backToWorkspaces` returns to the tree.
+  const workspacesTab = page.locator('[data-acp-sidebar-tab="workspaces"]');
+  const backToList = async () => {
+    if (!(await workspacesTab.isVisible())) await rail.getByRole('button', { name: 'External ACP', exact: true }).click();
+    await workspacesTab.click();
+  };
+
+  // 1. Sessions hang under their workspace; one in no workspace stays in the flat list.
+  const tree = page.locator('[data-testid="acp-workspace-tree"]');
+  assert.equal(await tree.locator('[data-acp-workspace-row]').count(), 2, 'both workspaces are listed');
+  // Sessions have a tab of their own, after the workspaces.
+  assert.equal(await workspacesTab.getAttribute('aria-selected'), 'true', 'workspaces are the first tab');
+  await page.locator('[data-acp-sidebar-tab="list"]').click();
+  await page.locator('[data-acp-session-row="s9"]').waitFor();
+  assert.equal(await page.locator('[data-acp-sidebar-workspaces]').isVisible(), false, 'the tree is not mixed into the sessions list');
+  await backToList();
+  await page.locator('[data-acp-workspace-row="ws-1"]').waitFor({ state: 'visible' });
+  await tree.locator('[data-acp-workspace-row="ws-1"] [data-acp-session-row="s1"]').waitFor();
+  assert.equal(await page.locator('[data-acp-session-row=\"s9\"]').isVisible(), false, 'sessions in no workspace are not in the workspaces tab');
+  assert.equal(await tree.locator('[data-acp-session-row=\"s1\"]').isVisible(), true, 'a workspace\'s session hangs under it');
+
+  // 1b. Hovering an add-workspace icon highlights it and explains the action.
+  const addButton = page.getByTestId('acp-new-managed-workspace');
+  const idleBackground = await addButton.evaluate((el) => getComputedStyle(el).backgroundColor);
+  await addButton.hover();
+  await page.getByTestId('acp-new-managed-workspace-hint').waitFor();
+  await page.getByTestId('acp-new-managed-workspace-hint').getByText('New research workspace', { exact: true }).waitFor();
+  const hoveredBackground = await addButton.evaluate((el) => getComputedStyle(el).backgroundColor);
+  assert.notEqual(hoveredBackground, idleBackground, 'the icon lights up on hover');
+  await page.mouse.move(700, 500);
+  await page.getByTestId('acp-new-workspace-hint').waitFor({ state: 'detached' }).catch(() => {});
+  await workspacesTab.click();
+
+  // 2. A workspace with no session still opens for inspection.
+  await tree.locator('[data-acp-workspace-open="ws-2"]').click();
+  const repoPanel = page.locator('[data-testid="acp-workspace-panel"][data-workspace-kind="local"]');
+  await repoPanel.waitFor();
+  const repoTable = repoPanel.locator('.wx-grid');
+  // `.git` is listed but protected: right-clicking offers no context menu write controls.
+  const gitRow = repoTable.locator('[data-id=":/.git"]');
+  await gitRow.waitFor();
+  await gitRow.click({ button: 'right' });
+  await page.waitForTimeout(150);
+  assert.equal(await page.locator('.wx-menu .wx-value').getByText('Delete', { exact: true }).count(), 0);
+  // Writable files offer Delete and Rename in the context menu.
+  const readme = repoTable.locator('[data-id=":/README.md"]');
+  await readme.click({ button: 'right' });
+  await page.locator('.wx-menu .wx-value').getByText('Delete', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+
+  // 3. The managed workspace: outputs are highlighted, the manifest and inputs are locked.
+  await page.locator('[data-acp-sidebar-tab="overview"]').waitFor();
+  await backToList();
+  await tree.locator('[data-acp-workspace-open="ws-1"]').click();
+  const panel = page.locator('[data-testid="acp-workspace-panel"][data-workspace-kind="managed"]');
+  await panel.waitFor();
+  const files = panel.locator('[data-testid="acp-workspace-files"]');
+  const filesTable = files.locator('.wx-grid');
+  await panel.locator('[data-testid="acp-workspace-output"]').first().waitFor();
+  await filesTable.locator('[data-id=":/AUTONOMICS_MANIFEST.json"]').waitFor();
+  await filesTable.locator('[data-id=":/inputs"]').waitFor();
+  await filesTable.locator('[data-id=":/notes.txt"]').waitFor();
+  // Protected manifest file only offers Download (no Delete/Rename).
+  await filesTable.locator('[data-id=":/AUTONOMICS_MANIFEST.json"]').click({ button: 'right' });
+  await page.locator('.wx-menu .wx-value').getByText('Download', { exact: true }).waitFor();
+  assert.equal(await page.locator('.wx-menu .wx-value').getByText('Delete', { exact: true }).count(), 0);
+  await page.keyboard.press('Escape');
+
+  // Clicking an output navigates SVAR into `outputs/` and selects `outputs/plot.png`.
+  await panel.locator('[data-testid="acp-workspace-output"]').click();
+  await filesTable.locator('[data-id=":/outputs/plot.png"]').waitFor();
+  // The breadcrumb leads back to the root of the workspace.
+  await files.locator('.wx-breadcrumbs').getByText('Workspace', { exact: true }).click();
+  await filesTable.locator('[data-id=":/notes.txt"]').waitFor();
+
+  // 4. A new folder is created through the gateway.
+  await files.getByRole('button', { name: 'New folder', exact: true }).click();
+  const dirDialog = page.locator('[role="dialog"]');
+  await dirDialog.waitFor();
+  await dirDialog.getByRole('textbox').fill('run-1');
+  await dirDialog.getByRole('button', { name: 'OK', exact: true }).click();
+  for (let n = 0; n < 100 && !calls.some((call) => call.path === '/acp/workspaces/ws-1/dirs'); n++) await page.waitForTimeout(50);
+  const mkdir = calls.find((call) => call.path === '/acp/workspaces/ws-1/dirs');
+  // The folder is created inside the directory being shown: the root here.
+  assert.deepEqual(mkdir?.body, { path: 'run-1' });
+
+  // 5. Delete via SVAR context menu asks first, then goes through the gateway.
+  await filesTable.locator('[data-id=":/notes.txt"]').click({ button: 'right' });
+  await page.locator('.wx-menu .wx-value').getByText('Delete', { exact: true }).click();
+  const svarModal = page.locator('.wx-modal');
+  await svarModal.waitFor();
+  await svarModal.getByRole('button', { name: 'OK', exact: true }).click();
+  for (let n = 0; n < 100 && !calls.some((call) => call.method === 'DELETE' && call.pathParam); n++) await page.waitForTimeout(50);
+  const remove = calls.find((call) => call.method === 'DELETE' && call.pathParam);
+  assert.deepEqual({ path: remove?.pathParam, recursive: remove?.recursive }, { path: 'notes.txt', recursive: 'false' });
+  for (let n = 0; n < 100 && (await filesTable.locator('[data-id=":/notes.txt"]').count()) > 0; n++) await page.waitForTimeout(50);
+  assert.equal(await filesTable.locator('[data-id=":/notes.txt"]').count(), 0, 'the listing follows the delete');
+
+  // Rename via SVAR context menu takes a path, so it moves as well as renames.
+  await filesTable.locator('[data-id=":/work"]').click({ button: 'right' });
+  await page.locator('.wx-menu .wx-value').getByText('Rename', { exact: true }).click();
+  await svarModal.waitFor();
+  await svarModal.locator('input').fill('scratch');
+  await svarModal.getByRole('button', { name: 'OK', exact: true }).click();
+  for (let n = 0; n < 100 && !calls.some((call) => call.path === '/acp/workspaces/ws-1/files/rename'); n++) await page.waitForTimeout(50);
+  assert.deepEqual(calls.find((call) => call.path === '/acp/workspaces/ws-1/files/rename')?.body, { from: 'work', to: 'scratch', overwrite: false });
+
+  // 5b. Expanding opens the full multi-pane SVAR File Manager dialog.
+  await files.getByTestId('acp-workspace-files-expand').click();
+  const fullModal = page.getByTestId('acp-workspace-files-modal');
+  await fullModal.waitFor();
+  await fullModal.locator('.wx-grid [data-id=":/scratch"]').waitFor();
+  await fullModal.locator('[data-slot="dialog-close"]').click();
+  await fullModal.waitFor({ state: 'detached' });
+
+  // 6. The session's inspector carries the same workspace. It opens from the Sessions tab.
+  await backToList();
+  await page.locator('[data-acp-sidebar-tab="list"]').click();
+  await page.locator('#acp-sidebar-list [data-acp-session-row="s1"]').click();
+  // Opening the session hides the drawer; the sidebar comes back from the rail.
+  const overviewTab = page.locator('[data-acp-sidebar-tab="overview"]');
+  if (!(await overviewTab.isVisible())) await rail.getByRole('button', { name: 'External ACP', exact: true }).click();
+  await overviewTab.click();
+  const sessionPanel = page.locator('[data-testid="acp-workspace-panel"][data-workspace-kind="managed"]');
+  await sessionPanel.waitFor();
+  // Under a session the panel is compact: it offers no mount form of its own.
+  assert.equal(await sessionPanel.getByTestId('acp-workspace-mount-form').count(), 0);
+
+  // 7. "+" on a workspace row unfolds the configured harnesses; picking one
+  //    starts a session in that workspace right away, with the harness's saved options.
+  await backToList();
+  await page.locator('[data-acp-workspace-row="ws-2"]').waitFor({ state: 'visible' });
+  await tree.locator('[data-acp-workspace-row="ws-2"]').hover();
+  await tree.locator('[data-acp-workspace-row="ws-2"]').getByRole('button', { name: 'New session' }).click();
+  const rowPicker = page.locator('[data-acp-harness-picker="ws-2"]');
+  await rowPicker.waitFor();
+  await rowPicker.getByText('New session in Legacy repo').waitFor();
+  await rowPicker.locator('[data-acp-pick-harness="harness-1"]').click();
+  await rowPicker.waitFor({ state: 'detached' });
+  for (let n = 0; n < 100 && !calls.some((call) => call.method === 'POST' && call.path === '/acp/sessions'); n++) await page.waitForTimeout(50);
+  const create = calls.find((call) => call.method === 'POST' && call.path === '/acp/sessions');
+  assert.equal(create.body.workspace_id, 'ws-2', 'the session goes into the workspace the "+" sits on');
+  assert.equal(create.body.cwd, undefined, 'a session in a workspace sends no cwd of its own');
+  assert.equal(create.body.permission_mode, 'ask', 'the harness default applies');
+  assert.equal(create.body.auto_start, true);
+  assert.equal(await page.locator('[data-acp-launch-dialog]').count(), 0, 'no full form on the quick path');
+
+  // The header "+" runs in the active session's workspace; the full form stays reachable from it.
+  // Opening the session hid the drawer; the sidebar comes back from the rail.
+  if (!(await workspacesTab.isVisible())) await rail.getByRole('button', { name: 'External ACP', exact: true }).click();
+  const headerTrigger = page.getByRole('button', { name: 'New ACP session', exact: true });
+  await headerTrigger.click();
+  const headerMenu = page.locator('[data-acp-harness-picker=""]');
+  await headerMenu.waitFor();
+  await headerMenu.locator('[data-acp-pick-harness="harness-1"]').waitFor();
+  await headerMenu.getByText('Custom new session…').click();
+  await page.locator('[data-acp-launch-dialog]').waitFor();
+  await page.locator('[role="dialog"]').getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.locator('[role="dialog"]').waitFor({ state: 'detached' });
+
+  // 8. A new research workspace is created from the sidebar.
+  await backToList();
+  await page.getByTestId('acp-new-managed-workspace').click();
+  const newDialog = page.getByTestId('acp-new-workspace-dialog');
+  await newDialog.waitFor();
+  await newDialog.getByRole('textbox', { name: 'Name' }).fill('New study');
+  await newDialog.getByRole('button', { name: 'OK', exact: true }).click();
+  for (let n = 0; n < 100 && !calls.some((call) => call.method === 'POST' && call.path === '/acp/workspaces'); n++) await page.waitForTimeout(50);
+  assert.deepEqual(calls.find((call) => call.method === 'POST' && call.path === '/acp/workspaces')?.body, { kind: 'managed', name: 'New study' });
+  await tree.locator('[data-acp-workspace-row="ws-new"]').waitFor();
+
+  // 9. Registering a local folder through the SVAR folder browser: double-click enters,
+  //    a click selects, and the chosen path fills the dialog and names the workspace.
+  await backToList();
+  await page.getByTestId('acp-register-local-workspace').click();
+  const localDialog = page.locator('[data-testid="acp-new-workspace-dialog"][data-kind="local"]');
+  await localDialog.waitFor();
+  await localDialog.getByTestId('acp-workspace-browse').click();
+  const picker = page.getByTestId('acp-folder-picker');
+  const pickerTable = picker.locator('.wx-grid');
+  await pickerTable.locator('[data-id=":/home/me/projects"]').waitFor();
+  assert.equal(await pickerTable.locator('[data-id=":/home/me/.config"]').count(), 0, 'dotfolders are hidden by default');
+  // A folder this process cannot open is listed, but clicking it does not select or enter it.
+  await pickerTable.locator('[data-id=":/home/me/locked"]').click();
+  assert.equal(await picker.getByTestId('acp-folder-picker-current').textContent(), '/home/me');
+  await pickerTable.locator('[data-id=":/home/me/projects"]').dblclick();
+  await pickerTable.locator('[data-id=":/home/me/projects/analysis"]').waitFor();
+  assert.ok(calls.some((call) => call.path === '/acp/host-directories' && call.dir === '/home/me/projects'), 'the gateway listed the opened folder');
+  await pickerTable.locator('[data-id=":/home/me/projects/papers"]').click();
+  assert.equal(await picker.getByTestId('acp-folder-picker-current').textContent(), '/home/me/projects/papers');
+  await picker.getByTestId('acp-folder-picker-select').click();
+  await picker.waitFor({ state: 'detached' }).catch(() => {});
+  assert.equal(await localDialog.getByRole('textbox', { name: 'Folder path' }).inputValue(), '/home/me/projects/papers');
+  // The folder's name becomes the workspace name unless one was typed.
+  assert.equal(await localDialog.getByRole('textbox', { name: 'Name' }).inputValue(), 'papers');
+  await localDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+  assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
+  console.log('PASS: acp-workspaces-tree.mjs');
+} finally {
+  if (browser) await browser.close();
+  server.kill('SIGTERM');
+}

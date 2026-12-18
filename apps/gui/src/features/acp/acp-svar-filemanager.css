@@ -1,0 +1,474 @@
+/* Restyles SVAR React File Manager into Autonomics' flat, hairline-bordered
+   GitHub Theme / shadcn workbench aesthetic: edge-to-edge split panes, zero
+   floating card gutters or heavy shadows, subtle segmented controls, and
+   matching compact density across light and dark modes. */
+
+.acp-svar-fm {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--background);
+}
+
+.acp-svar-fm > .wx-theme {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+
+  /* Core tokens mapped directly onto Autonomics' GitHub Theme palette. */
+  --wx-font-family: var(--font-sans);
+  --wx-font-size: 12.5px;
+  --wx-line-height: 18px;
+  --wx-font-size-md: 13px;
+  --wx-line-height-md: 18px;
+  --wx-font-size-hd: 14px;
+  --wx-line-height-hd: 20px;
+  --wx-font-size-sm: 11px;
+  --wx-line-height-sm: 16px;
+  --wx-font-weight-md: 500;
+  --wx-border-radius: 6px;
+
+  --wx-background: var(--background);
+  --wx-background-alt: var(--muted);
+  --wx-background-hover: var(--accent);
+  --wx-border-color: var(--border);
+  --wx-border: 1px solid var(--border);
+  --wx-border-light: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  --wx-border-medium: 1px solid var(--border);
+
+  --wx-color-font: var(--foreground);
+  --wx-color-font-alt: var(--muted-foreground);
+  --wx-color-font-disabled: color-mix(in srgb, var(--muted-foreground) 55%, transparent);
+  --wx-color-primary: var(--primary);
+  --wx-color-primary-font: var(--primary-foreground);
+  --wx-color-primary-selected: color-mix(in srgb, var(--primary) 12%, transparent);
+  --wx-color-secondary: var(--secondary);
+  --wx-color-secondary-hover: var(--accent);
+  --wx-color-secondary-font: var(--secondary-foreground);
+  --wx-color-secondary-font-hover: var(--foreground);
+  --wx-color-secondary-border: var(--border);
+  --wx-color-danger: var(--destructive);
+
+  /* Filemanager surface tokens: flat, crisp hairlines, no floating card gutters. */
+  --wx-fm-background: var(--background);
+  --wx-fm-box-shadow: none;
+  --wx-fm-toolbar-height: 40px;
+  --wx-fm-grid-border: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+  --wx-fm-grid-header-color: color-mix(in srgb, var(--muted) 70%, var(--background));
+  --wx-fm-select-background: var(--accent);
+  --wx-fm-button-font-color: var(--muted-foreground);
+
+  /* Controls & popups aligned with shadcn Input / Popover / Dialog. */
+  --wx-input-height: 28px;
+  --wx-input-font-size: 12px;
+  --wx-input-background: var(--background);
+  --wx-input-font-color: var(--foreground);
+  --wx-input-placeholder-color: var(--muted-foreground);
+  --wx-input-border: 1px solid var(--input);
+  --wx-input-border-focus: 1px solid var(--ring);
+  --wx-input-border-radius: 6px;
+
+  --wx-button-height: 30px;
+  --wx-button-font-size: 12px;
+  --wx-button-font-weight: 500;
+  --wx-button-border-radius: 6px;
+
+  --wx-segmented-background: var(--muted);
+  --wx-segmented-background-hover: var(--accent);
+  --wx-segmented-border: 1px solid var(--border);
+  --wx-segmented-border-radius: 6px;
+  --wx-segmented-padding: 2px;
+
+  --wx-popup-background: var(--popover);
+  --wx-popup-border: 1px solid var(--border);
+  --wx-popup-border-radius: 8px;
+  --wx-popup-shadow: 0 8px 24px rgb(0 0 0 / 0.16);
+  --wx-modal-background: var(--popover);
+  --wx-modal-border: 1px solid var(--border);
+  --wx-modal-border-radius: 10px;
+  --wx-modal-header-font-color: var(--foreground);
+  --wx-popup-z-index: 120;
+  --wx-modal-z-index: 115;
+  --wx-tooltip-z-index: 125;
+}
+
+/* Flat edge-to-edge split panes (no outer gutters, no floating rounded boxes). */
+.acp-svar-fm .wx-filemanager {
+  background: var(--background);
+}
+
+.acp-svar-fm .wx-toolbar {
+  height: 40px;
+  padding: 0 10px;
+  background: var(--background);
+  border-bottom: 1px solid var(--border);
+  box-shadow: none !important;
+}
+
+/* Dialog headers already label the view; keep the toolbar clean and uncluttered. */
+.acp-svar-fm .wx-toolbar .wx-name {
+  display: none;
+}
+
+.acp-svar-fm .wx-toolbar .wx-search-input {
+  height: 28px;
+}
+
+.acp-svar-fm .wx-toolbar .wx-search-input input {
+  height: 28px;
+  font-size: 12px;
+  background: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.acp-svar-fm .wx-toolbar .wx-search-input input:focus {
+  background: var(--background);
+  border-color: var(--ring);
+}
+
+/* Shadcn-like subtle segmented view switcher instead of loud primary blue fill. */
+.acp-svar-fm .wx-toolbar .wx-modes button {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 4px;
+  color: var(--muted-foreground);
+  background: transparent;
+}
+
+.acp-svar-fm .wx-toolbar .wx-modes button.wx-selected {
+  background: var(--background);
+  color: var(--foreground);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+}
+
+.acp-svar-fm .wx-toolbar .wx-right .wx-button {
+  height: 28px;
+  width: 28px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted-foreground);
+}
+
+.acp-svar-fm .wx-toolbar .wx-right .wx-button:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.acp-svar-fm .wx-toolbar .wx-right .wx-button.wx-pressed,
+.acp-svar-fm .wx-toolbar .wx-right .wx-button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--foreground);
+  border-color: var(--border);
+}
+
+.acp-svar-fm .wx-content-wrapper {
+  margin-top: 0 !important;
+  flex: 1 1 0%;
+  height: 100% !important;
+  min-height: 0;
+  background: var(--background);
+}
+
+/* Left navigation sidebar: matches Autonomics' `--sidebar` pane. */
+.acp-svar-fm .wx-sidebar {
+  width: 216px !important;
+  padding: 0 !important;
+  border-right: 1px solid var(--border);
+  background: var(--sidebar);
+}
+
+.acp-svar-fm .wx-sidebar > .wx-wrapper {
+  background: var(--sidebar) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+.acp-svar-fm .wx-sidebar .wx-button {
+  padding: 8px 8px 4px;
+}
+
+.acp-svar-fm .wx-sidebar .wx-button button {
+  height: 30px;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 6px;
+  box-shadow: none;
+}
+
+.acp-svar-fm .wx-tree {
+  padding: 4px 6px 8px !important;
+}
+
+.acp-svar-fm .wx-tree .wx-item {
+  height: 28px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--sidebar-foreground);
+}
+
+.acp-svar-fm .wx-tree .wx-item:hover {
+  background: color-mix(in srgb, var(--sidebar-accent) 70%, transparent);
+}
+
+.acp-svar-fm .wx-tree .wx-item.wx-selected {
+  background: var(--sidebar-accent);
+  color: var(--sidebar-accent-foreground);
+  font-weight: 500;
+}
+
+/* Center file list & cards pane. */
+.acp-svar-fm .wx-content-item,
+.acp-svar-fm .wx-content-item-fit,
+.acp-svar-fm .wx-search {
+  padding: 0 !important;
+  flex: 1 1 0%;
+  width: auto !important;
+  min-width: 0;
+}
+
+.acp-svar-fm .wx-content-item > .wx-wrapper,
+.acp-svar-fm .wx-content-item-fit > .wx-wrapper,
+.acp-svar-fm .wx-panels > .wx-item > .wx-wrapper {
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: var(--background);
+}
+
+.acp-svar-fm .wx-panels {
+  gap: 0 !important;
+}
+
+.acp-svar-fm .wx-panels > .wx-item:first-child {
+  border-right: 1px solid var(--border);
+}
+
+/* Crisp compact breadcrumb bar. */
+.acp-svar-fm .wx-breadcrumbs {
+  flex: 0 0 36px !important;
+  height: 36px;
+  padding: 0 10px !important;
+  font-size: 12px !important;
+  color: var(--muted-foreground);
+  background: var(--background);
+  border-bottom: 1px solid var(--border);
+  border-radius: 0 !important;
+}
+
+.acp-svar-fm .wx-breadcrumbs .wx-item:last-child {
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+.acp-svar-fm .wx-list,
+.acp-svar-fm .wx-cards {
+  height: calc(100% - 36px) !important;
+}
+
+.acp-svar-fm .wx-grid .wx-table {
+  border-radius: 0 !important;
+}
+
+.acp-svar-fm .wx-grid .wx-header {
+  border-bottom: 1px solid var(--border);
+}
+
+.acp-svar-fm .wx-grid .wx-h-row .wx-cell {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+  background: color-mix(in srgb, var(--muted) 65%, var(--background));
+}
+
+.acp-svar-fm .wx-grid .wx-row {
+  font-size: 12.5px;
+  transition: background-color 80ms ease;
+}
+
+.acp-svar-fm .wx-grid .wx-row:hover {
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.acp-svar-fm .wx-grid .wx-row.wx-selected {
+  background: var(--accent);
+  box-shadow: inset 2px 0 0 var(--primary);
+}
+
+.acp-svar-fm .wx-name-cell {
+  gap: 6px;
+}
+
+.acp-svar-fm .wx-name-cell .wx-icon {
+  width: 18px !important;
+  height: 18px !important;
+  flex-shrink: 0;
+}
+
+/* Right details/info sidebar: crisp fixed width on `--sidebar` surface. */
+.acp-svar-fm .wx-info {
+  width: 264px !important;
+  flex: 0 0 264px;
+  border-left: 1px solid var(--border);
+  background: var(--sidebar);
+}
+
+.acp-svar-fm .wx-info > .wx-wrapper {
+  padding: 0 !important;
+  background: var(--sidebar);
+}
+
+.acp-svar-fm .wx-info .wx-toolbar {
+  height: 36px !important;
+  flex: 0 0 36px !important;
+  border-radius: 0 !important;
+  background: var(--sidebar);
+  border-bottom: 1px solid var(--border);
+  padding: 0 12px;
+}
+
+.acp-svar-fm .wx-info .wx-toolbar .wx-name {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.acp-svar-fm .wx-info .wx-preview,
+.acp-svar-fm .wx-info .wx-no-info-wrapper {
+  background: transparent !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  border-bottom: 1px solid var(--border);
+  max-height: 140px;
+}
+
+.acp-svar-fm .wx-info .wx-info-panel {
+  background: transparent !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  margin-top: 0 !important;
+}
+
+.acp-svar-fm .wx-info .wx-list {
+  padding: 10px 12px !important;
+  column-gap: 14px !important;
+  height: auto !important;
+}
+
+.acp-svar-fm .wx-info .wx-list .wx-name {
+  font-size: 11px !important;
+  font-weight: 500 !important;
+  color: var(--muted-foreground);
+  padding: 3px 0 !important;
+}
+
+.acp-svar-fm .wx-info .wx-list .wx-value {
+  font-size: 12px !important;
+  color: var(--foreground);
+  padding: 3px 0 !important;
+}
+
+.acp-svar-fm .wx-preview img,
+.acp-svar-fm .wx-img-wrapper img,
+.acp-svar-fm .wx-preview-icon img {
+  max-height: 84px;
+  max-width: 84px;
+  width: auto;
+  object-fit: contain;
+}
+
+/* Context menus and inline SVAR modals styled like shadcn Popover / Dialog. */
+.acp-svar-fm .wx-menu,
+.wx-portal .wx-menu,
+.wx-3ZWsT0 .wx-menu {
+  z-index: 120;
+  padding: 4px !important;
+  border-radius: 8px !important;
+  border: 1px solid var(--border) !important;
+  background: var(--popover) !important;
+  color: var(--popover-foreground) !important;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.16) !important;
+}
+
+.acp-svar-fm .wx-menu .wx-option,
+.wx-3ZWsT0 .wx-menu .wx-option {
+  border-radius: 4px;
+  font-size: 12px;
+  min-height: 28px;
+  padding: 4px 8px;
+}
+
+.wx-portal .wx-modal,
+.wx-3ZWsT0 .wx-modal {
+  z-index: 125;
+}
+
+/* Compact embedded mode (inside the narrow ~220-320px ACP inspector column):
+   flat search bar + breadcrumb + full-width name list with zero chrome bloat. */
+.acp-svar-fm[data-compact="true"] > .wx-theme {
+  --wx-font-size: 12px;
+  --wx-line-height: 16px;
+}
+
+.acp-svar-fm[data-compact="true"] .wx-sidebar,
+.acp-svar-fm[data-compact="true"] .wx-sidebar-icon,
+.acp-svar-fm[data-compact="true"] .wx-toolbar .wx-modes,
+.acp-svar-fm[data-compact="true"] .wx-toolbar .wx-right {
+  display: none !important;
+}
+
+.acp-svar-fm[data-compact="true"] .wx-toolbar {
+  height: 34px;
+  padding: 0 6px;
+}
+
+.acp-svar-fm[data-compact="true"] .wx-toolbar .wx-left {
+  width: 100%;
+  min-width: 0;
+}
+
+.acp-svar-fm[data-compact="true"] .wx-toolbar .wx-search {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+}
+
+.acp-svar-fm[data-compact="true"] .wx-breadcrumbs {
+  flex: 0 0 30px !important;
+  height: 30px;
+  padding: 0 6px !important;
+  font-size: 11px !important;
+}
+
+.acp-svar-fm[data-compact="true"] .wx-list {
+  height: calc(100% - 30px) !important;
+}
+
+.acp-svar-fm[data-compact="true"] .wx-grid .wx-cell:not(:first-child) {
+  display: none !important;
+}
+
+.acp-svar-fm[data-compact="true"] .wx-grid .wx-cell:first-child {
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  flex: 1 1 100% !important;
+}
+
+.acp-svar-fm[data-compact="true"] .wx-grid .wx-body,
+.acp-svar-fm[data-compact="true"] .wx-grid .wx-header,
+.acp-svar-fm[data-compact="true"] .wx-grid .wx-data,
+.acp-svar-fm[data-compact="true"] .wx-grid .wx-h-row,
+.acp-svar-fm[data-compact="true"] .wx-grid .wx-row {
+  width: 100% !important;
+  min-width: 0 !important;
+}

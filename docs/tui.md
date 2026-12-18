@@ -14,7 +14,7 @@ bibliography library, all from a single `ratatui`-based binary.
 - **Agent chat** — Streaming conversation with tool-calling agents built on
   `agentik-core`. Live Markdown rendering (with syntax highlighting via `syntect`),
   thinking deltas, per-turn token usage, background tool tasks, and a scrollable
-  transcript with incremental history search (`Ctrl+R`).
+  transcript.
 - **Model configuration** — Tree-based provider catalogue. Activate any built-in
   model by entering its API key; the change is persisted to `phloem.db` and
   hot-swapped into the running agent (no restart).
@@ -133,7 +133,6 @@ The Agent tab has two input modes — **Browse** (default) and **Input** (compos
 | `Shift+Enter` / `Alt+Enter` | Insert newline (multiline compose) |
 | `Esc` | Leave composer without sending |
 | `↑` / `↓` | Recall previous / next prompt from history |
-| `Ctrl+R` | Start incremental history search (type to filter, `↑`/`↓` to navigate, `Enter` to accept, `Esc` to cancel) |
 
 The composer is an Emacs-style textarea (via `xai_textarea`): full Emacs keybindings,
 undo/redo, mouse selection, and an internal scrollbar. Word wrap is automatic; the

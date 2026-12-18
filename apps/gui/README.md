@@ -113,8 +113,8 @@ the `@` alias explicitly.
   entire library
 - Pending full-text request review and DOI/PMID/arXiv/other identifier import
 - Per-agent composer drafts and transcript scroll restoration
-- Composer Up/Down prompt recall and incremental Ctrl+R history search; queued
-  sends stay enabled while an agent is running
+- Composer Up/Down prompt recall; queued sends stay enabled while an agent is
+  running
 
 Reusable procedures are ordinary wiki entries, managed through the same knowledge browser and wiki tools. The separate skill library and its fallback endpoints have been removed.
 

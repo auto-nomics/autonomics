@@ -233,6 +233,24 @@ export type SessionForkedFrom = {
   source_missing?: boolean;
 };
 
+/** State of an in-chat harness switch: what the chat still owes it. */
+export type HarnessHandoff = {
+  from_harness_id: string;
+  from_harness_name: string;
+  /** Native session the previous harness owned, resumed if the user switches
+   *  back before sending. */
+  external_session_id?: string | null;
+  switched_at: number;
+  /** Seq of the `harness_switched` divider; the handed context covers what precedes it. */
+  switch_seq: number;
+  /** The next ordinary prompt carries the earlier conversation as context. */
+  context_pending: boolean;
+};
+
+export type HandoffRequest = {
+  harness_id: string;
+};
+
 export type ForkSessionRequest = {
   through_seq?: number | null;
   through_turn_id?: string | null;
@@ -246,6 +264,10 @@ export type SessionSummary = {
   title: string;
   cwd: string;
   additional_dirs: string[];
+  /** The workspace the session was opened in, if any. */
+  workspace_id?: string | null;
+  /** Roots the session may read but never change without asking. */
+  read_only_dirs?: string[];
   external_session_id?: string | null;
   permission_mode: PermissionMode;
   attach_mcp: boolean;
@@ -259,6 +281,8 @@ export type SessionSummary = {
   standing_instructions?: string | null;
   tools_off?: string | null;
   forked_from?: SessionForkedFrom | null;
+  /** Set once the chat has been switched from another harness. */
+  handoff?: HarnessHandoff | null;
   created_at: number;
   updated_at: number;
 };
@@ -314,6 +338,8 @@ export type CreateSessionRequest = {
   linked_skill_roots?: string[];
   standing_instructions?: string;
   auto_start?: boolean;
+  /** Open the session in this workspace: its directory becomes `cwd`. */
+  workspace_id?: string;
 };
 
 export type UpdateSessionRequest = {
@@ -325,11 +351,52 @@ export type UpdateSessionRequest = {
   standing_instructions?: string;
 };
 
+export type AcpWorkspaceKind = "managed" | "local" | "worktree";
+export type AcpMountAccess = "read_only" | "read_write";
+
+export type AcpWorkspaceMount = {
+  path: string;
+  alias?: string | null;
+  access?: AcpMountAccess;
+  source:
+    | { kind: "external_dir" }
+    | { kind: "linked_workspace"; workspace_id: string }
+    | { kind: "data_pool"; dataset_id: string; version?: string | null };
+  link_skills?: boolean;
+  description?: string | null;
+};
+
+/** One row of `acp_workspaces`: the directory harness sessions run in. */
+export type AcpWorkspace = {
+  id: string;
+  name: string;
+  slug: string;
+  kind: AcpWorkspaceKind;
+  root_path: string;
+  parent_workspace_id?: string | null;
+  git_branch?: string | null;
+  base_branch?: string | null;
+  mounts: AcpWorkspaceMount[];
+  default_harness_id?: string | null;
+  permission_mode: PermissionMode;
+  mcp_access: McpAccessMode;
+  standing_instructions?: string | null;
+  wiki_entry_id?: string | null;
+  tags: string[];
+  pinned: boolean;
+  archived: boolean;
+  created_by_agent?: string | null;
+  created_at: number;
+  updated_at: number;
+};
+
 export type AcpGatewayEvent =
   | { kind: "harnesses_changed" }
   | { kind: "session_created"; session: SessionSummary }
   | { kind: "session_updated"; session: SessionSummary }
   | { kind: "session_deleted"; session_id: string }
+  | { kind: "workspace_updated"; workspace: AcpWorkspace; files_changed: boolean }
+  | { kind: "workspace_deleted"; workspace_id: string }
   | { kind: "session_event"; session_id: string; event: StoredSessionEvent }
   | { kind: "message_chunk"; session_id: string; turn_id: string; text: string }
   | { kind: "thought_chunk"; session_id: string; turn_id: string; text: string }

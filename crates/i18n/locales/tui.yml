@@ -284,9 +284,6 @@ tui.commandPalette.scrollToBottom:
 tui.commandPalette.scrollToTop:
   en: "Scroll to top"
   zh: "滚动到顶部"
-tui.commandPalette.searchHistory:
-  en: "Search history"
-  zh: "搜索历史"
 tui.commandPalette.selectModel:
   en: "Select model"
   zh: "选择模型"
@@ -461,9 +458,6 @@ tui.leader.focusOther:
 tui.leader.followOutput:
   en: "Follow output"
   zh: "跟随输出"
-tui.leader.historySearch:
-  en: "History search"
-  zh: "历史搜索"
 tui.leader.modelConfig:
   en: "Model config"
   zh: "模型配置"

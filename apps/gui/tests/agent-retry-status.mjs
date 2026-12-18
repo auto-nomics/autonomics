@@ -147,13 +147,6 @@ try {
     const next = row.nextElementSibling;
     return next?.textContent?.includes('my previous prompt');
   }), 'the divider stays before messages sent after compaction');
-  await page.keyboard.press('Control+r');
-  const history = page.getByRole('dialog', { name: 'Prompt 历史' });
-  await history.getByText('my previous prompt').waitFor();
-  assert.equal(await history.getByText('background notice').count(), 0, 'injected messages do not enter prompt history');
-  await history.getByPlaceholder('过滤 prompt').fill('previous');
-  await history.getByText('my previous prompt').click();
-  assert.equal(await page.getByPlaceholder('输入消息…').getAttribute('data-composer-value'), 'my previous prompt');
 
   assert.deepEqual(errors, []);
   console.log('agent-retry-status: all assertions passed');

@@ -17,7 +17,7 @@ use crate::service::WikiHandle;
                    File / @@ context / -old +new / *** End Patch) to one Markdown (md) or \
                    annotation (note) cell in a single atomic write. All hunks target that cell — \
                    file names inside the patch are ignored, Add/Delete File hunks are \
-                   rejected. Fuzzy line matching, same engine as the VFS patch tool."
+                   rejected. Fuzzy line matching (exact / rstrip / trim / Unicode-normalised)."
 )]
 pub struct WikiPatchInput {
     #[desc = "Fallback entry id (UUID string) when the title is unavailable or does not resolve"]
