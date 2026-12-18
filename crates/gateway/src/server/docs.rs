@@ -4,9 +4,9 @@ use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityRequirement
 use utoipa::{Modify, OpenApi};
 
 use super::{
-    acp_git as acp_git_routes,
-    acp as acp_routes, acp_usage as acp_usage_routes, acp_workspaces as acp_workspace_routes,
-    agents, config, context, events, hydration, lifecycle, model_config, settings, storage,
+    acp as acp_routes, acp_git as acp_git_routes, acp_usage as acp_usage_routes,
+    acp_workspaces as acp_workspace_routes, agents, config, context, events, hydration, lifecycle,
+    model_config, settings, storage,
 };
 use crate::proto::*;
 

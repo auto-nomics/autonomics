@@ -70,6 +70,12 @@ async function tauriInvoke<T>(command: string, args?: unknown): Promise<T> {
   return core.invoke<T>(command, args as any);
 }
 
+export type AcpFileOpenAction = "default_app" | "containing_folder";
+
+export function openAcpWorkspaceFileOnDesktop(workspaceId: string, path: string, action: AcpFileOpenAction): Promise<void> {
+  return tauriInvoke("open_acp_workspace_file", { workspaceId, path, action });
+}
+
 export function newGatewayRequestId(): string {
   if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
   const bytes = crypto.getRandomValues(new Uint8Array(16));

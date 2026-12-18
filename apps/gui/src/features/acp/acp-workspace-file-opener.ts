@@ -2,6 +2,7 @@ export type AcpWorkspaceFileSpec = {
   workspaceId: string;
   path: string;
   writable: boolean;
+  position?: { lineNumber: number; column: number };
 };
 
 let opener: ((file: AcpWorkspaceFileSpec) => void) | undefined;

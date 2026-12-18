@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
@@ -197,6 +197,87 @@ pub async fn api(
     request_id: Option<String>,
 ) -> Result<ApiOk, String> {
     api_request(&state, method, path, body, request_id).await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AcpFileOpenAction {
+    DefaultApp,
+    ContainingFolder,
+}
+
+#[tauri::command]
+pub async fn open_acp_workspace_file(
+    state: State<'_, GatewayState>,
+    workspace_id: String,
+    path: String,
+    action: AcpFileOpenAction,
+) -> Result<(), String> {
+    let base = reqwest::Url::parse(&lock(&state.base)).map_err(|error| error.to_string())?;
+    let local = base.host_str().is_some_and(|host| {
+        host == "localhost"
+            || host
+                .trim_matches(['[', ']'])
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|addr| addr.is_loopback())
+    });
+    if !local {
+        return Err("System file actions require a local ACP gateway.".into());
+    }
+    if workspace_id.is_empty()
+        || !workspace_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    {
+        return Err("Invalid ACP workspace ID.".into());
+    }
+    let workspace = api_request(
+        &state,
+        "GET".into(),
+        format!("acp/workspaces/{workspace_id}"),
+        None,
+        None,
+    )
+    .await?;
+    let root = workspace
+        .data
+        .get("root_path")
+        .and_then(Value::as_str)
+        .map(PathBuf::from)
+        .filter(|root| root.is_absolute())
+        .ok_or("ACP workspace has no local root.")?;
+
+    tokio::task::spawn_blocking(move || {
+        let file = resolve_local_workspace_file(&root, Path::new(&path))?;
+        let target = match action {
+            AcpFileOpenAction::DefaultApp => file.as_path(),
+            AcpFileOpenAction::ContainingFolder => {
+                file.parent().ok_or("File has no containing folder.")?
+            }
+        };
+        open::that_detached(target).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn resolve_local_workspace_file(root: &Path, path: &Path) -> Result<PathBuf, String> {
+    if path.as_os_str().is_empty()
+        || path
+            .components()
+            .any(|part| !matches!(part, Component::Normal(_)))
+    {
+        return Err("Invalid ACP workspace file path.".into());
+    }
+    let root = root.canonicalize().map_err(|error| error.to_string())?;
+    let file = root
+        .join(path)
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    if !file.starts_with(&root) || !file.is_file() {
+        return Err("File is outside the ACP workspace or is not a regular file.".into());
+    }
+    Ok(file)
 }
 
 async fn api_request(
@@ -728,6 +809,23 @@ pub fn install(app: &mut tauri::App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn system_actions_resolve_only_regular_workspace_files() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        assert_eq!(
+            resolve_local_workspace_file(root, Path::new("Cargo.toml")).unwrap(),
+            root.join("Cargo.toml").canonicalize().unwrap()
+        );
+        for invalid in [
+            Path::new(""),
+            Path::new("src"),
+            Path::new("../package.json"),
+            &root.join("Cargo.toml"),
+        ] {
+            assert!(resolve_local_workspace_file(root, invalid).is_err());
+        }
+    }
 
     #[test]
     fn parses_sequenced_agent_frames() {

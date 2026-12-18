@@ -667,6 +667,8 @@ export function AgentTranscript({
   onFork,
   renderHandOff,
   onOpenForkSource,
+  onOpenFileLink,
+  onFileLinkContextMenu,
   emptyMessage,
   autoHeight,
   className,
@@ -684,6 +686,8 @@ export function AgentTranscript({
   onFork?: (message: ChatItem) => void;
   renderHandOff?: (message: ChatItem) => ReactNode;
   onOpenForkSource?: (sessionId: string) => void;
+  onOpenFileLink?: (href: string, event: MouseEvent) => boolean;
+  onFileLinkContextMenu?: (href: string, anchor: HTMLAnchorElement) => boolean;
   emptyMessage?: ReactNode;
   autoHeight?: boolean;
   className?: string;
@@ -806,6 +810,13 @@ export function AgentTranscript({
         openResourceLink(anchor.getAttribute("href")!, anchor.textContent?.trim() ?? "");
         return;
       }
+      if (anchor instanceof HTMLAnchorElement && root.contains(anchor) && anchor.closest(".md")) {
+        const href = anchor.dataset.agentFileLink ?? anchor.getAttribute("href") ?? "";
+        if (onOpenFileLink?.(href, event) || anchor.dataset.agentFileLink !== undefined) {
+          event.preventDefault();
+          return;
+        }
+      }
       const button = event.target instanceof HTMLElement ? event.target.closest("[data-copy-code]") : null;
       if (!(button instanceof HTMLElement) || !root.contains(button)) return;
       const code = button.closest(".md-code")?.querySelector("pre");
@@ -816,13 +827,21 @@ export function AgentTranscript({
         button.textContent = t("transcript.copyCode");
       }, 1400);
     };
+    const onContextMenu = (event: MouseEvent) => {
+      const anchor = event.target instanceof Element ? event.target.closest(".md a[href]") : null;
+      if (!(anchor instanceof HTMLAnchorElement) || !root.contains(anchor)) return;
+      const href = anchor.dataset.agentFileLink ?? anchor.getAttribute("href") ?? "";
+      if (onFileLinkContextMenu?.(href, anchor)) event.preventDefault();
+    };
     root.addEventListener("click", onClick);
+    root.addEventListener("contextmenu", onContextMenu);
     const detachCitations = attachCitationHoverCards(root);
     return () => {
       root.removeEventListener("click", onClick);
+      root.removeEventListener("contextmenu", onContextMenu);
       detachCitations();
     };
-  }, [t]);
+  }, [onFileLinkContextMenu, onOpenFileLink, t]);
 
   const clampedStart = Math.min(windowStart, Math.max(0, messages.length - 1));
   const visibleMessages = useMemo(

@@ -7,11 +7,22 @@
  * same DOMPurify profile as `lib/markdown`.
  */
 import { useEffect, useRef, useState } from "react";
+import type { ComarkPlugin } from "comark";
 import { renderHtml } from "@comark/html";
 import DOMPurify from "dompurify";
 import { comarkBasePlugins, comarkBaseComponents } from "@/lib/comark-markdown";
 import { RESOURCE_LINK_URI_REGEXP, SANITIZE } from "@/lib/markdown";
 import { createCitationPlugin, wikilinkPlugin } from "@/features/wiki/markdown";
+
+export const fileLinkPlugin: ComarkPlugin = {
+  name: "agent-file-links",
+  markdownItPlugins: [
+    (md: { validateLink: (href: string) => boolean }) => {
+      const validateLink = md.validateLink.bind(md);
+      md.validateLink = (href) => /^file:\/\//i.test(href) || validateLink(href);
+    },
+  ],
+};
 
 /** Render an assistant message to sanitized HTML (async — Comark decouples
  *  parse from render, so the renderer returns a promise). `[@citekey]`
@@ -19,14 +30,24 @@ import { createCitationPlugin, wikilinkPlugin } from "@/features/wiki/markdown";
  *  message so reference numbers start at 1 for each message. */
 export async function renderAgentMarkdown(text: string): Promise<string> {
   const html = await renderHtml(text, {
-    plugins: [...comarkBasePlugins, wikilinkPlugin(true), createCitationPlugin()],
+    plugins: [...comarkBasePlugins, fileLinkPlugin, wikilinkPlugin(true), createCitationPlugin()],
     components: comarkBaseComponents,
   });
   return sanitizeAgentHtml(html);
 }
 
+const agentSanitizer = DOMPurify();
+agentSanitizer.addHook("uponSanitizeAttribute", (node, attribute) => {
+  if (node.nodeName !== "A" || attribute.attrName !== "href") return;
+  if (/^(?:file:\/\/|[a-z]:[/\\]|[\w.-]+\.[\w-]+:\d+(?::\d+)?$)/i.test(attribute.attrValue)) {
+    // Route file URLs through the transcript without exposing a browser file navigation.
+    node.setAttribute("data-agent-file-link", attribute.attrValue);
+    attribute.attrValue = "#";
+  }
+});
+
 export function sanitizeAgentHtml(html: string): string {
-  return DOMPurify.sanitize(html, {
+  return agentSanitizer.sanitize(html, {
     ...SANITIZE,
     // DOMPurify default safe URI rules, extended only for internal resources.
     ALLOWED_URI_REGEXP: RESOURCE_LINK_URI_REGEXP,

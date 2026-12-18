@@ -23,9 +23,10 @@ export function monacoLanguageForPath(path: string): string {
   return extensions.find(({ extension }) => name.endsWith(extension))?.id ?? "plaintext";
 }
 
-export function MonacoTextEditor({ path, initialText, ariaLabel, readOnly, onChange, onSave }: {
+export function MonacoTextEditor({ path, initialText, position, ariaLabel, readOnly, onChange, onSave }: {
   path: string;
   initialText: string;
+  position?: monaco.IPosition;
   ariaLabel: string;
   readOnly: boolean;
   onChange: (text: string) => void;
@@ -91,6 +92,15 @@ export function MonacoTextEditor({ path, initialText, ariaLabel, readOnly, onCha
     };
   }, [initialText, language, path]);
   useEffect(() => editorRef.current?.updateOptions({ ariaLabel, readOnly, domReadOnly: readOnly }), [ariaLabel, initialText, language, path, readOnly]);
+
+  useEffect(() => {
+    const editor = editorRef.current;
+    const model = editor?.getModel();
+    if (!position || !editor || !model) return;
+    const target = model.validatePosition(position);
+    editor.setPosition(target);
+    editor.revealPositionInCenter(target);
+  }, [initialText, language, path, position]);
 
   return <div ref={host} className="min-h-0 flex-1" data-testid="monaco-text-editor" />;
 }

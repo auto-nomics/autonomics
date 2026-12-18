@@ -26,10 +26,11 @@ function blankPdf() {
   return pdf + `trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
 }
 
-const origin = 'http://127.0.0.1:1452';
+const port = process.env.ACP_WORKSPACES_TEST_PORT ?? '1452';
+const origin = `http://127.0.0.1:${port}`;
 const server = spawn(
   process.execPath,
-  ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1452', '--strictPort', '--bypass-lock'],
+  ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', port, '--strictPort', '--bypass-lock'],
   { stdio: ['ignore', 'pipe', 'pipe'] },
 );
 
@@ -140,7 +141,11 @@ try {
       return route.fulfill({ json: {
         ...sessions[0], agent_info: { name: 'mock-acp', version: '1.0' },
         capabilities: { load_session: false, resume_session: false, close_session: true, fork_session: false, additional_directories: false, prompt_image: false, prompt_embedded_context: false, mcp_http: false, mcp_sse: false },
-        modes: null, models: null, usage: null, pending_permissions: [], stderr: [], events: [],
+        modes: null, models: null, usage: null, pending_permissions: [], stderr: [], events: [
+          { seq: 1, session_id: 's1', turn_id: 't1', kind: 'assistant_message', created_at: now, payload: {
+            text: '[Workspace notes](/data/workspaces/QC-report/notes.txt:2:3) · [File URL](file:///data/workspaces/QC-report/notes.txt#L2) · [Relative file](notes.txt:2) · [Outside](file:///data/workspaces/QC-report-other/notes.txt)',
+          } },
+        ],
       } });
     }
     if (path === '/acp/sessions' && method === 'POST') {
@@ -192,6 +197,16 @@ try {
       }
       if (method === 'GET' && filename === 'results.csv') {
         return route.fulfill({ contentType: 'text/csv', body: 'Sample,Count\nSpecimen A,27\n' });
+      }
+      if (method === 'GET' && filename === 'outputs/plot.png') {
+        // Generate the raster fixture in Chromium so its format matches the workspace path.
+        const png = await page.evaluate(() => {
+          const canvas = document.createElement('canvas');
+          canvas.width = 320;
+          canvas.height = 200;
+          return canvas.toDataURL().split(',')[1];
+        });
+        return route.fulfill({ contentType: 'image/png', body: Buffer.from(png, 'base64') });
       }
       if (method === 'GET' && filename === 'report.pdf') {
         return route.fulfill({ contentType: 'application/pdf', body: blankPdf() });
@@ -297,6 +312,51 @@ try {
   await composer.press('Tab');
   assert.equal(await composer.getAttribute('data-composer-value'), 'Please inspect `data/cohort.csv` ');
   await fileMenu.waitFor({ state: 'hidden' });
+  const sessionTab = page.getByRole('tab', { name: 'Alpha run', exact: true });
+  const linkedFileTab = page.getByRole('tab', { name: 'notes.txt', exact: true });
+  for (const name of ['Workspace notes', 'File URL', 'Relative file']) {
+    await session.getByRole('link', { name, exact: true }).click();
+    await linkedFileTab.waitFor();
+    const linkedEditor = page.getByTestId('monaco-text-editor').filter({ visible: true });
+    await linkedEditor.locator('.line-numbers.active-line-number').getByText('2', { exact: true }).waitFor();
+    assert.equal(await linkedFileTab.count(), 1, 'links reuse the same editor tab');
+    await sessionTab.click();
+  }
+  const fileUrl = session.getByRole('link', { name: 'File URL', exact: true });
+  await fileUrl.click({ button: 'right' });
+  const fileLinkMenu = page.getByRole('menu').filter({ hasText: 'Open with default app' });
+  await fileLinkMenu.waitFor();
+  assert.equal(await fileLinkMenu.getByRole('menuitem', { name: 'Open with default app' }).isDisabled(), true);
+  assert.equal(await fileLinkMenu.getByRole('menuitem', { name: 'Open containing folder' }).isDisabled(), true);
+  await page.keyboard.press('Escape');
+  await fileLinkMenu.waitFor({ state: 'hidden' });
+
+  // Leave the page on its HTTP test gateway and intercept desktop file actions only.
+  await page.evaluate(() => {
+    window.__acpFileActions = [];
+    window.__TAURI_INTERNALS__ = {
+      invoke: async (command, args) => {
+        if (command !== 'open_acp_workspace_file') throw new Error(`Unexpected command: ${command}`);
+        window.__acpFileActions.push(args);
+      },
+    };
+  });
+  for (const name of ['Open with default app', 'Open containing folder']) {
+    await fileUrl.click({ button: 'right' });
+    await fileLinkMenu.getByRole('menuitem', { name }).click();
+    await fileLinkMenu.waitFor({ state: 'hidden' });
+  }
+  await page.waitForFunction(() => window.__acpFileActions.length === 2);
+  assert.deepEqual(await page.evaluate(() => {
+    delete window.__TAURI_INTERNALS__;
+    return window.__acpFileActions;
+  }), [
+    { workspaceId: 'ws-1', path: 'notes.txt', action: 'default_app' },
+    { workspaceId: 'ws-1', path: 'notes.txt', action: 'containing_folder' },
+  ]);
+  await session.getByRole('link', { name: 'Outside', exact: true }).click();
+  await page.getByText('This file link does not point to a file in the session workspace.').waitFor();
+  await linkedFileTab.getByRole('button', { name: /Close/ }).click();
   await page.getByRole('tab', { name: 'Alpha run', exact: true }).getByRole('button', { name: /Close/ }).click();
   await backToList();
 
@@ -342,6 +402,62 @@ try {
   await files.getByTestId('file-manager-breadcrumb').getByText('Workspace', { exact: true }).click();
   await filesTree.locator('[data-file-row="notes.txt"]').waitFor();
   await filesTree.getByTestId('file-manager-breadcrumb').waitFor({ state: 'hidden' });
+
+  await panel.locator('[data-testid="acp-workspace-output"]').click();
+  const workspaceEditor = page.locator('[data-editor-tabs-scroll]').getByRole('tab', { selected: true });
+  const returnTab = await workspaceEditor.getAttribute('aria-label');
+  await filesTree.locator('[data-file-row="outputs/plot.png"]').click();
+  const markup = page.getByTestId('acp-workspace-image');
+  const canvas = markup.getByTestId('image-markup-canvas');
+  await canvas.waitFor();
+  const toolbar = markup.getByRole('group', { name: 'Image markup' });
+  const handle = markup.getByRole('button', { name: 'Move markup toolbar' });
+  const initialToolbar = await toolbar.boundingBox();
+  const grip = await handle.boundingBox();
+  const viewport = await markup.getByLabel('Image viewport', { exact: true }).boundingBox();
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(viewport.x + 2, viewport.y + 2, { steps: 8 });
+  await page.mouse.up();
+  const movedToolbar = await toolbar.boundingBox();
+  assert.ok(movedToolbar.y < initialToolbar.y - 20, 'the handle moves the floating toolbar');
+  assert.ok(movedToolbar.x >= viewport.x && movedToolbar.y >= viewport.y, 'dragging is bounded by the preview');
+  await markup.getByRole('button', { name: 'Zoom in', exact: true }).click();
+  assert.equal(await markup.locator('output').textContent(), '125%');
+  await markup.getByRole('button', { name: 'Annotate', exact: true }).click();
+  await canvas.click({ position: { x: 100, y: 85 } });
+  await markup.getByRole('textbox', { name: 'Write a note' }).fill('Review this peak');
+  await markup.getByRole('button', { name: 'Apply', exact: true }).click();
+  await markup.getByRole('button', { name: 'Undo', exact: true }).click();
+  assert.equal(await markup.getByText('1. Review this peak').count(), 0);
+  await markup.getByRole('button', { name: 'Redo', exact: true }).click();
+  await markup.getByRole('button', { name: 'Draw', exact: true }).click();
+  await markup.getByRole('button', { name: 'Rectangle', exact: true }).click();
+  const bounds = await canvas.boundingBox();
+  await page.mouse.move(bounds.x + 120, bounds.y + 100);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + 220, bounds.y + 160, { steps: 4 });
+  await page.mouse.up();
+  assert.equal(await toolbar.getByRole('combobox').count(), 0);
+  assert.equal(await toolbar.getByRole('button', { name: 'Add to agent draft' }).count(), 0);
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+  await toolbar.getByRole('button', { name: 'Copy markup', exact: true }).click();
+  await markup.getByText('Annotated image copied.', { exact: true }).waitFor();
+  const hasMarkup = await page.evaluate(async () => {
+    const [item] = await navigator.clipboard.read();
+    const picture = await createImageBitmap(await item.getType('image/png'));
+    const canvas = document.createElement('canvas');
+    canvas.width = picture.width;
+    canvas.height = picture.height;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(picture, 0, 0);
+    return ctx.getImageData(96, 80, 1, 1).data[3] > 0;
+  });
+  assert.ok(hasMarkup, 'the copied PNG includes the annotation overlay');
+  await page.locator('[data-editor-tabs-scroll]').getByRole('tab', { name: returnTab, exact: true }).click();
+  const rootCrumb = files.getByTestId('file-manager-breadcrumb').getByText('Workspace', { exact: true });
+  if (await rootCrumb.isVisible()) await rootCrumb.click();
+  await filesTree.locator('[data-file-row="notes.txt"]').waitFor();
 
   const document = page.getByTestId('acp-workspace-file');
   const workbenchTabs = page.locator('[data-editor-tabs-scroll]');

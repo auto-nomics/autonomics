@@ -9,7 +9,7 @@ const KIND = "acp-workspace-file";
 const closeStates = new Map<string, { dirty: boolean; saving: boolean }>();
 
 function WorkspaceFileBody({ editor }: EditorContext) {
-  const { workspaceId, path, writable } = editor.params as AcpWorkspaceFileSpec;
+  const { workspaceId, path, writable, position } = editor.params as AcpWorkspaceFileSpec;
   const onCloseStateChange = useCallback((dirty: boolean, saving: boolean) => {
     if (dirty || saving) closeStates.set(editor.id, { dirty, saving });
     else closeStates.delete(editor.id);
@@ -20,6 +20,7 @@ function WorkspaceFileBody({ editor }: EditorContext) {
       workspaceId={workspaceId}
       path={path}
       writable={writable}
+      position={position}
       onCloseStateChange={onCloseStateChange}
       onOpenEditorSettings={() => openConfigEditor("monaco")}
     />
@@ -40,8 +41,8 @@ export function registerAcpWorkspaceFileEditorKind(): void {
     },
   });
 
-  registerAcpWorkspaceFileOpener(({ workspaceId, path, writable }) => {
+  registerAcpWorkspaceFileOpener(({ workspaceId, path, writable, position }) => {
     const id = openEditor({ kind: KIND, params: { workspaceId, path } });
-    patchEditorParams(id, { writable });
+    patchEditorParams(id, { writable, position });
   });
 }

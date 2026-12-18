@@ -850,13 +850,11 @@ async fn research_info_mcp_endpoint_serves_wiki_bib_and_blocks_writes() {
         .find(|t| t["name"] == "literature_search")
         .expect("literature_search listed in read-only mode");
     assert_eq!(
-        literature_search_tool["annotations"]["readOnlyHint"],
-        true,
+        literature_search_tool["annotations"]["readOnlyHint"], true,
         "literature_search must not look like a write tool"
     );
     assert_eq!(
-        literature_search_tool["annotations"]["openWorldHint"],
-        true,
+        literature_search_tool["annotations"]["openWorldHint"], true,
         "literature_search reaches external databases"
     );
     for forbidden in [

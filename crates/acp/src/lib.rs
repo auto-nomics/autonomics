@@ -35,9 +35,8 @@ pub use workspace::git::{
 };
 pub use workspace::git_ops::{
     ChangeAction, CheckoutInput, CommitAfter, CommitInput, CreateBranchInput, CreateTagInput,
-    DeleteRefInput,
-    FetchInput, GitBranch, GitCommitDetail, GitCommitFile, GitRefs, GitRemote, GitStashEntry,
-    GitTag, GitTagsMode, ProgressAction, PullInput, PushInput, StashInput,
+    DeleteRefInput, FetchInput, GitBranch, GitCommitDetail, GitCommitFile, GitRefs, GitRemote,
+    GitStashEntry, GitTag, GitTagsMode, ProgressAction, PullInput, PushInput, StashInput,
 };
 pub use workspace::{
     CreateWorkspaceInput, CreateWorktreeInput, DataPoolMountInfo, DataPoolMountStatus,

@@ -2,9 +2,9 @@
 //! storage access, model-config API, and the SSE event stream.
 
 mod acp;
+mod acp_git;
 mod acp_mcp_skills;
 mod acp_usage;
-mod acp_git;
 mod acp_workspaces;
 mod agents;
 mod auth;

@@ -9,6 +9,7 @@ import { DelimitedFileViewer, LoadedFileViewer, classifyAttachment } from "@/fea
 import { GatewayHttpError } from "@/gateway";
 import { ACP_PREVIEW_TEXT_LIMIT, downloadAcpWorkspaceFile, fetchAcpWorkspaceFileBytes, saveAcpWorkspaceText } from "./acp-workspace-api";
 
+import { AcpWorkspaceImage } from "./acp-workspace-image";
 import type { AcpWorkspaceFileSpec } from "./acp-workspace-file-opener";
 
 const FILE_VIEW_LIMIT = 32 * 1024 * 1024;
@@ -28,7 +29,7 @@ function editableText(bytes: Uint8Array) {
   }
 }
 
-export function AcpWorkspaceFile({ workspaceId, path, writable, onCloseStateChange, onOpenEditorSettings }: AcpWorkspaceFileSpec & {
+export function AcpWorkspaceFile({ workspaceId, path, writable, position, onCloseStateChange, onOpenEditorSettings }: AcpWorkspaceFileSpec & {
   onCloseStateChange: (dirty: boolean, saving: boolean) => void;
   onOpenEditorSettings: () => void;
 }) {
@@ -139,12 +140,16 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, onCloseStateChan
       ? <MonacoTextEditor
           path={path}
           initialText={content.text}
+          position={position}
           ariaLabel={writable ? t("workspace.editFile") : path}
           readOnly={!writable}
           onChange={updateDraft}
           onSave={() => void save()}
         />
       : <p className="p-4 text-muted-foreground">{t("workspace.fileEditUnsupported")}</p>;
+  } else if (classified.kind === "image") {
+    body = <AcpWorkspaceImage path={path} bytes={loaded.bytes}
+      contentType={loaded.contentType} onCloseStateChange={onCloseStateChange} />;
   } else if (classified.kind === "pdf") {
     body = <PdfPreview bytes={loaded.bytes} title={(path.split("/").pop() ?? path).replace(/\.pdf$/i, "")} />;
   } else {
@@ -158,7 +163,7 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, onCloseStateChan
       className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background"
       onKeyDownCapture={(event) => {
         if (
-          (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s" &&
+          showEditor && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s" &&
           !(event.target instanceof Element && event.target.closest(".monaco-editor"))
         ) {
           event.preventDefault();

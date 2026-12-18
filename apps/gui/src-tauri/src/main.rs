@@ -24,6 +24,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             gateway::probe,
             gateway::api,
+            gateway::open_acp_workspace_file,
             gateway::cancel_api_request,
             gateway::start_events,
             gateway::frontend_ready,

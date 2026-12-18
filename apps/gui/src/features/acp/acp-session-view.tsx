@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowLeftRight, GitFork, Square } from "lucide-react";
+import { ArrowLeftRight, ExternalLink, File, FolderOpen, GitFork, Square } from "lucide-react";
 import { toast } from "sonner";
 import { useWorkbenchRuntime } from "@/app/workbench/runtime-context";
 import { AgentComposer, AgentStatusIcon, AgentTranscript, QueuedMessages, summarizeReportedUsage, type SlashCommandItem } from "@/features/agent";
@@ -9,6 +9,8 @@ import { parseContextMessage, serializeContext, type ContextResource } from "@/f
 import type { ChatItem, QueuedMessage } from "@/types";
 import { useAgentContextBinding } from "@/app/workbench/agent-context-binding";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel } from "@/components/ui/dropdown-menu";
+import { openAcpWorkspaceFileOnDesktop, type AcpFileOpenAction } from "@/gateway";
 import {
   cancelAcpTurn,
   handoffAcpSession,
@@ -35,7 +37,9 @@ import {
   submitAcpPrompt,
   useAcpState,
 } from "./acp-store";
-import { searchAcpWorkspaceFiles } from "./acp-workspace-api";
+import { fetchAcpWorkspaceFiles, searchAcpWorkspaceFiles } from "./acp-workspace-api";
+import { isAcpFileLink, resolveAcpFileLink } from "./acp-file-links";
+import { openAcpWorkspaceFile } from "./acp-workspace-file-opener";
 import type { AcpPromptAttachment, PermissionMode, SessionDetail } from "./acp-types";
 
 /** Namespace prefix for the composer's model pill (`provider:model`). */
@@ -360,6 +364,44 @@ export function AcpSessionBody({
   };
 
   const workspaceId = detail.workspace_id;
+  const [fileLinkMenu, setFileLinkMenu] = useState<{ href: string; path: string; anchor: HTMLAnchorElement } | null>(null);
+  const nativeFileActions = "__TAURI_INTERNALS__" in window;
+  const openNativeFile = useCallback((path: string, action: AcpFileOpenAction) => {
+    if (!workspaceId) return;
+    void openAcpWorkspaceFileOnDesktop(workspaceId, path, action)
+      .catch((error: unknown) => toast.error(t("session.fileLinkSystemError", { error: String(error) })));
+  }, [t, workspaceId]);
+
+  const openMessageFileLink = useCallback((href: string, event?: MouseEvent) => {
+    if (!isAcpFileLink(href)) return false;
+    const target = resolveAcpFileLink(href, detail.cwd);
+    if (!workspaceId || !target) {
+      toast.error(t("session.fileLinkOutsideWorkspace"));
+      return true;
+    }
+    if (nativeFileActions && event?.shiftKey && (event.ctrlKey || event.metaKey)) {
+      openNativeFile(target.path, "default_app");
+      return true;
+    }
+    const slash = target.path.lastIndexOf("/");
+    void fetchAcpWorkspaceFiles(workspaceId, slash < 0 ? "" : target.path.slice(0, slash))
+      .then((files) => {
+        const file = files.find((entry) => entry.path === target.path && !entry.is_dir);
+        if (!file) throw new Error(t("session.fileLinkNotFound", { path: target.path }));
+        openAcpWorkspaceFile({ workspaceId, ...target, writable: file.writable });
+      })
+      .catch((error: unknown) => toast.error(String(error)));
+    return true;
+  }, [detail.cwd, nativeFileActions, openNativeFile, t, workspaceId]);
+
+  const showFileLinkMenu = useCallback((href: string, anchor: HTMLAnchorElement) => {
+    if (!workspaceId || !isAcpFileLink(href)) return false;
+    const target = resolveAcpFileLink(href, detail.cwd);
+    if (!target) return false;
+    setFileLinkMenu({ href, path: target.path, anchor });
+    return true;
+  }, [detail.cwd, workspaceId]);
+
   const searchWorkspaceFiles = useCallback((query: string, signal: AbortSignal) =>
     workspaceId ? searchAcpWorkspaceFiles(workspaceId, query, signal) : Promise.resolve([]),
   [workspaceId]);
@@ -507,6 +549,32 @@ export function AcpSessionBody({
         {headerActions && <div className="ml-auto flex shrink-0 items-center gap-1">{headerActions}</div>}
       </div>
 
+      <DropdownMenu open={fileLinkMenu !== null} onOpenChange={(open) => { if (!open) setFileLinkMenu(null); }}>
+        {fileLinkMenu && <DropdownMenuContent
+          anchor={fileLinkMenu.anchor}
+          finalFocus={() => fileLinkMenu.anchor}
+          className="w-max min-w-52 max-w-80"
+        >
+          <DropdownMenuGroup>
+            <DropdownMenuLabel className="truncate font-mono text-muted-foreground" title={fileLinkMenu.path}>
+              {fileLinkMenu.path}
+            </DropdownMenuLabel>
+            <DropdownMenuItem onClick={() => openMessageFileLink(fileLinkMenu.href)}>
+              <File />{t("session.fileLinkOpen")}
+            </DropdownMenuItem>
+            <DropdownMenuItem disabled={!nativeFileActions} onClick={() => openNativeFile(fileLinkMenu.path, "default_app")}>
+              <ExternalLink />{t("session.fileLinkDefaultApp")}
+            </DropdownMenuItem>
+            <DropdownMenuItem disabled={!nativeFileActions} onClick={() => openNativeFile(fileLinkMenu.path, "containing_folder")}>
+              <FolderOpen />{t("session.fileLinkContainingFolder")}
+            </DropdownMenuItem>
+          </DropdownMenuGroup>
+          {!nativeFileActions && <p className="px-1.5 py-1 text-xs font-normal text-muted-foreground">
+            {t("session.fileLinkDesktopOnly")}
+          </p>}
+        </DropdownMenuContent>}
+      </DropdownMenu>
+
       {/* Shared agent transcript: same message rows, trace grouping, work
           containers, markdown, code copy and scroll-to-bottom behavior. */}
       <AgentTranscript
@@ -517,6 +585,8 @@ export function AcpSessionBody({
         onFork={handleForkResponse}
         renderHandOff={renderHandOff}
         onOpenForkSource={handleOpenForkSource}
+        onOpenFileLink={openMessageFileLink}
+        onFileLinkContextMenu={showFileLinkMenu}
         workingLabel={t("agent:work.waitingFor", { agent: detail.harness_name })}
         display={runtime.display}
         autoHeight={autoHeight}
