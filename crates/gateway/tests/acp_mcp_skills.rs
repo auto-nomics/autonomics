@@ -129,12 +129,35 @@ async fn gateway_host_mcp_relay_and_skills_end_to_end() {
         .unwrap();
     assert_eq!(unauth.status(), 401);
 
+    let harness = daemon
+        .acp
+        .create_harness(
+            &serde_json::from_value(json!({
+                "name": "Test harness",
+                "command": "unused"
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let session = daemon
+        .acp
+        .create_session(
+            serde_json::from_value(json!({
+                "harness_id": harness.id,
+                "attach_mcp": true
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+
     let grant_token = daemon
         .acp
         .relay()
         .grants
         .grant(
-            "test-session",
+            &session.summary.id,
             std::collections::BTreeSet::from([acp::mcp::relay::RelayTarget::Builtin(
                 acp::mcp::relay::BUILTIN_RESEARCH.to_string(),
             )]),
@@ -414,4 +437,117 @@ async fn dsh_live_acp_session_connects_with_research_mcp() {
         .post(format!("{base}/acp/sessions/{session_id}/stop"))
         .send()
         .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn citation_verification_grant_stays_restricted_through_session_changes() {
+    use acp::mcp::relay::{BUILTIN_RESEARCH, RelayTarget};
+
+    let daemon = start_mock_gateway("unused").await;
+    let harness = daemon
+        .acp
+        .create_harness(
+            &serde_json::from_value(json!({
+                "name": "Citation harness",
+                "command": "unused"
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let session = daemon
+        .acp
+        .create_citation_verification_session(
+            serde_json::from_value(json!({"harness_id": harness.id})).unwrap(),
+        )
+        .await
+        .unwrap();
+    let id = &session.summary.id;
+    let grant = daemon
+        .acp
+        .relay()
+        .grants
+        .grant(
+            id,
+            std::collections::BTreeSet::from([RelayTarget::Builtin(BUILTIN_RESEARCH.into())]),
+        )
+        .await
+        .unwrap();
+    let url = format!(
+        "http://{}/mcp-relay/builtin/{BUILTIN_RESEARCH}/mcp",
+        daemon.addr
+    );
+    let client = reqwest::Client::new();
+    let rpc = |method: &str, params: Value| {
+        client.post(&url).bearer_auth(&grant).json(&json!({
+            "jsonrpc": "2.0", "id": 1, "method": method, "params": params,
+        }))
+    };
+
+    daemon
+        .acp
+        .update_session(
+            id,
+            acp::UpdateSessionRequest {
+                mcp_access: Some(acp::McpAccessMode::Full),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    let listed: Value = rpc("tools/list", json!({}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let names: std::collections::BTreeSet<_> = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        std::collections::BTreeSet::from([
+            "bib_get_article",
+            "bib_resolve_citekeys",
+            "bib_search_library",
+            "wiki_get",
+            "wiki_search",
+        ])
+    );
+    let denied: Value = rpc(
+        "tools/call",
+        json!({"name": "literature_search", "arguments": {"query": "test"}}),
+    )
+    .send()
+    .await
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert!(denied["error"].is_object() || denied["result"]["isError"] == true);
+
+    daemon
+        .acp
+        .update_session(
+            id,
+            acp::UpdateSessionRequest {
+                attach_mcp: Some(false),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let revoked: Value = rpc("tools/list", json!({}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(revoked["error"].is_object());
 }

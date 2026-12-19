@@ -128,6 +128,7 @@ pub struct EffectiveMcpPolicy {
     pub mode: McpAccessMode,
     pub enable_wiki_write: bool,
     pub enable_bib_write: bool,
+    citation_verification: bool,
 }
 
 impl EffectiveMcpPolicy {
@@ -136,6 +137,7 @@ impl EffectiveMcpPolicy {
             mode: McpAccessMode::parse(&cfg.access_mode),
             enable_wiki_write: cfg.enable_wiki_write,
             enable_bib_write: cfg.enable_bib_write,
+            citation_verification: false,
         }
     }
 
@@ -144,10 +146,20 @@ impl EffectiveMcpPolicy {
             mode: session_mode,
             enable_wiki_write: cfg.enable_wiki_write,
             enable_bib_write: cfg.enable_bib_write,
+            citation_verification: false,
         }
     }
 
+    /// Limit an ACP citation-verification session to local evidence reads.
+    pub fn restrict_to_citation_verification(mut self) -> Self {
+        self.citation_verification = true;
+        self
+    }
+
     pub fn domain_write_enabled(self, domain: McpDomain) -> bool {
+        if self.citation_verification {
+            return false;
+        }
         match domain {
             McpDomain::Wiki => self.enable_wiki_write,
             McpDomain::Bibliography => self.enable_bib_write,
@@ -156,7 +168,20 @@ impl EffectiveMcpPolicy {
         }
     }
 
-    pub fn allows_tool(self, meta: McpToolMeta) -> bool {
+    pub fn allows_tool(self, name: &str, meta: McpToolMeta) -> bool {
+        if self.citation_verification {
+            return meta.tier == McpTier::ReadOnly
+                && meta.annotations.read_only_hint
+                && !meta.annotations.open_world_hint
+                && matches!(
+                    name,
+                    "wiki_search"
+                        | "wiki_get"
+                        | "bib_resolve_citekeys"
+                        | "bib_get_article"
+                        | "bib_search_library"
+                );
+        }
         match meta.tier {
             McpTier::ReadOnly => true,
             McpTier::Curate => {
@@ -174,7 +199,8 @@ impl EffectiveMcpPolicy {
     }
 
     pub fn any_write_enabled(self) -> bool {
-        self.mode.rank() >= McpAccessMode::Curate.rank()
+        !self.citation_verification
+            && self.mode.rank() >= McpAccessMode::Curate.rank()
             && (self.enable_wiki_write || self.enable_bib_write)
     }
 }
@@ -422,10 +448,13 @@ impl McpServer {
             "tools/list" => {
                 let registry_tools = self.registry.definitions().into_iter().filter_map(|def| {
                     let tool_meta = self.meta.get(&def.name).copied()?;
-                    policy.allows_tool(tool_meta).then_some((def, tool_meta))
+                    policy
+                        .allows_tool(&def.name, tool_meta)
+                        .then_some((def, tool_meta))
                 });
                 let browser_tools = browser
                     .iter()
+                    .filter(|tool| policy.allows_tool(&tool.definition.name, DESKTOP_BROWSER_META))
                     .map(|tool| (tool.definition.clone(), DESKTOP_BROWSER_META));
                 let tools: Vec<Value> = registry_tools
                     .chain(browser_tools)
@@ -475,7 +504,9 @@ impl McpServer {
         let browser_registration = browser.filter(|tool| tool.definition.name == name);
         let Some(registration) = browser_registration.or_else(|| self.registry.get(name)) else {
             let mut available = self.allowed_tool_names(policy);
-            if let Some(tool) = browser {
+            if let Some(tool) = browser
+                && policy.allows_tool(&tool.definition.name, DESKTOP_BROWSER_META)
+            {
                 available.push(tool.definition.name.clone());
             }
             return mcp_tool_error(format!(
@@ -495,7 +526,7 @@ impl McpServer {
             ));
         };
 
-        if !policy.allows_tool(tool_meta) {
+        if !policy.allows_tool(name, tool_meta) {
             return mcp_tool_error(denial_message(name, tool_meta, policy));
         }
 
@@ -584,7 +615,7 @@ impl McpServer {
                 self.meta
                     .get(&def.name)
                     .copied()
-                    .is_some_and(|m| policy.allows_tool(m))
+                    .is_some_and(|m| policy.allows_tool(&def.name, m))
             })
             .map(|d| d.name)
             .collect()
@@ -635,6 +666,9 @@ fn annotations_for_tool(name: &str, tier: McpTier) -> McpToolAnnotations {
 }
 
 fn denial_message(name: &str, meta: McpToolMeta, policy: EffectiveMcpPolicy) -> String {
+    if policy.citation_verification {
+        return format!("Tool '{name}' is unavailable during citation verification.");
+    }
     let required_tier = match meta.tier {
         McpTier::ReadOnly => "read_only",
         McpTier::Curate => "curate",
@@ -662,6 +696,15 @@ fn denial_message(name: &str, meta: McpToolMeta, policy: EffectiveMcpPolicy) -> 
 }
 
 fn instructions_for_policy(policy: EffectiveMcpPolicy) -> String {
+    if policy.citation_verification {
+        return concat!(
+            "Verify citations using local Autonomics evidence. Use wiki_search and wiki_get ",
+            "to find the Wiki claim, bib_resolve_citekeys to resolve citations, and ",
+            "bib_get_article or bib_search_library to review the local bibliography. ",
+            "Identify unresolved references and report which evidence you inspected."
+        )
+        .to_string();
+    }
     if !policy.any_write_enabled() {
         return "Autonomics Research Information Layer MCP server (read-only mode). \
                 Use wiki_* tools to search and read curated Wiki entries/canvases, \
@@ -866,8 +909,117 @@ fn tool_result_to_mcp(result: ToolResult) -> Value {
 }
 
 #[cfg(test)]
-mod desktop_browser_tests {
+mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn citation_verification_limits_tool_listing_and_calls_even_in_full_mode() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut registry = ToolRegistry::new();
+        let mut meta = HashMap::new();
+        let read_tools = [
+            ("wiki_search", McpDomain::Wiki),
+            ("wiki_get", McpDomain::Wiki),
+            ("bib_resolve_citekeys", McpDomain::Bibliography),
+            ("bib_get_article", McpDomain::Bibliography),
+            ("bib_search_library", McpDomain::Bibliography),
+        ];
+        let excluded = [
+            (
+                "literature_search",
+                McpDomain::Bibliography,
+                McpTier::ReadOnly,
+            ),
+            ("wiki_attach_artifact", McpDomain::Wiki, McpTier::ReadOnly),
+            ("wiki_edit", McpDomain::Wiki, McpTier::Curate),
+            ("bib_empty_trash", McpDomain::Bibliography, McpTier::Full),
+        ];
+        for (name, domain, tier) in read_tools
+            .map(|(name, domain)| (name, domain, McpTier::ReadOnly))
+            .into_iter()
+            .chain(excluded)
+        {
+            let mut stub =
+                ToolRegistration::from(runtime::host::desktop_browser::DesktopBrowserTool {
+                    state_dir: directory.path().to_owned(),
+                    agent: "unused".into(),
+                });
+            stub.definition.name = name.into();
+            registry.register(stub).unwrap();
+            meta.insert(
+                name.into(),
+                McpToolMeta {
+                    domain,
+                    tier,
+                    annotations: annotations_for_tool(name, tier),
+                },
+            );
+        }
+        let server = McpServer {
+            registry: Arc::new(registry),
+            meta: Arc::new(meta),
+            artifact_store: None,
+            config: Arc::new(ArcSwap::from_pointee(RuntimeMcpConfig {
+                access_mode: "full".into(),
+                ..RuntimeMcpConfig::default()
+            })),
+            state_dir: directory.path().to_owned(),
+            version: "test",
+        };
+        let ordinary = server.direct_policy();
+        let restricted = ordinary.restrict_to_citation_verification();
+        let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+        let ordinary_list = server
+            .dispatch_rpc_with_policy(list.clone(), ordinary, Some("session"))
+            .await
+            .unwrap();
+        assert_eq!(
+            ordinary_list["result"]["tools"].as_array().unwrap().len(),
+            10
+        );
+        let restricted_list = server
+            .dispatch_rpc_with_policy(list, restricted, Some("session"))
+            .await
+            .unwrap();
+        let names = restricted_list["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            names,
+            read_tools.into_iter().map(|(name, _)| name).collect()
+        );
+
+        let initialize = json!({"jsonrpc": "2.0", "id": 2, "method": "initialize"});
+        let initialization = server
+            .dispatch_rpc_with_policy(initialize, restricted, Some("session"))
+            .await
+            .unwrap();
+        let instructions = initialization["result"]["instructions"].as_str().unwrap();
+        assert!(instructions.contains("local Autonomics evidence"));
+        for name in excluded
+            .map(|(name, _, _)| name)
+            .into_iter()
+            .chain(["desktop_browser"])
+        {
+            assert!(!instructions.contains(name));
+            let call = json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                              "params": {"name": name}});
+            let response = server
+                .dispatch_rpc_with_policy(call, restricted, Some("session"))
+                .await
+                .unwrap();
+            assert_eq!(response["result"]["isError"], true, "{name}");
+            assert!(
+                response["result"]["content"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains("unavailable during citation verification")
+            );
+        }
+    }
 
     #[tokio::test]
     async fn only_session_dispatch_exposes_browser_and_binds_actions_to_the_session() {

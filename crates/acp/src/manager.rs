@@ -39,7 +39,7 @@ use crate::mcp::delivery::{
     session_view as mcp_session_view, set_relay_origin,
 };
 use crate::mcp::host_list::HostMcp;
-use crate::mcp::relay::Relay;
+use crate::mcp::relay::{BUILTIN_RESEARCH, Relay, relay_builtin_url};
 use crate::mcp::shared_process::{HostEnvironment, SharedMcpProcesses};
 use crate::mcp::types::SessionMcpView;
 use crate::presets::{
@@ -289,6 +289,13 @@ impl LiveSessionState {
             })
             .collect()
     }
+}
+
+#[derive(Clone, Copy)]
+enum SessionProfile {
+    Standard,
+    Selection,
+    CitationVerification,
 }
 
 struct LiveSession {
@@ -1290,7 +1297,24 @@ impl AcpManager {
         self: &Arc<Self>,
         req: CreateSessionRequest,
     ) -> Result<SessionDetail> {
-        self.create_session_with_profile(req, false).await
+        self.create_session_with_profile(req, SessionProfile::Standard)
+            .await
+    }
+
+    /// Create a session whose built-in research MCP grant is limited to citation verification.
+    pub async fn create_citation_verification_session(
+        self: &Arc<Self>,
+        mut req: CreateSessionRequest,
+    ) -> Result<SessionDetail> {
+        if self.mcp.is_none() || req.attach_mcp == Some(false) {
+            return Err(AcpError::InvalidConfig(
+                "Citation verification requires Autonomics Research MCP".into(),
+            ));
+        }
+        req.attach_mcp = Some(true);
+        req.mcp_access = Some(McpAccessMode::ReadOnly);
+        self.create_session_with_profile(req, SessionProfile::CitationVerification)
+            .await
     }
 
     pub async fn create_selection_session(
@@ -1313,7 +1337,7 @@ impl AcpManager {
                 standing_instructions: None,
                 auto_start: false,
             },
-            true,
+            SessionProfile::Selection,
         )
         .await
     }
@@ -1321,8 +1345,10 @@ impl AcpManager {
     async fn create_session_with_profile(
         self: &Arc<Self>,
         req: CreateSessionRequest,
-        selection_only: bool,
+        profile: SessionProfile,
     ) -> Result<SessionDetail> {
+        let selection_only = matches!(profile, SessionProfile::Selection);
+        let citation_verification = matches!(profile, SessionProfile::CitationVerification);
         let workspace = match req.workspace_id.as_deref().and_then(non_empty) {
             Some(id) => {
                 let workspace = self.workspaces.get(id).await?;
@@ -1399,6 +1425,7 @@ impl AcpManager {
         let row = StoredSessionRow {
             id: id.clone(),
             selection_only,
+            citation_verification,
             harness_id: harness.id.clone(),
             harness_name: harness.name.clone(),
             title,
@@ -1596,6 +1623,7 @@ impl AcpManager {
         let row = StoredSessionRow {
             id: id.clone(),
             selection_only: source.selection_only,
+            citation_verification: source.citation_verification,
             harness_id: source.harness_id.clone(),
             harness_name: source.harness_name.clone(),
             title,
@@ -1899,15 +1927,17 @@ impl AcpManager {
             .ok_or_else(|| AcpError::NotFound(format!("session `{id}` not found")))
     }
 
-    /// Look up the current built-in research MCP access tier for an ACP
-    /// session (`None` when the session does not exist or has `attach_mcp` off).
-    pub async fn session_mcp_access(&self, session_id: &str) -> Option<McpAccessMode> {
-        let row = self.storage.get_session(session_id).await.ok()??;
-        Some(if row.attach_mcp {
-            row.mcp_access
-        } else {
-            McpAccessMode::ReadOnly
-        })
+    /// Fetch MCP access and task restrictions from the same persisted session row.
+    pub async fn session_research_mcp_policy(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<(McpAccessMode, bool)>> {
+        Ok(self
+            .storage
+            .get_session(session_id)
+            .await?
+            .filter(|row| row.attach_mcp && !row.selection_only)
+            .map(|row| (row.mcp_access, row.citation_verification)))
     }
 
     // ── Live Session Control ─────────────────────────────────────────
@@ -4143,6 +4173,29 @@ impl AcpManager {
         let mcp_servers =
             filter_mcp_servers_for_capabilities(&delivery.servers, &init.capabilities);
         let mcp_attached = !mcp_servers.is_empty();
+        if row.citation_verification {
+            let origin = relay_origin();
+            let research_urls = [false, true]
+                .map(|normalize| relay_builtin_url(&origin, BUILTIN_RESEARCH, normalize));
+            if !mcp_servers.iter().any(|server| {
+                server["name"] == "autonomics"
+                    && server["url"]
+                        .as_str()
+                        .is_some_and(|url| research_urls.iter().any(|expected| expected == url))
+            }) {
+                process.shutdown(None, false).await;
+                if let Some(launch) = &instructions_launch {
+                    launch.release().await;
+                }
+                self.relay.grants.revoke(session_id).await;
+                let err = AcpError::Protocol(
+                    "This harness did not receive Autonomics Research MCP for citation verification".into(),
+                );
+                self.fail_session_startup(session_id, &err.to_string())
+                    .await;
+                return Err(err);
+            }
+        }
 
         let (pump_cmd_tx, pump_cmd_rx) = mpsc::unbounded_channel();
 
