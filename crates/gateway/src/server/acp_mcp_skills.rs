@@ -78,6 +78,11 @@ pub(super) fn routes() -> Router<GatewayState> {
         .route("/acp/skills/providers", get(list_skill_providers))
         .route("/acp/skills/installed", get(list_installed_skills))
         .route("/acp/skills/install", post(install_skill))
+        .route("/acp/skills/system", get(list_system_skills))
+        .route(
+            "/acp/workspaces/{id}/system-skills/install",
+            post(install_system_skill),
+        )
         .route("/acp/skills/uninstall", post(uninstall_skill))
 }
 
@@ -634,10 +639,60 @@ async fn list_installed_skills(
     Ok(Json(installed))
 }
 
+async fn list_system_skills() -> Json<&'static [acp::skills::system::SystemSkill]> {
+    Json(acp::skills::system::SYSTEM_SKILLS)
+}
+
+#[derive(Deserialize)]
+struct InstallSystemSkillRequest {
+    skill_id: String,
+    version: String,
+}
+
+async fn install_system_skill(
+    State(state): State<GatewayState>,
+    Path(workspace_id): Path<String>,
+    Json(req): Json<InstallSystemSkillRequest>,
+) -> GatewayResult<(StatusCode, Json<SkillInstallOutcome>)> {
+    let workspace = state
+        .acp
+        .workspaces()
+        .get(&workspace_id)
+        .await
+        .map_err(map_err)?;
+    if workspace.archived || workspace.kind != acp::workspace::WorkspaceKind::Managed {
+        return Err(GatewayError::Message(
+            "Expected an active managed workspace".into(),
+        ));
+    }
+    let outcome = state
+        .acp
+        .install_skill(
+            SkillInstallSource::System {
+                id: req.skill_id,
+                version: req.version,
+            },
+            InstallSkillScope::Workspace {
+                cwd: workspace.root_path.into(),
+            },
+            vec!["codex".into(), "claude-code".into()],
+            false,
+            ConflictResolution::ReplaceUnmodified,
+        )
+        .await
+        .map_err(map_err)?;
+    Ok((StatusCode::CREATED, Json(outcome)))
+}
+
 async fn install_skill(
     State(state): State<GatewayState>,
     Json(req): Json<InstallSkillApiRequest>,
 ) -> GatewayResult<(StatusCode, Json<SkillInstallOutcome>)> {
+    if matches!(&req.source, SkillInstallSource::System { .. }) {
+        return Err(GatewayError::Message(
+            "Use the workspace system skill endpoint".into(),
+        ));
+    }
     let outcome = state
         .acp
         .install_skill(

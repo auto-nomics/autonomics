@@ -229,6 +229,8 @@ impl SkillScope {
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub enum SkillInstallSource {
+    /// A versioned package shipped with Autonomics.
+    System { id: String, version: String },
     /// A folder holding a `SKILL.md`.
     LocalDir {
         #[cfg_attr(feature = "schema", schema(value_type = String))]
@@ -1288,7 +1290,7 @@ pub async fn install_skill_resolving(
                     .map_err(|error| storage("skill-install-failed", error))??;
             Some((extracted, None))
         }
-        SkillInstallSource::LocalDir { .. } => None,
+        SkillInstallSource::LocalDir { .. } | SkillInstallSource::System { .. } => None,
     };
     tokio::task::spawn_blocking(move || install_sync(&req, resolution, extracted))
         .await
@@ -1691,11 +1693,34 @@ fn install_sync(
         &req.providers,
         &resolve_environment_skill_provider_roots(&req.home, &req.env),
     )?;
+    let embedded = match &req.source {
+        SkillInstallSource::System { id, version } => {
+            if req.scope.is_global() || resolution != ConflictResolution::ReplaceUnmodified {
+                return Err(invalid(
+                    "skill-system-scope",
+                    "expected a workspace and safe replacement",
+                ));
+            }
+            let skill = super::system::SYSTEM_SKILLS
+                .iter()
+                .find(|skill| skill.id == id && skill.version == version)
+                .ok_or_else(|| invalid("skill-system-unknown", id))?;
+            std::fs::create_dir_all(&req.ledger_dir)
+                .map_err(|error| storage("skill-system-stage", error))?;
+            let dir = tempfile::tempdir_in(&req.ledger_dir)
+                .map_err(|error| storage("skill-system-stage", error))?;
+            std::fs::write(dir.path().join("SKILL.md"), skill.markdown)
+                .map_err(|error| storage("skill-system-stage", error))?;
+            Some(dir)
+        }
+        _ => None,
+    };
     let source_dir: PathBuf = match (&req.source, &extracted) {
         (SkillInstallSource::LocalDir { path }, _) => {
             check_folder_paths(path)?;
             path.clone()
         }
+        (SkillInstallSource::System { .. }, _) => embedded.as_ref().unwrap().path().to_path_buf(),
         (_, Some((extracted, sub))) => select_skill_folder(extracted, sub.as_deref())?,
         _ => {
             return Err(invalid(
@@ -1733,6 +1758,20 @@ fn install_sync(
         .iter()
         .position(|install| install.name == name && install.destination_identity == identity);
     let previous = existing.map(|index| ledger.installs[index].clone());
+    let system = matches!(&req.source, SkillInstallSource::System { .. });
+    if previous
+        .as_ref()
+        .is_some_and(|record| matches!(&record.source, SkillInstallSource::System { .. }) != system)
+    {
+        return Err(AcpError::Conflict(
+            "skill-install-conflict-ownership".into(),
+        ));
+    }
+    if let SkillInstallSource::System { id, .. } = &req.source
+        && *id != name
+    {
+        return Err(invalid("skill-system-name-mismatch", name));
+    }
     let state = classify_install(&canonical_path, previous.as_ref(), &digest.digest);
     match (state, resolution) {
         (InstallState::Missing, _) => {}
@@ -2143,6 +2182,42 @@ mod tests {
                 copies: false,
             }
         }
+    }
+
+    #[tokio::test]
+    async fn installs_embedded_evidence_and_preserves_local_edits() {
+        let fixture = Fixture::new();
+        let skill = &crate::skills::system::SYSTEM_SKILLS[0];
+        let mut request = fixture.request(
+            SkillInstallSource::System {
+                id: skill.id.into(),
+                version: skill.version.into(),
+            },
+            &["codex", "claude-code"],
+        );
+        request.scope = SkillScope::Workspace {
+            cwd: fixture.home(),
+        };
+        let outcome = install_skill(&request).await.unwrap();
+        assert_eq!(outcome.status, SkillInstallStatus::Installed);
+        assert_eq!(outcome.placements.len(), 2);
+        let markdown = outcome.canonical_path.join("SKILL.md");
+        assert_eq!(std::fs::read_to_string(&markdown).unwrap(), skill.markdown);
+        assert_eq!(
+            install_skill(&request).await.unwrap().status,
+            SkillInstallStatus::Unchanged
+        );
+
+        std::fs::write(&markdown, "local edits").unwrap();
+        assert!(matches!(
+            install_skill(&request).await,
+            Err(AcpError::Conflict(_))
+        ));
+        assert_eq!(std::fs::read_to_string(markdown).unwrap(), "local edits");
+        assert_eq!(
+            list_installed(&request.ledger_dir).unwrap()[0].source,
+            request.source
+        );
     }
 
     fn is_link(path: &Path) -> bool {
