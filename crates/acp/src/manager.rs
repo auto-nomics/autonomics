@@ -56,6 +56,7 @@ use crate::protocol::{
 use crate::registry::AcpRegistryClient;
 use crate::runners::RunnerManager;
 use crate::skills::discovery::{SkillScanRequest, scan_skills_with, scanned_commands};
+use crate::skills::install::system::WorkspaceSkills;
 use crate::skills::install::{
     ConflictResolution, InstallSkillRequest, ManagedSkillInstall, SkillInstallOutcome,
     SkillInstallSource, SkillScope as InstallSkillScope, install_skill_resolving, list_installed,
@@ -66,6 +67,7 @@ use crate::skills::linked::{
     LinkedSkillProject, linked_skills_delta, linked_skills_section, scan_linked_skill_project,
     sync_linked_skills_folder,
 };
+use crate::skills::system::{SystemSkillChange, SystemSkillPreview, SystemSkillState};
 use crate::skills::types::SkillDiscoveryResult;
 use crate::storage::{AcpStorage, StoredSessionRow, validate_harness_input};
 use crate::types::{
@@ -402,6 +404,7 @@ pub struct AcpManager {
     usage_monitor: Arc<AccountUsageMonitor>,
     /// The directories sessions run in.
     workspaces: WorkspaceService,
+    system_skill_launch_gate: Arc<RwLock<()>>,
 }
 
 impl AcpManager {
@@ -490,6 +493,7 @@ impl AcpManager {
             events,
             usage_monitor,
             workspaces,
+            system_skill_launch_gate: Arc::new(RwLock::new(())),
         }))
     }
 
@@ -3680,6 +3684,100 @@ impl AcpManager {
         scan_skills_with(&req, refresh).await
     }
 
+    async fn workspace_system_skills(&self, workspace_id: &str) -> Result<WorkspaceSkills> {
+        let workspace = self.workspaces.get(workspace_id).await?;
+        if workspace.archived || workspace.kind != crate::workspace::WorkspaceKind::Managed {
+            return Err(AcpError::InvalidConfig(
+                "Expected an active managed workspace".into(),
+            ));
+        }
+        Ok(WorkspaceSkills {
+            workspace_id: workspace.id,
+            root: workspace.root_path.into(),
+            ledger_dir: self.state_dir.join("skills"),
+        })
+    }
+
+    async fn system_skill_providers(&self, harness_ids: &[String]) -> Result<Vec<String>> {
+        let mut providers = Vec::new();
+        for id in harness_ids {
+            let harness = self.get_harness(id).await?;
+            match harness.preset.as_deref() {
+                Some(preset @ ("codex" | "claude-code")) if harness.enabled => {
+                    if !providers.iter().any(|provider| provider == preset) {
+                        providers.push(preset.to_owned());
+                    }
+                }
+                _ => {
+                    return Err(AcpError::InvalidConfig(format!(
+                        "Harness `{}` is disabled or does not support system skills",
+                        harness.name
+                    )));
+                }
+            }
+        }
+        Ok(providers)
+    }
+
+    pub async fn system_skills(&self, workspace_id: &str) -> Result<Vec<SystemSkillState>> {
+        self.workspace_system_skills(workspace_id).await?.states()
+    }
+
+    pub async fn preview_system_skill(
+        &self,
+        workspace_id: &str,
+        change: SystemSkillChange,
+    ) -> Result<SystemSkillPreview> {
+        let workspace = self.workspace_system_skills(workspace_id).await?;
+        let providers = self.system_skill_providers(&change.harness_ids).await?;
+        let active = self.has_live_workspace_session(&workspace.root).await?;
+        let mut preview = workspace.preview(change, providers).await?;
+        if active {
+            preview
+                .conflicts
+                .push("Stop running sessions in this workspace before applying changes.".into());
+        }
+        Ok(preview)
+    }
+
+    pub async fn apply_system_skill(
+        &self,
+        workspace_id: &str,
+        change: SystemSkillChange,
+        revision: Option<String>,
+    ) -> Result<SystemSkillState> {
+        let gate = self
+            .system_skill_launch_gate
+            .clone()
+            .try_write_owned()
+            .map_err(|_| {
+                AcpError::Conflict(
+                    "Wait for ACP session startup or the current skill change to finish.".into(),
+                )
+            })?;
+        let workspace = self.workspace_system_skills(workspace_id).await?;
+        let providers = self.system_skill_providers(&change.harness_ids).await?;
+        if self.has_live_workspace_session(&workspace.root).await? {
+            return Err(AcpError::Conflict(
+                "Stop running sessions in this workspace before applying changes.".into(),
+            ));
+        }
+        let state = workspace.apply(change, providers, revision, gate).await?;
+        self.emit_skills_changed();
+        Ok(state)
+    }
+
+    async fn has_live_workspace_session(&self, root: &Path) -> Result<bool> {
+        for id in self.active_session_ids().await {
+            if let Some(row) = self.storage.get_session(&id).await?
+                && Path::new(&row.cwd).starts_with(root)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// List skills installed through Autonomics's managed skill ledger.
     pub fn list_installed_skills(&self) -> Result<Vec<ManagedSkillInstall>> {
         list_installed(&self.state_dir.join("skills"))
@@ -3835,6 +3933,7 @@ impl AcpManager {
     }
 
     async fn boot_live_session(self: &Arc<Self>, session_id: &str) -> Result<Arc<LiveSession>> {
+        let _skill_launch = self.system_skill_launch_gate.read().await;
         let row = self
             .storage
             .get_session(session_id)

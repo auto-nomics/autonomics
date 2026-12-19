@@ -3,6 +3,10 @@ import type {
   AcpPromptAttachment,
   AcpPromptReceipt,
   AcpSelectionPrompt,
+  AcpSystemSkill,
+  AcpSystemSkillPreview,
+  AcpSystemSkillRequest,
+  AcpSystemSkillState,
   AdapterReleaseCheck,
   AdapterVersionState,
   AvailableCommand,
@@ -458,6 +462,43 @@ export function fetchAcpSkillProviders(): Promise<SkillProviderView[]> {
 
 export function fetchInstalledAcpSkills(): Promise<ManagedSkillInstall[]> {
   return gatewayRequest("GET", "/acp/skills/installed");
+}
+
+export function fetchAcpSystemSkills(signal?: AbortSignal): Promise<AcpSystemSkill[]> {
+  return gatewayRequest("GET", "/acp/skills/system", undefined, { signal });
+}
+
+export function fetchAcpWorkspaceSystemSkills(
+  workspaceId: string,
+  signal?: AbortSignal,
+): Promise<AcpSystemSkillState[]> {
+  return gatewayRequest(
+    "GET",
+    `/acp/workspaces/${encodeURIComponent(workspaceId)}/system-skills`,
+    undefined,
+    { signal },
+  );
+}
+
+export function previewAcpSystemSkill(
+  workspaceId: string,
+  request: AcpSystemSkillRequest,
+): Promise<AcpSystemSkillPreview> {
+  return gatewayRequest("POST", "/acp/skills/system/preview", {
+    ...request,
+    workspace_id: workspaceId,
+  });
+}
+
+export function applyAcpSystemSkill(
+  workspaceId: string,
+  request: AcpSystemSkillRequest & { revision: string | null },
+): Promise<AcpSystemSkillState> {
+  return gatewayRequest(
+    "PUT",
+    `/acp/workspaces/${encodeURIComponent(workspaceId)}/system-skills`,
+    request,
+  );
 }
 
 export function installAcpSkill(req: {

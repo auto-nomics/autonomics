@@ -4,7 +4,7 @@ use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityRequirement
 use utoipa::{Modify, OpenApi};
 
 use super::{
-    acp as acp_routes, acp_git as acp_git_routes, acp_native, acp_runners,
+    acp as acp_routes, acp_git as acp_git_routes, acp_mcp_skills, acp_native, acp_runners,
     acp_usage as acp_usage_routes, acp_versions, acp_workspaces as acp_workspace_routes, agents,
     config, context, events, hydration, lifecycle, model_config, settings, storage,
 };
@@ -99,6 +99,10 @@ use crate::proto::*;
         acp_routes::set_config_option,
         acp_routes::set_mode,
         acp_routes::set_model,
+        acp_mcp_skills::list_system_skills,
+        acp_mcp_skills::list_workspace_system_skills,
+        acp_mcp_skills::preview_system_skill,
+        acp_mcp_skills::apply_system_skill,
         acp_usage_routes::get_usage,
         acp_usage_routes::refresh_usage,
         acp_usage_routes::update_preferences,

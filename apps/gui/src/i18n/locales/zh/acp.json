@@ -453,6 +453,34 @@
     }
   },
   "skills": {
+    "system": {
+      "title": "Autonomics 系统技能",
+      "workspace": "托管工作区",
+      "skill": "技能",
+      "noWorkspaces": "请先创建托管 ACP 工作区，再启用系统技能。",
+      "installedVersion": "已安装版本 {{version}}",
+      "bundledVersion": "随应用发布的版本 {{version}}",
+      "notInstalled": "无",
+      "harnesses": "启用此技能的 harness",
+      "noHarnesses": "添加或启用 Codex 或 Claude Code harness 后即可使用此技能。",
+      "unavailableHarness": "{{name}}（不可用）",
+      "sharedVisibility": "其他 harness 也可能发现工作区共享目录中的技能。",
+      "preview": "预览变更",
+      "previewUpdate": "预览更新到 {{version}}",
+      "previewRollback": "预览回退到 {{version}}",
+      "previewVersion": "目标版本 {{version}}",
+      "requiredTools": "所需工具",
+      "previewRemoval": "移除工作区中的安装",
+      "changed": "工作区的技能设置已变更，请查看最新设置并重新预览。",
+      "apply": "应用变更",
+      "applied": "已保存系统技能设置。",
+      "placement": {
+        "install": "安装",
+        "keep": "保留",
+        "update": "更新",
+        "remove": "移除"
+      }
+    },
     "searchPlaceholder": "按名称、描述或目标 Harness 搜索技能…",
     "install": "安装技能",
     "installNow": "安装",
