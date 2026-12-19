@@ -53,3 +53,12 @@ Agent、ACP 会话和模型配置由本机管理。远端执行器通过 SSH 转
 4. 连接后可浏览执行器配置中的工作区。本机受认证的 HTTP API 在 `/api/v1/hosts/{id}/jobs/{job}` 提供 PUT 提交和 GET 查询，`/logs` 支持按 `stream` 和字节偏移读取，`/cancel` 接受 POST。提交体包含 `workspace_id` 和 `argv`，由调用者生成并保留任务 UUID。命令以远端账号权限运行。
 
 在仓库根目录运行 `python3 scripts/test-remote-host-reconnect.py`，使用真实 OpenSSH 的隔离实例验证连接、任务执行及恢复。
+
+
+## 本机 Agent 会话授权
+
+在会话检查器的 **MCP 服务器 → 远程执行授权** 中，选择已连接的执行器和工作区，授权给当前会话。会话启用 MCP 后，支持 HTTP MCP 的 Agent 在启动时获得 `autonomics-remote`。升级前已启动的会话通过重启接入该服务。目标授权在本机 Gateway 重启后重新设置。
+
+Agent 从 `remote_list_hosts` 和 `remote_list_workspaces` 获取已授权目标。调用 `remote_exec` 或 `remote_job_cancel` 时，用户在本机对话中确认本次操作。审批卡片展示目标、工作目录和参数，会话的自动批准设置只应用于原有工具。撤销工作区会关闭该会话对该目标的访问以及待处理审批。已启动的任务可以通过本机任务 API 查询或取消。
+
+`remote_job_status` 和 `remote_job_logs` 读取当前会话创建的任务。日志返回 `next_offset`，后续调用从该偏移继续。提交回执丢失时，先按原任务 ID 查询，再使用 `remote_exec` 的 `retry_job_id` 和原参数请求一次新的审批。

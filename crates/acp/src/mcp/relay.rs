@@ -41,6 +41,7 @@ pub enum RelayTarget {
 }
 
 /// The id of the built-in research MCP server on the relay.
+pub const BUILTIN_REMOTE: &str = "autonomics-remote";
 pub const BUILTIN_RESEARCH: &str = "autonomics-research";
 
 /// `?normalize=array-items`: Antigravity cannot take array tool parameters
@@ -911,6 +912,10 @@ impl Relay {
     }
 
     /// Serve a server Autonomics itself implements under `id`.
+    pub async fn has_builtin(&self, id: &str) -> bool {
+        self.builtins.read().await.contains_key(id)
+    }
+
     pub async fn register_builtin(&self, id: &str, server: Arc<dyn BuiltinMcp>) {
         self.builtins.write().await.insert(id.to_string(), server);
     }

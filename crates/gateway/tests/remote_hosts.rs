@@ -239,6 +239,8 @@ async fn reconnects_after_real_ssh_disconnect() {
     assert_eq!(logs["bytes"], json!(b"finished"));
     assert_eq!(logs["next_offset"], 15);
 
+    verify_session_remote_tools(&controller, executor_id, root.path()).await;
+
     let second = pid();
     cut();
     wait_for("reconnecting").await;
@@ -248,4 +250,251 @@ async fn reconnects_after_real_ssh_disconnect() {
     assert_eq!(pid(), second, "disconnect must cancel the pending retry");
     controller.stop().await;
     executor.kill().await.unwrap();
+}
+
+async fn verify_session_remote_tools(
+    controller: &gateway::testing::TestGateway,
+    executor_id: Uuid,
+    root: &std::path::Path,
+) {
+    use std::time::Duration;
+
+    let http = Client::new();
+    let base = format!("http://{}/api/v1/acp", controller.addr);
+    let wire = root.join("session-new.json");
+    let script = r#"
+        IFS= read -r initialize
+        printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"mcpCapabilities":{"http":true}},"authMethods":[]}}'
+        IFS= read -r session_new
+        printf '%s\n' "$session_new" > "$WIRE"
+        printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"remote-test"}}'
+        while IFS= read -r message; do
+            case "$message" in
+                *'"method":"session/prompt"'*) ;;
+                *) break ;;
+            esac
+        done
+    "#;
+    let harness: Value = http
+        .post(format!("{base}/harnesses"))
+        .bearer_auth(&controller.token)
+        .json(&json!({
+            "name":"Remote MCP fixture", "preset":"custom","command":"sh","args":["-c",script],
+            "env":{"WIRE":wire}, "attach_mcp":true, "enabled":true,
+            "permission_mode":"auto_allow_all",
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let session: Value = http
+        .post(format!("{base}/sessions"))
+        .bearer_auth(&controller.token)
+        .json(&json!({"harness_id":harness["id"], "cwd":root}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let id = session["id"].as_str().unwrap();
+    let session_url = format!("{base}/sessions/{id}");
+    controller
+        .acp
+        .send_prompt(id, "Test remote execution".into())
+        .await
+        .unwrap();
+    let launch: Value = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Ok(bytes) = std::fs::read(&wire)
+                && let Ok(message) = serde_json::from_slice(&bytes)
+            {
+                break message;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let mcp = launch["params"]["mcpServers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|server| server["name"] == "autonomics-remote")
+        .expect("remote MCP delivered to harness");
+    let url = mcp["url"].as_str().unwrap();
+    let token = controller.acp.relay().grants.token_of(id).await.unwrap();
+    let call = |name: &'static str, arguments: Value| {
+        let request = http.post(url).bearer_auth(&token).json(&json!({
+            "jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments},
+        }));
+        async move {
+            let reply: Value = request
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            reply["result"].clone()
+        }
+    };
+    let agent_grant = http
+        .put(format!("{session_url}/remote-targets"))
+        .bearer_auth(&token)
+        .json(&json!({"executor_id":executor_id,"workspace_id":"fixture","enabled":true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(agent_grant.status(), StatusCode::UNAUTHORIZED);
+    let grant = |enabled| {
+        let request = http
+            .put(format!("{session_url}/remote-targets"))
+            .bearer_auth(&controller.token)
+            .json(&json!({"executor_id":executor_id,"workspace_id":"fixture","enabled":enabled}));
+        async move { request.send().await.unwrap() }
+    };
+    let pending = || async {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let detail = controller.acp.get_session(id).await.unwrap();
+                if let Some(permission) = detail.pending_permissions.into_iter().next() {
+                    break permission;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .unwrap()
+    };
+    let respond = |permission: String, option: &'static str| {
+        let request = http
+            .post(format!("{session_url}/permissions/{permission}"))
+            .bearer_auth(&controller.token)
+            .json(&json!({"outcome":"selected","option_id":option}));
+        async move { request.send().await.unwrap().error_for_status().unwrap() }
+    };
+
+    let args = json!({"executor_id":executor_id,"workspace_id":"fixture","argv":["/bin/sh","-c","printf approved > mcp-marker; sleep 30"]});
+    let forbidden = call("remote_exec", args.clone()).await;
+    assert_eq!(forbidden["isError"], true, "{forbidden:#}");
+    assert_eq!(grant(true).await.status(), StatusCode::NO_CONTENT);
+
+    let rejected = tokio::spawn(call("remote_exec", args.clone()));
+    let approval = pending().await;
+    let input = approval.raw_input.unwrap();
+    assert_eq!(input["cwd"], json!(root.canonicalize().unwrap()));
+    assert_eq!(input["argv"], args["argv"]);
+    assert!(!root.join("mcp-marker").exists());
+    respond(approval.request_id, "reject-once").await;
+    assert_eq!(rejected.await.unwrap()["isError"], true);
+    assert!(!root.join("mcp-marker").exists());
+
+    let accepted = tokio::spawn(call("remote_exec", args.clone()));
+    let approval = pending().await;
+    let job_id = approval.raw_input.unwrap()["job_id"].clone();
+    respond(approval.request_id, "allow-once").await;
+    let result = accepted.await.unwrap();
+    assert_eq!(result["isError"], false, "{result:#}");
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !root.join("mcp-marker").exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    let job_args = json!({"executor_id":executor_id,"workspace_id":"fixture","job_id":job_id});
+    let cancellation = tokio::spawn(call("remote_job_cancel", job_args.clone()));
+    let approval = pending().await;
+    assert!(approval.title.starts_with("Cancel task"));
+    respond(approval.request_id, "allow-once").await;
+    assert_eq!(cancellation.await.unwrap()["isError"], false);
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let result = call("remote_job_status", job_args.clone()).await;
+            let payload: Value =
+                serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+            if payload["status"] == "cancelled" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    let other: Value = http
+        .post(format!("{base}/sessions"))
+        .bearer_auth(&controller.token)
+        .json(&json!({"harness_id":harness["id"], "cwd":root}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let other_id = other["id"].as_str().unwrap();
+    http.put(format!("{base}/sessions/{other_id}/remote-targets"))
+        .bearer_auth(&controller.token)
+        .json(&json!({"executor_id":executor_id,"workspace_id":"fixture","enabled":true}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    controller
+        .acp
+        .send_prompt(other_id, "Check task isolation".into())
+        .await
+        .unwrap();
+    let other_token = controller
+        .acp
+        .relay()
+        .grants
+        .token_of(other_id)
+        .await
+        .unwrap();
+    let other_reply: Value = http
+        .post(url)
+        .bearer_auth(other_token)
+        .json(
+            &json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{
+                "name":"remote_job_status","arguments":job_args
+            }}),
+        )
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(other_reply["result"]["isError"], true);
+
+    let revoked = tokio::spawn(call("remote_exec", args.clone()));
+    let approval = pending().await;
+    assert_eq!(grant(false).await.status(), StatusCode::NO_CONTENT);
+    assert_eq!(revoked.await.unwrap()["isError"], true);
+    let decision = http
+        .post(format!("{session_url}/permissions/{}", approval.request_id))
+        .bearer_auth(&controller.token)
+        .json(&json!({"outcome":"selected","option_id":"allow-once"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(decision.status(), StatusCode::NOT_FOUND);
+    assert_eq!(call("remote_job_status", job_args).await["isError"], true);
 }

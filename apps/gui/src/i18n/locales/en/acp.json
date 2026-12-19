@@ -1,4 +1,13 @@
 {
+  "remoteTargets": {
+    "label": "Remote execution access",
+    "revoke": "Revoke",
+    "host": "Remote host",
+    "selectHost": "Select a connected host",
+    "workspace": "Remote workspace",
+    "selectWorkspace": "Select a workspace",
+    "grant": "Grant to this session"
+  },
   "image": {
     "toolbar": "Image markup",
     "moveToolbar": "Move markup toolbar",

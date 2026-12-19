@@ -22,6 +22,9 @@ use uuid::Uuid;
 
 use super::state::GatewayState;
 
+mod tools;
+pub(crate) use tools::register_mcp;
+
 #[derive(Clone, Deserialize, Serialize)]
 struct HostConfig {
     executor_id: Uuid,
@@ -40,6 +43,7 @@ pub(crate) struct RemoteHosts {
 struct Host {
     config: HostConfig,
     connection: Connection,
+    grants: HashMap<(String, String), CancellationToken>,
 }
 
 enum Connection {
@@ -101,6 +105,15 @@ impl Host {
     }
 }
 
+// The flattened request also reads submissions recorded before ACP support.
+#[derive(Deserialize, Serialize, PartialEq)]
+struct JobIntent {
+    #[serde(flatten)]
+    request: JobRequest,
+    #[serde(default)]
+    session_id: Option<String>,
+}
+
 impl RemoteHosts {
     pub(crate) fn load(state_dir: &Path) -> io::Result<Self> {
         let file = state_dir.join("remote-executors.json");
@@ -117,6 +130,7 @@ impl RemoteHosts {
                     Host {
                         config,
                         connection: Connection::Offline,
+                        grants: HashMap::new(),
                     },
                 )
             })
@@ -128,14 +142,24 @@ impl RemoteHosts {
         })
     }
 
-    fn record_submission(&self, executor: Uuid, job: Uuid, input: &JobRequest) -> io::Result<bool> {
+    fn record_submission(
+        &self,
+        executor: Uuid,
+        job: Uuid,
+        input: &JobRequest,
+        session_id: Option<&str>,
+    ) -> io::Result<bool> {
+        let intent = JobIntent {
+            request: input.clone(),
+            session_id: session_id.map(str::to_owned),
+        };
         std::fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(&self.jobs)?;
         let target = self.jobs.join(format!("{executor}-{job}.json"));
         let mut temp = tempfile::NamedTempFile::new_in(&self.jobs)?;
-        serde_json::to_writer(&mut temp, input)?;
+        serde_json::to_writer(&mut temp, &intent)?;
         temp.as_file().sync_all()?;
         match temp.persist_noclobber(&target) {
             Ok(_) => {
@@ -145,8 +169,8 @@ impl RemoteHosts {
                 Ok(true)
             }
             Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => {
-                let prior: JobRequest = serde_json::from_slice(&std::fs::read(target)?)?;
-                Ok(prior == *input)
+                let prior: JobIntent = serde_json::from_slice(&std::fs::read(target)?)?;
+                Ok(prior == intent)
             }
             Err(e) => Err(e.error),
         }
@@ -164,6 +188,7 @@ impl RemoteHosts {
 
 pub(super) fn routes() -> Router<GatewayState> {
     Router::new()
+        .merge(tools::routes())
         .route("/hosts", get(list).post(register))
         .route("/hosts/{id}", axum::routing::delete(remove))
         .route("/hosts/{id}/connect", post(connect))
@@ -224,6 +249,7 @@ async fn register(
     let host = Host {
         config,
         connection: Connection::Offline,
+        grants: HashMap::new(),
     };
     let view = host.view();
     hosts.insert(host.config.executor_id, host);
@@ -253,6 +279,9 @@ async fn remove(
             )
         })?;
     if let Some(host) = hosts.remove(&id) {
+        for token in host.grants.into_values() {
+            token.cancel();
+        }
         drop_connection(host.connection);
     }
     Ok(StatusCode::NO_CONTENT)
@@ -534,7 +563,7 @@ async fn submit_job(
         }
         if !state
             .remote_hosts
-            .record_submission(id, job, &input)
+            .record_submission(id, job, &input, None)
             .map_err(|err| {
                 tracing::warn!(%err, "Cannot record remote job");
                 error(
@@ -611,7 +640,25 @@ async fn request(
     query: Option<&str>,
     input: Option<serde_json::Value>,
 ) -> ApiResult<serde_json::Value> {
-    let (client, boot_id, attempt) = {
+    request_scoped(registry, id, method, path, query, input, None).await
+}
+
+struct RequestScope<'a> {
+    attempt: Uuid,
+    revoked: &'a CancellationToken,
+    turn: Option<&'a CancellationToken>,
+}
+
+async fn request_scoped(
+    registry: &RemoteHosts,
+    id: Uuid,
+    method: reqwest::Method,
+    path: &str,
+    query: Option<&str>,
+    input: Option<serde_json::Value>,
+    scope: Option<RequestScope<'_>>,
+) -> ApiResult<serde_json::Value> {
+    let (client, boot_id, attempt, connection_cancel, lost) = {
         let hosts = registry.hosts.lock().await;
         let host = hosts.get(&id).ok_or_else(missing)?;
         let Connection::Ready(tunnel) = &host.connection else {
@@ -620,7 +667,19 @@ async fn request(
                 "Remote host is offline",
             ));
         };
-        (tunnel.client.clone(), tunnel.boot_id, tunnel.attempt)
+        if scope
+            .as_ref()
+            .is_some_and(|scope| scope.attempt != tunnel.attempt)
+        {
+            return Err(error(StatusCode::CONFLICT, "Remote connection changed"));
+        }
+        (
+            tunnel.client.clone(),
+            tunnel.boot_id,
+            tunnel.attempt,
+            tunnel.cancel.clone(),
+            tunnel.lost.clone(),
+        )
     };
     let mut url =
         reqwest::Url::parse(&format!("http://localhost/v1{path}")).expect("fixed executor URL");
@@ -632,7 +691,7 @@ async fn request(
     if let Some(input) = input {
         builder = builder.json(&input);
     }
-    let result = async {
+    let send = async {
         let response = builder.send().await?;
         let status = response.status();
         let body = if status.is_success() {
@@ -644,8 +703,25 @@ async fn request(
             )
         };
         Ok::<_, reqwest::Error>((status, body))
-    }
-    .await;
+    };
+    let result = if let Some(scope) = scope {
+        tokio::select! {
+            biased;
+            _ = connection_cancel.cancelled() => return Err(error(StatusCode::CONFLICT, "Remote connection ended")),
+            _ = lost.cancelled() => return Err(error(StatusCode::CONFLICT, "Remote connection lost")),
+            _ = scope.revoked.cancelled() => return Err(error(StatusCode::FORBIDDEN, "Remote workspace grant was revoked")),
+            _ = async {
+                if let Some(turn) = scope.turn {
+                    turn.cancelled().await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            } => return Err(error(StatusCode::CONFLICT, "Agent turn ended")),
+            result = send => result,
+        }
+    } else {
+        send.await
+    };
     let hosts = registry.hosts.lock().await;
     let host = hosts.get(&id).ok_or_else(missing)?;
     let Connection::Ready(tunnel) = &host.connection else {

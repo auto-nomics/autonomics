@@ -219,10 +219,14 @@ pub async fn run_daemon(
     crate::hub::spawn_acp_event_bridge(hub.clone(), acp_manager.clone());
     // Poll external harness account quotas until the daemon stops.
     acp_manager.start_usage_monitor(shutdown.clone());
+    #[cfg(unix)]
+    let remote_hosts = crate::server::remote_hosts::RemoteHosts::load(&config.state_dir)
+        .map_err(|error| DaemonError::Message(format!("load remote hosts: {error}")))?;
+    #[cfg(unix)]
+    crate::server::remote_hosts::register_mcp(&acp_manager, remote_hosts.clone()).await;
     let state = GatewayState {
         #[cfg(unix)]
-        remote_hosts: crate::server::remote_hosts::RemoteHosts::load(&config.state_dir)
-            .map_err(|error| DaemonError::Message(format!("load remote hosts: {error}")))?,
+        remote_hosts,
         hub: hub.clone(),
         contexts: contexts.clone(),
         control: host.control(),

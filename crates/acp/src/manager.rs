@@ -1241,6 +1241,14 @@ impl AcpManager {
         Ok(())
     }
 
+    pub async fn session_has_mcp(&self, id: &str) -> Result<bool> {
+        self.storage
+            .get_session(id)
+            .await?
+            .map(|row| row.attach_mcp)
+            .ok_or_else(|| AcpError::NotFound(format!("session `{id}` not found")))
+    }
+
     /// Look up the current built-in research MCP access tier for an ACP
     /// session (`None` when the session does not exist or has `attach_mcp` off).
     pub async fn session_mcp_access(&self, session_id: &str) -> Option<McpAccessMode> {
@@ -1784,6 +1792,9 @@ impl AcpManager {
             let (outcome_tx, outcome, settled_compaction, next_queued, queued_update) = {
                 let mut st = live.state.lock().await;
                 let active = st.active_turn.take();
+                if let Some(turn) = &active {
+                    turn.cancel.cancel();
+                }
                 let settled_compaction = if st
                     .compaction
                     .as_ref()
@@ -2527,6 +2538,7 @@ impl AcpManager {
             workspace_key: Some(&row.cwd),
             version: None,
             research: row.attach_mcp && self.mcp.is_some(),
+            remote: false,
             session_id,
         };
         mcp_session_view(&self.host_mcp, launched.as_ref(), &ctx, running).await
@@ -2950,6 +2962,12 @@ impl AcpManager {
                 workspace_key: Some(&row.cwd),
                 version: cli_version.as_deref(),
                 research: research_mcp,
+                remote: row.attach_mcp
+                    && !relay_origin().is_empty()
+                    && self
+                        .relay
+                        .has_builtin(crate::mcp::relay::BUILTIN_REMOTE)
+                        .await,
                 session_id,
             },
         )
@@ -4069,9 +4087,125 @@ impl AcpManager {
             return;
         }
 
+        let manager = Arc::clone(self);
+        tokio::spawn(async move {
+            let decision = manager
+                .wait_for_permission(&live, permission, turn_id, turn_cancel, progress_tx, None)
+                .await;
+            let _ = live
+                .process
+                .rpc
+                .respond_ok(req.rpc_id, format_permission_result(&decision));
+        });
+    }
+
+    /// Resolve a Gateway-owned tool operation through the normal session UI.
+    pub async fn approve_remote_operation(
+        self: &Arc<Self>,
+        session_id: &str,
+        title: String,
+        input: Value,
+        revoked: CancellationToken,
+    ) -> Result<CancellationToken> {
+        let live = self
+            .live
+            .read()
+            .await
+            .get(session_id)
+            .cloned()
+            .ok_or_else(|| AcpError::NotFound("Session is not running".into()))?;
+        let (turn_id, turn_cancel, progress_tx) = {
+            let state = live.state.lock().await;
+            let turn = state
+                .active_turn
+                .as_ref()
+                .ok_or_else(|| AcpError::Process("An active turn is required".into()))?;
+            (
+                turn.turn_id.clone(),
+                turn.cancel.clone(),
+                turn.progress_tx.clone(),
+            )
+        };
+        let permission = PendingPermission {
+            request_id: uuid::Uuid::new_v4().to_string(),
+            session_id: session_id.to_string(),
+            tool_call_id: None,
+            title,
+            kind: Some("execute".into()),
+            locations: vec![],
+            raw_input: Some(input),
+            options: vec![
+                crate::types::PermissionOption {
+                    option_id: "allow-once".into(),
+                    name: "Allow once".into(),
+                    kind: "allow_once".into(),
+                },
+                crate::types::PermissionOption {
+                    option_id: "reject-once".into(),
+                    name: "Reject".into(),
+                    kind: "reject_once".into(),
+                },
+            ],
+            created_at: now_ms(),
+        };
+        // A disconnected MCP caller must not leave an approvable operation behind.
+        let abandoned = CancellationToken::new();
+        let _guard = abandoned.clone().drop_guard();
+        let manager = Arc::clone(self);
+        let approved_turn = turn_cancel.clone();
+        let operation = tokio::spawn(async move {
+            let decision = manager
+                .wait_for_permission(
+                    &live,
+                    permission,
+                    Some(turn_id.clone()),
+                    Some(turn_cancel.clone()),
+                    progress_tx,
+                    Some((abandoned, revoked.clone())),
+                )
+                .await;
+            let state = live.state.lock().await;
+            decision
+                == (PermissionDecision::Selected {
+                    option_id: "allow-once".into(),
+                })
+                && !revoked.is_cancelled()
+                && !turn_cancel.is_cancelled()
+                && state
+                    .active_turn
+                    .as_ref()
+                    .is_some_and(|turn| turn.turn_id == turn_id)
+        });
+        if operation.await.unwrap_or(false) {
+            Ok(approved_turn)
+        } else {
+            Err(AcpError::Process(
+                "Remote operation was declined or expired".into(),
+            ))
+        }
+    }
+
+    async fn wait_for_permission(
+        &self,
+        live: &Arc<LiveSession>,
+        permission: PendingPermission,
+        turn_id: Option<String>,
+        turn_cancel: Option<CancellationToken>,
+        progress_tx: Option<mpsc::UnboundedSender<TurnProgress>>,
+        remote_cancellation: Option<(CancellationToken, CancellationToken)>,
+    ) -> PermissionDecision {
+        let request_id = permission.request_id.clone();
+        let require_active = remote_cancellation.is_some();
         let (tx, rx) = oneshot::channel::<PermissionDecision>();
         {
             let mut st = live.state.lock().await;
+            if require_active
+                && !st.active_turn.as_ref().is_some_and(|turn| {
+                    Some(turn.turn_id.as_str()) == turn_id.as_deref() && !turn.cancel.is_cancelled()
+                })
+            {
+                return PermissionDecision::Cancelled;
+            }
             st.pending_permissions.insert(
                 request_id.clone(),
                 PendingPermissionEntry {
@@ -4111,73 +4245,87 @@ impl AcpManager {
         });
         self.emit_session_summary(&live.session_id).await;
 
-        let manager = Arc::clone(self);
-        tokio::spawn(async move {
-            let decision = match turn_cancel {
-                Some(cancel) => tokio::select! {
-                    res = rx => res.unwrap_or(PermissionDecision::Cancelled),
-                    _ = cancel.cancelled() => PermissionDecision::Cancelled,
-                },
-                None => rx.await.unwrap_or(PermissionDecision::Cancelled),
-            };
-            let _ = live
-                .process
-                .rpc
-                .respond_ok(req.rpc_id, format_permission_result(&decision));
-
-            if let Some(tx) = &progress_tx {
-                let _ = tx.send(TurnProgress::PermissionResolved {
-                    request_id: request_id.clone(),
-                    auto_approved: false,
-                    outcome: format_decision_label(&decision),
-                });
-            }
-
-            let next_status = {
-                let mut st = live.state.lock().await;
-                st.pending_permissions.remove(&request_id);
-                if st.pending_permissions.is_empty() && st.active_turn.is_some() {
-                    st.status = SessionStatus::Running;
-                    Some(SessionStatus::Running)
+        let decision = tokio::select! {
+            biased;
+            _ = async {
+                if let Some((abandoned, revoked)) = remote_cancellation {
+                    tokio::select! {
+                        _ = abandoned.cancelled() => {}
+                        _ = revoked.cancelled() => {}
+                        _ = tokio::time::sleep(Duration::from_secs(120)) => {}
+                    }
                 } else {
-                    None
+                    std::future::pending::<()>().await;
                 }
-            };
-            if let Some(status) = next_status {
-                let _ = manager
-                    .storage
-                    .update_session_status(&live.session_id, status, None)
-                    .await;
-            }
-            if let Ok(ev) = manager
-                .storage
-                .append_event(
-                    &live.session_id,
-                    turn_id.as_deref(),
-                    "permission_resolved",
-                    &json!({
-                        "request_id": request_id,
-                        "title": permission.title,
-                        "kind": permission.kind,
-                        "decision": decision,
-                        "auto_approved": false,
-                    }),
-                )
-                .await
-            {
-                manager.emit(AcpGatewayEvent::SessionEvent {
-                    session_id: live.session_id.clone(),
-                    event: ev,
-                });
-            }
-            manager.emit(AcpGatewayEvent::PermissionResolved {
-                session_id: live.session_id.clone(),
-                request_id,
-                decision,
+            } => PermissionDecision::Cancelled,
+            _ = async {
+                if let Some(cancel) = turn_cancel {
+                    cancel.cancelled().await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            } => PermissionDecision::Cancelled,
+            res = rx => res.unwrap_or(PermissionDecision::Cancelled),
+        };
+        if let Some(tx) = &progress_tx {
+            let _ = tx.send(TurnProgress::PermissionResolved {
+                request_id: request_id.clone(),
                 auto_approved: false,
+                outcome: format_decision_label(&decision),
             });
-            manager.emit_session_summary(&live.session_id).await;
+        }
+
+        let next_status = {
+            let mut st = live.state.lock().await;
+            st.pending_permissions.remove(&request_id);
+            if st.pending_permissions.is_empty()
+                && st.status == SessionStatus::WaitingPermission
+                && st
+                    .active_turn
+                    .as_ref()
+                    .is_some_and(|turn| Some(turn.turn_id.as_str()) == turn_id.as_deref())
+            {
+                st.status = SessionStatus::Running;
+                Some(SessionStatus::Running)
+            } else {
+                None
+            }
+        };
+        if let Some(status) = next_status {
+            let _ = self
+                .storage
+                .update_session_status(&live.session_id, status, None)
+                .await;
+        }
+        if let Ok(ev) = self
+            .storage
+            .append_event(
+                &live.session_id,
+                turn_id.as_deref(),
+                "permission_resolved",
+                &json!({
+                    "request_id": request_id,
+                    "title": permission.title,
+                    "kind": permission.kind,
+                    "decision": decision,
+                    "auto_approved": false,
+                }),
+            )
+            .await
+        {
+            self.emit(AcpGatewayEvent::SessionEvent {
+                session_id: live.session_id.clone(),
+                event: ev,
+            });
+        }
+        self.emit(AcpGatewayEvent::PermissionResolved {
+            session_id: live.session_id.clone(),
+            request_id,
+            decision: decision.clone(),
+            auto_approved: false,
         });
+        self.emit_session_summary(&live.session_id).await;
+        decision
     }
 
     async fn flush_text_buffers(&self, live: &Arc<LiveSession>, turn_id: Option<&str>) {

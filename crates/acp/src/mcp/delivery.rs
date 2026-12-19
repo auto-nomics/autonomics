@@ -27,7 +27,8 @@ use crate::mcp::host_list::{HostMcp, LaunchServer, LaunchServers};
 use crate::mcp::oauth::sign_in_status;
 use crate::mcp::own_servers::{own_mcp_loader_for, read_omp_mcp_servers, read_own_mcp_servers};
 use crate::mcp::relay::{
-    BUILTIN_RESEARCH, Relay, RelayTarget, relay_builtin_url, relay_process_url, relay_server_url,
+    BUILTIN_REMOTE, BUILTIN_RESEARCH, Relay, RelayTarget, relay_builtin_url, relay_process_url,
+    relay_server_url,
 };
 use crate::mcp::types::{
     HostServerDef, McpDriftKind, McpEnvPair, McpServerSpec, McpServerStatus, McpSignInState,
@@ -107,6 +108,7 @@ pub struct DeliveryContext<'a> {
     pub version: Option<&'a str>,
     /// Whether the session also gets Autonomics's research MCP.
     pub research: bool,
+    pub remote: bool,
     pub session_id: &'a str,
 }
 
@@ -297,7 +299,7 @@ pub async fn deliver(
     let offered = host
         .servers_for_launch(ctx.preset, ctx.workspace_key)
         .await?;
-    let had_offered = ctx.research || !offered.servers.is_empty();
+    let had_offered = ctx.research || ctx.remote || !offered.servers.is_empty();
     let launch = if ignores {
         LaunchServers::default()
     } else {
@@ -361,8 +363,11 @@ pub async fn deliver(
     let research = ctx.research && !ignores && !research_shadowed;
     // A server with saved values or a sign-in goes through the relay, and so
     // does a command server Autonomics runs once for every session.
-    let through_relay =
-        research || !shared.is_empty() || plain.iter().any(|record| record.credential_id.is_some());
+    let remote = ctx.remote && !ignores && !config.names.iter().any(|name| name == BUILTIN_REMOTE);
+    let through_relay = research
+        || remote
+        || !shared.is_empty()
+        || plain.iter().any(|record| record.credential_id.is_some());
     let normalize = normalize_for(ctx.preset);
     let origin = relay_origin();
     let mut servers = Vec::new();
@@ -381,6 +386,13 @@ pub async fn deliver(
                 "autonomics",
                 relay_builtin_url(&origin, BUILTIN_RESEARCH, normalize),
                 RelayTarget::Builtin(BUILTIN_RESEARCH.to_string()),
+            ));
+        }
+        if remote {
+            targets.push((
+                BUILTIN_REMOTE,
+                relay_builtin_url(&origin, BUILTIN_REMOTE, normalize),
+                RelayTarget::Builtin(BUILTIN_REMOTE.to_string()),
             ));
         }
         for record in &shared {
@@ -1017,6 +1029,7 @@ mod tests {
             workspace_key: Some("/repo"),
             version: None,
             research: false,
+            remote: false,
             session_id: session,
         }
     }
