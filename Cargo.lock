@@ -814,6 +814,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "autonomics-executor"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "libc",
+ "remote-execution-protocol",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml 1.2.3+spec-1.1.0",
+ "uuid",
+]
+
+[[package]]
 name = "autonomics-tui"
 version = "0.1.0"
 dependencies = [
@@ -2840,6 +2855,7 @@ dependencies = [
  "libc",
  "local-fs",
  "percent-encoding",
+ "remote-execution-protocol",
  "reqwest",
  "runtime",
  "serde",
@@ -6394,6 +6410,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "860463dbb4c1d8d2df5b9938771d671ec6f30a8acea945add969ad74987b2ff0"
 dependencies = [
  "serde_core",
+]
+
+[[package]]
+name = "remote-execution-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "uuid",
 ]
 
 [[package]]

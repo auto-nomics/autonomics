@@ -2,7 +2,7 @@
   "remoteHosts": {
     "name": "Name",
     "alias": "OpenSSH alias",
-    "runtime": "Runtime ID",
+    "executor": "Executor ID",
     "socket": "Remote socket path",
     "add": "Add host",
     "connect": "Connect",

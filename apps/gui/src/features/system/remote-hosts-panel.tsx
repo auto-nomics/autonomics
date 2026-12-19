@@ -6,7 +6,7 @@ import { gatewayRequest } from "@/gateway";
 import { SettingsSection } from "./settings-layout";
 
 type Host = {
-  runtime_id: string;
+  executor_id: string;
   label: string;
   ssh_alias: string;
   state: "offline" | "connecting" | "reconnecting" | "ready" | "failed";
@@ -26,7 +26,7 @@ export function RemoteHostsPanel() {
     const rows: Host[] = await gatewayRequest("GET", "/hosts", undefined, { signal });
     setHosts(rows);
     setWorkspaces((current) =>
-      rows.some((host) => host.runtime_id === current?.hostId && host.state === "ready")
+      rows.some((host) => host.executor_id === current?.hostId && host.state === "ready")
         ? current
         : null,
     );
@@ -75,16 +75,16 @@ export function RemoteHostsPanel() {
       <form className="grid gap-3 rounded-lg border p-4" onSubmit={register}>
         <label className="grid gap-1 text-sm">{t("remoteHosts.name")}<Input name="label" required /></label>
         <label className="grid gap-1 text-sm">{t("remoteHosts.alias")}<Input name="ssh_alias" required /></label>
-        <label className="grid gap-1 text-sm">{t("remoteHosts.runtime")}<Input name="runtime_id" required /></label>
+        <label className="grid gap-1 text-sm">{t("remoteHosts.executor")}<Input name="executor_id" required /></label>
         <label className="grid gap-1 text-sm">{t("remoteHosts.socket")}<Input name="socket" required /></label>
         <Button className="justify-self-start" type="submit" disabled={pending}>{t("remoteHosts.add")}</Button>
       </form>
       {error && <p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}
       {hosts.map((host) => {
-        const path = `/hosts/${encodeURIComponent(host.runtime_id)}`;
+        const path = `/hosts/${encodeURIComponent(host.executor_id)}`;
         const connected = host.state === "ready" || host.state === "connecting" || host.state === "reconnecting";
         return (
-          <section key={host.runtime_id} className="mt-3 grid gap-2 rounded-lg border p-4">
+          <section key={host.executor_id} className="mt-3 grid gap-2 rounded-lg border p-4">
             <div className="flex flex-wrap items-center gap-2">
               <strong>{host.label}</strong>
               <span className="text-sm text-muted-foreground">{host.ssh_alias} · {t(`remoteHosts.${host.state}`)}</span>
@@ -98,8 +98,8 @@ export function RemoteHostsPanel() {
               </Button>
               <Button size="sm" variant="outline" disabled={pending || host.state !== "ready"} onClick={() => {
                 void run(async () => {
-                  const rows: Workspace[] = await gatewayRequest("GET", `${path}/acp/workspaces`);
-                  setWorkspaces({ hostId: host.runtime_id, rows });
+                  const rows: Workspace[] = await gatewayRequest("GET", `${path}/workspaces`);
+                  setWorkspaces({ hostId: host.executor_id, rows });
                 });
               }}>
                 {t("remoteHosts.workspaces")}
@@ -110,7 +110,7 @@ export function RemoteHostsPanel() {
                 {t("remoteHosts.remove")}
               </Button>
             </div>
-            {workspaces?.hostId === host.runtime_id && (workspaces.rows.length ? (
+            {workspaces?.hostId === host.executor_id && (workspaces.rows.length ? (
               <ul className="grid gap-2 text-sm">
                 {workspaces.rows.map((workspace) => (
                   <li key={workspace.id}>

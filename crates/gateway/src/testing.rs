@@ -34,8 +34,6 @@ pub const TEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// ephemeral state is removed on drop; caller-owned evaluation state is kept.
 pub struct TestGateway {
     pub addr: std::net::SocketAddr,
-    #[cfg(unix)]
-    state: GatewayState,
     pub token: String,
     server: api_server::HttpServerHandle,
     shutdown: CancellationToken,
@@ -51,16 +49,6 @@ impl TestGateway {
     /// A connected client (bearer-authenticated).
     pub fn client(&self) -> GatewayClient {
         GatewayClient::new(&self.addr.to_string(), Some(&self.token)).unwrap()
-    }
-
-    /// Export this isolated gateway through its owner-only Unix socket.
-    #[cfg(unix)]
-    pub fn export_remote(&self) -> (String, PathBuf) {
-        let directory = self.acp.state_dir();
-        crate::server::remote_hosts::export(directory, self.state.clone()).unwrap();
-        let remote = directory.join("remote");
-        let id = std::fs::read_to_string(remote.join("runtime-id")).unwrap();
-        (id.trim().to_owned(), remote.join("gateway.sock"))
     }
 
     /// Graceful stop (driver cancel + HTTP shutdown + ACP harness teardown).
@@ -365,8 +353,6 @@ async fn start_model_gateway(
     let wiki_shared = state.infra.wiki.clone();
     crate::hub::attach_acp_to_wiki(wiki_shared.clone(), acp_manager.clone()).await;
     crate::hub::spawn_wiki_event_bridge(state.hub.clone(), (*wiki_shared).clone());
-    #[cfg(unix)]
-    let export_state = state.clone();
     let router = router_with_bib(state, token.clone(), bib_shared, wiki_shared, None);
     let server = api_server::server::start(router, "127.0.0.1:0")
         .await
@@ -379,8 +365,6 @@ async fn start_model_gateway(
 
     TestGateway {
         addr,
-        #[cfg(unix)]
-        state: export_state,
         token,
         server,
         shutdown,

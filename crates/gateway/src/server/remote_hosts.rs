@@ -1,41 +1,30 @@
 use std::collections::HashMap;
-use std::future::IntoFuture;
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::{Path as RoutePath, State};
-use axum::http::{HeaderMap, StatusCode};
-use axum::middleware::{self, Next};
-use axum::response::IntoResponse;
-use axum::routing::{get, post};
+use axum::extract::{Path as RoutePath, RawQuery, State};
+use axum::http::StatusCode;
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
+use remote_execution_protocol::{
+    EXPECTED_BOOT, EXPECTED_EXECUTOR, Identity, JobRequest, PROTOCOL, Workspace,
+};
 use serde::{Deserialize, Serialize};
-use tokio::net::{UnixListener, unix::SocketAddr};
 use tokio::process::{Child, Command};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use super::acp_workspaces::{WorkspaceView, list_workspaces};
 use super::state::GatewayState;
-
-const PROTOCOL: u32 = 1;
-const EXPECTED_BOOT: &str = "x-autonomics-boot";
-
-#[derive(Clone, Deserialize, Serialize)]
-struct Identity {
-    runtime_id: Uuid,
-    boot_id: Uuid,
-    protocol: u32,
-}
 
 #[derive(Clone, Deserialize, Serialize)]
 struct HostConfig {
-    runtime_id: Uuid,
+    executor_id: Uuid,
     label: String,
     ssh_alias: String,
     socket: PathBuf,
@@ -44,6 +33,7 @@ struct HostConfig {
 #[derive(Clone)]
 pub(crate) struct RemoteHosts {
     file: PathBuf,
+    jobs: PathBuf,
     hosts: Arc<Mutex<HashMap<Uuid, Host>>>,
 }
 
@@ -113,7 +103,7 @@ impl Host {
 
 impl RemoteHosts {
     pub(crate) fn load(state_dir: &Path) -> io::Result<Self> {
-        let file = state_dir.join("remote-hosts.json");
+        let file = state_dir.join("remote-executors.json");
         let configs: Vec<HostConfig> = match std::fs::read(&file) {
             Ok(bytes) => serde_json::from_slice(&bytes)?,
             Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
@@ -123,7 +113,7 @@ impl RemoteHosts {
             .into_iter()
             .map(|config| {
                 (
-                    config.runtime_id,
+                    config.executor_id,
                     Host {
                         config,
                         connection: Connection::Offline,
@@ -133,8 +123,33 @@ impl RemoteHosts {
             .collect();
         Ok(Self {
             file,
+            jobs: state_dir.join("remote-executor-jobs"),
             hosts: Arc::new(Mutex::new(hosts)),
         })
+    }
+
+    fn record_submission(&self, executor: Uuid, job: Uuid, input: &JobRequest) -> io::Result<bool> {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&self.jobs)?;
+        let target = self.jobs.join(format!("{executor}-{job}.json"));
+        let mut temp = tempfile::NamedTempFile::new_in(&self.jobs)?;
+        serde_json::to_writer(&mut temp, input)?;
+        temp.as_file().sync_all()?;
+        match temp.persist_noclobber(&target) {
+            Ok(_) => {
+                std::fs::File::open(&self.jobs)?.sync_all()?;
+                std::fs::File::open(self.jobs.parent().expect("local state directory"))?
+                    .sync_all()?;
+                Ok(true)
+            }
+            Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => {
+                let prior: JobRequest = serde_json::from_slice(&std::fs::read(target)?)?;
+                Ok(prior == *input)
+            }
+            Err(e) => Err(e.error),
+        }
     }
 
     fn save<'a>(&self, configs: impl Iterator<Item = &'a HostConfig>) -> io::Result<()> {
@@ -153,7 +168,10 @@ pub(super) fn routes() -> Router<GatewayState> {
         .route("/hosts/{id}", axum::routing::delete(remove))
         .route("/hosts/{id}/connect", post(connect))
         .route("/hosts/{id}/disconnect", post(disconnect))
-        .route("/hosts/{id}/acp/workspaces", get(workspaces))
+        .route("/hosts/{id}/workspaces", get(workspaces))
+        .route("/hosts/{id}/jobs/{job}", put(submit_job).get(job_status))
+        .route("/hosts/{id}/jobs/{job}/logs", get(job_logs))
+        .route("/hosts/{id}/jobs/{job}/cancel", post(cancel_job))
 }
 
 async fn list(State(state): State<GatewayState>) -> Json<Vec<HostView>> {
@@ -189,8 +207,11 @@ async fn register(
     }
     let registry = &state.remote_hosts;
     let mut hosts = registry.hosts.lock().await;
-    if hosts.contains_key(&config.runtime_id) {
-        return Err(error(StatusCode::CONFLICT, "Runtime is already registered"));
+    if hosts.contains_key(&config.executor_id) {
+        return Err(error(
+            StatusCode::CONFLICT,
+            "Executor is already registered",
+        ));
     }
     registry
         .save(hosts.values().map(|host| &host.config).chain([&config]))
@@ -205,7 +226,7 @@ async fn register(
         connection: Connection::Offline,
     };
     let view = host.view();
-    hosts.insert(host.config.runtime_id, host);
+    hosts.insert(host.config.executor_id, host);
     Ok(Json(view))
 }
 
@@ -315,14 +336,14 @@ async fn publish(
 }
 
 async fn supervise(registry: &RemoteHosts, config: &HostConfig, cancel: &CancellationToken) {
-    let id = config.runtime_id;
+    let id = config.executor_id;
     let mut failures = 0;
     loop {
         let opened = tokio::time::timeout(Duration::from_secs(10), open(config))
             .await
             .unwrap_or_else(|_| {
                 Err(OpenError::Retry(
-                    "SSH or remote gateway readiness timed out".into(),
+                    "SSH or remote executor readiness timed out".into(),
                 ))
             });
         let reason = match opened {
@@ -341,8 +362,8 @@ async fn supervise(registry: &RemoteHosts, config: &HostConfig, cancel: &Cancell
                 }
                 let reason = tokio::select! {
                     _ = tunnel.child.wait() => "SSH connection exited",
-                    _ = lost.cancelled() => "Remote gateway unavailable or restarted",
-                    _ = monitor(&tunnel.client, tunnel.identity.boot_id) => "Remote gateway health check failed",
+                    _ = lost.cancelled() => "Remote executor unavailable or restarted",
+                    _ = monitor(&tunnel.client, &tunnel.identity) => "Remote executor health check failed",
                 };
                 if started.elapsed() >= Duration::from_secs(30) {
                     failures = 0;
@@ -375,12 +396,12 @@ async fn supervise(registry: &RemoteHosts, config: &HostConfig, cancel: &Cancell
     }
 }
 
-async fn monitor(client: &reqwest::Client, boot_id: Uuid) {
+async fn monitor(client: &reqwest::Client, expected: &Identity) {
     loop {
         tokio::time::sleep(Duration::from_secs(5)).await;
         let identity = async {
             client
-                .get("http://localhost/identity")
+                .get("http://localhost/v1/identity")
                 .send()
                 .await?
                 .error_for_status()?
@@ -388,7 +409,11 @@ async fn monitor(client: &reqwest::Client, boot_id: Uuid) {
                 .await
         }
         .await;
-        if !identity.is_ok_and(|identity| identity.boot_id == boot_id) {
+        if !identity.is_ok_and(|identity| {
+            identity.boot_id == expected.boot_id
+                && identity.executor_id == expected.executor_id
+                && identity.protocol == expected.protocol
+        }) {
             return;
         }
     }
@@ -400,7 +425,7 @@ async fn open(config: &HostConfig) -> Result<Tunnel, OpenError> {
         .permissions(std::fs::Permissions::from_mode(0o700))
         .tempdir_in("/tmp")
         .map_err(|e| e.to_string())?;
-    let local = directory.path().join("gateway.sock");
+    let local = directory.path().join("executor.sock");
     let forward = format!("{}:{}", local.display(), config.socket.display());
     let mut child = Command::new("ssh")
         .args([
@@ -447,16 +472,21 @@ async fn open(config: &HostConfig) -> Result<Tunnel, OpenError> {
                 "OpenSSH exited before readiness ({status})"
             )));
         }
-        if let Ok(response) = client.get("http://localhost/identity").send().await {
+        if let Ok(response) = client.get("http://localhost/v1/identity").send().await {
+            if response.status() == StatusCode::NOT_FOUND {
+                return Err(OpenError::Blocked(
+                    "Endpoint does not support the executor protocol".into(),
+                ));
+            }
             let identity: Identity = response
                 .error_for_status()
                 .map_err(|e| e.to_string())?
                 .json()
                 .await
-                .map_err(|_| OpenError::Blocked("Invalid remote gateway identity".into()))?;
-            if identity.runtime_id != config.runtime_id || identity.protocol != PROTOCOL {
+                .map_err(|_| OpenError::Blocked("Invalid remote executor identity".into()))?;
+            if identity.executor_id != config.executor_id || identity.protocol != PROTOCOL {
                 return Err(OpenError::Blocked(
-                    "Remote gateway identity or protocol does not match registration".into(),
+                    "Remote executor identity or protocol does not match registration".into(),
                 ));
             }
             return Ok(Tunnel {
@@ -473,9 +503,116 @@ async fn open(config: &HostConfig) -> Result<Tunnel, OpenError> {
 async fn workspaces(
     State(state): State<GatewayState>,
     RoutePath(id): RoutePath<Uuid>,
-) -> ApiResult<Vec<WorkspaceView>> {
-    let (client, boot_id, attempt) = {
+) -> ApiResult<Vec<Workspace>> {
+    let Json(value) = request(
+        &state.remote_hosts,
+        id,
+        reqwest::Method::GET,
+        "/workspaces",
+        None,
+        None,
+    )
+    .await?;
+    serde_json::from_value(value)
+        .map(Json)
+        .map_err(|_| error(StatusCode::BAD_GATEWAY, "Invalid workspace response"))
+}
+
+async fn submit_job(
+    State(state): State<GatewayState>,
+    RoutePath((id, job)): RoutePath<(Uuid, Uuid)>,
+    Json(input): Json<JobRequest>,
+) -> ApiResult<serde_json::Value> {
+    {
         let hosts = state.remote_hosts.hosts.lock().await;
+        let host = hosts.get(&id).ok_or_else(missing)?;
+        if !matches!(host.connection, Connection::Ready(_)) {
+            return Err(error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Remote host is offline",
+            ));
+        }
+        if !state
+            .remote_hosts
+            .record_submission(id, job, &input)
+            .map_err(|err| {
+                tracing::warn!(%err, "Cannot record remote job");
+                error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Cannot record remote job",
+                )
+            })?
+        {
+            return Err(error(StatusCode::CONFLICT, "Task ID already in use"));
+        }
+    }
+    request(
+        &state.remote_hosts,
+        id,
+        reqwest::Method::PUT,
+        &format!("/jobs/{job}"),
+        None,
+        Some(serde_json::json!(input)),
+    )
+    .await
+}
+
+async fn job_status(
+    State(state): State<GatewayState>,
+    RoutePath((id, job)): RoutePath<(Uuid, Uuid)>,
+) -> ApiResult<serde_json::Value> {
+    request(
+        &state.remote_hosts,
+        id,
+        reqwest::Method::GET,
+        &format!("/jobs/{job}"),
+        None,
+        None,
+    )
+    .await
+}
+
+async fn job_logs(
+    State(state): State<GatewayState>,
+    RoutePath((id, job)): RoutePath<(Uuid, Uuid)>,
+    RawQuery(query): RawQuery,
+) -> ApiResult<serde_json::Value> {
+    request(
+        &state.remote_hosts,
+        id,
+        reqwest::Method::GET,
+        &format!("/jobs/{job}/logs"),
+        query.as_deref(),
+        None,
+    )
+    .await
+}
+
+async fn cancel_job(
+    State(state): State<GatewayState>,
+    RoutePath((id, job)): RoutePath<(Uuid, Uuid)>,
+) -> ApiResult<serde_json::Value> {
+    request(
+        &state.remote_hosts,
+        id,
+        reqwest::Method::POST,
+        &format!("/jobs/{job}/cancel"),
+        None,
+        None,
+    )
+    .await
+}
+
+async fn request(
+    registry: &RemoteHosts,
+    id: Uuid,
+    method: reqwest::Method,
+    path: &str,
+    query: Option<&str>,
+    input: Option<serde_json::Value>,
+) -> ApiResult<serde_json::Value> {
+    let (client, boot_id, attempt) = {
+        let hosts = registry.hosts.lock().await;
         let host = hosts.get(&id).ok_or_else(missing)?;
         let Connection::Ready(tunnel) = &host.connection else {
             return Err(error(
@@ -485,18 +622,31 @@ async fn workspaces(
         };
         (tunnel.client.clone(), tunnel.boot_id, tunnel.attempt)
     };
+    let mut url =
+        reqwest::Url::parse(&format!("http://localhost/v1{path}")).expect("fixed executor URL");
+    url.set_query(query);
+    let mut builder = client
+        .request(method, url)
+        .header(EXPECTED_BOOT, boot_id.to_string())
+        .header(EXPECTED_EXECUTOR, id.to_string());
+    if let Some(input) = input {
+        builder = builder.json(&input);
+    }
     let result = async {
-        client
-            .get("http://localhost/acp/workspaces")
-            .header(EXPECTED_BOOT, boot_id.to_string())
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await
+        let response = builder.send().await?;
+        let status = response.status();
+        let body = if status.is_success() {
+            response.json::<serde_json::Value>().await?
+        } else {
+            let bytes = response.bytes().await?;
+            serde_json::from_slice(&bytes).unwrap_or_else(
+                |_| serde_json::json!({"error": "Remote executor rejected the request"}),
+            )
+        };
+        Ok::<_, reqwest::Error>((status, body))
     }
     .await;
-    let hosts = state.remote_hosts.hosts.lock().await;
+    let hosts = registry.hosts.lock().await;
     let host = hosts.get(&id).ok_or_else(missing)?;
     let Connection::Ready(tunnel) = &host.connection else {
         return Err(error(StatusCode::CONFLICT, "Remote connection changed"));
@@ -505,124 +655,38 @@ async fn workspaces(
         return Err(error(StatusCode::CONFLICT, "Remote connection changed"));
     }
     match result {
-        Ok(workspaces) => Ok(Json(workspaces)),
+        Ok((status, body)) if status.is_success() => Ok(Json(body)),
+        Ok((status, body)) => Err((status, Json(body))),
         Err(_) => {
             tunnel.lost.cancel();
             Err(error(
                 StatusCode::BAD_GATEWAY,
-                "Remote gateway unavailable or restarted",
+                "Remote executor unavailable or restarted",
             ))
         }
     }
 }
 
-struct OwnerListener(UnixListener);
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-impl axum::serve::Listener for OwnerListener {
-    type Io = tokio::net::UnixStream;
-    type Addr = SocketAddr;
-
-    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
-        loop {
-            let (stream, addr) = axum::serve::Listener::accept(&mut self.0).await;
-            if stream
-                .peer_cred()
-                .is_ok_and(|peer| peer.uid() == effective_uid())
-            {
-                return (stream, addr);
-            }
-        }
+    #[tokio::test]
+    async fn legacy_gateway_registrations_are_retired() {
+        let state = tempfile::tempdir().unwrap();
+        std::fs::write(
+            state.path().join("remote-hosts.json"),
+            serde_json::to_vec(&serde_json::json!([{
+                "runtime_id": Uuid::new_v4(),
+                "label": "Old gateway",
+                "ssh_alias": "old-host",
+                "socket": "/home/research/.autonomics/remote/gateway.sock"
+            }]))
+            .unwrap(),
+        )
+        .unwrap();
+        let registry = RemoteHosts::load(state.path()).unwrap();
+        assert!(registry.hosts.lock().await.is_empty());
+        assert!(state.path().join("remote-hosts.json").is_file());
     }
-
-    fn local_addr(&self) -> io::Result<Self::Addr> {
-        self.0.local_addr()
-    }
-}
-
-fn effective_uid() -> u32 {
-    // SAFETY: geteuid takes no pointers and has no preconditions.
-    unsafe { libc::geteuid() }
-}
-
-pub(crate) fn export(
-    state_dir: &Path,
-    state: GatewayState,
-) -> io::Result<tokio::task::JoinHandle<()>> {
-    let directory = state_dir.join("remote");
-    match std::fs::DirBuilder::new().mode(0o700).create(&directory) {
-        Ok(()) => {}
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(e) => return Err(e),
-    }
-    let metadata = directory.symlink_metadata()?;
-    if !metadata.is_dir() || metadata.uid() != effective_uid() || metadata.mode() & 0o077 != 0 {
-        return Err(io::Error::other(
-            "remote export directory must be private and owned by the gateway user",
-        ));
-    }
-    let id_file = directory.join("runtime-id");
-    let runtime_id = match std::fs::read_to_string(&id_file) {
-        Ok(value) => value.trim().parse().map_err(io::Error::other)?,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            use std::io::Write;
-            let id = Uuid::new_v4();
-            let mut file = tempfile::NamedTempFile::new_in(&directory)?;
-            writeln!(file, "{id}")?;
-            file.as_file().sync_all()?;
-            file.persist_noclobber(&id_file)?;
-            id
-        }
-        Err(e) => return Err(e),
-    };
-
-    let path = directory.join("gateway.sock");
-    match path.symlink_metadata() {
-        Ok(metadata) => {
-            use std::os::unix::fs::FileTypeExt;
-            if !metadata.file_type().is_socket() {
-                return Err(io::Error::other("remote export path is not a socket"));
-            }
-            std::fs::remove_file(&path)?;
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e),
-    }
-    let listener = OwnerListener(UnixListener::bind(&path)?);
-    let identity = Identity {
-        runtime_id,
-        boot_id: Uuid::new_v4(),
-        protocol: PROTOCOL,
-    };
-    let boot = identity.boot_id.to_string();
-    let shutdown = state.shutdown.clone();
-    let app = Router::new()
-        .route("/acp/workspaces", get(list_workspaces))
-        .route_layer(middleware::from_fn(
-            move |headers: HeaderMap, request: axum::extract::Request, next: Next| {
-                let matches = headers
-                    .get(EXPECTED_BOOT)
-                    .is_some_and(|value| value == boot.as_str());
-                async move {
-                    if matches {
-                        next.run(request).await
-                    } else {
-                        StatusCode::CONFLICT.into_response()
-                    }
-                }
-            },
-        ))
-        .route("/identity", get(move || async move { Json(identity) }))
-        .with_state(state);
-    tracing::info!(%runtime_id, socket = %path.display(), "remote gateway export active");
-    Ok(tokio::spawn(async move {
-        tokio::select! {
-            result = axum::serve(listener, app).into_future() => {
-                if let Err(error) = result {
-                    tracing::warn!(%error, "remote gateway export stopped");
-                }
-            }
-            _ = shutdown.cancelled() => {}
-        }
-        let _ = std::fs::remove_file(path);
-    }))
 }

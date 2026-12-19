@@ -2,7 +2,7 @@
   "remoteHosts": {
     "name": "名称",
     "alias": "OpenSSH 别名",
-    "runtime": "运行时 ID",
+    "executor": "执行器 ID",
     "socket": "远端套接字路径",
     "add": "添加主机",
     "connect": "连接",

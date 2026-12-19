@@ -12,10 +12,10 @@ async fn remote_host_registration_requires_auth_and_starts_disconnected() {
     let url = format!("http://{}/api/v1/hosts", daemon.addr);
     let id = Uuid::new_v4();
     let config = json!({
-        "runtime_id": id,
+        "executor_id": id,
         "label": "Research server",
         "ssh_alias": "research-test",
-        "socket": "/home/research/.autonomics/remote/gateway.sock",
+        "socket": "/home/research/.autonomics/remote/executor.sock",
     });
     let unauthorized = client.post(&url).json(&config).send().await.unwrap();
     assert_eq!(unauthorized.status(), StatusCode::UNAUTHORIZED);
@@ -43,11 +43,11 @@ async fn remote_host_registration_requires_auth_and_starts_disconnected() {
         .json()
         .await
         .unwrap();
-    assert_eq!(registered["runtime_id"], json!(id));
+    assert_eq!(registered["executor_id"], json!(id));
     assert_eq!(registered["state"], "offline");
 
     let workspaces = client
-        .get(format!("{url}/{id}/acp/workspaces"))
+        .get(format!("{url}/{id}/workspaces"))
         .bearer_auth(&daemon.token)
         .send()
         .await
@@ -86,22 +86,39 @@ async fn reconnects_after_real_ssh_disconnect() {
     use std::{path::PathBuf, time::Duration};
     let pid_file = PathBuf::from(std::env::var_os("AUTONOMICS_TEST_SSH_PID").unwrap());
     let controller = start_mock_gateway_with_model(scripted_text_model_n("unused", 0)).await;
-    let remote = start_mock_gateway_with_model(scripted_text_model_n("unused", 0)).await;
-    let workspace = remote
-        .acp
-        .workspaces()
-        .create(&serde_json::from_value(json!({"name": "Remote reconnect fixture"})).unwrap())
-        .await
-        .unwrap();
-    let workspace_id = workspace.id.as_str();
-    let (runtime_id, socket) = remote.export_remote();
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("executor.toml");
+    let state = root.path().join("state");
+    std::fs::write(&config, format!(
+        "state_dir = {:?}\n[[workspaces]]\nid = \"fixture\"\nname = \"Fixture\"\nroot_path = {:?}\n",
+        state, root.path()
+    )).unwrap();
+    let mut executor =
+        tokio::process::Command::new(std::env::var_os("AUTONOMICS_TEST_EXECUTOR").unwrap())
+            .arg("serve")
+            .arg("--config")
+            .arg(config)
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+    let socket = state.join("executor.sock");
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !socket.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let executor_id: Uuid =
+        serde_json::from_slice(&std::fs::read(state.join("executor-id")).unwrap()).unwrap();
+    let workspace_id = "fixture";
     let client = Client::new();
     let base = format!("http://{}/api/v1/hosts", controller.addr);
-    let host = format!("{base}/{runtime_id}");
+    let host = format!("{base}/{executor_id}");
     let request = |method, url: &str| client.request(method, url).bearer_auth(&controller.token);
     request(reqwest::Method::POST, &base)
         .json(&json!({
-            "runtime_id": runtime_id, "socket": socket, "label": "Loopback SSH",
+            "executor_id": executor_id, "socket": socket, "label": "Loopback SSH",
             "ssh_alias": "autonomics-reconnect-fixture",
         }))
         .send()
@@ -149,7 +166,7 @@ async fn reconnects_after_real_ssh_disconnect() {
     let drop_request = PathBuf::from(std::env::var_os("AUTONOMICS_TEST_SSH_DROP").unwrap());
     let cut = || std::fs::write(&drop_request, []).unwrap();
     let browse = || {
-        let builder = request(reqwest::Method::GET, &format!("{host}/acp/workspaces"));
+        let builder = request(reqwest::Method::GET, &format!("{host}/workspaces"));
         async move {
             let rows: Vec<Value> = builder
                 .send()
@@ -168,12 +185,59 @@ async fn reconnects_after_real_ssh_disconnect() {
     post("connect").await;
     wait_for("ready").await;
     browse().await;
+    let job = format!("{host}/jobs/{}", Uuid::new_v4());
+    let submit = || {
+        request(reqwest::Method::PUT, &job).json(&json!({
+            "workspace_id": workspace_id,
+            "argv": ["/bin/sh", "-c", "printf started; sleep 6; printf finished"],
+        }))
+    };
+    submit().send().await.unwrap().error_for_status().unwrap();
     let first = pid();
     cut();
     wait_for("reconnecting").await;
     wait_for("ready").await;
     assert_ne!(pid(), first);
     browse().await;
+
+    submit().send().await.unwrap().error_for_status().unwrap();
+    tokio::time::timeout(Duration::from_secs(12), async {
+        loop {
+            let status: Value = request(reqwest::Method::GET, &job)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            if status["status"] == "succeeded" {
+                break;
+            }
+            assert!(matches!(
+                status["status"].as_str(),
+                Some("starting" | "running")
+            ));
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let logs: Value = request(
+        reqwest::Method::GET,
+        &format!("{job}/logs?stream=stdout&offset=7"),
+    )
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(logs["bytes"], json!(b"finished"));
+    assert_eq!(logs["next_offset"], 15);
 
     let second = pid();
     cut();
@@ -183,5 +247,5 @@ async fn reconnects_after_real_ssh_disconnect() {
     wait_for("offline").await;
     assert_eq!(pid(), second, "disconnect must cancel the pending retry");
     controller.stop().await;
-    remote.stop().await;
+    executor.kill().await.unwrap();
 }
