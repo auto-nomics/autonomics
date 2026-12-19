@@ -143,7 +143,7 @@ fn jwt_payload(jwt: &str) -> Result<Vec<u8>, String> {
 // ─── TokenBlob ──────────────────────────────────────────────────────────────
 
 /// 可入库的 token 快照。JSON 序列化后存 `providers.api_key` 列。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct TokenBlob {
     pub access_token: String,
     pub refresh_token: String,
@@ -154,6 +154,14 @@ pub struct TokenBlob {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan_type: Option<String>,
     pub last_refresh: chrono::DateTime<chrono::Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registration: Option<super::siwc::Registration>,
+}
+
+impl std::fmt::Debug for TokenBlob {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("TokenBlob").finish_non_exhaustive()
+    }
 }
 
 impl TokenBlob {
@@ -175,6 +183,9 @@ impl TokenBlob {
 
     /// access token 的 `exp` 时间点。非 JWT / 无 `exp` → `None`。
     fn access_token_exp(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        if let Some(registration) = &self.registration {
+            return Some(registration.expires_at);
+        }
         let payload: serde_json::Value =
             serde_json::from_slice(&jwt_payload(&self.access_token).ok()?).ok()?;
         let exp = payload.get("exp")?.as_i64()?;
@@ -191,6 +202,9 @@ impl TokenBlob {
     /// 是否应主动刷新：距上次刷新超过 8 天，或将在 24h 内过期。
     #[must_use]
     pub fn should_refresh(&self) -> bool {
+        if let Some(registration) = &self.registration {
+            return registration.expires_at <= chrono::Utc::now() + chrono::Duration::minutes(2);
+        }
         let stale =
             chrono::Utc::now() - self.last_refresh > chrono::Duration::days(REFRESH_INTERVAL_DAYS);
         let expiring = self
@@ -261,6 +275,9 @@ pub async fn refresh_blob(blob: &TokenBlob) -> Result<TokenBlob, String> {
 /// 刷新 token（JSON body；`id_token`/`access_token`/`refresh_token` 均为
 /// 可选字段，缺省保留旧值——与 Codex CLI 一致）。
 pub async fn refresh_blob_with(issuer: &str, blob: &TokenBlob) -> Result<TokenBlob, String> {
+    if let Some(registration) = &blob.registration {
+        return super::siwc::refresh(blob, registration).await;
+    }
     let body = build_refresh_body(blob);
     let url = format!("{}/oauth/token", issuer.trim_end_matches('/'));
     let client = reqwest::Client::builder()
@@ -349,6 +366,7 @@ pub fn blob_from_exchange(exchange: TokenExchange) -> Result<TokenBlob, String> 
         email: claims.email,
         plan_type: claims.auth.chatgpt_plan_type,
         last_refresh: chrono::Utc::now(),
+        registration: None,
     })
 }
 
@@ -631,6 +649,7 @@ mod tests {
             email: Some("a@b.c".into()),
             plan_type: Some("plus".into()),
             last_refresh: chrono::Utc::now(),
+            registration: None,
         }
     }
 

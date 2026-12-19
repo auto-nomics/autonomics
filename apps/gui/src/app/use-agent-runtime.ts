@@ -498,6 +498,11 @@ export function useAgentRuntime() {
     const entry: FrameLogEntry = { seq: frame.seq, kind: frame.kind, summary: frameSummary(frame), time: Date.now() };
     setFrameLog((current) => [...current.slice(-(FRAME_LOG_LIMIT - 1)), entry]);
     if (frame.kind === "notice") {
+      const notice = frame.data;
+      if (notice?.kind === "chatgpt_login"
+          || (notice?.kind === "catalog_fetched" && notice.provider === "openai")) {
+        window.dispatchEvent(new CustomEvent("autonomics:chatgpt-notice", { detail: notice }));
+      }
       setNotices((current) => [...current.slice(-(NOTICE_LIMIT - 1)), { seq: frame.seq, data: frame.data, time: Date.now() }]);
     }
   }, []);

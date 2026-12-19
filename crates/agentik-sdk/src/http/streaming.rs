@@ -250,6 +250,12 @@ impl HttpStreamClient {
                         }
                         None => {
                             finished = true;
+                            if wire.requires_stream_stop() {
+                                let error = AnthropicError::StreamError(
+                                    "Stream ended before the response completed".to_string(),
+                                );
+                                return Some((vec![Err(error)], (source, state, finished, wire, parsed_events)));
+                            }
                             let tail: Vec<Result<MessageStreamEvent>> =
                                 wire.finish_sse_stream(&mut state).into_iter().map(Ok).collect();
                             if tail.is_empty() {
@@ -505,10 +511,13 @@ impl StreamRequestBuilder {
 
     /// Add a header to the request.
     pub fn header(mut self, key: &str, value: &str) -> Self {
-        if let (Ok(key), Ok(value)) = (
+        if let (Ok(key), Ok(mut value)) = (
             reqwest::header::HeaderName::from_bytes(key.as_bytes()),
             reqwest::header::HeaderValue::from_str(value),
         ) {
+            if key == reqwest::header::AUTHORIZATION || key == "x-api-key" {
+                value.set_sensitive(true);
+            }
             self.headers.insert(key, value);
         }
         self

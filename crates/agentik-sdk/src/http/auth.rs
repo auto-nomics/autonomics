@@ -64,13 +64,22 @@ impl TryFrom<String> for AuthMethod {
 }
 
 /// Authentication handler for Anthropic API and compatible gateways
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct AuthHandler {
     api_key: String,
     auth_method: AuthMethod,
     /// OAuth access-token 热更新槽。仅 [`AuthMethod::Chatgpt`] 使用：
     /// 存在时其值优先于 `api_key` 快照（401 自愈刷新后无需重建客户端）。
     token_slot: Option<Arc<arc_swap::ArcSwap<String>>>,
+}
+
+impl std::fmt::Debug for AuthHandler {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("AuthHandler")
+            .field("auth_method", &self.auth_method)
+            .finish_non_exhaustive()
+    }
 }
 
 impl AuthHandler {
@@ -150,11 +159,12 @@ impl AuthHandler {
                     None => self.api_key.clone(),
                 };
                 let bearer_token = format!("Bearer {token}");
-                let auth_header = HeaderValue::from_str(&bearer_token).map_err(|_| {
+                let mut auth_header = HeaderValue::from_str(&bearer_token).map_err(|_| {
                     AnthropicError::Configuration {
                         message: "Invalid API key format for Bearer token".to_string(),
                     }
                 })?;
+                auth_header.set_sensitive(true);
                 headers.insert("authorization", auth_header);
                 // account_id 为空（占位形态）时不发空值头。
                 if !account_id.is_empty() {

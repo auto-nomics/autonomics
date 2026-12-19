@@ -3,7 +3,7 @@ use crate::types::errors::{AnthropicError, Result};
 use std::sync::Arc;
 use std::time::Duration;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ClientConfig {
     pub api_key: String,
     pub base_url: String,
@@ -15,6 +15,19 @@ pub struct ClientConfig {
     /// OAuth 上下文共享同一 Arc；[`crate::http::auth::AuthHandler`] 取值
     /// 优先于 `api_key` 快照，401 自愈刷新后无需重建客户端。
     pub oauth_token_slot: Option<Arc<arc_swap::ArcSwap<String>>>,
+}
+
+impl std::fmt::Debug for ClientConfig {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ClientConfig")
+            .field("base_url", &self.base_url)
+            .field("timeout", &self.timeout)
+            .field("max_retries", &self.max_retries)
+            .field("log_level", &self.log_level)
+            .field("auth_method", &self.auth_method)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone)]

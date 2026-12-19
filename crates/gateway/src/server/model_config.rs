@@ -272,13 +272,16 @@ pub(crate) async fn delete_group(
 #[utoipa::path(post, path = "/api/v1/model-config/chatgpt/login", tag = "model-config", responses((status = 200, body = ChatgptLoginStart), (status = 400, description = "Login could not start")))]
 pub(crate) async fn chatgpt_login(
     State(state): State<GatewayState>,
-) -> GatewayResult<Json<ChatgptLoginStart>> {
+) -> GatewayResult<impl axum::response::IntoResponse> {
     let url = state
         .models
         .start_chatgpt_login()
         .await
         .map_err(GatewayError::Message)?;
-    Ok(Json(ChatgptLoginStart { url }))
+    Ok((
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        Json(ChatgptLoginStart { url }),
+    ))
 }
 
 #[utoipa::path(post, path = "/api/v1/model-config/chatgpt/refresh", tag = "model-config", responses((status = 200, body = ChatgptRefreshResponse), (status = 400, description = "Refresh failed")))]

@@ -116,7 +116,9 @@
       "notSignedIn": "ChatGPT: not signed in",
       "tokenExpired": "ChatGPT: token expired",
       "tokenActive": "ChatGPT: token active",
-      "login": "Login",
+      "login": "Continue with ChatGPT",
+      "openAuthorization": "Open authorization page",
+      "signedIn": "Signed in to ChatGPT",
       "refreshToken": "Refresh token"
     },
     "gemini": {

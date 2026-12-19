@@ -134,7 +134,7 @@ pub struct CatalogProvider {
     pub api_key: Option<String>,
     /// ChatGPT subscription login summary (when the openai row's api_key
     /// is a valid token blob).
-    pub chatgpt: Option<agentik_sdk::provider::openai::oauth::TokenBlob>,
+    pub chatgpt: Option<gateway::proto::OpenaiTokenState>,
     /// Gemini OAuth login summary (when the gemini row's api_key is a valid
     /// `GeminiTokenBlob` JSON).
     pub gemini: Option<agentik_sdk::provider::gemini::oauth::GeminiTokenBlob>,
@@ -1481,19 +1481,12 @@ fn render_chatgpt_panel(
                     .clone()
                     .unwrap_or_else(|| t!("tui.modelConfig.unknown").into())),
             ]));
-            let tail: String = blob
-                .account_id
-                .chars()
-                .skip(blob.account_id.chars().count().saturating_sub(6))
-                .collect();
-            lines.push(Line::from(vec![
-                label(&t!("tui.modelConfig.fAccountId")),
-                dim(format!("…{tail}")),
-            ]));
-            lines.push(Line::from(vec![
-                label(&t!("tui.modelConfig.fLastRefresh")),
-                dim(blob.last_refresh.format("%Y-%m-%d %H:%M UTC").to_string()),
-            ]));
+            if let Some(last_refresh) = blob.last_refresh {
+                lines.push(Line::from(vec![
+                    label(&t!("tui.modelConfig.fLastRefresh")),
+                    dim(last_refresh.format("%Y-%m-%d %H:%M UTC").to_string()),
+                ]));
+            }
             lines.push(Line::raw(""));
             lines.push(Line::from(dim(t!("tui.modelConfig.reloginHint")
                 .to_string()
@@ -1971,7 +1964,15 @@ pub fn build_catalog(
             // never enters any editor.
             let chatgpt = if provider_type == ProviderType::Openai {
                 api_key.as_deref().and_then(|k| {
-                    agentik_sdk::provider::openai::oauth::TokenBlob::from_json(k).ok()
+                    agentik_sdk::provider::openai::oauth::TokenBlob::from_json(k)
+                        .ok()
+                        .map(|blob| gateway::proto::OpenaiTokenState {
+                            present: true,
+                            expired: blob.access_token_expired(),
+                            email: blob.email,
+                            plan_type: blob.plan_type,
+                            last_refresh: Some(blob.last_refresh),
+                        })
                 })
             } else {
                 None
@@ -2183,6 +2184,7 @@ mod tests {
             email: Some("user@example.com".into()),
             plan_type: Some("plus".into()),
             last_refresh: chrono::Utc::now(),
+            registration: None,
         }
         .to_json()
         .unwrap()
