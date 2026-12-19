@@ -3877,9 +3877,6 @@ impl AcpManager {
                 }
             }
         };
-                }
-            }
-        };
         for (k, v) in &delivery.env {
             spawn_input.env.insert(k.clone(), v.clone());
         }
@@ -5082,6 +5079,7 @@ impl AcpManager {
         let permission = PendingPermission {
             request_id: uuid::Uuid::new_v4().to_string(),
             session_id: session_id.to_string(),
+            turn_id: Some(turn_id.clone()),
             tool_call_id: None,
             title,
             kind: Some("execute".into()),
@@ -5162,7 +5160,6 @@ impl AcpManager {
                 })
             {
                 return PermissionDecision::Cancelled;
-            }
             }
             st.pending_permissions.insert(
                 request_id.clone(),
