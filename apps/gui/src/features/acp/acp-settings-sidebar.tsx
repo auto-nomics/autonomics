@@ -1,11 +1,11 @@
 // Right-hand sidebar of the ACP session tab. Session settings, the workspace
 // file browser and Git changes live in separate icon tabs; the left sidebar
 // stays navigation-only (workspace tree + session list).
-import { useEffect, useId, useState } from "react";
+import { useContext, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FolderTree, GitBranch, PanelRightClose, SlidersHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useContainerSidebar } from "@/components/ui/container-sidebar";
+import { SidebarHostActiveContext, useContainerSidebar } from "@/components/ui/container-sidebar";
 import { cn } from "@/lib/utils";
 import { AcpInspector } from "./acp-inspector";
 import { useAcpState } from "./acp-store";
@@ -23,7 +23,8 @@ const SETTINGS_TABS = [
 
 export function AcpSettingsSidebar({ sessionId }: { sessionId: string }) {
   const { t } = useTranslation("acp");
-  const { close } = useContainerSidebar();
+  const { close, open } = useContainerSidebar();
+  const hostActive = useContext(SidebarHostActiveContext);
   const acp = useAcpState();
   const workspaceState = useAcpWorkspaces();
   const [selected, setSelected] = useState<SettingsTab>("files");
@@ -139,7 +140,7 @@ export function AcpSettingsSidebar({ sessionId }: { sessionId: string }) {
         className={cn("min-h-0 flex-1 flex-col overflow-hidden", activeTab === "git" ? "flex" : "hidden")}
       >
         {workspace ? (
-          <AcpWorkspaceGit workspaceId={workspace.id} reloadKey={filesKey} />
+          <AcpWorkspaceGit workspaceId={workspace.id} reloadKey={filesKey} enabled={hostActive && open && activeTab === "git"} />
         ) : (
           <div className="grid min-h-0 flex-1 place-items-center p-6 text-center">
             <div className="max-w-xs space-y-2">

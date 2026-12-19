@@ -93,6 +93,7 @@ try {
   const gitCalls = [];
   const commitDiffRequests = [];
   let progress = null;
+  let bulkGitChanges = false;
   await page.route(`${origin}/api/session`, (r) => r.fulfill({ json: {} }));
   await page.route('**/api/v1/**', async (route) => {
     const req = route.request();
@@ -214,6 +215,11 @@ try {
               path: 'notes/new.txt', status: 'untracked', additions: null, deletions: null,
               staged_status: null, unstaged_status: 'untracked', original_path: null,
             },
+            ...(bulkGitChanges ? Array.from({ length: 9500 }, (_, index) => ({
+              path: `bulk/file-${String(index).padStart(4, '0')}.txt`,
+              status: 'untracked',
+              unstaged_status: 'untracked',
+            })) : []),
           ],
           ...(filePath ? { diff: side === 'staged' ? '@@ -1 +1 @@\n+staged line' : '@@ -1,2 +1,2 @@\n-old line\n+new line' } : {}),
         },
@@ -617,6 +623,23 @@ try {
   await settingsSidebar.waitFor({ state: 'detached' });
   await settingsToggle.click();
   await settingsSidebar.waitFor({ state: 'visible' });
+
+  // Large worktrees keep the list scrollable without mounting every row.
+  bulkGitChanges = true;
+  await gitTab.click();
+  await gitPanel.getByTestId('acp-git-refresh').click();
+  await row('untracked', 'bulk/file-0000.txt').waitFor();
+  const untrackedSection = gitPanel.locator('[data-acp-git-section="untracked"]');
+  assert.ok(await untrackedSection.getByTestId('source-control-entry').count() < 100);
+  await untrackedSection.locator('[data-git-measure="body:untracked"]').evaluate(body => {
+    const viewport = body.parentElement;
+    viewport.scrollTop = viewport.scrollHeight;
+  });
+  await row('untracked', 'bulk/file-9499.txt').waitFor({ state: 'attached' });
+  assert.ok(await untrackedSection.getByTestId('source-control-entry').count() < 100);
+  bulkGitChanges = false;
+  await gitPanel.getByTestId('acp-git-refresh').click();
+  await untrackedRow.waitFor();
 
   // 4. Narrow split container: both sidebars auto-collapse into drawer mode;
   //    the settings drawer overlays without squishing the transcript.

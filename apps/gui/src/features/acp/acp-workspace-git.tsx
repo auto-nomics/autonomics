@@ -4,7 +4,8 @@
 // then the groups of changes and the commit graph, which share the height
 // of the panel. Every operation goes through the workspace's repository on
 // the gateway.
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { useTranslation } from "react-i18next";
 import {
   AlertTriangle,
@@ -76,6 +77,8 @@ type OpenDiff = {
   commit?: string;
 };
 
+const GIT_CHANGE_ROW_HEIGHT = 28;
+
 /** What the diff of a row in a group compares. */
 function diffSideOf(side: GitChangeSide): AcpGitDiffSide {
   if (side === "staged") return "staged";
@@ -85,13 +88,14 @@ function diffSideOf(side: GitChangeSide): AcpGitDiffSide {
 
 export function AcpWorkspaceGit(props: {
   workspaceId: string;
+  enabled?: boolean;
   /** Changes whenever the workspace's files may have changed. */
   reloadKey?: unknown;
   /** Reports whether the workspace is inside a Git repository. */
   onGitChange?: (hasGit: boolean) => void;
 }) {
   const { workspaceId } = props;
-  const repo = useGitRepository(workspaceId, props.reloadKey);
+  const repo = useGitRepository(workspaceId, props.reloadKey, props.enabled ?? true);
   const { t } = repo;
   useEffect(() => {
     if (repo.info !== undefined) props.onGitChange?.(repo.info !== null);
@@ -196,7 +200,7 @@ export function AcpWorkspaceGit(props: {
       ) : info === null ? (
         repo.loadError !== null ? (
           <div className="px-3 py-2">
-            <GitReadError message={repo.loadError} onRetry={() => void repo.refresh()} />
+            <GitReadError message={repo.loadError} onRetry={repo.reload} />
           </div>
         ) : (
           <div className="px-4 py-6">
@@ -296,7 +300,7 @@ export function AcpWorkspaceGit(props: {
               aria-label={t("workspace.reload")}
               title={t("workspace.reload")}
               data-testid="acp-git-refresh"
-              onClick={() => void repo.refresh()}
+              onClick={repo.reload}
             >
               <RefreshCw className="size-3.5" />
             </Button>
@@ -348,7 +352,7 @@ export function AcpWorkspaceGit(props: {
 
           {repo.loadError !== null ? (
             <div className="px-3 pt-2">
-              <GitReadError message={repo.loadError} onRetry={() => void repo.refresh()} />
+              <GitReadError message={repo.loadError} onRetry={repo.reload} />
             </div>
           ) : null}
 
@@ -480,6 +484,7 @@ export function AcpWorkspaceGit(props: {
       render: (height: number) => (
         <AcpGitChangeSection
           id={id}
+          workspaceId={workspaceId}
           height={height}
           label={t(`workspace.${labelKey}`)}
           side={side}
@@ -558,6 +563,7 @@ function AcpGitSplitView(props: {
   onToggle: () => void;
   /** The group's inline actions, shown on hover next to its count. */
   actions?: ReactNode;
+  scrollRef?: Ref<HTMLDivElement>;
   children: ReactNode;
 }) {
   return (
@@ -574,7 +580,7 @@ function AcpGitSplitView(props: {
       </div>
       {/* Always mounted so the split can measure the content; a zero-height
           view clips it instead of unmounting, which would keep state. */}
-      <div className="min-h-0 flex-1 overflow-auto">
+      <div ref={props.scrollRef} className="min-h-0 flex-1 overflow-auto">
         <div data-git-measure={`body:${props.id}`}>{props.children}</div>
       </div>
     </div>
@@ -602,6 +608,7 @@ function GroupAction(props: { label: string; onClick: () => void; disabled?: boo
 
 function AcpGitChangeSection(props: {
   id: string;
+  workspaceId: string;
   height: number;
   label: string;
   side: GitChangeSide;
@@ -620,8 +627,20 @@ function AcpGitChangeSection(props: {
   status: ReturnType<typeof useGitRepository>["status"];
 }) {
   const { t } = useTranslation("acp");
-  const { id, side } = props;
-  const diff = useOpenDiff(props.id, props.openDiff?.key.startsWith(`${id}:`) ? props.openDiff : null, props.status);
+  const { id, side, entries } = props;
+  const diff = useOpenDiff(props.workspaceId, props.openDiff?.key.startsWith(`${id}:`) ? props.openDiff : null, props.status);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const getItemKey = useCallback((index: number) => entries[index]!.path, [entries]);
+  const virtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>({
+    count: entries.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => GIT_CHANGE_ROW_HEIGHT,
+    // A hidden tab reports zero height before its scroll viewport resizes.
+    measureElement: (element) => element.offsetHeight || GIT_CHANGE_ROW_HEIGHT,
+    getItemKey,
+    overscan: 8,
+    useFlushSync: false,
+  });
   const keyOf = (entry: AcpGitChangedFile) => `${id}:${entry.path}`;
   const stageable = side === "unstaged" || side === "untracked";
   const actions =
@@ -665,38 +684,48 @@ function AcpGitChangeSection(props: {
       collapsed={props.collapsed}
       onToggle={props.onToggle}
       actions={actions}
+      scrollRef={scrollRef}
     >
-      {props.entries.map((entry) => {
-        const key = keyOf(entry);
-        const selected = props.openDiff?.key === key;
-        return (
-          <Fragment key={entry.path}>
-            <AcpGitChangeRow
-              entry={entry}
-              side={side}
-              selected={selected}
-              disabled={props.busy}
-              onOpen={() => props.onToggleDiff({ key, path: entry.path, side: diffSideOf(side) })}
-              onMove={(file) =>
-                void (side === "staged"
-                  ? props.onUnstage([file.path])
-                  : props.onStage([file.path]))
-              }
-              onDiscard={(file) => void props.onDiscard([file.path])}
-              onIgnore={(file) => void props.onIgnore([file.path])}
-              onCopyPath={(file) => void copyGitText(file.path)}
-            />
-            {selected ? (
-              <AcpGitInlineDiff
-                loading={!diff.state || diff.state.loading}
-                text={diff.state?.text ?? null}
-                error={diff.state?.error ?? null}
-                onRetry={diff.retry}
+      <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
+        {virtualizer.getVirtualItems().map((row) => {
+          const entry = entries[row.index]!;
+          const key = keyOf(entry);
+          const selected = props.openDiff?.key === key;
+          return (
+            <div
+              key={row.key}
+              data-index={row.index}
+              ref={virtualizer.measureElement}
+              className="absolute inset-x-0 top-0 flow-root"
+              style={{ transform: `translateY(${row.start}px)` }}
+            >
+              <AcpGitChangeRow
+                entry={entry}
+                side={side}
+                selected={selected}
+                disabled={props.busy}
+                onOpen={() => props.onToggleDiff({ key, path: entry.path, side: diffSideOf(side) })}
+                onMove={(file) =>
+                  void (side === "staged"
+                    ? props.onUnstage([file.path])
+                    : props.onStage([file.path]))
+                }
+                onDiscard={(file) => void props.onDiscard([file.path])}
+                onIgnore={(file) => void props.onIgnore([file.path])}
+                onCopyPath={(file) => void copyGitText(file.path)}
               />
-            ) : null}
-          </Fragment>
-        );
-      })}
+              {selected ? (
+                <AcpGitInlineDiff
+                  loading={!diff.state || diff.state.loading}
+                  text={diff.state?.text ?? null}
+                  error={diff.state?.error ?? null}
+                  onRetry={diff.retry}
+                />
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
     </AcpGitSplitView>
   );
 }
@@ -780,7 +809,7 @@ function AcpGitHistorySection(props: {
     >
       {error !== null ? (
         <div className="px-3 py-2">
-          <GitReadError message={error} onRetry={() => void props.repo.refresh()} />
+          <GitReadError message={error} onRetry={props.repo.reload} />
         </div>
       ) : history === undefined ? (
         <div className="flex items-center gap-1.5 px-3 py-3 text-xs text-muted-foreground">

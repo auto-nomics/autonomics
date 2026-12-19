@@ -20,7 +20,7 @@ function messageOf(cause: unknown): string {
 
 export type GitRepository = ReturnType<typeof useGitRepository>;
 
-export function useGitRepository(workspaceId: string, reloadKey: unknown) {
+export function useGitRepository(workspaceId: string, reloadKey: unknown, enabled: boolean) {
   const { t } = useTranslation("acp");
   const [info, setInfo] = useState<AcpGitInfo | null | undefined>(undefined);
   const [status, setStatus] = useState<AcpGitStatus | null>(null);
@@ -31,16 +31,22 @@ export function useGitRepository(workspaceId: string, reloadKey: unknown) {
   const [nonce, setNonce] = useState(0);
   // One operation at a time on a workspace; the label is what is running.
   const running = useRef(false);
+  const lastRequest = useRef<{ reloadKey: unknown; nonce: number } | null>(null);
 
   useEffect(() => {
     setInfo(undefined);
     setStatus(null);
     setRefs(null);
     setStash([]);
+    return () => { lastRequest.current = null; };
   }, [workspaceId]);
 
-  const refresh = useCallback(async () => {
-    let active = true;
+  useEffect(() => {
+    if (!enabled) return;
+    const previous = lastRequest.current;
+    if (previous && Object.is(previous.reloadKey, reloadKey) && previous.nonce === nonce) return;
+    const request = { reloadKey, nonce };
+    lastRequest.current = request;
     setLoadError(null);
     void (async () => {
       try {
@@ -48,24 +54,17 @@ export function useGitRepository(workspaceId: string, reloadKey: unknown) {
           fetchAcpWorkspaceGit(workspaceId),
           fetchAcpGitStatus(workspaceId),
         ]);
-        if (!active) return;
+        if (lastRequest.current !== request) return;
         setInfo(nextInfo);
         setStatus(nextStatus);
       } catch (cause) {
-        if (!active) return;
+        if (lastRequest.current !== request) return;
         setInfo(null);
         setStatus(null);
         setLoadError(messageOf(cause));
       }
     })();
-    return () => {
-      active = false;
-    };
-  }, [workspaceId]);
-
-  useEffect(() => {
-    void refresh();
-  }, [refresh, reloadKey, nonce]);
+  }, [enabled, workspaceId, reloadKey, nonce]);
 
   // References and the stash change with the working tree, but reading them
   // costs an extra walk, so they are loaded when a picker opens.
@@ -120,7 +119,6 @@ export function useGitRepository(workspaceId: string, reloadKey: unknown) {
     loadError,
     busy,
     t,
-    refresh,
     /** Reloads after a call made outside `run`. */
     reload: () => setNonce((value) => value + 1),
     ensureRefs,
