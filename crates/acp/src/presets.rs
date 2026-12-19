@@ -79,7 +79,7 @@ const PRESETS: &[PresetSpec] = &[
         args: &[],
         host_cli: Some("claude"),
         fallback_command: Some("npx"),
-        fallback_args: &["-y", "@agentclientprotocol/claude-agent-acp"],
+        fallback_args: &[],
         env: &[("CLAUDE_AGENT_ACP_PROTOCOL", "v1")],
         env_remove: &["CLAUDECODE"],
         home_bin_dirs: &[".local/bin"],
@@ -96,7 +96,7 @@ const PRESETS: &[PresetSpec] = &[
         args: &[],
         host_cli: Some("codex"),
         fallback_command: Some("npx"),
-        fallback_args: &["-y", "@agentclientprotocol/codex-acp"],
+        fallback_args: &[],
         env: &[],
         env_remove: &[],
         home_bin_dirs: &[".local/bin"],
@@ -825,11 +825,14 @@ fn materialize_preset(spec: &PresetSpec) -> HarnessPreset {
         command: active_command.to_string(),
         args: spec.args.iter().map(|s| (*s).to_string()).collect(),
         fallback_command: spec.fallback_command.map(ToOwned::to_owned),
-        fallback_args: spec
-            .fallback_args
-            .iter()
-            .map(|s| (*s).to_string())
-            .collect(),
+        fallback_args: match crate::adapter_version::builtin_adapter(spec.id) {
+            Some((package, version)) => vec!["-y".into(), format!("{package}@{version}")],
+            None => spec
+                .fallback_args
+                .iter()
+                .map(|arg| (*arg).to_owned())
+                .collect(),
+        },
         env: spec
             .env
             .iter()

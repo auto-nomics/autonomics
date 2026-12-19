@@ -6,6 +6,7 @@
 //! wire permission-mode sync, interactive Decision Gates, live config/mode/model
 //! switching, and local HTTP MCP injection.
 
+pub mod adapter_version;
 pub mod client;
 pub mod dialect;
 pub mod error;

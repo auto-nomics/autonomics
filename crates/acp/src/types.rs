@@ -185,6 +185,12 @@ pub struct HarnessConfig {
     pub enabled: bool,
     pub created_at: i64,
     pub updated_at: i64,
+    #[serde(skip)]
+    pub(crate) launch_revision: i64,
+    #[serde(skip)]
+    pub(crate) previous_adapter_version: Option<String>,
+    #[serde(skip)]
+    pub(crate) adapter_verification: Option<crate::adapter_version::AdapterVerification>,
 }
 
 fn default_true() -> bool {

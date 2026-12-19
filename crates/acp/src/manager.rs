@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use tokio::sync::{Mutex, RwLock, broadcast, mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
+use crate::adapter_version::AdapterVerification;
 use crate::client::{
     AcpProcess, AcpProcessChannels, InboundNotification, InboundRequest, probe_harness,
 };
@@ -672,6 +673,70 @@ impl AcpManager {
         Ok(updated)
     }
 
+    pub async fn update_harness_at_revision(
+        &self,
+        id: &str,
+        input: &HarnessInput,
+        revision: i64,
+    ) -> Result<HarnessConfig> {
+        let updated = self
+            .storage
+            .update_harness_at_revision(id, input, Some(revision))
+            .await?;
+        self.emit(AcpGatewayEvent::HarnessesChanged);
+        Ok(updated)
+    }
+
+    pub async fn apply_adapter_version(
+        &self,
+        id: &str,
+        revision: i64,
+        version: &str,
+    ) -> Result<HarnessConfig> {
+        let updated = self
+            .storage
+            .apply_adapter_version(id, revision, version)
+            .await?;
+        self.emit(AcpGatewayEvent::HarnessesChanged);
+        Ok(updated)
+    }
+
+    pub async fn restore_adapter_version(&self, id: &str, revision: i64) -> Result<HarnessConfig> {
+        let updated = self.storage.restore_adapter_version(id, revision).await?;
+        self.emit(AcpGatewayEvent::HarnessesChanged);
+        Ok(updated)
+    }
+
+    async fn record_adapter_verification(
+        &self,
+        harness: &HarnessConfig,
+        result: std::result::Result<Option<&AgentInfo>, &str>,
+    ) {
+        if harness
+            .adapter_version()
+            .is_none_or(|state| state.configured_version.is_none())
+        {
+            return;
+        }
+        let verification = match result {
+            Ok(info) => AdapterVerification::Verified {
+                reported_version: info.and_then(|info| info.version.clone()),
+            },
+            Err(error) => AdapterVerification::Failed {
+                error: error.chars().take(1024).collect(),
+            },
+        };
+        match self
+            .storage
+            .record_adapter_verification(&harness.id, harness.launch_revision, &verification)
+            .await
+        {
+            Ok(true) => self.emit(AcpGatewayEvent::HarnessesChanged),
+            Ok(false) => {}
+            Err(error) => tracing::warn!(%error, "failed to persist ACP adapter verification"),
+        }
+    }
+
     pub async fn delete_harness(&self, id: &str) -> Result<()> {
         self.storage.delete_harness(id).await?;
         self.emit(AcpGatewayEvent::HarnessesChanged);
@@ -681,7 +746,14 @@ impl AcpManager {
     pub async fn probe_harness_id(&self, id: &str) -> Result<ProbeResult> {
         let harness = self.get_harness(id).await?;
         let input = harness_to_input(&harness);
-        Ok(probe_harness(&input).await)
+        let probe = probe_harness(&input).await;
+        let result = if probe.ok && probe.protocol_version == Some(1) {
+            Ok(probe.agent_info.as_ref())
+        } else {
+            Err(probe.error.as_deref().unwrap_or("ACP v1 handshake failed"))
+        };
+        self.record_adapter_verification(&harness, result).await;
+        Ok(probe)
     }
 
     pub async fn probe_harness_draft(&self, input: &HarnessInput) -> Result<ProbeResult> {
@@ -2982,6 +3054,8 @@ impl AcpManager {
                 if let Some(launch) = &instructions_launch {
                     launch.release().await;
                 }
+                self.record_adapter_verification(&harness, Err(&err.to_string()))
+                    .await;
                 self.fail_session_startup(session_id, &err.to_string())
                     .await;
                 return Err(err);
@@ -3001,6 +3075,8 @@ impl AcpManager {
                 if let Some(launch) = &instructions_launch {
                     launch.release().await;
                 }
+                self.record_adapter_verification(&harness, Err(&err.to_string()))
+                    .await;
                 self.fail_session_startup(session_id, &err.to_string())
                     .await;
                 return Err(err);
@@ -3017,6 +3093,8 @@ impl AcpManager {
                     "harness negotiated unsupported ACP protocol version {}",
                     o.protocol_version
                 ));
+                self.record_adapter_verification(&harness, Err(&err.to_string()))
+                    .await;
                 self.fail_session_startup(session_id, &err.to_string())
                     .await;
                 return Err(err);
@@ -3029,11 +3107,16 @@ impl AcpManager {
                 let err = AcpError::Protocol(
                     "harness `initialize` response missing protocolVersion".to_string(),
                 );
+                self.record_adapter_verification(&harness, Err(&err.to_string()))
+                    .await;
                 self.fail_session_startup(session_id, &err.to_string())
                     .await;
                 return Err(err);
             }
         };
+
+        self.record_adapter_verification(&harness, Ok(init.agent_info.as_ref()))
+            .await;
 
         let initialize_meta = init
             .capabilities
