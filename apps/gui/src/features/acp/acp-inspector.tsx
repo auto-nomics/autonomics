@@ -25,6 +25,7 @@ import {
 } from "./acp-api";
 import { AcpAgentIcon, resolveHarnessIconProps } from "./acp-agent-icon";
 import { loadAcpSessionDetail, recordAcpSessionError, useAcpState } from "./acp-store";
+import { AcpRemoteTargets } from "./acp-remote-targets";
 import { AcpWorkspacePanel } from "./acp-workspace-panel";
 import { useAcpWorkspaces } from "./acp-workspace-store";
 import type {
@@ -427,6 +428,9 @@ export function AcpInspector(props: {
                     </div>
                   ))}
                 </div>
+              )}
+              {detail.attach_mcp && !mcpView?.ignores_session_mcp && (
+                <AcpRemoteTargets key={detail.id} sessionId={detail.id} />
               )}
               {mcpView?.restart_recommended && (
                 <Button

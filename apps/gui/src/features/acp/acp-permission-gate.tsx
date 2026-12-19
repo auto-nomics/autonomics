@@ -268,7 +268,10 @@ export function AcpPermissionGate({
     const diffText = extractDiffText(rawObj);
 
     const rawTitle = permission.title.trim();
-    const command = commandEntry?.value ?? (kind === "execute" && rawTitle ? rawTitle : null);
+    const argv = rawObj?.argv;
+    const command = commandEntry?.value
+      ?? (Array.isArray(argv) && argv.every((arg) => typeof arg === "string") ? JSON.stringify(argv) : null)
+      ?? (kind === "execute" && rawTitle ? rawTitle : null);
     const titleDuplicatesCommand =
       Boolean(command) && normalizeText(rawTitle) === normalizeText(command ?? "");
     const titleDuplicatesSummary =

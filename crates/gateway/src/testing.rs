@@ -345,9 +345,13 @@ async fn start_model_gateway(
         .await;
     host.set_acp(acp_manager.clone());
     crate::hub::spawn_acp_event_bridge(hub.clone(), acp_manager.clone());
+    #[cfg(unix)]
+    let remote_hosts = crate::server::remote_hosts::RemoteHosts::load(&config.state_dir).unwrap();
+    #[cfg(unix)]
+    crate::server::remote_hosts::register_mcp(&acp_manager, remote_hosts.clone()).await;
     let state = GatewayState {
         #[cfg(unix)]
-        remote_hosts: crate::server::remote_hosts::RemoteHosts::load(&config.state_dir).unwrap(),
+        remote_hosts,
         hub: hub.clone(),
         contexts: contexts.clone(),
         control: host.control(),

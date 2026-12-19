@@ -1,4 +1,13 @@
 {
+  "remoteTargets": {
+    "label": "远程执行授权",
+    "revoke": "撤销",
+    "host": "远程主机",
+    "selectHost": "选择已连接的主机",
+    "workspace": "远程工作区",
+    "selectWorkspace": "选择工作区",
+    "grant": "授权给本会话"
+  },
   "image": {
     "toolbar": "图片标注",
     "moveToolbar": "移动标注工具栏",
