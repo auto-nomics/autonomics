@@ -171,3 +171,22 @@ Wiki 阅读视图的「核对引用」操作让用户选择托管工作区及已
 3. **用户闭环。** 增加面板和 Wiki 操作，使用 Playwright 验证预览、启用、运行、失败提示与停用。用隔离工作区和真实适配器执行固定用例，记录适配器、CLI、模型、Skill 版本以及成功率、耗时和人工干预次数。
 
 首个验收用例在测试 Wiki 卡片中布置一个有效引用和一个缺失引用，另在库中放一篇标题相似但结论不符的文章。要求输出准确定位原卡片和支持证据，标出缺失键，不以相似标题代替证据。检查 relay 调用、模拟检索服务的请求计数与测试库前后快照，确认没有导入、编辑、附加产物或通过研究服务进行外部检索。再禁用 Research MCP 并重复，期望得到可操作的缺失提示，且没有转交内置 agent。只有这一闭环通过，才切换相应任务的默认入口。
+
+### 真实 ACP 验收
+
+使用已登录的 ACP 适配器、Node.js 24 与 Playwright Chromium。先在 `apps/gui` 安装依赖并运行 `npm run build:gateway`，再从仓库根目录执行验收。默认使用本机 `codex-acp`。
+
+```bash
+cargo test --locked -p gateway --test acp_citation_verification_live -- --ignored --nocapture
+AUTONOMICS_LIVE_ACP_COMMAND=claude-agent-acp AUTONOMICS_LIVE_ACP_PRESET=claude-code \
+  cargo test --locked -p gateway --test acp_citation_verification_live -- --ignored --nocapture
+```
+
+测试在临时目录创建研究服务与合成条目，使用真实浏览器操作 Wiki 工具栏。它要求适配器完成 Wiki 读取、引用解析和文献读取，随后准确报告摘要结果及无法解析的引用。测试对比前后的条目、卡片、附件和文献库。外部模型会收到合成证据和核验请求。若需保留界面，给 `AUTONOMICS_WIKI_LIVE_SCREENSHOT` 指定测试环境外的图片路径。
+
+2026-12-19 在隔离 Gateway 上各执行一次。两次均读取了工作区安装的证据技能、核对了有效和缺失引用，报告了摘要中的 68%，且没有修改研究数据。未出现需要人工批准的请求。
+
+| ACP 适配器 | 会话显示的模型 | Skill 版本 | 验收总耗时 |
+| --- | --- | --- | --- |
+| Codex ACP 2.16.1 | `gpt-6.2-sol[low]` | 1.1.0 | 39 秒 |
+| Claude Code ACP 0.115.1 | `glm-5.4 (sonnet)`（本机配置） | 1.1.0 | 71 秒 |
