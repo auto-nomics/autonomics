@@ -37,6 +37,59 @@ export type HarnessConfig = {
   enabled: boolean;
   created_at: number;
   updated_at: number;
+  launch_revision?: number;
+  previous_deployed_command?: string;
+};
+
+export type PackageRunner = "npx" | "uvx";
+
+export type RunnerVersion = {
+  release: string;
+  runner_version: string;
+};
+
+export type RunnerStatus = {
+  runner: PackageRunner;
+  supported: boolean;
+  system_available: boolean;
+  installed: RunnerVersion | null;
+  previous: RunnerVersion | null;
+  revision: number;
+};
+
+export type RunnerOffer = {
+  current: RunnerStatus;
+  release: string;
+  update_available: boolean;
+};
+
+export type NativeCliOffer = {
+  id: string;
+  version: string;
+  digest: string;
+  source: string;
+  configured_version: string | null;
+  update_available: boolean;
+};
+
+export type AdapterVerification =
+  | { Verified: { reported_version: string | null } }
+  | { Failed: { error: string } };
+
+export type AdapterVersionState = {
+  package: string;
+  runner: PackageRunner;
+  configured_version: string | null;
+  revision: number;
+  previous_version: string | null;
+  verification: AdapterVerification | null;
+};
+
+export type AdapterReleaseCheck = {
+  current: AdapterVersionState;
+  candidate_version: string;
+  status: "available" | "current" | "older" | "prerelease" | "invalid";
+  registry: string;
 };
 
 export type HarnessInput = {
@@ -63,6 +116,8 @@ export type HarnessPreset = {
   args: string[];
   fallback_command?: string | null;
   fallback_args: string[];
+  fallback_deployable?: boolean;
+  native_deployable?: boolean;
   env: Record<string, string>;
   env_remove: string[];
   detected: boolean;
@@ -75,6 +130,7 @@ export type HarnessPreset = {
 
 export type RegistryAgentEntry = {
   id: string;
+  preset?: string;
   name: string;
   version: string;
   description: string;
@@ -83,6 +139,8 @@ export type RegistryAgentEntry = {
   command?: string | null;
   args: string[];
   env: Record<string, string>;
+  installable?: boolean;
+  has_native_release?: boolean;
   runnable: boolean;
   archive_url?: string | null;
 };

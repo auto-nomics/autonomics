@@ -3,6 +3,8 @@ import type {
   AcpPromptAttachment,
   AcpPromptReceipt,
   AcpSelectionPrompt,
+  AdapterReleaseCheck,
+  AdapterVersionState,
   AvailableCommand,
   ConfigOption,
   CreateSessionRequest,
@@ -23,6 +25,10 @@ import type {
   McpWorkspaces,
   PermissionDecision,
   ProbeResult,
+  NativeCliOffer,
+  PackageRunner,
+  RunnerOffer,
+  RunnerStatus,
   RegistryAgentEntry,
   RuntimeMcpConfig,
   SessionDetail,
@@ -42,12 +48,58 @@ import type {
   UsageProviderId,
 } from "./acp-types";
 
+export function fetchAcpRunners(): Promise<RunnerStatus[]> {
+  return gatewayRequest("GET", "/acp/runners");
+}
+
+export function checkAcpRunner(runner: PackageRunner): Promise<RunnerOffer> {
+  return gatewayRequest("POST", `/acp/runners/${runner}/check`);
+}
+
+export function installAcpRunner(runner: PackageRunner, revision: number, version: string): Promise<RunnerStatus> {
+  return gatewayRequest("POST", `/acp/runners/${runner}/install`, { revision, version });
+}
+
+export function restoreAcpRunner(runner: PackageRunner, revision: number): Promise<RunnerStatus> {
+  return gatewayRequest("POST", `/acp/runners/${runner}/restore`, { revision });
+}
+
+export function checkAcpNativeCli(id: string, harnessId?: string): Promise<NativeCliOffer> {
+  return gatewayRequest("POST", `/acp/native/${encodeURIComponent(id)}/check`, {
+    harness_id: harnessId,
+  });
+}
+
+export function deployAcpNativeCli(
+  id: string,
+  offer: NativeCliOffer,
+  harness?: HarnessConfig,
+): Promise<HarnessConfig> {
+  return gatewayRequest("POST", `/acp/native/${encodeURIComponent(id)}/deploy`, {
+    version: offer.version,
+    digest: offer.digest,
+    harness_id: harness?.id,
+    revision: harness?.launch_revision,
+  });
+}
+
 export function fetchAcpPresets(): Promise<HarnessPreset[]> {
   return gatewayRequest("GET", "/acp/presets");
 }
 
 export function fetchAcpRegistry(refresh = false): Promise<RegistryAgentEntry[]> {
   return gatewayRequest("GET", refresh ? "/acp/registry?refresh=true" : "/acp/registry");
+}
+
+export function deployAcpRegistryHarness(
+  entry: RegistryAgentEntry,
+  existing?: HarnessConfig,
+): Promise<HarnessConfig> {
+  return gatewayRequest("POST", `/acp/registry/${encodeURIComponent(entry.id)}/deploy`, {
+    version: entry.version,
+    harness_id: existing?.id,
+    revision: existing?.launch_revision,
+  });
 }
 
 export function fetchAcpHarnesses(): Promise<HarnessConfig[]> {
@@ -62,8 +114,45 @@ export function createAcpHarness(input: HarnessInput): Promise<HarnessConfig> {
   return gatewayRequest("POST", "/acp/harnesses", input);
 }
 
-export function updateAcpHarness(id: string, input: HarnessInput): Promise<HarnessConfig> {
-  return gatewayRequest("PUT", `/acp/harnesses/${encodeURIComponent(id)}`, input);
+export function updateAcpHarness(
+  id: string,
+  input: HarnessInput,
+  revision?: number,
+): Promise<HarnessConfig> {
+  const query = revision === undefined ? "" : `?revision=${revision}`;
+  return gatewayRequest("PUT", `/acp/harnesses/${encodeURIComponent(id)}${query}`, input);
+}
+
+function adapterVersionPath(id: string): string {
+  return `/acp/harnesses/${encodeURIComponent(id)}/version`;
+}
+
+export function fetchAcpAdapterVersion(id: string): Promise<AdapterVersionState> {
+  return gatewayRequest("GET", adapterVersionPath(id));
+}
+
+export function checkAcpAdapterVersion(id: string): Promise<AdapterReleaseCheck> {
+  return gatewayRequest("POST", `${adapterVersionPath(id)}/check`);
+}
+
+export function applyAcpAdapterVersion(
+  id: string,
+  revision: number,
+  version: string,
+  deploy = false,
+): Promise<AdapterVersionState> {
+  return gatewayRequest("PUT", adapterVersionPath(id), { revision, version, deploy });
+}
+
+export function restoreAcpAdapterVersion(
+  id: string,
+  revision: number,
+): Promise<AdapterVersionState> {
+  return gatewayRequest("POST", `${adapterVersionPath(id)}/restore`, { revision });
+}
+
+export function restoreAcpBinaryDeployment(id: string, revision: number): Promise<HarnessConfig> {
+  return gatewayRequest("POST", `/acp/harnesses/${encodeURIComponent(id)}/deployment/restore`, { revision });
 }
 
 export function deleteAcpHarness(id: string): Promise<void> {

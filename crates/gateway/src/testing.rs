@@ -230,7 +230,20 @@ pub async fn start_mock_gateway(reply: &'static str) -> TestGateway {
 pub async fn start_mock_gateway_with_model(model: Model) -> TestGateway {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_path_buf();
-    start_model_gateway(model, root, Some(dir)).await
+    start_model_gateway(model, root, Some(dir), None).await
+}
+
+/// Boot a mock gateway with an isolated npm metadata source.
+pub async fn start_mock_gateway_with_adapter_registry(registry: reqwest::Url) -> TestGateway {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_path_buf();
+    start_model_gateway(
+        scripted_text_model("unused"),
+        root,
+        Some(dir),
+        Some(registry),
+    )
+    .await
 }
 
 /// Keep an opt-in long evaluation's isolated databases in a fresh caller-owned
@@ -246,13 +259,14 @@ pub async fn start_persistent_gateway_with_model(
         builder.mode(0o700);
     }
     builder.create(&root)?;
-    Ok(start_model_gateway(model, root, None).await)
+    Ok(start_model_gateway(model, root, None, None).await)
 }
 
 async fn start_model_gateway(
     model: Model,
     root: PathBuf,
     dir: Option<tempfile::TempDir>,
+    adapter_registry: Option<reqwest::Url>,
 ) -> TestGateway {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
@@ -339,6 +353,11 @@ async fn start_model_gateway(
         control: host.control(),
         infra: host.infra(),
         acp: acp_manager.clone(),
+        acp_adapter_releases: Arc::new(
+            adapter_registry
+                .map(crate::server::acp_versions::AdapterReleases::new)
+                .unwrap_or_default(),
+        ),
         mcp: mcp_server,
         models,
         config: config_store,

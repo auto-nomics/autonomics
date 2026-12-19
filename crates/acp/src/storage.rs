@@ -8,6 +8,7 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 use turso::{Connection, Value as SqlValue};
 
+use crate::adapter_version::{AdapterVerification, managed_adapter, stable_version};
 use crate::error::{AcpError, Result};
 use crate::mcp::types::{HostServerDef, McpTransport, McpWorkspaces};
 use crate::types::{
@@ -77,7 +78,11 @@ CREATE TABLE IF NOT EXISTS acp_harnesses (
     mcp_access      TEXT NOT NULL DEFAULT 'read_only',
     enabled         INTEGER NOT NULL DEFAULT 1,
     created_at      INTEGER NOT NULL,
-    updated_at      INTEGER NOT NULL
+    updated_at      INTEGER NOT NULL,
+    launch_revision INTEGER NOT NULL DEFAULT 0,
+    previous_adapter_version TEXT,
+    adapter_verification_json TEXT,
+    previous_deployed_command TEXT
 );
 
 CREATE TABLE IF NOT EXISTS acp_sessions (
@@ -213,6 +218,10 @@ CREATE TABLE IF NOT EXISTS acp_usage_cache (
 ";
 
 const MIGRATION_ALTERS: &[&str] = &[
+    "ALTER TABLE acp_harnesses ADD COLUMN launch_revision INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE acp_harnesses ADD COLUMN previous_adapter_version TEXT",
+    "ALTER TABLE acp_harnesses ADD COLUMN adapter_verification_json TEXT",
+    "ALTER TABLE acp_harnesses ADD COLUMN previous_deployed_command TEXT",
     "ALTER TABLE acp_harnesses ADD COLUMN auth_method TEXT",
     "ALTER TABLE acp_harnesses ADD COLUMN description TEXT",
     "ALTER TABLE acp_harnesses ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]'",
@@ -382,7 +391,8 @@ impl AcpStorage {
             .query(
                 "SELECT id, name, preset, command, args_json, env_json, env_remove_json,
                         default_cwd, auth_method, permission_mode, description, tags_json,
-                        attach_mcp, enabled, created_at, updated_at, mcp_access
+                        attach_mcp, enabled, created_at, updated_at, mcp_access,
+                        launch_revision, previous_adapter_version, adapter_verification_json, previous_deployed_command
                  FROM acp_harnesses
                  ORDER BY created_at ASC, name ASC",
                 (),
@@ -398,20 +408,7 @@ impl AcpStorage {
 
     pub async fn get_harness(&self, id: &str) -> Result<Option<HarnessConfig>> {
         let conn = self.conn.lock().await;
-        let mut rows = conn
-            .query(
-                "SELECT id, name, preset, command, args_json, env_json, env_remove_json,
-                        default_cwd, auth_method, permission_mode, description, tags_json,
-                        attach_mcp, enabled, created_at, updated_at, mcp_access
-                 FROM acp_harnesses WHERE id = ?1",
-                [id],
-            )
-            .await
-            .map_err(storage_err)?;
-        match rows.next().await.map_err(storage_err)? {
-            Some(row) => Ok(Some(decode_harness(&row)?)),
-            None => Ok(None),
-        }
+        read_harness(&conn, id).await
     }
 
     pub async fn create_harness(&self, input: &HarnessInput) -> Result<HarnessConfig> {
@@ -436,6 +433,10 @@ impl AcpStorage {
             enabled: validated.enabled,
             created_at: now,
             updated_at: now,
+            launch_revision: 0,
+            previous_deployed_command: None,
+            previous_adapter_version: None,
+            adapter_verification: None,
         };
         let args_json = serde_json::to_string(&config.args).map_err(storage_err)?;
         let env_json = serde_json::to_string(&config.env).map_err(storage_err)?;
@@ -476,6 +477,15 @@ impl AcpStorage {
     }
 
     pub async fn update_harness(&self, id: &str, input: &HarnessInput) -> Result<HarnessConfig> {
+        self.update_harness_at_revision(id, input, None).await
+    }
+
+    pub async fn update_harness_at_revision(
+        &self,
+        id: &str,
+        input: &HarnessInput,
+        expected_revision: Option<i64>,
+    ) -> Result<HarnessConfig> {
         let validated = validate_harness_input(input)?;
         let now = now_ms();
         let args_json = serde_json::to_string(&validated.args).map_err(storage_err)?;
@@ -484,6 +494,31 @@ impl AcpStorage {
         let tags_json = serde_json::to_string(&validated.tags).map_err(storage_err)?;
 
         let conn = self.conn.lock().await;
+        let current = read_harness(&conn, id)
+            .await?
+            .ok_or_else(|| missing_harness(id))?;
+        let launch_changed = current.preset != validated.preset
+            || current.command != validated.command
+            || current.args != validated.args
+            || current.env != validated.env
+            || current.env_remove != validated.env_remove
+            || current.default_cwd != validated.default_cwd;
+        let current_adapter =
+            managed_adapter(current.preset.as_deref(), &current.command, &current.args);
+        let incoming_adapter = managed_adapter(
+            validated.preset.as_deref(),
+            &validated.command,
+            &validated.args,
+        );
+        let adapter_changed = current_adapter != incoming_adapter;
+        if expected_revision.is_some_and(|revision| revision != current.launch_revision)
+            || (expected_revision.is_none()
+                && adapter_changed
+                && current_adapter.is_some()
+                && current.launch_revision > 0)
+        {
+            return Err(stale_harness());
+        }
         let params: Vec<SqlValue> = vec![
             SqlValue::Text(validated.name.clone()),
             opt_sql_text(validated.preset.as_deref()),
@@ -501,6 +536,9 @@ impl AcpStorage {
             SqlValue::Integer(bool_i64(validated.enabled)),
             SqlValue::Integer(now),
             SqlValue::Text(id.to_string()),
+            SqlValue::Integer(current.launch_revision),
+            SqlValue::Integer(i64::from(launch_changed)),
+            SqlValue::Integer(i64::from(adapter_changed)),
         ];
         let changed = conn
             .execute(
@@ -508,14 +546,18 @@ impl AcpStorage {
                  SET name = ?1, preset = ?2, command = ?3, args_json = ?4, env_json = ?5,
                      env_remove_json = ?6, default_cwd = ?7, auth_method = ?8,
                      permission_mode = ?9, description = ?10, tags_json = ?11,
-                     attach_mcp = ?12, mcp_access = ?13, enabled = ?14, updated_at = ?15
-                 WHERE id = ?16",
+                     attach_mcp = ?12, mcp_access = ?13, enabled = ?14, updated_at = ?15,
+                     launch_revision = launch_revision + ?18,
+                     previous_adapter_version = CASE WHEN ?19 = 1 THEN NULL ELSE previous_adapter_version END,
+                     adapter_verification_json = CASE WHEN ?18 = 1 THEN NULL ELSE adapter_verification_json END,
+                     previous_deployed_command = CASE WHEN command = ?3 THEN previous_deployed_command ELSE NULL END
+                 WHERE id = ?16 AND launch_revision = ?17",
                 params,
             )
             .await
             .map_err(map_unique_err)?;
         if changed == 0 {
-            return Err(AcpError::NotFound(format!("harness `{id}` not found")));
+            return Err(stale_harness());
         }
         let _ = conn
             .execute(
@@ -523,22 +565,156 @@ impl AcpStorage {
                 (validated.name.as_str(), id),
             )
             .await;
-        let mut rows = conn
-            .query(
-                "SELECT id, name, preset, command, args_json, env_json, env_remove_json,
-                        default_cwd, auth_method, permission_mode, description, tags_json,
-                        attach_mcp, enabled, created_at, updated_at, mcp_access
-                 FROM acp_harnesses WHERE id = ?1",
-                [id],
+        read_harness(&conn, id)
+            .await?
+            .ok_or_else(|| missing_harness(id))
+    }
+
+    /// Apply an exact candidate already checked by the caller against its release source.
+    pub async fn apply_adapter_version(
+        &self,
+        id: &str,
+        expected_revision: i64,
+        version: &str,
+    ) -> Result<HarnessConfig> {
+        self.change_adapter_version(id, expected_revision, Some(version))
+            .await
+    }
+
+    pub async fn restore_adapter_version(
+        &self,
+        id: &str,
+        expected_revision: i64,
+    ) -> Result<HarnessConfig> {
+        self.change_adapter_version(id, expected_revision, None)
+            .await
+    }
+
+    async fn change_adapter_version(
+        &self,
+        id: &str,
+        expected_revision: i64,
+        candidate: Option<&str>,
+    ) -> Result<HarnessConfig> {
+        let conn = self.conn.lock().await;
+        let mut harness = read_harness(&conn, id)
+            .await?
+            .ok_or_else(|| missing_harness(id))?;
+        let state = harness.adapter_version().ok_or_else(|| {
+            AcpError::InvalidConfig("this harness has no managed package adapter".into())
+        })?;
+        if candidate.is_some() && candidate == state.configured_version.as_deref() {
+            return Ok(harness);
+        }
+        if state.revision != expected_revision {
+            return Err(stale_harness());
+        }
+
+        let (target, previous) = if let Some(candidate) = candidate {
+            let parsed = stable_version(candidate).ok_or_else(|| {
+                AcpError::InvalidConfig("expected an exact stable package version".into())
+            })?;
+            if state
+                .configured_version
+                .as_deref()
+                .and_then(stable_version)
+                .is_some_and(|current| parsed <= current)
+            {
+                return Err(AcpError::InvalidConfig(
+                    "candidate is older than the configured version".into(),
+                ));
+            }
+            if state.previous_version.is_some()
+                && !matches!(
+                    state.verification,
+                    Some(AdapterVerification::Verified { .. })
+                )
+            {
+                return Err(AcpError::Conflict(
+                    "verify or restore the current adapter version first".into(),
+                ));
+            }
+            (candidate, state.configured_version.as_deref())
+        } else {
+            let previous = state.previous_version.as_deref().ok_or_else(|| {
+                AcpError::Conflict("no previous fixed adapter version to restore".into())
+            })?;
+            (previous, None)
+        };
+        let adapter = managed_adapter(harness.preset.as_deref(), &harness.command, &harness.args)
+            .ok_or_else(|| {
+            AcpError::InvalidConfig("invalid package launch configuration".into())
+        })?;
+        let index = adapter.index;
+        harness.args[index] = format!("{}{}{target}", state.package, state.runner.separator());
+        let args_json = serde_json::to_string(&harness.args).map_err(storage_err)?;
+        let changed = conn
+            .execute(
+                "UPDATE acp_harnesses SET args_json = ?1, previous_adapter_version = ?2,
+                 adapter_verification_json = NULL, launch_revision = launch_revision + 1,
+                 updated_at = ?3
+             WHERE id = ?4 AND launch_revision = ?5",
+                (
+                    args_json,
+                    opt_sql_text(previous),
+                    now_ms(),
+                    id,
+                    expected_revision,
+                ),
             )
             .await
             .map_err(storage_err)?;
-        let row = rows
-            .next()
+        if changed == 0 {
+            return Err(stale_harness());
+        }
+        read_harness(&conn, id)
+            .await?
+            .ok_or_else(|| missing_harness(id))
+    }
+
+    /// Switch between already verified private binary deployments.
+    pub(crate) async fn switch_deployed_command(
+        &self,
+        id: &str,
+        revision: i64,
+        command: &str,
+        previous: Option<&str>,
+    ) -> Result<HarnessConfig> {
+        let conn = self.conn.lock().await;
+        let changed = conn
+            .execute(
+                "UPDATE acp_harnesses SET command = ?1, previous_deployed_command = ?2,
+                 launch_revision = launch_revision + 1, updated_at = ?3
+             WHERE id = ?4 AND launch_revision = ?5",
+                (command, opt_sql_text(previous), now_ms(), id, revision),
+            )
             .await
-            .map_err(storage_err)?
-            .ok_or_else(|| AcpError::NotFound(format!("harness `{id}` not found")))?;
-        decode_harness(&row)
+            .map_err(storage_err)?;
+        if changed == 0 {
+            return Err(stale_harness());
+        }
+        read_harness(&conn, id)
+            .await?
+            .ok_or_else(|| missing_harness(id))
+    }
+
+    pub(crate) async fn record_adapter_verification(
+        &self,
+        id: &str,
+        launch_revision: i64,
+        verification: &AdapterVerification,
+    ) -> Result<bool> {
+        let json = serde_json::to_string(verification).map_err(storage_err)?;
+        let conn = self.conn.lock().await;
+        let changed = conn
+            .execute(
+                "UPDATE acp_harnesses SET adapter_verification_json = ?1
+             WHERE id = ?2 AND launch_revision = ?3",
+                (json, id, launch_revision),
+            )
+            .await
+            .map_err(storage_err)?;
+        Ok(changed != 0)
     }
 
     pub async fn delete_harness(&self, id: &str) -> Result<()> {
@@ -1773,6 +1949,32 @@ pub fn validate_harness_input(input: &HarnessInput) -> Result<HarnessInput> {
     })
 }
 
+fn missing_harness(id: &str) -> AcpError {
+    AcpError::NotFound(format!("harness `{id}` not found"))
+}
+
+fn stale_harness() -> AcpError {
+    AcpError::Conflict("harness launch configuration changed; reload before editing".into())
+}
+
+async fn read_harness(conn: &Connection, id: &str) -> Result<Option<HarnessConfig>> {
+    let mut rows = conn
+        .query(
+            "SELECT id, name, preset, command, args_json, env_json, env_remove_json,
+                        default_cwd, auth_method, permission_mode, description, tags_json,
+                        attach_mcp, enabled, created_at, updated_at, mcp_access,
+                        launch_revision, previous_adapter_version, adapter_verification_json, previous_deployed_command
+                 FROM acp_harnesses WHERE id = ?1",
+            [id],
+        )
+        .await
+        .map_err(storage_err)?;
+    match rows.next().await.map_err(storage_err)? {
+        Some(row) => Ok(Some(decode_harness(&row)?)),
+        None => Ok(None),
+    }
+}
+
 fn decode_harness(row: &turso::Row) -> Result<HarnessConfig> {
     let args: Vec<String> = serde_json::from_str(&col_text(row, 4)?).unwrap_or_default();
     let env: BTreeMap<String, String> =
@@ -1801,6 +2003,12 @@ fn decode_harness(row: &turso::Row) -> Result<HarnessConfig> {
         enabled: col_i64(row, 13)? != 0,
         created_at: col_i64(row, 14)?,
         updated_at: col_i64(row, 15)?,
+        launch_revision: col_i64(row, 17)?,
+        previous_adapter_version: col_opt_text(row, 18)?,
+        previous_deployed_command: col_opt_text(row, 20)?,
+        adapter_verification: col_opt_text(row, 19)?
+            .map(|json| serde_json::from_str(&json).map_err(storage_err))
+            .transpose()?,
     })
 }
 
@@ -2030,6 +2238,137 @@ fn map_unique_err(err: impl std::fmt::Display) -> AcpError {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn binary_deployment_switches_save_a_single_revision_checked_recovery_point() {
+        let store = AcpStorage::open_in_memory().await.unwrap();
+        let input: HarnessInput = serde_json::from_value(json!({
+            "name": "Native fixture", "command": "/managed/v1/agent", "args": ["acp"]
+        }))
+        .unwrap();
+        let initial = store.create_harness(&input).await.unwrap();
+        let upgraded = store
+            .switch_deployed_command(
+                &initial.id,
+                initial.launch_revision,
+                "/managed/v2/agent",
+                Some(&initial.command),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            upgraded.previous_deployed_command.as_deref(),
+            Some("/managed/v1/agent")
+        );
+        assert_eq!(upgraded.args, ["acp"]);
+        assert!(matches!(
+            store
+                .switch_deployed_command(
+                    &initial.id,
+                    initial.launch_revision,
+                    &initial.command,
+                    None
+                )
+                .await,
+            Err(AcpError::Conflict(_))
+        ));
+        let restored = store
+            .switch_deployed_command(
+                &initial.id,
+                upgraded.launch_revision,
+                &initial.command,
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(restored.command, initial.command);
+        assert!(restored.previous_deployed_command.is_none());
+    }
+
+    #[tokio::test]
+    async fn adapter_switches_are_revision_checked_and_restore_after_reopen() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("acp.db");
+        let store = AcpStorage::open(&path).await.unwrap();
+        let mut input: HarnessInput = serde_json::from_value(json!({
+            "name": "Codex npm",
+            "preset": "codex",
+            "command": "npx",
+            "args": ["-y", "@agentclientprotocol/codex-acp", "--extra"],
+        }))
+        .unwrap();
+        let harness = store.create_harness(&input).await.unwrap();
+        let id = &harness.id;
+        assert_eq!(harness.adapter_version().unwrap().configured_version, None);
+        assert!(store.apply_adapter_version(id, 0, "latest").await.is_err());
+        let fixed = store.apply_adapter_version(id, 0, "2.1.0").await.unwrap();
+        let fixed_state = fixed.adapter_version().unwrap();
+        assert_eq!(fixed_state.previous_version, None);
+        let (first, second) = tokio::join!(
+            store.apply_adapter_version(id, fixed_state.revision, "2.2.0"),
+            store.apply_adapter_version(id, fixed_state.revision, "2.3.0"),
+        );
+        assert_eq!(usize::from(first.is_ok()) + usize::from(second.is_ok()), 1);
+        let switched = first.or(second).unwrap();
+        let state = switched.adapter_version().unwrap();
+        assert_eq!(switched.args[2], "--extra");
+        assert_eq!(state.previous_version.as_deref(), Some("2.1.0"));
+        assert!(
+            store
+                .apply_adapter_version(id, state.revision, "2.4.0")
+                .await
+                .is_err()
+        );
+        assert!(matches!(
+            store.update_harness(id, &input).await,
+            Err(AcpError::Conflict(_))
+        ));
+        let failed = AdapterVerification::Failed {
+            error: "initialize failed".into(),
+        };
+        assert!(
+            !store
+                .record_adapter_verification(id, fixed_state.revision, &failed)
+                .await
+                .unwrap()
+        );
+        assert!(
+            store
+                .record_adapter_verification(id, state.revision, &failed)
+                .await
+                .unwrap()
+        );
+        drop(store);
+
+        let store = AcpStorage::open(&path).await.unwrap();
+        let current = store.get_harness(id).await.unwrap().unwrap();
+        assert_eq!(
+            current.adapter_version().unwrap().verification,
+            Some(failed)
+        );
+        let restored = store
+            .restore_adapter_version(id, state.revision)
+            .await
+            .unwrap();
+        let restored = restored.adapter_version().unwrap();
+        assert_eq!(restored.configured_version.as_deref(), Some("2.1.0"));
+        assert_eq!(restored.previous_version, None);
+        assert_eq!(restored.verification, None);
+        assert!(
+            store
+                .restore_adapter_version(id, restored.revision)
+                .await
+                .is_err()
+        );
+
+        input.command = "codex-acp".into();
+        input.args.clear();
+        let native = store
+            .update_harness_at_revision(id, &input, Some(restored.revision))
+            .await
+            .unwrap();
+        assert!(native.adapter_version().is_none());
+    }
 
     #[tokio::test]
     async fn harness_and_session_crud_round_trip() {

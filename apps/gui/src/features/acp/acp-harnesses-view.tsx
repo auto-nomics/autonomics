@@ -38,19 +38,28 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import { GatewayHttpError } from "@/gateway";
+import { AcpAdapterVersionPanel } from "./acp-adapter-version-panel";
+import { AcpNativeCliPanel, type NativeCliPanelProps } from "./acp-native-cli-panel";
+import { AcpRunnersPanel } from "./acp-runners-panel";
 import {
+  applyAcpAdapterVersion,
+  checkAcpAdapterVersion,
   createAcpHarness,
+  deployAcpRegistryHarness,
   deleteAcpHarness,
   discoverAcpHarnesses,
   fetchAcpRegistry,
   probeAcpDraft,
   probeAcpHarness,
+  restoreAcpBinaryDeployment,
   updateAcpHarness,
 } from "./acp-api";
 import { AcpAgentIcon } from "./acp-agent-icon";
 import { NewAcpSessionDialog } from "./acp-sidebar";
 import {
   ensureAcpLoaded,
+  getAcpState,
   refreshAcpOverview,
   useAcpState,
 } from "./acp-store";
@@ -69,6 +78,7 @@ type EnvRow = { key: string; value: string };
 
 type HarnessDraft = {
   id: string | null;
+  launchRevision?: number;
   name: string;
   preset: string | null;
   command: string;
@@ -143,7 +153,7 @@ function draftFromRegistry(entry: RegistryAgentEntry): HarnessDraft {
   return {
     id: null,
     name: entry.name,
-    preset: entry.id,
+    preset: entry.preset ?? entry.id,
     command: entry.command ?? "",
     argsText: entry.args.join("\n"),
     envRows: Object.entries(entry.env).map(([key, value]) => ({ key, value })),
@@ -160,6 +170,7 @@ function draftFromRegistry(entry: RegistryAgentEntry): HarnessDraft {
 function draftFromHarness(h: HarnessConfig): HarnessDraft {
   return {
     id: h.id,
+    launchRevision: h.launch_revision,
     name: h.name,
     preset: h.preset ?? null,
     command: h.command,
@@ -173,6 +184,10 @@ function draftFromHarness(h: HarnessConfig): HarnessDraft {
     mcpAccess: h.mcp_access ?? "read_only",
     enabled: h.enabled,
   };
+}
+
+function matchesSavedDraft(draft: HarnessDraft, harness: HarnessConfig): boolean {
+  return JSON.stringify(draft) === JSON.stringify(draftFromHarness(harness));
 }
 
 function draftToInput(draft: HarnessDraft): HarnessInput {
@@ -366,6 +381,7 @@ function HarnessInlineForm({
   probeResult,
   probing,
   saving,
+  saveDisabled = false,
   confirmDelete,
   onProbe,
   onSave,
@@ -380,6 +396,7 @@ function HarnessInlineForm({
   probeResult?: ProbeResult | null;
   probing: boolean;
   saving: boolean;
+  saveDisabled?: boolean;
   confirmDelete?: boolean;
   onProbe: () => void;
   onSave: () => void;
@@ -738,7 +755,7 @@ function HarnessInlineForm({
           <Button
             type="button"
             size="sm"
-            disabled={saving || !draft.name.trim() || !draft.command.trim()}
+            disabled={saving || saveDisabled || !draft.name.trim() || !draft.command.trim()}
             onClick={onSave}
           >
             {saving ? t("harnesses.saving") : saveLabel}
@@ -767,6 +784,13 @@ function AgentRow({
   onDelete,
   onDuplicate,
   onNewSession,
+  onVersionChanged,
+  onVersionConflict,
+  onReloadDraft,
+  onDeploy,
+  nativeDeployment,
+  deployLabel,
+  deploying = false,
 }: {
   row: UnifiedRow;
   expanded: boolean;
@@ -785,12 +809,20 @@ function AgentRow({
   onDelete: () => void;
   onDuplicate: () => void;
   onNewSession: () => void;
+  onVersionChanged?: (revision: number) => Promise<void>;
+  onVersionConflict?: () => Promise<void>;
+  onReloadDraft?: () => void;
+  onDeploy?: () => void;
+  nativeDeployment?: NativeCliPanelProps;
+  deployLabel?: string;
+  deploying?: boolean;
 }) {
   const { t } = useTranslation("acp");
   const h = row.harness;
   const commandPreview = formatCommandPreview(row.command, row.args, row.env);
   const subtitle = commandPreview || row.description;
   const switchChecked = h ? h.enabled : false;
+  const staleDraft = !!h && !!draft && draft.launchRevision !== h.launch_revision;
   const isCustom = Boolean(h && !row.preset && !row.registry);
 
   const copyText = async (text: string) => {
@@ -847,6 +879,11 @@ function AgentRow({
         </button>
 
         <div className="flex shrink-0 items-center gap-2">
+          {onDeploy && (
+            <Button type="button" size="sm" variant="outline" disabled={deploying} onClick={onDeploy}>
+              {deploying ? t("harnesses.deploying") : deployLabel}
+            </Button>
+          )}
           <Switch
             aria-label={row.name}
             checked={switchChecked}
@@ -930,6 +967,31 @@ function AgentRow({
 
       {expanded && draft && (
         <div className="px-4 pb-4 pt-1 sm:pl-[60px]">
+          {(h?.command === "npx" || h?.command === "uvx") && onVersionChanged && onVersionConflict && (
+            <AcpAdapterVersionPanel
+              harness={h}
+              onChanged={onVersionChanged}
+              onConflict={onVersionConflict}
+            />
+          )}
+          {staleDraft && (
+            <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <span>{t("harnesses.adapterVersion.staleDraft")}</span>
+              <Button type="button" size="sm" variant="outline" onClick={onReloadDraft}>
+                {t("harnesses.adapterVersion.reloadDraft")}
+              </Button>
+            </div>
+          )}
+          {nativeDeployment && <AcpNativeCliPanel {...nativeDeployment} />}
+          {row.registry && !row.registry.installable && !nativeDeployment && (
+            <p className="mb-3 text-xs text-muted-foreground">
+              {t(row.registry.distribution === "binary"
+                ? row.registry.archive_url
+                  ? "harnesses.registryMissingDigest"
+                  : "harnesses.registryMissingPlatform"
+                : "harnesses.registryPackageUnavailable")}
+            </p>
+          )}
           <HarnessInlineForm
             draft={draft}
             onChange={onDraftChange}
@@ -938,6 +1000,7 @@ function AgentRow({
             probeResult={probeResult}
             probing={probing}
             saving={saving}
+            saveDisabled={staleDraft}
             confirmDelete={confirmDelete}
             onProbe={onProbe}
             onSave={onSave}
@@ -975,6 +1038,7 @@ export function AcpHarnessesView({ embedded = false }: { embedded?: boolean }) {
   const [probeResults, setProbeResults] = useState<Record<string, ProbeResult>>({});
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
   const [discovering, setDiscovering] = useState(false);
+  const [deployingKey, setDeployingKey] = useState<string | null>(null);
 
   const [launchHarnessId, setLaunchHarnessId] = useState<string | undefined>(undefined);
   const [newSessionOpen, setNewSessionOpen] = useState(false);
@@ -1091,7 +1155,7 @@ export function AcpHarnessesView({ embedded = false }: { embedded?: boolean }) {
     return registryEntries.map((entry) => ({
       key: `registry:${entry.id}`,
       name: entry.name,
-      presetId: entry.id,
+      presetId: entry.preset ?? entry.id,
       command: entry.command ?? "",
       args: entry.args,
       env: entry.env,
@@ -1171,13 +1235,19 @@ export function AcpHarnessesView({ embedded = false }: { embedded?: boolean }) {
         const updated = await updateAcpHarness(
           row.harness.id,
           harnessToInput(row.harness, next),
+          row.harness.launch_revision,
         );
         await refreshAcpOverview({ silent: true });
         setDrafts((prev) =>
           prev[row.key] ? { ...prev, [row.key]: { ...prev[row.key], enabled: updated.enabled } } : prev,
         );
       } catch (cause) {
-        toast.error(cause instanceof Error ? cause.message : String(cause));
+        if (cause instanceof GatewayHttpError && cause.status === 409) {
+          await refreshAcpOverview();
+          toast.error(t("harnesses.adapterVersion.conflict"));
+        } else {
+          toast.error(cause instanceof Error ? cause.message : String(cause));
+        }
       } finally {
         setTogglingKey(null);
       }
@@ -1208,7 +1278,7 @@ export function AcpHarnessesView({ embedded = false }: { embedded?: boolean }) {
 
   const handleSaveRow = async (row: UnifiedRow) => {
     const draft = drafts[row.key];
-    if (!draft || savingKey === row.key) return;
+    if (!draft || savingKey === row.key || (row.harness && draft.launchRevision !== row.harness.launch_revision)) return;
     const input = draftToInput(draft);
     if (!input.name || !input.command) {
       toast.error("Name and command are required");
@@ -1217,7 +1287,7 @@ export function AcpHarnessesView({ embedded = false }: { embedded?: boolean }) {
     setSavingKey(row.key);
     try {
       const saved = draft.id
-        ? await updateAcpHarness(draft.id, input)
+        ? await updateAcpHarness(draft.id, input, draft.launchRevision)
         : await createAcpHarness({ ...input, enabled: true });
       await refreshAcpOverview();
       const targetKey = `cfg:${saved.id}`;
@@ -1227,7 +1297,12 @@ export function AcpHarnessesView({ embedded = false }: { embedded?: boolean }) {
       closeRow(row.key);
       toast.success(t("harnesses.saved", { name: saved.name }));
     } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : String(cause));
+      if (cause instanceof GatewayHttpError && cause.status === 409) {
+        await refreshAcpOverview();
+        toast.error(t("harnesses.adapterVersion.conflict"));
+      } else {
+        toast.error(cause instanceof Error ? cause.message : String(cause));
+      }
     } finally {
       setSavingKey(null);
     }
@@ -1239,18 +1314,144 @@ export function AcpHarnessesView({ embedded = false }: { embedded?: boolean }) {
     setProbingKey(row.key);
     try {
       const activeDraft = drafts[row.key];
-      const res =
-        activeDraft
-          ? await probeAcpDraft(draftToInput(activeDraft))
-          : row.harness
-            ? await probeAcpHarness(row.harness.id)
-            : await probeAcpDraft(draftToInput(seedDraftForRow(row)));
+      const res = row.harness && (!activeDraft || matchesSavedDraft(activeDraft, row.harness))
+        ? await probeAcpHarness(row.harness.id)
+        : await probeAcpDraft(draftToInput(activeDraft ?? seedDraftForRow(row)));
       setProbeResults((prev) => ({ ...prev, [row.key]: res }));
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setProbingKey(null);
     }
+  };
+
+  const handleVersionChanged = async (row: UnifiedRow, revision: number) => {
+    const previous = row.harness;
+    if (!previous) return;
+    setProbeResults((existing) => {
+      const { [row.key]: _removed, ...remaining } = existing;
+      return remaining;
+    });
+    await refreshAcpOverview();
+    const latest = getAcpState().harnesses.find((harness) => harness.id === previous.id);
+    if (!latest || latest.launch_revision !== revision) return;
+    setDrafts((existing) => {
+      const draft = existing[row.key];
+      return draft && matchesSavedDraft(draft, previous)
+        ? { ...existing, [row.key]: draftFromHarness(latest) }
+        : existing;
+    });
+  };
+
+  const registryHarness = (entry: RegistryAgentEntry) =>
+    acp.harnesses.find((harness) => harness.preset === entry.id)
+    ?? acp.harnesses.find((harness) => harness.preset === entry.preset);
+
+  const handleDeploy = async (row: UnifiedRow) => {
+    if (deployingKey) return;
+    setDeployingKey(row.key);
+    try {
+      if (row.registry) {
+        const existing = registryHarness(row.registry);
+        const saved = await deployAcpRegistryHarness(row.registry, existing);
+        toast.success(t("harnesses.deployed", { name: saved.name }));
+      } else {
+        const seed = row.preset ? draftFromPreset(row.preset, true) : seedDraftForRow(row);
+        const saved = await createAcpHarness(draftToInput(seed));
+        const release = await checkAcpAdapterVersion(saved.id);
+        if (release.status === "available") {
+          await applyAcpAdapterVersion(saved.id, release.current.revision, release.candidate_version, true);
+        } else {
+          if (!release.current.configured_version) {
+            throw new Error(t("harnesses.noDeployableVersion"));
+          }
+          const verification = await probeAcpHarness(saved.id);
+          if (!verification.ok) {
+            throw new Error(verification.error ?? t("harnesses.adapterVersion.failed"));
+          }
+        }
+        toast.success(t("harnesses.deployed", { name: saved.name }));
+        closeRow(row.key);
+      }
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      await refreshAcpOverview();
+      setDeployingKey(null);
+    }
+  };
+
+  const restoreBinaryDeployment = async (row: UnifiedRow) => {
+    if (deployingKey || !row.harness || row.harness.launch_revision === undefined) return;
+    setDeployingKey(row.key);
+    try {
+      const saved = await restoreAcpBinaryDeployment(row.harness.id, row.harness.launch_revision);
+      await handleVersionChanged(row, saved.launch_revision ?? 0);
+      toast.success(t("harnesses.binaryRestored", { name: saved.name }));
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : String(cause));
+      await refreshAcpOverview();
+    } finally {
+      setDeployingKey(null);
+    }
+  };
+
+  const nativeProps = (row: UnifiedRow): NativeCliPanelProps | undefined => {
+    const harness = row.harness ?? (row.registry ? registryHarness(row.registry) : undefined);
+    if (harness?.command === "npx" || harness?.command === "uvx") return undefined;
+    const deploymentSource = harness?.command.replaceAll("\\", "/")
+      .match(/\/acp-deployments\/([^/]+)\//)?.[1];
+    const id = row.registry?.id ?? deploymentSource ?? row.presetId;
+    if (!id || !(row.preset?.native_deployable || row.registry?.has_native_release || deploymentSource)) {
+      return undefined;
+    }
+    return {
+      id,
+      harness,
+      onDeployed: async (saved) => {
+        if (row.harness) {
+          await handleVersionChanged(row, saved.launch_revision ?? 0);
+        } else {
+          closeRow(row.key);
+          await refreshAcpOverview();
+        }
+        toast.success(t("harnesses.deployed", { name: saved.name }));
+      },
+      onConflict: () => refreshAcpOverview(),
+    };
+  };
+
+  const deployProps = (row: UnifiedRow) => {
+    if (row.harness?.previous_deployed_command && row.harness.launch_revision !== undefined) {
+      return {
+        onDeploy: () => void restoreBinaryDeployment(row),
+        deployLabel: t("harnesses.restoreBinary"),
+        deploying: deployingKey === row.key,
+      };
+    }
+    if (row.registry?.installable) {
+      const version = row.registry.version;
+      const alreadyConfigured = Boolean(registryHarness(row.registry));
+      return {
+        onDeploy: () => void handleDeploy(row),
+        deployLabel: t(
+          alreadyConfigured ? "harnesses.deployRegistryUpdate" : "harnesses.deployRegistry",
+          { version },
+        ),
+        deploying: deployingKey === row.key,
+      };
+    }
+    const fallback = row.preset?.fallback_command;
+    if (!row.harness && !row.preset?.detected
+      && (row.preset?.fallback_deployable ?? row.preferFallback)
+      && (fallback === "npx" || fallback === "uvx")) {
+      return {
+        onDeploy: () => void handleDeploy(row),
+        deployLabel: t("harnesses.deployPackage"),
+        deploying: deployingKey === row.key,
+      };
+    }
+    return {};
   };
 
   const handleDeleteRow = async (row: UnifiedRow) => {
@@ -1438,6 +1639,8 @@ export function AcpHarnessesView({ embedded = false }: { embedded?: boolean }) {
         </section>
       )}
 
+      <AcpRunnersPanel harnesses={acp.harnesses} onChanged={() => refreshAcpOverview({ silent: true })} />
+
       {/* Section 1: Installed (Orca style) */}
       <section className="space-y-2.5">
         <div className="flex items-center justify-between gap-3">
@@ -1469,6 +1672,8 @@ export function AcpHarnessesView({ embedded = false }: { embedded?: boolean }) {
             filteredInstalled.map((row) => (
               <AgentRow
                 key={row.key}
+                {...deployProps(row)}
+                nativeDeployment={nativeProps(row)}
                 row={row}
                 expanded={expandedKeys.has(row.key)}
                 draft={drafts[row.key] ?? null}
@@ -1487,6 +1692,15 @@ export function AcpHarnessesView({ embedded = false }: { embedded?: boolean }) {
                 onCancel={() => closeRow(row.key)}
                 onDelete={() => void handleDeleteRow(row)}
                 onDuplicate={() => handleDuplicateRow(row)}
+                onVersionChanged={(revision) => handleVersionChanged(row, revision)}
+                onVersionConflict={() => refreshAcpOverview()}
+                onReloadDraft={() => {
+                  setDrafts((previous) => ({ ...previous, [row.key]: seedDraftForRow(row) }));
+                  setProbeResults((previous) => {
+                    const { [row.key]: _removed, ...remaining } = previous;
+                    return remaining;
+                  });
+                }}
                 onNewSession={() => {
                   if (!row.harness) return;
                   setLaunchHarnessId(row.harness.id);
@@ -1581,6 +1795,8 @@ export function AcpHarnessesView({ embedded = false }: { embedded?: boolean }) {
               {filteredRegistry.map((row) => (
                 <AgentRow
                   key={row.key}
+                  {...deployProps(row)}
+                  nativeDeployment={nativeProps(row)}
                   row={row}
                   expanded={expandedKeys.has(row.key)}
                   draft={drafts[row.key] ?? null}
@@ -1611,6 +1827,8 @@ export function AcpHarnessesView({ embedded = false }: { embedded?: boolean }) {
             filteredAvailable.map((row) => (
               <AgentRow
                 key={row.key}
+                {...deployProps(row)}
+                nativeDeployment={nativeProps(row)}
                 row={row}
                 expanded={expandedKeys.has(row.key)}
                 draft={drafts[row.key] ?? null}

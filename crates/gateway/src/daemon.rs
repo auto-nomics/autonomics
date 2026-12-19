@@ -228,6 +228,7 @@ pub async fn run_daemon(
         control: host.control(),
         infra: host.infra(),
         acp: acp_manager.clone(),
+        acp_adapter_releases: Arc::default(),
         mcp: mcp_server,
         models: models.clone(),
         config: config_store,

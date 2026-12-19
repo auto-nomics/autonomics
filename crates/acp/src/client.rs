@@ -511,6 +511,13 @@ fn format_rpc_error(error: &Value) -> String {
 /// Probe a harness specification by running an ACP v1 `initialize` handshake
 /// and tearing down the process cleanly.
 pub async fn probe_harness(spec: &HarnessInput) -> ProbeResult {
+    probe_harness_with_timeout(spec, PROBE_TIMEOUT).await
+}
+
+pub(crate) async fn probe_harness_with_timeout(
+    spec: &HarnessInput,
+    timeout: Duration,
+) -> ProbeResult {
     let started = Instant::now();
     let cwd = spec
         .default_cwd
@@ -538,7 +545,7 @@ pub async fn probe_harness(spec: &HarnessInput) -> ProbeResult {
 
     let init_res = process
         .rpc
-        .call("initialize", build_initialize_params(), Some(PROBE_TIMEOUT))
+        .call("initialize", build_initialize_params(), Some(timeout))
         .await;
     // Allow a short moment for any trailing stderr diagnostics on failure.
     if init_res.is_err() {

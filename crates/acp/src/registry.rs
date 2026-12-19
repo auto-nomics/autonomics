@@ -11,8 +11,10 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use tokio::sync::Mutex;
 
+use crate::adapter_version::AdapterRunner;
 use crate::error::{AcpError, Result};
 use crate::presets::resolve_executable;
+use crate::runners::RunnerManager;
 use crate::types::RegistryAgentEntry;
 
 pub const OFFICIAL_ACP_REGISTRY_URL: &str =
@@ -24,6 +26,7 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(12);
 struct RegistryCache {
     fetched_at: Instant,
     entries: Vec<RegistryAgentEntry>,
+    native: Vec<RegistryAgentEntry>,
 }
 
 /// Cached client for the official Agent Client Protocol Registry.
@@ -68,11 +71,12 @@ impl AcpRegistryClient {
 
         let fetched = self.fetch_remote().await;
         match fetched {
-            Ok(entries) => {
+            Ok((entries, native)) => {
                 let mut guard = self.cache.lock().await;
                 *guard = Some(RegistryCache {
                     fetched_at: Instant::now(),
                     entries: entries.clone(),
+                    native,
                 });
                 Ok(entries)
             }
@@ -87,7 +91,19 @@ impl AcpRegistryClient {
         }
     }
 
-    async fn fetch_remote(&self) -> Result<Vec<RegistryAgentEntry>> {
+    pub(crate) async fn native_entry(&self, id: &str, refresh: bool) -> Result<RegistryAgentEntry> {
+        self.list(refresh).await?;
+        let cache = self.cache.lock().await;
+        let entries = &cache.as_ref().expect("catalog loaded").native;
+        entries
+            .iter()
+            .find(|entry| entry.id == id)
+            .or_else(|| entries.iter().find(|entry| entry.preset == id))
+            .cloned()
+            .ok_or_else(|| AcpError::NotFound("no native release listed for this harness".into()))
+    }
+
+    async fn fetch_remote(&self) -> Result<(Vec<RegistryAgentEntry>, Vec<RegistryAgentEntry>)> {
         let resp = self
             .http
             .get(&self.url)
@@ -100,7 +116,10 @@ impl AcpRegistryClient {
             .json()
             .await
             .map_err(|e| AcpError::Protocol(format!("parse ACP registry JSON: {e}")))?;
-        Ok(parse_registry_json(&raw))
+        Ok((
+            parse_registry_json(&raw),
+            parse_distribution_catalog(&raw, true),
+        ))
     }
 }
 
@@ -120,6 +139,10 @@ pub fn host_registry_target() -> &'static str {
 
 /// Parse an ACP Registry JSON document into runnable agent entries.
 pub fn parse_registry_json(doc: &Value) -> Vec<RegistryAgentEntry> {
+    parse_distribution_catalog(doc, false)
+}
+
+fn parse_distribution_catalog(doc: &Value, native_only: bool) -> Vec<RegistryAgentEntry> {
     let Some(agents) = doc.get("agents").and_then(Value::as_array) else {
         return Vec::new();
     };
@@ -129,7 +152,7 @@ pub fn parse_registry_json(doc: &Value) -> Vec<RegistryAgentEntry> {
 
     let mut out = Vec::new();
     for item in agents {
-        if let Some(entry) = parse_single_agent(item, target, has_npx, has_uvx) {
+        if let Some(entry) = parse_single_agent(item, target, has_npx, has_uvx, native_only) {
             out.push(entry);
         }
     }
@@ -137,16 +160,37 @@ pub fn parse_registry_json(doc: &Value) -> Vec<RegistryAgentEntry> {
     out
 }
 
+fn registry_preset(id: &str) -> &str {
+    match id {
+        "amp-acp" => "amp",
+        "antigravity-acp" => "antigravity",
+        "auggie" => "aug",
+        "claude-acp" => "claude-code",
+        "codex-acp" => "codex",
+        "codebuddy-code" => "codebuddy",
+        "factory-droid" => "droid",
+        "github-copilot-cli" => "copilot",
+        "grok-build" => "grok",
+        "kimi-code" => "kimi",
+        "muse-code" => "muse",
+        "opencode-v2" => "opencode2",
+        "pi-acp" => "pi",
+        _ => id,
+    }
+}
+
 fn parse_single_agent(
     item: &Value,
     target: &str,
     has_npx: bool,
     has_uvx: bool,
+    native_only: bool,
 ) -> Option<RegistryAgentEntry> {
     let id = item.get("id")?.as_str()?.trim().to_string();
     if id.is_empty() {
         return None;
     }
+    let preset = registry_preset(&id).to_owned();
     let name = item
         .get("name")
         .and_then(Value::as_str)
@@ -167,16 +211,32 @@ fn parse_single_agent(
         .and_then(Value::as_str)
         .map(ToOwned::to_owned);
     let dist = item.get("distribution")?;
+    let binaries = dist.get("binary").and_then(Value::as_object);
+    let bin = binaries.and_then(|platforms| {
+        (cfg!(target_env = "musl"))
+            .then(|| platforms.get(&format!("{target}-musl")))
+            .flatten()
+            .or_else(|| platforms.get(target))
+    });
+    let has_native_release = bin.is_some();
 
     // Prefer npx / uvx for zero-install direct invocation when available, or
     // fall back to binary metadata for the host platform.
-    if let Some(npx) = dist.get("npx")
+    if !native_only
+        && let Some(npx) = dist.get("npx")
+        && (has_npx || RunnerManager::supported(AdapterRunner::Npx) || dist.get("binary").is_none())
         && let Some(pkg) = npx.get("package").and_then(Value::as_str)
     {
         let mut args = vec!["-y".to_string(), pkg.to_string()];
         args.extend(string_array(npx.get("args")));
+        let installable = crate::adapter_version::managed_adapter(None, "npx", &args).is_some()
+            && (has_npx
+                || crate::runners::RunnerManager::supported(
+                    crate::adapter_version::AdapterRunner::Npx,
+                ));
         return Some(RegistryAgentEntry {
             id,
+            preset,
             name,
             version,
             description,
@@ -187,16 +247,36 @@ fn parse_single_agent(
             env: string_map(npx.get("env")),
             runnable: has_npx,
             archive_url: None,
+            installable,
+            has_native_release,
+            binary_entrypoint: None,
+            binary_artifact: None,
         });
     }
 
-    if let Some(uvx) = dist.get("uvx")
+    if !native_only
+        && let Some(uvx) = dist.get("uvx")
+        && (has_uvx || RunnerManager::supported(AdapterRunner::Uvx) || dist.get("binary").is_none())
         && let Some(pkg) = uvx.get("package").and_then(Value::as_str)
     {
-        let mut args = vec![pkg.to_string()];
+        // Registry uvx entries can spell an exact distribution using @.
+        let spec = pkg
+            .split_once('@')
+            .filter(|(_, version)| crate::adapter_version::stable_version(version).is_some())
+            .map_or_else(
+                || pkg.to_owned(),
+                |(name, version)| format!("{name}=={version}"),
+            );
+        let mut args = vec![spec];
         args.extend(string_array(uvx.get("args")));
+        let installable = crate::adapter_version::managed_adapter(None, "uvx", &args).is_some()
+            && (has_uvx
+                || crate::runners::RunnerManager::supported(
+                    crate::adapter_version::AdapterRunner::Uvx,
+                ));
         return Some(RegistryAgentEntry {
             id,
+            preset,
             name,
             version,
             description,
@@ -207,14 +287,14 @@ fn parse_single_agent(
             env: string_map(uvx.get("env")),
             runnable: has_uvx,
             archive_url: None,
+            installable,
+            has_native_release,
+            binary_entrypoint: None,
+            binary_artifact: None,
         });
     }
 
-    if let Some(binaries) = dist.get("binary").and_then(Value::as_object) {
-        let bin = binaries
-            .get(target)
-            .or_else(|| binaries.get(&format!("{target}-musl")))
-            .or_else(|| binaries.values().next());
+    if binaries.is_some() {
         if let Some(bin) = bin {
             let raw_cmd = bin.get("cmd").and_then(Value::as_str).unwrap_or_default();
             let base_cmd = raw_cmd
@@ -224,8 +304,11 @@ fn parse_single_agent(
                 .trim_start_matches("./")
                 .to_string();
             let runnable = !base_cmd.is_empty() && resolve_executable(&base_cmd).is_some();
+            let artifact = crate::deployment::BinaryArtifact::from_registry(bin, raw_cmd);
+
             return Some(RegistryAgentEntry {
                 id,
+                preset,
                 name,
                 version,
                 description,
@@ -239,8 +322,30 @@ fn parse_single_agent(
                     .get("archive")
                     .and_then(Value::as_str)
                     .map(ToOwned::to_owned),
+                installable: artifact.is_some(),
+                has_native_release,
+                binary_entrypoint: Some(raw_cmd.to_owned()),
+                binary_artifact: artifact,
             });
         }
+        return Some(RegistryAgentEntry {
+            id,
+            preset,
+            name,
+            version,
+            description,
+            repository,
+            distribution: "binary".to_owned(),
+            command: None,
+            args: Vec::new(),
+            env: Default::default(),
+            runnable: false,
+            archive_url: None,
+            installable: false,
+            has_native_release,
+            binary_entrypoint: None,
+            binary_artifact: None,
+        });
     }
 
     None
