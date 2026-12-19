@@ -12,8 +12,10 @@ pub struct SystemSkill {
     pub(crate) markdown: &'static str,
 }
 
+pub const EVIDENCE_SKILL_ID: &str = "autonomics-evidence";
+
 pub static SYSTEM_SKILLS: &[SystemSkill] = &[SystemSkill {
-    id: "autonomics-evidence",
+    id: EVIDENCE_SKILL_ID,
     version: "1.1.0",
     required_tools: &[
         "wiki_search",

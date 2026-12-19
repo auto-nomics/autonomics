@@ -39,7 +39,7 @@ use crate::mcp::delivery::{
     session_view as mcp_session_view, set_relay_origin,
 };
 use crate::mcp::host_list::HostMcp;
-use crate::mcp::relay::Relay;
+use crate::mcp::relay::{BUILTIN_RESEARCH, Relay, relay_builtin_url};
 use crate::mcp::shared_process::{HostEnvironment, SharedMcpProcesses};
 use crate::mcp::types::SessionMcpView;
 use crate::presets::{
@@ -56,7 +56,7 @@ use crate::protocol::{
 use crate::registry::AcpRegistryClient;
 use crate::runners::RunnerManager;
 use crate::skills::discovery::{SkillScanRequest, scan_skills_with, scanned_commands};
-use crate::skills::install::system::WorkspaceSkills;
+use crate::skills::install::system::{VerifiedSystemSkill, WorkspaceSkills};
 use crate::skills::install::{
     ConflictResolution, InstallSkillRequest, ManagedSkillInstall, SkillInstallOutcome,
     SkillInstallSource, SkillScope as InstallSkillScope, install_skill_resolving, list_installed,
@@ -67,7 +67,9 @@ use crate::skills::linked::{
     LinkedSkillProject, linked_skills_delta, linked_skills_section, scan_linked_skill_project,
     sync_linked_skills_folder,
 };
-use crate::skills::system::{SystemSkillChange, SystemSkillPreview, SystemSkillState};
+use crate::skills::system::{
+    EVIDENCE_SKILL_ID, SystemSkillChange, SystemSkillPreview, SystemSkillState,
+};
 use crate::skills::types::SkillDiscoveryResult;
 use crate::storage::{AcpStorage, StoredSessionRow, validate_harness_input};
 use crate::types::{
@@ -79,7 +81,7 @@ use crate::types::{
     SessionForkedFrom, SessionModelsState, SessionModesState, SessionStatus, SessionSummary,
     StoredSessionEvent, ToolCallDigest, TurnOutcome, TurnProgress, UpdateSessionRequest, UsageInfo,
 };
-use crate::types::{CreateSelectionSessionRequest, SelectionIntent, SelectionPrompt};
+use crate::types::{CreateSelectionSessionRequest, ResearchTask, SelectionIntent, SelectionPrompt};
 use crate::usage::AccountUsageMonitor;
 use crate::vendor_native::{NativeCliOffer, VendorNativeClient};
 use crate::version::VersionCache;
@@ -354,6 +356,13 @@ impl LiveSessionState {
             })
             .collect()
     }
+}
+
+#[derive(Clone, Copy)]
+enum SessionProfile {
+    Standard,
+    Selection { read_tools: bool },
+    CitationVerification,
 }
 
 struct LiveSession {
@@ -1356,7 +1365,20 @@ impl AcpManager {
         self: &Arc<Self>,
         req: CreateSessionRequest,
     ) -> Result<SessionDetail> {
-        self.create_session_with_profile(req, false, false).await
+        self.create_session_with_profile(req, SessionProfile::Standard)
+            .await
+    }
+
+    /// Create a session whose built-in research MCP grant is limited to citation verification.
+    pub async fn create_citation_verification_session(
+        self: &Arc<Self>,
+        mut req: CreateSessionRequest,
+    ) -> Result<SessionDetail> {
+        self.require_citation_mcp(req.attach_mcp != Some(false))?;
+        req.attach_mcp = Some(true);
+        req.mcp_access = Some(McpAccessMode::ReadOnly);
+        self.create_session_with_profile(req, SessionProfile::CitationVerification)
+            .await
     }
 
     pub async fn create_selection_session(
@@ -1379,8 +1401,9 @@ impl AcpManager {
                 standing_instructions: None,
                 auto_start: false,
             },
-            true,
-            req.selection_read_tools,
+            SessionProfile::Selection {
+                read_tools: req.selection_read_tools,
+            },
         )
         .await
     }
@@ -1388,9 +1411,12 @@ impl AcpManager {
     async fn create_session_with_profile(
         self: &Arc<Self>,
         req: CreateSessionRequest,
-        selection_only: bool,
-        selection_read_tools: bool,
+        profile: SessionProfile,
     ) -> Result<SessionDetail> {
+        let selection_only = matches!(profile, SessionProfile::Selection { .. });
+        let selection_read_tools =
+            matches!(profile, SessionProfile::Selection { read_tools: true });
+        let citation_verification = matches!(profile, SessionProfile::CitationVerification);
         let workspace = match req.workspace_id.as_deref().and_then(non_empty) {
             Some(id) => {
                 let workspace = self.workspaces.get(id).await?;
@@ -1442,6 +1468,11 @@ impl AcpManager {
                 &self.default_cwd,
             )?,
         };
+        if citation_verification {
+            let _launch = self.system_skill_launch_gate.read().await;
+            self.verify_citation_skill(workspace.as_ref().map(|ws| ws.id.as_str()), &cwd, &harness)
+                .await?;
+        }
         let additional_dirs = resolve_additional_dirs(&req.additional_dirs)?;
         let skill_roots = resolve_additional_dirs(&req.linked_skill_roots)?;
         let scope = session_scope(
@@ -1468,6 +1499,7 @@ impl AcpManager {
             id: id.clone(),
             selection_only,
             selection_read_tools,
+            citation_verification,
             harness_id: harness.id.clone(),
             harness_name: harness.name.clone(),
             title,
@@ -1648,6 +1680,15 @@ impl AcpManager {
         req: ForkSessionRequest,
         target: Option<HarnessConfig>,
     ) -> Result<SessionDetail> {
+        if source.citation_verification {
+            let _launch = self.system_skill_launch_gate.read().await;
+            if let Some(harness) = &target {
+                self.verify_citation_session(&source, harness).await?;
+            } else {
+                let harness = self.get_harness(&source.harness_id).await?;
+                self.verify_citation_session(&source, &harness).await?;
+            }
+        }
         let events = self.storage.list_events(&source.id).await?;
         let boundary = fork_boundary(&events, &req)?;
         let copied: Vec<crate::types::StoredSessionEvent> = events
@@ -1669,8 +1710,10 @@ impl AcpManager {
             source.harness_id = target.id;
             source.harness_name = target.name;
             source.permission_mode = target.permission_mode;
-            source.attach_mcp = target.attach_mcp;
-            source.mcp_access = target.mcp_access;
+            if !source.citation_verification {
+                source.attach_mcp = target.attach_mcp;
+                source.mcp_access = target.mcp_access;
+            }
             source.agent_info = None;
             source.capabilities = None;
             source.config_options.clear();
@@ -1690,6 +1733,7 @@ impl AcpManager {
             id: id.clone(),
             selection_only: source.selection_only,
             selection_read_tools: source.selection_read_tools,
+            citation_verification: source.citation_verification,
             harness_id: source.harness_id.clone(),
             harness_name: source.harness_name.clone(),
             title,
@@ -1833,6 +1877,10 @@ impl AcpManager {
                     Some(target),
                 )
                 .await;
+        }
+        if row.citation_verification {
+            let _launch = self.system_skill_launch_gate.read().await;
+            self.verify_citation_session(&row, &target).await?;
         }
         self.ensure_handoff_idle(session_id).await?;
         // An earlier switch nobody has answered yet still holds the original
@@ -2007,15 +2055,17 @@ impl AcpManager {
             .ok_or_else(|| AcpError::NotFound(format!("session `{id}` not found")))
     }
 
-    /// Look up the current built-in research MCP access tier for an ACP
-    /// session (`None` when the session does not exist or has `attach_mcp` off).
-    pub async fn session_mcp_access(&self, session_id: &str) -> Option<McpAccessMode> {
-        let row = self.storage.get_session(session_id).await.ok()??;
-        Some(if row.attach_mcp {
-            row.mcp_access
-        } else {
-            McpAccessMode::ReadOnly
-        })
+    /// Fetch MCP access and task restrictions from the same persisted session row.
+    pub async fn session_research_mcp_policy(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<(McpAccessMode, bool)>> {
+        Ok(self
+            .storage
+            .get_session(session_id)
+            .await?
+            .filter(|row| row.attach_mcp && !row.selection_only)
+            .map(|row| (row.mcp_access, row.citation_verification)))
     }
 
     // ── Live Session Control ─────────────────────────────────────────
@@ -3697,6 +3747,66 @@ impl AcpManager {
         scan_skills_with(&req, refresh).await
     }
 
+    fn require_citation_mcp(&self, attach_mcp: bool) -> Result<()> {
+        if attach_mcp
+            && self
+                .mcp
+                .as_ref()
+                .and_then(McpEndpointConfig::resolve_origin)
+                .is_some()
+        {
+            return Ok(());
+        }
+        Err(AcpError::InvalidConfig(
+            "Citation verification requires Autonomics Research MCP".into(),
+        ))
+    }
+
+    async fn verify_citation_session(
+        &self,
+        row: &StoredSessionRow,
+        harness: &HarnessConfig,
+    ) -> Result<VerifiedSystemSkill> {
+        self.require_citation_mcp(row.attach_mcp)?;
+        if !harness.enabled {
+            return Err(AcpError::InvalidConfig(format!(
+                "harness `{}` is disabled",
+                harness.name,
+            )));
+        }
+        self.verify_citation_skill(row.workspace_id.as_deref(), &row.cwd, harness)
+            .await
+    }
+
+    async fn verify_citation_skill(
+        &self,
+        workspace_id: Option<&str>,
+        cwd: &str,
+        harness: &HarnessConfig,
+    ) -> Result<VerifiedSystemSkill> {
+        let workspace_id = workspace_id.ok_or_else(|| {
+            AcpError::InvalidConfig("Citation verification requires a managed workspace".into())
+        })?;
+        let provider = match harness.preset.as_deref() {
+            Some("codex") => "codex",
+            Some("claude-code") => "claude-code",
+            _ => {
+                return Err(AcpError::InvalidConfig(
+                    "Citation verification requires a Codex or Claude Code harness".into(),
+                ));
+            }
+        };
+        let skills = self.workspace_system_skills(workspace_id).await?;
+        if !same_directory(cwd, &skills.root.to_string_lossy()) {
+            return Err(AcpError::Conflict(
+                "The session no longer runs in its managed workspace".into(),
+            ));
+        }
+        skills
+            .verify_binding(EVIDENCE_SKILL_ID, harness.id.clone(), provider)
+            .await
+    }
+
     async fn workspace_system_skills(&self, workspace_id: &str) -> Result<WorkspaceSkills> {
         let workspace = self.workspaces.get(workspace_id).await?;
         if workspace.archived || workspace.kind != crate::workspace::WorkspaceKind::Managed {
@@ -3960,6 +4070,19 @@ impl AcpManager {
             return Err(err);
         }
 
+        let citation_skill = if row.citation_verification {
+            match self.verify_citation_session(&row, &harness).await {
+                Ok(skill) => Some(skill),
+                Err(error) => {
+                    self.fail_session_startup(session_id, &error.to_string())
+                        .await;
+                    return Err(error);
+                }
+            }
+        } else {
+            None
+        };
+
         self.storage
             .update_session_status(session_id, SessionStatus::Starting, None)
             .await?;
@@ -4060,13 +4183,21 @@ impl AcpManager {
             &[]
         };
         let linked_section = linked_skills_section(&linked_projects, unloaded);
-        let mut combined_instructions = String::new();
+        let mut combined_instructions = citation_skill.map_or_else(String::new, |skill| {
+            format!(
+                "Read and follow the installed Autonomics evidence skill (version {}) at {:?} using your harness file reader.",
+                skill.version, skill.markdown_path
+            )
+        });
         if let Some(standing) = row
             .standing_instructions
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
+            if !combined_instructions.is_empty() {
+                combined_instructions.push_str("\n\n");
+            }
             combined_instructions.push_str(standing);
         }
         if let Some(section) = &linked_section {
@@ -4124,7 +4255,8 @@ impl AcpManager {
 
         // 0d. Host MCP + Research MCP delivery.
         self.sync_relay_origin();
-        let research_mcp = row.attach_mcp && self.mcp.is_some() && !relay_origin().is_empty();
+        let research_origin = relay_origin();
+        let research_mcp = row.attach_mcp && self.mcp.is_some() && !research_origin.is_empty();
         let delivery_env = build_effective_env(&spawn_input.env, &spawn_input.env_remove);
         let delivery = if row.selection_only {
             Default::default()
@@ -4345,6 +4477,28 @@ impl AcpManager {
         let mcp_servers =
             filter_mcp_servers_for_capabilities(&delivery.servers, &init.capabilities);
         let mcp_attached = !mcp_servers.is_empty();
+        if row.citation_verification {
+            let research_urls = [false, true]
+                .map(|normalize| relay_builtin_url(&research_origin, BUILTIN_RESEARCH, normalize));
+            if !mcp_servers.iter().any(|server| {
+                server["name"] == "autonomics"
+                    && server["url"]
+                        .as_str()
+                        .is_some_and(|url| research_urls.iter().any(|expected| expected == url))
+            }) {
+                process.shutdown(None, false).await;
+                if let Some(launch) = &instructions_launch {
+                    launch.release().await;
+                }
+                self.relay.grants.revoke(session_id).await;
+                let err = AcpError::Protocol(
+                    "This harness did not receive Autonomics Research MCP for citation verification".into(),
+                );
+                self.fail_session_startup(session_id, &err.to_string())
+                    .await;
+                return Err(err);
+            }
+        }
 
         let (pump_cmd_tx, pump_cmd_rx) = mpsc::unbounded_channel();
 
@@ -6264,6 +6418,9 @@ impl AcpManager {
             Some(live) => {
                 let st = live.state.lock().await;
                 SessionSummary {
+                    research_task: row
+                        .citation_verification
+                        .then_some(ResearchTask::VerifyCitations),
                     id: row.id,
                     selection_only: row.selection_only,
                     selection_read_tools: row.selection_read_tools,
@@ -6295,6 +6452,9 @@ impl AcpManager {
                 }
             }
             None => SessionSummary {
+                research_task: row
+                    .citation_verification
+                    .then_some(ResearchTask::VerifyCitations),
                 id: row.id,
                 selection_only: row.selection_only,
                 selection_read_tools: row.selection_read_tools,

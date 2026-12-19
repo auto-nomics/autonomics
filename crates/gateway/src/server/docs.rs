@@ -269,6 +269,8 @@ use crate::proto::*;
         acp::StoredSessionEvent,
         acp::SessionDetail,
         acp::CreateSessionRequest,
+        acp_routes::CreateAcpSessionRequest,
+        acp::ResearchTask,
         acp::UpdateSessionRequest,
         acp::ForkSessionRequest,
         acp::PromptRequest,

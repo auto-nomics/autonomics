@@ -709,9 +709,19 @@ pub struct SessionForkedFrom {
 }
 
 /// Compact summary of one ACP session for sidebar lists and updates.
+/// A system-managed research workflow in an ACP session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub enum ResearchTask {
+    VerifyCitations,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct SessionSummary {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub research_task: Option<ResearchTask>,
     pub id: String,
     pub harness_id: String,
     pub harness_name: String,

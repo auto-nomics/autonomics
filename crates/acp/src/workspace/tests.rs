@@ -72,6 +72,7 @@ async fn stored_session(
         .insert_session(&StoredSessionRow {
             selection_only: false,
             selection_read_tools: false,
+            citation_verification: false,
             id: id.to_owned(),
             harness_id: "h".into(),
             harness_name: "Harness".into(),

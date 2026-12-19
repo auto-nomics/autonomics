@@ -344,18 +344,47 @@ pub(crate) async fn list_sessions(
     Ok(Json(sessions))
 }
 
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub(crate) struct CreateAcpSessionRequest {
+    #[serde(flatten)]
+    session: acp::CreateSessionRequest,
+    /// Optional research workflow. Citation verification requires an active managed workspace
+    /// with the evidence skill enabled for the selected ACP harness.
+    research_task: Option<acp::ResearchTask>,
+}
+
 #[utoipa::path(
     post,
     path = "/api/v1/acp/sessions",
     tag = "acp",
-    request_body = acp::CreateSessionRequest,
-    responses((status = 201, body = acp::SessionDetail))
+    request_body = CreateAcpSessionRequest,
+    responses(
+        (status = 201, body = acp::SessionDetail),
+        (status = 400, description = "Invalid workspace, harness, or Research MCP configuration"),
+        (status = 404, description = "Workspace or harness not found"),
+        (status = 409, description = "Required system skill is unavailable"),
+        (status = 422, description = "Invalid request fields"),
+        (status = 503, description = "Required Research MCP tools are unavailable")
+    )
 )]
 pub(crate) async fn create_session(
     State(state): State<GatewayState>,
-    Json(req): Json<acp::CreateSessionRequest>,
+    Json(req): Json<CreateAcpSessionRequest>,
 ) -> GatewayResult<(StatusCode, Json<acp::SessionDetail>)> {
-    let session = state.acp.create_session(req).await.map_err(map_err)?;
+    let session = match req.research_task {
+        Some(acp::ResearchTask::VerifyCitations) => {
+            state
+                .mcp
+                .preflight_citation_verification()
+                .map_err(|reason| GatewayError::Status(StatusCode::SERVICE_UNAVAILABLE, reason))?;
+            state
+                .acp
+                .create_citation_verification_session(req.session)
+                .await
+        }
+        None => state.acp.create_session(req.session).await,
+    }
+    .map_err(map_err)?;
     Ok((StatusCode::CREATED, Json(session)))
 }
 
@@ -497,20 +526,36 @@ pub(crate) async fn send_prompt(
     ))
 }
 
+#[derive(Debug, Deserialize)]
+pub(crate) struct CreateAcpSelectionSessionRequest {
+    #[serde(flatten)]
+    selection: acp::CreateSelectionSessionRequest,
+    #[serde(flatten)]
+    extra: std::collections::BTreeMap<String, serde_json::Value>,
+}
+
 #[utoipa::path(
     post,
     path = "/api/v1/acp/sessions/selection",
     tag = "acp",
     request_body = acp::CreateSelectionSessionRequest,
-    responses((status = 201, body = acp::SessionDetail))
+    responses(
+        (status = 201, body = acp::SessionDetail),
+        (status = 400, description = "Research tasks require a standard ACP session")
+    )
 )]
 pub(crate) async fn create_selection_session(
     State(state): State<GatewayState>,
-    Json(req): Json<acp::CreateSelectionSessionRequest>,
+    Json(req): Json<CreateAcpSelectionSessionRequest>,
 ) -> GatewayResult<(StatusCode, Json<acp::SessionDetail>)> {
+    if req.extra.contains_key("research_task") {
+        return Err(map_err(acp::AcpError::InvalidConfig(
+            "Use /api/v1/acp/sessions for research tasks".into(),
+        )));
+    }
     let detail = state
         .acp
-        .create_selection_session(req)
+        .create_selection_session(req.selection)
         .await
         .map_err(map_err)?;
     Ok((StatusCode::CREATED, Json(detail)))

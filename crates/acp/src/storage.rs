@@ -246,6 +246,7 @@ const MIGRATION_ALTERS: &[&str] = &[
     "ALTER TABLE acp_sessions ADD COLUMN handoff_json TEXT",
     "ALTER TABLE acp_sessions ADD COLUMN selection_only INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE acp_sessions ADD COLUMN selection_read_tools INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE acp_sessions ADD COLUMN citation_verification INTEGER NOT NULL DEFAULT 0",
 ];
 
 /// Stored row for `acp_sessions`.
@@ -254,6 +255,7 @@ pub struct StoredSessionRow {
     pub id: String,
     pub selection_only: bool,
     pub selection_read_tools: bool,
+    pub citation_verification: bool,
     pub harness_id: String,
     pub harness_name: String,
     pub title: String,
@@ -745,7 +747,7 @@ impl AcpStorage {
                         mcp_delivered_json, mcp_resume_cursor, linked_skill_roots_json,
                         standing_instructions, mcp_access, workspace_id,
                         read_only_dirs_json, forked_from_session_id, forked_from_event_seq,
-                        fork_kind, fork_context_pending, handoff_json, selection_only, selection_read_tools
+                        fork_kind, fork_context_pending, handoff_json, selection_only, selection_read_tools, citation_verification
                  FROM acp_sessions
                  ORDER BY updated_at DESC, created_at DESC",
                 (),
@@ -771,7 +773,7 @@ impl AcpStorage {
                         mcp_delivered_json, mcp_resume_cursor, linked_skill_roots_json,
                         standing_instructions, mcp_access, workspace_id,
                         read_only_dirs_json, forked_from_session_id, forked_from_event_seq,
-                        fork_kind, fork_context_pending, handoff_json, selection_only, selection_read_tools
+                        fork_kind, fork_context_pending, handoff_json, selection_only, selection_read_tools, citation_verification
                  FROM acp_sessions WHERE id = ?1",
                 [id],
             )
@@ -877,6 +879,7 @@ impl AcpStorage {
             ),
             SqlValue::Integer(bool_i64(row.selection_only)),
             SqlValue::Integer(bool_i64(row.selection_read_tools)),
+            SqlValue::Integer(bool_i64(row.citation_verification)),
         ];
         conn.execute("BEGIN", ()).await.map_err(storage_err)?;
         let result: Result<()> = async {
@@ -890,8 +893,8 @@ impl AcpStorage {
                 mcp_delivered_json, mcp_resume_cursor, linked_skill_roots_json,
                 standing_instructions, mcp_access, workspace_id, read_only_dirs_json,
                 forked_from_session_id, forked_from_event_seq, fork_kind, fork_context_pending,
-                handoff_json, selection_only, selection_read_tools
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34)",
+                handoff_json, selection_only, selection_read_tools, citation_verification
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35)",
             params,
         )
         .await
@@ -971,7 +974,9 @@ impl AcpStorage {
         conn.execute(
             "UPDATE acp_sessions
              SET harness_id = ?1, harness_name = ?2, external_session_id = ?3,
-                 permission_mode = ?4, attach_mcp = ?5, mcp_access = ?6,
+                 permission_mode = ?4,
+                 attach_mcp = CASE WHEN citation_verification != 0 THEN attach_mcp ELSE ?5 END,
+                 mcp_access = CASE WHEN citation_verification != 0 THEN mcp_access ELSE ?6 END,
                  agent_info_json = NULL, capabilities_json = NULL, config_options_json = '[]',
                  modes_json = NULL, models_json = NULL, last_error = NULL,
                  status = 'stopped', handoff_json = ?7, updated_at = ?8,
@@ -2028,6 +2033,7 @@ fn decode_session(row: &turso::Row) -> Result<StoredSessionRow> {
         id: col_text(row, 0)?,
         selection_only: col_i64(row, 32)? != 0,
         selection_read_tools: col_i64(row, 33)? != 0,
+        citation_verification: col_i64(row, 34)? != 0,
         harness_id: col_text(row, 1)?,
         harness_name: col_text(row, 2)?,
         title: col_text(row, 3)?,
@@ -2404,6 +2410,7 @@ mod tests {
         let sess = StoredSessionRow {
             selection_only: false,
             selection_read_tools: false,
+            citation_verification: false,
             id: "sess-1".into(),
             harness_id: created.id.clone(),
             harness_name: created.name.clone(),

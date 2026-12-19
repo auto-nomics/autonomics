@@ -129,12 +129,35 @@ async fn gateway_host_mcp_relay_and_skills_end_to_end() {
         .unwrap();
     assert_eq!(unauth.status(), 401);
 
+    let harness = daemon
+        .acp
+        .create_harness(
+            &serde_json::from_value(json!({
+                "name": "Test harness",
+                "command": "unused"
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let session = daemon
+        .acp
+        .create_session(
+            serde_json::from_value(json!({
+                "harness_id": harness.id,
+                "attach_mcp": true
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+
     let grant_token = daemon
         .acp
         .relay()
         .grants
         .grant(
-            "test-session",
+            &session.summary.id,
             std::collections::BTreeSet::from([acp::mcp::relay::RelayTarget::Builtin(
                 acp::mcp::relay::BUILTIN_RESEARCH.to_string(),
             )]),
@@ -414,4 +437,288 @@ async fn dsh_live_acp_session_connects_with_research_mcp() {
         .post(format!("{base}/acp/sessions/{session_id}/stop"))
         .send()
         .await;
+}
+
+async fn expect_json(request: reqwest::RequestBuilder, status: reqwest::StatusCode) -> Value {
+    let response = request.send().await.unwrap();
+    let actual = response.status();
+    let body = response.text().await.unwrap();
+    assert_eq!(actual, status, "{body}");
+    serde_json::from_str(&body).unwrap()
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn public_citation_verification_checks_installation_and_limits_mcp() {
+    use acp::mcp::relay::BUILTIN_RESEARCH;
+    use reqwest::StatusCode;
+
+    let daemon = start_mock_gateway("unused").await;
+    let client = reqwest::Client::builder()
+        .timeout(gateway::testing::TEST_TIMEOUT)
+        .build()
+        .unwrap();
+    let base = format!("http://{}/api/v1/acp", daemon.addr);
+    let post = |path: &str| {
+        client
+            .post(format!("{base}{path}"))
+            .bearer_auth(&daemon.token)
+    };
+    let workspace = expect_json(
+        post("/workspaces").json(&json!({"name": "Citation task workspace"})),
+        StatusCode::CREATED,
+    )
+    .await;
+    let workspace_id = workspace["id"].as_str().unwrap();
+    let root = std::path::Path::new(workspace["root_path"].as_str().unwrap());
+    let skill_file = root.join(".agents/skills/autonomics-evidence/SKILL.md");
+    let script = r#"
+        IFS= read -r initialize
+        printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"mcpCapabilities":{"http":true},"sessionCapabilities":{"close":{}}},"authMethods":[]}}'
+        IFS= read -r open
+        case "$open" in *'"method":"session/new"'*'/mcp-relay/builtin/autonomics-research/mcp'*) ;; *) exit 3;; esac
+        printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"citation-ext"}}'
+        IFS= read -r prompt
+        printf '%s\n' "$prompt" > citation-prompt.tmp
+        mv citation-prompt.tmp citation-prompt.json
+        printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+        IFS= read -r close
+        printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{}}'
+    "#;
+    let harness = expect_json(
+        post("/harnesses").json(&json!({
+            "name": "Mock citation harness",
+            "preset": "codex",
+            "command": "sh",
+            "args": ["-c", script],
+        })),
+        StatusCode::CREATED,
+    )
+    .await;
+    let harness_id = harness["id"].as_str().unwrap();
+    let ordinary = expect_json(
+        post("/sessions").json(&json!({"harness_id": harness_id})),
+        StatusCode::CREATED,
+    )
+    .await;
+    assert!(ordinary.get("research_task").is_none());
+
+    let task = json!({
+        "harness_id": harness_id,
+        "workspace_id": workspace_id,
+        "research_task": "verify_citations",
+    });
+    let missing = expect_json(post("/sessions").json(&task), StatusCode::CONFLICT).await;
+    assert!(
+        missing["error"]
+            .as_str()
+            .unwrap()
+            .contains("autonomics-evidence")
+    );
+
+    let selection = expect_json(
+        post("/sessions/selection").json(&task),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    assert!(
+        selection["error"]
+            .as_str()
+            .unwrap()
+            .contains("/api/v1/acp/sessions")
+    );
+    let mut without_mcp = task.clone();
+    without_mcp["attach_mcp"] = json!(false);
+    let rejected = expect_json(
+        post("/sessions").json(&without_mcp),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    assert!(rejected["error"].as_str().unwrap().contains("Research MCP"));
+
+    let no_http_script = script.replace(r#""http":true"#, r#""http":false"#).replace(
+        "IFS= read -r open",
+        "IFS= read -r open || exit 0\n        touch citation-unexpected-open",
+    );
+    let no_http_harness = expect_json(
+        post("/harnesses").json(&json!({
+            "name": "Mock citation harness without HTTP MCP",
+            "preset": "codex",
+            "command": "sh",
+            "args": ["-c", no_http_script],
+        })),
+        StatusCode::CREATED,
+    )
+    .await;
+    let no_http_id = no_http_harness["id"].as_str().unwrap();
+    expect_json(
+        client
+            .put(format!("{base}/workspaces/{workspace_id}/system-skills"))
+            .bearer_auth(&daemon.token)
+            .json(&json!({
+                "action": "set",
+                "harness_ids": [harness_id, no_http_id],
+                "skill_id": "autonomics-evidence",
+                "revision": null,
+            })),
+        StatusCode::OK,
+    )
+    .await;
+    let mut no_http_task = task.clone();
+    no_http_task["harness_id"] = json!(no_http_id);
+    let cannot_start =
+        expect_json(post("/sessions").json(&no_http_task), StatusCode::CREATED).await;
+    let cannot_start_id = cannot_start["id"].as_str().unwrap();
+    let unavailable = expect_json(
+        post(&format!("/sessions/{cannot_start_id}/start")),
+        StatusCode::BAD_GATEWAY,
+    )
+    .await;
+    assert!(
+        unavailable["error"]
+            .as_str()
+            .unwrap()
+            .contains("Research MCP")
+    );
+    assert!(!root.join("citation-unexpected-open").exists());
+    assert!(
+        daemon
+            .acp
+            .relay()
+            .grants
+            .token_of(cannot_start_id)
+            .await
+            .is_none()
+    );
+
+    let clean_skill = std::fs::read(&skill_file).unwrap();
+    std::fs::write(&skill_file, "local edit").unwrap();
+    expect_json(post("/sessions").json(&task), StatusCode::CONFLICT).await;
+    std::fs::write(&skill_file, &clean_skill).unwrap();
+
+    let session = expect_json(post("/sessions").json(&task), StatusCode::CREATED).await;
+    assert_eq!(session["research_task"], "verify_citations");
+    assert_eq!(session["mcp_access"], "read_only");
+    assert_eq!(session["attach_mcp"], true);
+    let id = session["id"].as_str().unwrap();
+    let start = format!("/sessions/{id}/start");
+    std::fs::remove_file(&skill_file).unwrap();
+    expect_json(post(&start), StatusCode::CONFLICT).await;
+    std::fs::write(&skill_file, &clean_skill).unwrap();
+    let started = expect_json(post(&start), StatusCode::OK).await;
+    assert_eq!(started["external_session_id"], "citation-ext");
+    assert_eq!(started["research_task"], "verify_citations");
+    assert_eq!(started["mcp_attached"], true);
+
+    let prompt_text = "Check the claim and citations.";
+    expect_json(
+        post(&format!("/sessions/{id}/prompt")).json(&json!({"text": prompt_text})),
+        StatusCode::ACCEPTED,
+    )
+    .await;
+    let captured = tokio::time::timeout(gateway::testing::TEST_TIMEOUT, async {
+        let path = root.join("citation-prompt.json");
+        loop {
+            match std::fs::read_to_string(&path) {
+                Ok(text) => break text,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                Err(error) => panic!("read captured ACP prompt: {error}"),
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let prompt: Value = serde_json::from_str(&captured).unwrap();
+    assert_eq!(prompt["method"], "session/prompt");
+    assert!(
+        captured.contains(skill_file.to_str().unwrap()),
+        "{captured}"
+    );
+    assert!(captured.contains(prompt_text), "{captured}");
+
+    let grant = daemon
+        .acp
+        .relay()
+        .grants
+        .token_of(id)
+        .await
+        .expect("the harness starts with a Research MCP grant");
+    let url = format!(
+        "http://{}/mcp-relay/builtin/{BUILTIN_RESEARCH}/mcp",
+        daemon.addr
+    );
+    let rpc = |method: &str, params: Value| {
+        client.post(&url).bearer_auth(&grant).json(&json!({
+            "jsonrpc": "2.0", "id": 1, "method": method, "params": params,
+        }))
+    };
+
+    daemon
+        .acp
+        .update_session(
+            id,
+            acp::UpdateSessionRequest {
+                mcp_access: Some(acp::McpAccessMode::Full),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    let listed: Value = rpc("tools/list", json!({}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let names: std::collections::BTreeSet<_> = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        std::collections::BTreeSet::from([
+            "bib_get_article",
+            "bib_resolve_citekeys",
+            "bib_search_library",
+            "wiki_get",
+            "wiki_search",
+        ])
+    );
+    let denied: Value = rpc(
+        "tools/call",
+        json!({"name": "literature_search", "arguments": {"query": "test"}}),
+    )
+    .send()
+    .await
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert!(denied["error"].is_object() || denied["result"]["isError"] == true);
+
+    daemon
+        .acp
+        .update_session(
+            id,
+            acp::UpdateSessionRequest {
+                attach_mcp: Some(false),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let revoked: Value = rpc("tools/list", json!({}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(revoked["error"].is_object());
 }

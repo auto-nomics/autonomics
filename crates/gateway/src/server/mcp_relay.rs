@@ -36,12 +36,21 @@ impl BuiltinMcp for BuiltinResearchMcp {
         let policy = match session_id {
             Some(sid) if sid.starts_with("probe:") => EffectiveMcpPolicy::from_config(&cfg),
             Some(sid) => {
-                let mode = self
-                    .acp
-                    .session_mcp_access(sid)
-                    .await
-                    .unwrap_or(acp::McpAccessMode::ReadOnly);
-                EffectiveMcpPolicy::for_session(mode, &cfg)
+                let Ok(Some((mode, citation_verification))) =
+                    self.acp.session_research_mcp_policy(sid).await
+                else {
+                    return request.get("id").map(|id| serde_json::json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "error": { "code": -32000, "message": "Research MCP session is unavailable" },
+                    }));
+                };
+                let policy = EffectiveMcpPolicy::for_session(mode, &cfg);
+                if citation_verification {
+                    policy.restrict_to_citation_verification()
+                } else {
+                    policy
+                }
             }
             None => EffectiveMcpPolicy::for_session(acp::McpAccessMode::ReadOnly, &cfg),
         };

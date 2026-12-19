@@ -57,6 +57,98 @@ impl WorkspaceSkills {
         state
     }
 
+    /// Verify the exact placement reached by a bound harness.
+    pub(crate) async fn verify_binding(
+        self,
+        skill_id: &'static str,
+        harness_id: String,
+        provider: &'static str,
+    ) -> Result<VerifiedSystemSkill> {
+        let guard = lock_ledger(&self.ledger_dir).await?;
+        tokio::task::spawn_blocking(move || {
+            let _guard = guard;
+            self.verify_binding_on_disk(skill_id, &harness_id, provider)
+        })
+        .await
+        .map_err(|error| storage("skill-system-preflight", error))?
+    }
+
+    fn verify_binding_on_disk(
+        &self,
+        skill_id: &str,
+        harness_id: &str,
+        provider: &str,
+    ) -> Result<VerifiedSystemSkill> {
+        let ledger = read_ledger(&self.ledger_dir)?;
+        let state = self.state(&ledger, skill_id);
+        let missing = || {
+            AcpError::Conflict(format!(
+                "Enable {skill_id} for this harness in the workspace Skills panel."
+            ))
+        };
+        let repair = |path: &Path, reason: &str| {
+            AcpError::Conflict(format!(
+                "{skill_id} at {}: {reason}. Check the workspace Skills panel.",
+                path.display()
+            ))
+        };
+        if !state.harness_ids.iter().any(|id| id == harness_id) {
+            return Err(missing());
+        }
+        let version = state.version.ok_or_else(missing)?;
+        let canonical = canonical_skills_root(&self.root).join(skill_id);
+        if package_markdown(skill_id, &version).is_none() {
+            return Err(repair(
+                &canonical,
+                "installed version is unavailable in this release",
+            ));
+        }
+        let identity = self.identity();
+        let install = ledger.installs.iter().find(|record| {
+            record.destination_identity == identity
+                && record.name == skill_id
+                && record.canonical_path == canonical
+                && state.revision.as_deref() == Some(record.operation_id.as_str())
+                && matches!(&record.source, SkillInstallSource::System { id, version: installed }
+                    if id == skill_id && installed == &version)
+        }).ok_or_else(|| repair(&canonical, "installation record cannot be verified"))?;
+        require_owned_placement(&self.root, &canonical, |path| {
+            tree_is(path, Some(&install.digest))
+        })
+        .map_err(|reason| repair(&canonical, &reason))?;
+
+        let dest = resolve_skill_provider_destinations(
+            &self.root,
+            false,
+            &[provider.into()],
+            &BTreeMap::new(),
+        )?
+        .into_iter()
+        .next()
+        .ok_or_else(missing)?;
+        let path = dest.root_path.join(skill_id);
+        let placement = install
+            .placements
+            .iter()
+            .find(|placement| placement.provider == provider && placement.skill_path == path)
+            .ok_or_else(|| {
+                repair(
+                    &path,
+                    "harness placement is missing from the installation record",
+                )
+            })?;
+        if path != canonical {
+            require_owned_placement(&self.root, &path, |path| {
+                owns_placement(placement, &canonical, path)
+            })
+            .map_err(|reason| repair(&path, &reason))?;
+        }
+        Ok(VerifiedSystemSkill {
+            version,
+            markdown_path: path.join("SKILL.md"),
+        })
+    }
+
     pub(crate) async fn preview(
         self,
         change: SystemSkillChange,
@@ -410,6 +502,29 @@ impl WorkspaceSkills {
         let _ = std::fs::remove_file(journal_file(&self.ledger_dir, &journal.id));
         result
     }
+}
+
+pub(crate) struct VerifiedSystemSkill {
+    pub version: String,
+    pub markdown_path: PathBuf,
+}
+
+fn require_owned_placement(
+    root: &Path,
+    path: &Path,
+    owned: impl FnOnce(&Path) -> bool,
+) -> std::result::Result<(), String> {
+    let mut found = false;
+    if let Some(reason) = placement_conflict(root, path, |path| {
+        found = true;
+        owned(path)
+    }) {
+        return Err(reason);
+    }
+    if !found {
+        return Err("installed skill is missing".into());
+    }
+    Ok(())
 }
 
 struct Plan {

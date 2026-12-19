@@ -85,6 +85,18 @@
     "aliasPlaceholder": "别名(逗号分隔)",
     "tagsPlaceholder": "标签(逗号分隔)"
   },
+  "citationVerification": {
+    "title": "核对引用",
+    "description": "用本地文献库查证《{{title}}》的结论和引用。",
+    "workspace": "工作区",
+    "harness": "Harness",
+    "noWorkspaces": "请先创建托管 ACP 工作区。",
+    "noBindings": "请先为此工作区的某个 harness 启用 Autonomics 证据技能。",
+    "start": "开始核对",
+    "starting": "正在启动核对…",
+    "sessionTitle": "核对引用 · {{title}}",
+    "prompt": "使用 Autonomics 证据技能核对 ID 为 {{id}} 的 Wiki 条目。定位相关卡片，列出实际查阅的证据，并标明未获支持的结论或无法解析的引用。"
+  },
   "reading": {
     "editMeta": "编辑标题与标签",
     "editMetaDescription": "标题、别名和标签属于词条本身；正文在各 cell 里编辑。",

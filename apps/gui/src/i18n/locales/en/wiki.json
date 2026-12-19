@@ -85,6 +85,18 @@
     "aliasPlaceholder": "Aliases (comma-separated)",
     "tagsPlaceholder": "Tags (comma-separated)"
   },
+  "citationVerification": {
+    "title": "Verify citations",
+    "description": "Check the claims and references in {{title}} against the local bibliography.",
+    "workspace": "Workspace",
+    "harness": "Harness",
+    "noWorkspaces": "Create a managed ACP workspace to verify citations.",
+    "noBindings": "Enable the Autonomics evidence skill for a harness in this workspace.",
+    "start": "Start verification",
+    "starting": "Starting verification…",
+    "sessionTitle": "Verify citations · {{title}}",
+    "prompt": "Verify the claims and citations in the Wiki entry with ID {{id}} using the Autonomics evidence skill. Locate the relevant cards, report the evidence you inspected, and flag unsupported claims or unresolved citations."
+  },
   "reading": {
     "editMeta": "Edit title and tags",
     "editMetaDescription": "The title, aliases and tags belong to the entry; its body is edited in the cells.",
