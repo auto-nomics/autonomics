@@ -106,6 +106,8 @@ description: 用户要求核实 Wiki 结论、查找本库证据或检查引用�
 
 ### 引用核验 API
 
+Wiki 阅读视图的「核对引用」操作让用户选择托管工作区及已绑定证据技能的 harness。创建成功后打开新的 ACP 会话，并以当前 Wiki 条目 ID 提交核验任务。若 Gateway 拒绝创建，会在原弹窗内显示原因。
+
 通过 `POST /api/v1/acp/sessions` 创建引用核验会话。工作区需要先为该 harness 启用 `autonomics-evidence`。
 
 ```json

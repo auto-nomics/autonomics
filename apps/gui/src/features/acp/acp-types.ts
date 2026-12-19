@@ -395,6 +395,7 @@ export type SessionDetail = SessionSummary & {
 };
 
 export type CreateSessionRequest = {
+  wiki_entry_id?: string;
   research_task?: ResearchTask;
   harness_id: string;
   title?: string;

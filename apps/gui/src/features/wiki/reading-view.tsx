@@ -16,6 +16,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { useIsMobile } from "@/hooks/use-mobile";
 import { WikiCanvas, type StoredCellsBridge } from "./canvas/wiki-canvas";
 import "./canvas/wiki-canvas.css";
+import { CitationVerification } from "./citation-verification";
 import { StoredCells } from "./stored-cells";
 import { formatTime, updateEntryMeta } from "./wiki-api";
 import {
@@ -394,6 +395,7 @@ export function ReadingView({
             <h1 className="min-w-0 truncate text-[15px] leading-6 font-semibold">{entry.title}</h1>
           </div>
           <span className="flex shrink-0 items-center gap-1">
+            <CitationVerification entry={entry} />
             {storedCount > 0 && (
               <Button
                 size="sm"
