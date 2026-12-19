@@ -1,3 +1,4 @@
+import { readerSelectionAnchor } from "./reader-selection-anchor";
 import { annotationPath, structurePath, readerLocationId, beginReaderSession, isReaderSession, registerReaderSession, releaseReaderSession, findTextRanges, trapReaderFocus, restoreReaderFocus, type ReaderSearchTarget, type ReaderWorkspaceOptions } from "./reader-target";
 import { i18next } from "./i18n";
 import * as pdfjs from "pdfjs-dist";
@@ -5,7 +6,7 @@ import type { PDFDocumentLoadingTask, PDFDocumentProxy, PageViewport, RenderTask
 import { TextLayer } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { bundledPdfAssets } from "@/components/pdf-assets";
-import { fetchBibFulltextRaw, gatewayRequest } from "@/gateway";
+import { type fetchBibFulltextRaw, gatewayRequest } from "@/gateway";
 import { escapeHtml } from "@/lib/markdown";
 import { ANNOTATION_COLOR_NAMES, annotationColor, defaultAnnotationColor, type AnnotationColorName } from "@/lib/annotation-colors";
 import type { BibArticle } from "@/types";
@@ -17,7 +18,7 @@ import { toast } from "sonner";
 import { ReaderAlertDialog as AlertDialog } from "./reader-alert-dialog";
 import { PdfTextSelection } from "./pdf-text-selection";
 import { AnnotationInspector, type AnnotationPatch, type ReaderAnnotation } from "./annotation-inspector";
-import { openTxtReader } from "./txt-reader";
+import type { PdfReaderHandle, PdfReaderOptions } from "./open-pdf-reader";
 import { ReadingModeView, DEFAULT_READING_APPEARANCE, sourcePageRects, type ReadingAppearance } from "./reading-mode";
 import type { StructuredDocumentText } from "@/vendor/zotero-sdt.generated";
 import { anchorQuote } from "../../../../../tools/zotero-extractor/anchor.mjs";
@@ -133,34 +134,13 @@ function mobileActionButton(action: string, label: string, icon: string) {
   </button>`;
 }
 
-export type PdfReaderHandle = {
-  close: () => void;
-  toggleSidebar: () => void;
-};
+export { openPdfReader, type PdfReaderHandle } from "./open-pdf-reader";
 
-export async function openPdfReader(options: {
-  articleId: string;
-  title: string;
-  article?: BibArticle | null;
-  attachmentKey?: string | null;
-  expectedHash?: string | null;
-  search?: ReaderSearchTarget;
-  sessionToken?: number;
-  /** Legacy single-window mode: close every live reader before opening
-   *  (mount harnesses). Workbench tabs omit this — readers coexist. */
-  supersede?: boolean;
-  host?: HTMLElement;
-  onReference?: ReaderWorkspaceOptions["onReference"];
-  onClosed?: () => void;
-}): Promise<PdfReaderHandle> {
-  const token = options.sessionToken ?? beginReaderSession({ supersede: options.supersede });
-  // Right-click entry points may not know the stored format; sniff the served
-  // content type and hand plain text to the TXT reader instead.
-  const raw = await fetchBibFulltextRaw(options.articleId, options.attachmentKey, options.expectedHash);
-  if (!isReaderSession(token)) throw new DOMException("Reader opening superseded", "AbortError");
-  if (!/pdf/i.test(raw.contentType)) {
-    return openTxtReader({ ...options, bytes: raw, sessionToken: token });
-  }
+export async function openPdfDocument(
+  options: PdfReaderOptions,
+  raw: Awaited<ReturnType<typeof fetchBibFulltextRaw>>,
+  token: number,
+): Promise<PdfReaderHandle> {
   const reader = await ZoteroStylePdfReader.open(
     options.articleId,
     options.title,
@@ -219,6 +199,7 @@ class ZoteroStylePdfReader {
   private searchPane: HTMLElement;
   private searchInput: HTMLInputElement;
   private selectionPopup: HTMLDivElement;
+  private assistantAction: ReturnType<NonNullable<ReaderWorkspaceOptions["onSelectionAssist"]>> | undefined;
   // Touch selection never fires mouseup, so the popup must be driven by
   // selectionchange for non-mouse pointers; see handleSelectionChange.
   private lastPointerType = "mouse";
@@ -257,6 +238,7 @@ class ZoteroStylePdfReader {
     this.pdfTheme = this.readTheme();
     this.root = document.createElement("div");
     this.root.className = "zotero-pdf-reader";
+    if (workspace.onSelectionAssist) this.root.dataset.selectionAssistantNative = "";
     this.root.setAttribute("role",this.workspace.host ? "region" : "dialog");if (!this.workspace.host) this.root.setAttribute("aria-modal","true");this.root.setAttribute("aria-label",title);this.root.tabIndex=-1;
     this.root.addEventListener("keydown",event=>{ if (!this.workspace.host) trapReaderFocus(event,this.root); });
     this.root.dataset.pdfTheme = this.pdfTheme;
@@ -361,6 +343,7 @@ class ZoteroStylePdfReader {
           <span class="reader-popup-divider" aria-hidden="true"></span>
           <button type="button" class="reader-popup-action" data-action="add-note" title="${i18next.t("reader:toolbar.addNote")}" aria-label="${i18next.t("reader:toolbar.addNote")}">${NOTE_ICON}</button>
           <button type="button" class="reader-popup-action" data-action="copy-selection" title="${i18next.t("reader:selection.copy")}" aria-label="${i18next.t("reader:selection.copy")}">${COPY_ICON}</button>
+          ${this.workspace.onSelectionAssist ? `<button type="button" class="reader-popup-action px-1.5" data-action="ask-selection" data-selection-assistant-trigger>${escapeHtml(i18next.t("context:assistant.ask"))}</button>` : ""}
           ${this.workspace.onReference ? `<button type="button" class="reader-popup-action" data-action="add-selection-context" title="${i18next.t("reader:context.add")}" aria-label="${i18next.t("reader:context.add")}">${CONTEXT_ICON}</button>` : ""}
         </div>
           <div class="reader-status">
@@ -724,6 +707,13 @@ class ZoteroStylePdfReader {
     this.selectionPopup.style.left = `${Math.max(8, Math.min(this.anchor.x, window.innerWidth - 280))}px`;
     this.selectionPopup.style.top = `${Math.max(8, Math.min(this.anchor.y, window.innerHeight - 60))}px`;
     this.selectionPopup.hidden = false;
+    if (this.workspace.onSelectionAssist) {
+      this.assistantAction?.clear();
+      this.assistantAction = this.workspace.onSelectionAssist(this.root, readerSelectionAnchor(this.root, range), {
+        text: this.anchor.text, page: this.anchor.page,
+        regions: [{ page: this.anchor.page, rects: this.anchor.rects }, ...(this.anchor.extraPages ?? [])],
+      });
+    }
   }
 
   private scheduleReadingSave() {
@@ -819,6 +809,14 @@ class ZoteroStylePdfReader {
     };
     action("add-context", addReference);
     action("add-selection-context", addReference);
+    this.selectionPopup.querySelector('[data-action="ask-selection"]')?.addEventListener("mousedown", event => event.preventDefault());
+    action("ask-selection", () => {
+      const action = this.assistantAction;
+      if (action) {
+        this.hideSelectionPopup();
+        action.open();
+      }
+    });
 
     action("tool-clear", () => {
       this.setAnnotationTool("pointer");
@@ -1520,6 +1518,13 @@ class ZoteroStylePdfReader {
     this.selectionPopup.style.left = `${Math.min(this.anchor.x, window.innerWidth - 270)}px`;
     this.selectionPopup.style.top = `${Math.min(this.anchor.y, window.innerHeight - 60)}px`;
     this.selectionPopup.hidden = false;
+    if (this.workspace.onSelectionAssist) {
+      this.assistantAction?.clear();
+      this.assistantAction = this.workspace.onSelectionAssist(this.root, readerSelectionAnchor(this.root, range), {
+        text: this.anchor.text, page: this.anchor.page,
+        regions: [{ page: this.anchor.page, rects: this.anchor.rects }, ...(this.anchor.extraPages ?? [])],
+      });
+    }
   }
 
   private async copySelection(closePopup = false) {
@@ -1539,6 +1544,8 @@ class ZoteroStylePdfReader {
   }
 
   private hideSelectionPopup() {
+    this.assistantAction?.clear();
+    this.assistantAction = undefined;
     this.selectionPopup.hidden = true;
     this.anchor = null;
   }
@@ -2113,6 +2120,7 @@ class ZoteroStylePdfReader {
   }
 
   destroy() {
+    this.assistantAction?.clear();
     if (this.destroyed) return;
     this.saveReadingLocation();
     this.destroyed = true;

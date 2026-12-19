@@ -4,4 +4,5 @@ export type {
   FileManagerEntry,
   FileManagerProps,
   FileManagerSource,
+  FileTreeDecoration,
 } from "./types";

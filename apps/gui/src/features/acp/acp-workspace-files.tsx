@@ -4,7 +4,7 @@
 // search, drag-and-drop upload, context menus, and file management).
 // Protected entries (`inputs/`, `AUTONOMICS_MANIFEST.json`, `.git/`, read-only
 // mounts) have write actions removed in menus and blocked in interceptors.
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FolderPlus, Maximize2, RefreshCw, Upload } from "lucide-react";
 import { toast } from "sonner";
@@ -26,12 +26,15 @@ import {
   renameAcpWorkspaceFile,
   uploadAcpWorkspaceFile,
 } from "./acp-workspace-api";
+import { fetchAcpGitStatus, type AcpGitStatus } from "./git/git-api";
+import { gitStatusColor, gitStatusLabel } from "./git/git-status";
 import { AcpPromptDialog } from "./acp-file-dialogs";
 import {
   FileManager,
   type FileManagerActions,
   type FileManagerEntry,
   type FileManagerSource,
+  type FileTreeDecoration,
 } from "@/components/file-manager";
 
 const joinRel = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
@@ -44,7 +47,7 @@ function makeWorkspaceSource(workspaceId: string): FileManagerSource {
         path: entry.path,
         isDir: entry.is_dir,
         size: entry.len,
-        modifiedAt: entry.modified_at,
+        modifiedAt: entry.modified_at == null ? null : entry.modified_at / 1000,
         writable: entry.writable,
         children: entry.children ?? undefined,
       }));
@@ -64,6 +67,7 @@ function WorkspaceSvarView(props: {
   workspaceId: string;
   dir: string;
   compact: boolean;
+  fileDecorations: ReadonlyMap<string, FileTreeDecoration>;
   reloadKey?: unknown;
   requestedPath?: string | null;
   onDirChange: (dir: string) => void;
@@ -77,6 +81,7 @@ function WorkspaceSvarView(props: {
   return (
     <FileManager
       source={source}
+      fileDecorations={props.fileDecorations}
       resetKey={props.workspaceId}
       initialPath={props.dir}
       reloadKey={props.reloadKey}
@@ -89,6 +94,7 @@ function WorkspaceSvarView(props: {
       onBusyChange={props.onBusyChange}
       onReady={props.registerActions}
       compact={props.compact}
+      showFileDetails={!props.compact}
       rootLabel={t("workspace.filesRoot")}
       portalRoot={!props.compact}
     />
@@ -113,6 +119,30 @@ export function AcpWorkspaceFiles(props: {
   const [creatingDir, setCreatingDir] = useState(false);
   const [dirName, setDirName] = useState("");
   const [syncVersion, setSyncVersion] = useState(0);
+  const [gitSnapshot, setGitSnapshot] = useState<{ workspaceId: string; status: AcpGitStatus | null }>();
+  const { workspaceId, reloadKey } = props;
+  useEffect(() => {
+    if (busy) return;
+    let active = true;
+    void fetchAcpGitStatus(workspaceId).then(
+      (status) => { if (active) setGitSnapshot({ workspaceId, status }); },
+      () => { if (active) setGitSnapshot({ workspaceId, status: null }); },
+    );
+    return () => { active = false; };
+  }, [workspaceId, reloadKey, busy, syncVersion]);
+
+  const fileDecorations = useMemo(() => {
+    const decorations = new Map<string, FileTreeDecoration>();
+    if (gitSnapshot?.workspaceId !== workspaceId) return decorations;
+    for (const { path, status } of gitSnapshot.status?.files ?? []) {
+      decorations.set(path, {
+        badge: gitStatusLabel(status),
+        label: t(`workspace.fileStatus.${status}`, { defaultValue: status }),
+        color: gitStatusColor(status),
+      });
+    }
+    return decorations;
+  }, [gitSnapshot, workspaceId, t]);
 
   const handleBusyChange = useCallback(
     (next: boolean) => {
@@ -146,7 +176,7 @@ export function AcpWorkspaceFiles(props: {
   };
   return (
     <div className={props.fillHeight ? "flex min-h-0 flex-1 flex-col gap-2" : "space-y-2"} data-testid="acp-workspace-files">
-      <div className="flex shrink-0 items-center justify-between gap-1 rounded-md border bg-muted/30 px-2 py-1">
+      <div className="flex shrink-0 items-center justify-between gap-1 px-2 py-1">
         <div className="flex items-center gap-1">
           <Button
             size="icon-xs"
@@ -180,25 +210,26 @@ export function AcpWorkspaceFiles(props: {
           </Button>
         </div>
         <Button
-          size="xs"
-          variant="outline"
-          className="h-6 shrink-0 gap-1 px-1.5 text-[11px]"
+          size="icon-xs"
+          variant="ghost"
+          className="text-muted-foreground hover:bg-transparent dark:hover:bg-transparent"
+          aria-label={t("workspace.openFileManager")}
           title={t("workspace.openFileManager")}
           data-testid="acp-workspace-files-expand"
           onClick={() => setExpanded(true)}
         >
-          <Maximize2 className="size-3" />
-          {t("workspace.expandFileManager")}
+          <Maximize2 aria-hidden className="size-3.5" />
         </Button>
       </div>
 
       {/* Embedded file manager in the workspace inspector */}
       {!expanded && (
-        <div className={`overflow-hidden rounded-md border bg-background ${props.fillHeight ? "min-h-0 flex-1" : "h-[22rem]"}`}>
+        <div className={`overflow-hidden ${props.fillHeight ? "min-h-0 flex-1" : "h-[22rem]"}`}>
           <WorkspaceSvarView
             workspaceId={props.workspaceId}
             dir={props.dir}
             compact
+            fileDecorations={fileDecorations}
             reloadKey={combinedReloadKey}
             requestedPath={props.requestedPath}
             onDirChange={props.onDirChange}
@@ -235,6 +266,7 @@ export function AcpWorkspaceFiles(props: {
                   workspaceId={props.workspaceId}
                   dir={props.dir}
                   compact={false}
+                  fileDecorations={fileDecorations}
                   reloadKey={combinedReloadKey}
                   requestedPath={props.requestedPath}
                   onDirChange={props.onDirChange}

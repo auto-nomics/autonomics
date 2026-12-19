@@ -235,12 +235,14 @@ const MIGRATION_ALTERS: &[&str] = &[
     "ALTER TABLE acp_sessions ADD COLUMN fork_kind TEXT",
     "ALTER TABLE acp_sessions ADD COLUMN fork_context_pending INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE acp_sessions ADD COLUMN handoff_json TEXT",
+    "ALTER TABLE acp_sessions ADD COLUMN selection_only INTEGER NOT NULL DEFAULT 0",
 ];
 
 /// Stored row for `acp_sessions`.
 #[derive(Debug, Clone)]
 pub struct StoredSessionRow {
     pub id: String,
+    pub selection_only: bool,
     pub harness_id: String,
     pub harness_name: String,
     pub title: String,
@@ -565,7 +567,7 @@ impl AcpStorage {
                         mcp_delivered_json, mcp_resume_cursor, linked_skill_roots_json,
                         standing_instructions, mcp_access, workspace_id,
                         read_only_dirs_json, forked_from_session_id, forked_from_event_seq,
-                        fork_kind, fork_context_pending, handoff_json
+                        fork_kind, fork_context_pending, handoff_json, selection_only
                  FROM acp_sessions
                  ORDER BY updated_at DESC, created_at DESC",
                 (),
@@ -591,7 +593,7 @@ impl AcpStorage {
                         mcp_delivered_json, mcp_resume_cursor, linked_skill_roots_json,
                         standing_instructions, mcp_access, workspace_id,
                         read_only_dirs_json, forked_from_session_id, forked_from_event_seq,
-                        fork_kind, fork_context_pending, handoff_json
+                        fork_kind, fork_context_pending, handoff_json, selection_only
                  FROM acp_sessions WHERE id = ?1",
                 [id],
             )
@@ -695,6 +697,7 @@ impl AcpStorage {
                     .map_err(storage_err)?
                     .as_deref(),
             ),
+            SqlValue::Integer(bool_i64(row.selection_only)),
         ];
         conn.execute("BEGIN", ()).await.map_err(storage_err)?;
         let result: Result<()> = async {
@@ -708,8 +711,8 @@ impl AcpStorage {
                 mcp_delivered_json, mcp_resume_cursor, linked_skill_roots_json,
                 standing_instructions, mcp_access, workspace_id, read_only_dirs_json,
                 forked_from_session_id, forked_from_event_seq, fork_kind, fork_context_pending,
-                handoff_json
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32)",
+                handoff_json, selection_only
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33)",
             params,
         )
         .await
@@ -1672,6 +1675,24 @@ impl AcpStorage {
         }
         Ok(out)
     }
+
+    pub(crate) async fn turn_prompt(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+    ) -> Result<Option<Value>> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn.query(
+            "SELECT payload_json FROM acp_events WHERE session_id = ?1 AND turn_id = ?2 AND kind = 'user_prompt' LIMIT 1",
+            (session_id, turn_id),
+        ).await.map_err(storage_err)?;
+        let Some(row) = rows.next().await.map_err(storage_err)? else {
+            return Ok(None);
+        };
+        serde_json::from_str(&col_text(&row, 0)?)
+            .map(Some)
+            .map_err(storage_err)
+    }
 }
 
 pub fn validate_harness_input(input: &HarnessInput) -> Result<HarnessInput> {
@@ -1794,6 +1815,7 @@ fn decode_session(row: &turso::Row) -> Result<StoredSessionRow> {
     let models = col_opt_text(row, 14)?.and_then(|s| serde_json::from_str(&s).ok());
     Ok(StoredSessionRow {
         id: col_text(row, 0)?,
+        selection_only: col_i64(row, 32)? != 0,
         harness_id: col_text(row, 1)?,
         harness_name: col_text(row, 2)?,
         title: col_text(row, 3)?,
@@ -2037,6 +2059,7 @@ mod tests {
 
         let now = now_ms();
         let sess = StoredSessionRow {
+            selection_only: false,
             id: "sess-1".into(),
             harness_id: created.id.clone(),
             harness_name: created.name.clone(),

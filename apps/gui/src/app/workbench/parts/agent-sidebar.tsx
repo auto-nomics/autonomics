@@ -25,7 +25,7 @@ export function AgentSidebar({
 
   return (
     <div role="group" aria-label={t("agentSidebar.groupAria")} className="flex min-h-0 flex-1 flex-col">
-      <div className="flex h-9 shrink-0 items-center gap-0.5 border-b px-2">
+      <div className="tab-header flex items-center gap-0.5 border-b px-2">
         <div role="tablist" aria-label={t("agentSidebar.tabsAria")} className="flex items-center gap-0.5">
           {(
             [

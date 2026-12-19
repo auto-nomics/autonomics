@@ -9,6 +9,7 @@ export const GIT_STATUS_LABELS: Record<string, string> = {
   renamed: "R",
   untracked: "U",
   copied: "C",
+  conflicted: "!",
 };
 
 export const GIT_STATUS_COLORS: Record<string, string> = {
@@ -18,6 +19,7 @@ export const GIT_STATUS_COLORS: Record<string, string> = {
   renamed: "var(--git-decoration-renamed)",
   untracked: "var(--git-decoration-untracked)",
   copied: "var(--git-decoration-copied)",
+  conflicted: "var(--destructive)",
 };
 
 export function gitStatusLabel(status: string): string {

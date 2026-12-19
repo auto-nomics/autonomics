@@ -9,3 +9,10 @@ export { ContextPreview } from "./context-preview";
 export { articleContext, contextKindLabel } from "./context-labels";
 export { renderedTextOffset, sourceRange, type ContextLocation, type SourceRange } from "./context-location";
 export { readContextImage, splitContextImages, supportsContextImage } from "./context-image";
+export { parseSelectionReplacement } from "./selection-replacement";
+export {
+  SELECTION_ASSISTANT_MAX_CHARS, clearSelectionAssistant, openCurrentSelectionAssistant,
+  openSelectionAssistant, publishSelectionAssistant, selectionRangeAnchor, selectionResource,
+  takeSelectionAssistantRequest, useSelectionAssistantSource,
+  type SelectionAssistantSource, type SelectionSourceInfo,
+} from "./selection-assistant-source";

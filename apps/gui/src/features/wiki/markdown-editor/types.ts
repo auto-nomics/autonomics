@@ -24,6 +24,8 @@ export type OutlineItem = {
 
 export interface WikiMarkdownEditorProps {
   entryId: string;
+  cellId: string;
+  entryTitle: string;
   initialContent: string;
   onChange: (content: string) => void;
   onUploadsChange?: (pending: boolean) => void;

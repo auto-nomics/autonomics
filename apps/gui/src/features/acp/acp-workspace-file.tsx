@@ -1,10 +1,9 @@
 import { acpFileLocation } from "./acp-file-context";
 import type { SourceRange } from "@/features/context";
 import { AddToContext } from "@/features/context";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Download, Loader2, Pencil, Save } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { MonacoTextEditor, monacoLanguageForPath } from "@/components/editor/monaco-text-editor";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { PdfPreview } from "@/features/bibliography";
@@ -14,6 +13,9 @@ import { ACP_PREVIEW_TEXT_LIMIT, downloadAcpWorkspaceFile, fetchAcpWorkspaceFile
 
 import { AcpWorkspaceImage } from "./acp-workspace-image";
 import type { AcpWorkspaceFileSpec } from "./acp-workspace-file-opener";
+
+const loadMonacoTextEditor = () => import("@/components/editor/monaco-text-editor");
+const MonacoTextEditor = lazy(() => loadMonacoTextEditor().then(module => ({ default: module.MonacoTextEditor })));
 
 const FILE_VIEW_LIMIT = 32 * 1024 * 1024;
 
@@ -38,12 +40,24 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, onClos
 }) {
   const { t } = useTranslation("acp");
   const location = acpFileLocation(workspaceId, path);
-  const classified = useMemo(() => {
-    const file = classifyAttachment({ filename: path });
-    return file.kind === "file" && monacoLanguageForPath(path) !== "plaintext"
-      ? { ...file, kind: "text" as const, viewable: true }
-      : file;
-  }, [path]);
+  const file = useMemo(() => classifyAttachment({ filename: path }), [path]);
+  const [languageCheck, setLanguageCheck] = useState<{ path: string; isText: boolean }>();
+  useEffect(() => {
+    if (file.kind !== "file") return;
+    let cancelled = false;
+    void loadMonacoTextEditor().then(({ monacoLanguageForPath }) => {
+      if (!cancelled) setLanguageCheck({ path, isText: monacoLanguageForPath(path) !== "plaintext" });
+    }).catch((error: unknown) => {
+      if (!cancelled) {
+        setLanguageCheck({ path, isText: false });
+        toast.error(String(error));
+      }
+    });
+    return () => { cancelled = true; };
+  }, [file.kind, path]);
+  const classified = file.kind === "file" && languageCheck?.path === path && languageCheck.isText
+    ? { ...file, kind: "text" as const, viewable: true }
+    : file;
   const delimited = classified.kind === "table" && /^(csv|tsv|tab)$/.test(classified.extension);
   const [editingTableText, setEditingTableText] = useState(false);
   const showEditor = classified.kind === "text" || editingTableText;
@@ -125,9 +139,33 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, onClos
 
   const loading = <div className="grid flex-1 place-items-center" role="status" aria-label={t("workspace.loading")}><Loader2 className="size-5 animate-spin" /></div>;
   const fallback = <p className="p-4 text-muted-foreground">{t("workspace.noPreview")}</p>;
+  const renderHeader = (controls?: ReactNode) => (
+    <header className="tab-header flex items-center justify-between gap-2 border-b px-4">
+      <h2 className={`truncate font-mono text-sm ${controls ? "min-w-20 flex-1" : "min-w-0"}`} title={path}>{path}</h2>
+      {controls}
+      <div className="flex shrink-0 items-center gap-2">
+        {dirty && <span role="status" className="text-xs text-muted-foreground">{t("workspace.fileUnsaved")}</span>}
+        {showEditor && writable && content && (
+          <Button variant="ghost" size="icon-sm" aria-label={t("workspace.saveFile")} title={t("workspace.saveFile")} disabled={!dirty || saving} onClick={() => void save()}>
+            <Save aria-hidden />
+          </Button>
+        )}
+        {!showEditor && writable && delimited && (
+          <Button variant="ghost" size="icon-sm" aria-label={t("workspace.editFile")} title={t("workspace.editFile")} onClick={() => { setLoaded(null); setEditingTableText(true); }}>
+            <Pencil aria-hidden />
+          </Button>
+        )}
+        <AddToContext iconOnly resource={{ kind: "file", id: JSON.stringify([workspaceId, path]), title: path, scope: t("workspace.fileReference"), source: `acp:${workspaceId}/${path}`, location, content: path }} />
+        <Button variant="ghost" size="icon-sm" aria-label={t("workspace.download")} title={t("workspace.download")} onClick={() => void downloadAcpWorkspaceFile(workspaceId, path).catch((error: unknown) => toast.error(String(error)))}>
+          <Download aria-hidden />
+        </Button>
+      </div>
+    </header>
+  );
+  const showImage = classified.kind === "image" && !loadError && loaded && !loaded.tooLarge;
   let body;
   if (classified.kind === "file") {
-    body = fallback;
+    body = languageCheck?.path === path ? fallback : loading;
   } else if (delimited && !showEditor) {
     body = <DelimitedFileViewer filename={path} openSource={openSource} />;
   } else if (loadError) {
@@ -141,22 +179,32 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, onClos
     body = <p className="p-4 text-muted-foreground">{t("workspace.fileTooLarge")}</p>;
   } else if (showEditor) {
     body = content
-      ? <MonacoTextEditor
-          path={path}
-          initialText={content.text}
-          position={position}
-          ariaLabel={writable ? t("workspace.editFile") : path}
-          readOnly={!writable}
-          onChange={updateDraft}
-          onSave={() => void save()}
-          onSelectionChange={onSelectionChange}
-        />
+      ? <Suspense fallback={loading}>
+          <MonacoTextEditor
+            path={path}
+            initialText={content.text}
+            position={position}
+            ariaLabel={writable ? t("workspace.editFile") : path}
+            readOnly={!writable}
+            onChange={updateDraft}
+            onSave={() => void save()}
+            onSelectionChange={onSelectionChange}
+            selectionSource={() => {
+              const current = acpFileLocation(workspaceId, path);
+              return { title: path.split("/").at(-1) ?? path, source: current.uri, location: current };
+            }}
+          />
+        </Suspense>
       : <p className="p-4 text-muted-foreground">{t("workspace.fileEditUnsupported")}</p>;
   } else if (classified.kind === "image") {
     body = <AcpWorkspaceImage workspaceId={workspaceId} path={path} bytes={loaded.bytes}
-      contentType={loaded.contentType} onCloseStateChange={onCloseStateChange} />;
+      contentType={loaded.contentType} renderHeader={renderHeader} onCloseStateChange={onCloseStateChange} />;
   } else if (classified.kind === "pdf") {
-    body = <PdfPreview bytes={loaded.bytes} title={(path.split("/").pop() ?? path).replace(/\.pdf$/i, "")} />;
+    body = (
+      <Suspense fallback={loading}>
+        <PdfPreview bytes={loaded.bytes} title={(path.split("/").pop() ?? path).replace(/\.pdf$/i, "")} />
+      </Suspense>
+    );
   } else {
     body = <LoadedFileViewer classified={classified} filename={path} bytes={loaded.bytes} contentType={loaded.contentType} fallback={fallback} />;
   }
@@ -176,26 +224,7 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, onClos
         }
       }}
     >
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2">
-        <h2 className="min-w-0 truncate font-mono text-sm" title={path}>{path}</h2>
-        <div className="flex shrink-0 items-center gap-2">
-          {dirty && <span role="status" className="text-xs text-muted-foreground">{t("workspace.fileUnsaved")}</span>}
-          {showEditor && writable && content && (
-            <Button variant="ghost" size="icon-sm" aria-label={t("workspace.saveFile")} title={t("workspace.saveFile")} disabled={!dirty || saving} onClick={() => void save()}>
-              <Save aria-hidden />
-            </Button>
-          )}
-          {!showEditor && writable && delimited && (
-            <Button variant="ghost" size="icon-sm" aria-label={t("workspace.editFile")} title={t("workspace.editFile")} onClick={() => { setLoaded(null); setEditingTableText(true); }}>
-              <Pencil aria-hidden />
-            </Button>
-          )}
-          <AddToContext iconOnly resource={{ kind: "file", id: JSON.stringify([workspaceId, path]), title: path, scope: t("workspace.fileReference"), source: `acp:${workspaceId}/${path}`, location, content: path }} />
-          <Button variant="ghost" size="icon-sm" aria-label={t("workspace.download")} title={t("workspace.download")} onClick={() => void downloadAcpWorkspaceFile(workspaceId, path).catch((error: unknown) => toast.error(String(error)))}>
-            <Download aria-hidden />
-          </Button>
-        </div>
-      </header>
+      {!showImage && renderHeader()}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{body}</div>
       {saveError && <p role="alert" className="border-t px-4 py-2 text-destructive">{saveError}</p>}
     </section>

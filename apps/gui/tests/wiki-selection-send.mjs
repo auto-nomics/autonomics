@@ -490,13 +490,14 @@ try {
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   });
   await loneAction.waitFor({ state: 'visible', timeout: 5_000 });
+  assert.equal(await loneAction.getByRole('button', { name: '提问', exact: true }).count(), 1);
   await loneAction.getByRole('button', { name: '加入中转站' }).click();
   await lone.getByText('已加入中转站').first().waitFor({ timeout: 5_000 });
   assert.equal(sends.length, 1, 'nothing was sent without an agent');
-  // The retired pull-based task board left a single action on the toolbar.
+  // The toolbar supports collecting the selection and asking about it in place.
   assert.equal(await loneAction.getByRole('button', { name: '批注并发任务' }).count(), 0,
     'the task action is gone from the selection toolbar');
-  assert.equal(await loneAction.locator('button').count(), 1);
+  assert.equal(await loneAction.locator('button').count(), 2);
   await lone.getByRole('button', { name: /^上下文(?: \(\d+\))?$/ }).click();
   const loneTray = lone.getByTestId('context-tray-popover');
   await loneTray.getByRole('checkbox', { name: /^番茄栽培 · / }).check();

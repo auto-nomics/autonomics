@@ -262,7 +262,7 @@ export function WikiGraph({ entryId, title }: { entryId: string; title: string }
   }, []);
 
   return <section aria-label={t("graph.sectionAria")} className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
-    <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-1 border-b px-2 py-1 text-xs text-muted-foreground">
+    <div className="tab-header flex items-center gap-1 overflow-x-auto whitespace-nowrap border-b px-2 text-xs text-muted-foreground">
       <span className="min-w-0 flex-1 truncate">{entryId ? t("graph.localGraphOf", { title: title || data?.nodes[0]?.title || entryId }) : t("graph.localGraph")}</span>
       <Button size="icon-sm" variant="ghost" aria-label={t("graph.zoomOutAria")} title={t("graph.zoomOut")} onClick={() => adjustZoom(0.8)}><ZoomOut /></Button>
       <Button size="icon-sm" variant="ghost" aria-label={t("graph.zoomInAria")} title={t("graph.zoomIn")} onClick={() => adjustZoom(1.25)}><ZoomIn /></Button>

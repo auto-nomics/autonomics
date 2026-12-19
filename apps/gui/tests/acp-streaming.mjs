@@ -11,7 +11,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import http from 'node:http';
 
-const MOCK_PORT = 14397;
+const MOCK_PORT = 14398;
 const VITE_PORT = 1449;
 const origin = `http://127.0.0.1:${VITE_PORT}`;
 
@@ -85,6 +85,7 @@ const mock = http.createServer((req, res) => {
   if (path === '/api/session') return json({});
   if (path === '/api/v1/state') return json(snapshot);
   if (path === '/api/v1/bib/collections/changes') return json({ revision: 0 });
+  if (path === '/api/v1/acp/workspaces') return json([]);
   if (path === '/api/v1/acp/presets') return json([]);
   if (path === '/api/v1/acp/harnesses') {
     return json([
@@ -154,7 +155,7 @@ try {
   });
 
   await page.goto(origin);
-  await page.getByRole('button', { name: 'ACP' }).click();
+  await page.getByRole('button', { name: 'External ACP', exact: true }).click();
   await page.locator('[data-acp-sidebar-tab="list"]').click();
   await page.getByText('Streaming Check').first().click();
 

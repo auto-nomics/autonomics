@@ -201,6 +201,7 @@ export type PermissionOption = {
 export type PendingPermission = {
   request_id: string;
   session_id: string;
+  turn_id?: string;
   tool_call_id?: string | null;
   title: string;
   kind?: string | null;
@@ -262,6 +263,7 @@ export type SessionSummary = {
   harness_id: string;
   harness_name: string;
   title: string;
+  selection_only?: boolean;
   cwd: string;
   additional_dirs: string[];
   /** The workspace the session was opened in, if any. */
@@ -305,6 +307,10 @@ export type AcpPromptAttachment = {
   /** Base64 bytes, without a data-URL prefix. */
   data: string;
 };
+
+export type SelectionIntent = "ask" | "rewrite";
+export type AcpSelectionPrompt = { request_id: string; intent: SelectionIntent };
+export type AcpPromptReceipt = { turn_id: string; queued?: boolean };
 
 export type QueuedPrompt = {
   id: string;

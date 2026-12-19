@@ -79,7 +79,7 @@ the ancestors, selects the target, and calls `onRequestedHandled`.
 ## Layout modes
 
 - Default: toolbar (search, collapse, refresh, new folder, upload), breadcrumb
-  bar, column header, and the virtualized tree.
+  bar and the virtualized tree.
 - `compact`: hides the toolbar and breadcrumb for narrow inspector/sidebar
   hosts that provide their own header (context menus, selection, search and
   mutations still work).

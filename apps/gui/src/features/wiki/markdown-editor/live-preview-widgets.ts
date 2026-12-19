@@ -1,7 +1,6 @@
 import { WidgetType, type EditorView } from "@codemirror/view";
 import katex from "katex";
 import "katex/dist/contrib/mhchem.mjs";
-import mermaid from "mermaid";
 import { toast } from "sonner";
 import i18n from "@/i18n";
 import { escapeHtml } from "@/lib/markdown";
@@ -32,6 +31,7 @@ async function renderMermaidCached(source: string, dark: boolean): Promise<strin
   const cached = mermaidSvgCache.get(cacheKey);
   if (cached) return cached;
 
+  const { default: mermaid } = await import("mermaid");
   if (mermaidThemeKey !== theme) {
     mermaid.initialize({
       startOnLoad: false,

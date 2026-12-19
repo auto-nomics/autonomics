@@ -79,6 +79,8 @@ use crate::proto::*;
         acp_routes::handoff_session,
         acp_routes::send_prompt,
         acp_routes::cancel_turn,
+        acp_routes::create_selection_session,
+        acp_routes::cancel_selection_turn,
         acp_routes::stop_session,
         acp_routes::respond_permission,
         acp_routes::set_config_option,

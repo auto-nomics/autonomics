@@ -436,7 +436,7 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
 
   const content = (
     <div className="flex min-h-0 flex-1 flex-col" data-agent-workspace={activeAgent} data-context-drop={basket?.scope ?? undefined}>
-      <div className="flex min-h-10 shrink-0 items-center gap-1.5 overflow-hidden border-b px-1.5 text-xs text-muted-foreground md:h-8 md:min-h-0 md:gap-2">
+      <div className="tab-header flex items-center gap-1.5 overflow-hidden border-b px-1.5 text-xs text-muted-foreground md:gap-2">
         {props.onToggleSidebar && (
           <Button
             size="icon-sm"

@@ -436,7 +436,7 @@ try {
 
   // Test Scan & import auto-discovery.
   await acpBlock.getByRole('button', { name: 'Scan & import' }).click();
-  await acpBlock.getByRole('button', { name: 'New session', exact: true }).waitFor();
+  await acpBlock.getByRole('switch', { name: 'Google Antigravity', exact: true }).waitFor();
   assert.ok(calls.some((c) => c.path === '/acp/harnesses/discover'));
 
   // Test live ACP Registry toggle inside Available to install loads community/vendor agents.
@@ -461,7 +461,11 @@ try {
   await acpBlock.getByText(/enter the full path to its executable/i).waitFor();
 
   // 3. Create an ACP session from a configured harness (auto_start warms up models).
-  await acpBlock.getByRole('button', { name: 'New session', exact: true }).first().click();
+  const harnessActions = acpBlock.locator('div')
+    .filter({ has: page.getByRole('switch', { name: 'Google Antigravity', exact: true }) })
+    .filter({ has: page.getByRole('button', { name: 'More actions', exact: true }) }).last();
+  await harnessActions.getByRole('button', { name: 'More actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'New session', exact: true }).click();
   const launchDialog = page.locator('[data-acp-launch-dialog]');
   await launchDialog.locator('[role="radio"][aria-checked="true"]').first().waitFor();
   await launchDialog.locator('[data-acp-launch-prompt]').waitFor();

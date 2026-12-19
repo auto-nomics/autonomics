@@ -31,6 +31,8 @@ import type {
   UpdateUsagePreferencesRequest,
   UsageProviderId,
   AcpPromptAttachment,
+  AcpPromptReceipt,
+  AcpSelectionPrompt,
 } from "./acp-types";
 
 export type AcpStreamingBuffer = {
@@ -211,7 +213,8 @@ export function submitAcpPrompt(
   sessionId: string,
   text: string,
   attachments: AcpPromptAttachment[] = [],
-): Promise<void> {
+  selection?: AcpSelectionPrompt,
+): Promise<AcpPromptReceipt> {
   const localId = `acp-pending-${nextPendingPromptSeq++}`;
   setSessionPendingPrompts(sessionId, (current) => [
     ...current,
@@ -223,7 +226,7 @@ export function submitAcpPrompt(
     .catch(() => {})
     .then(async () => {
       try {
-        const res = await sendAcpPrompt(sessionId, text, attachments);
+        const res = await sendAcpPrompt(sessionId, text, attachments, selection);
         const turnId = res?.turn_id;
         const queued = Boolean(res?.queued);
         setSessionPendingPrompts(sessionId, (current) => {
@@ -244,6 +247,7 @@ export function submitAcpPrompt(
             item.localId === localId ? { ...item, status: "queued", turnId } : item,
           );
         });
+        return res;
       } catch (cause) {
         setSessionPendingPrompts(sessionId, (current) =>
           current.filter((item) => item.localId !== localId),
@@ -646,8 +650,10 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
     }
     case "session_event": {
       const existing = state.details[event.session_id];
+      const buf = state.streaming[event.session_id];
+      const sameTurn = buf && (!event.event.turn_id || event.event.turn_id === buf.turnId);
       if (!existing) {
-        if (event.event.kind === "turn_end" || event.event.kind === "error") {
+        if (sameTurn && (event.event.kind === "turn_end" || event.event.kind === "error")) {
           const nextStreaming = withoutStreaming(state.streaming, event.session_id);
           if (nextStreaming !== state.streaming) emit({ streaming: nextStreaming });
         }
@@ -671,10 +677,9 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
         }
       }
       let nextStreaming = state.streaming;
-      const buf = state.streaming[event.session_id];
-      if (buf && (event.event.kind === "turn_end" || event.event.kind === "error")) {
+      if (!already && sameTurn && (event.event.kind === "turn_end" || event.event.kind === "error")) {
         nextStreaming = withoutStreaming(state.streaming, event.session_id);
-      } else if (buf && (event.event.kind === "assistant_message" || event.event.kind === "thought")) {
+      } else if (!already && sameTurn && (event.event.kind === "assistant_message" || event.event.kind === "thought")) {
         const nextText = event.event.kind === "assistant_message" ? "" : buf.text;
         const nextThought = event.event.kind === "thought" ? "" : buf.thought;
         nextStreaming = !nextText && !nextThought
@@ -901,7 +906,8 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
       return;
     }
     case "turn_finished": {
-      const { [event.session_id]: _cleared, ...restStreaming } = state.streaming;
+      const streaming = state.streaming[event.session_id]?.turnId === event.turn_id
+        ? withoutStreaming(state.streaming, event.session_id) : state.streaming;
       let nextPendingPrompts = state.pendingPrompts;
       const currentPending = state.pendingPrompts[event.session_id];
       if (currentPending?.some((item) => item.turnId === event.turn_id)) {
@@ -910,7 +916,7 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
         if (remaining.length > 0) nextPendingPrompts[event.session_id] = remaining;
         else delete nextPendingPrompts[event.session_id];
       }
-      emit({ streaming: restStreaming, pendingPrompts: nextPendingPrompts });
+      emit({ streaming, pendingPrompts: nextPendingPrompts });
       return;
     }
     case "queue_updated": {
@@ -968,6 +974,7 @@ function extractSummary(detail: SessionDetail): SessionSummary {
     read_only_dirs: detail.read_only_dirs,
     external_session_id: detail.external_session_id,
     permission_mode: detail.permission_mode,
+    selection_only: detail.selection_only,
     attach_mcp: detail.attach_mcp,
     mcp_access: detail.mcp_access ?? "read_only",
     mcp_attached: detail.mcp_attached,

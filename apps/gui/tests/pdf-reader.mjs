@@ -29,7 +29,7 @@ function fixture(rotation) {
 }
 
 const origin = 'http://127.0.0.1:1421';
-const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1421', '--strictPort'], { stdio: ['ignore', 'pipe', 'pipe'] });
+const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1421', '--strictPort', '--bypass-lock'], { stdio: ['ignore', 'pipe', 'pipe'] });
 let output = '';
 server.stdout.on('data', chunk => { output += chunk; });
 server.stderr.on('data', chunk => { output += chunk; });
@@ -188,6 +188,10 @@ try {
     if (url.endsWith('/state')) return route.fulfill({ json: {
       last_seq: 0, agents: [], contexts: {}, display_settings: {},
     } });
+    if (url.endsWith('/acp/usage')) return route.fulfill({ json: {
+      providers: {}, credentials: {}, refreshing: false,
+      preferences: { pinned_providers: [], enabled_providers: [], status_bar_windows: {}, status_bar_mode: 'selected' },
+    } });
     if (url.endsWith('/fulltext/raw')) return route.fulfill({ contentType: 'application/pdf', body: fixture(0) });
     return route.fulfill({ json: { annotations: [], articles: [], collections: [], total: 0 } });
   });
@@ -215,11 +219,14 @@ try {
     }
   }
   await workbenchPage.setViewportSize({ width: 1280, height: 900 });
-  const sidebar = workbenchPage.locator('[data-view-host="bibliography"] .reader-sidebar-shell');
+  const firstReader = workbenchPage.locator('[data-reader-host="mobile-regression"]');
+  const sidebar = firstReader.locator('.reader-sidebar-shell');
+  if (await firstReader.locator('.zotero-pdf-reader').evaluate(reader => reader.classList.contains('sidebar-closed'))) {
+    await firstReader.locator('[data-action="sidebar"]').evaluate(button => button.click());
+  }
   await sidebar.waitFor({ state: 'visible' });
-  assert.equal(await workbenchPage.locator('[data-reader-host] .reader-sidebar-shell').count(), 0);
-  assert.equal(await workbenchPage.locator('[data-reader-host] .reader-status').isVisible(), false);
-  await sidebar.locator('.reader-rail-button[data-pane="search"]').click();
+  assert.equal(await firstReader.locator('.reader-status').isVisible(), false);
+  await sidebar.locator('.reader-rail-button[data-pane="search"]').evaluate(button => button.click());
   assert.equal(await sidebar.locator('[data-pane="search"].reader-sidebar-pane').isVisible(), true);
   const readerId = await workbenchPage.evaluate(async () => {
     const store = await import('/src/app/workbench/workbench-store.ts');
@@ -228,7 +235,10 @@ try {
     store.openEditor({ kind: 'reader', params: { articleId: 'second-reader', title: 'Second reader' }, activate: true });
     return id;
   });
-  await workbenchPage.locator('[data-reader-host="second-reader"] .reader-text-layer span').waitFor();
+  const secondReader = workbenchPage.locator('[data-reader-host="second-reader"]');
+  await secondReader.locator('.reader-text-layer span').waitFor();
+  assert.equal(await secondReader.locator('.reader-sidebar-shell').count(), 1);
+  assert.equal(await sidebar.isVisible(), false);
   assert.equal(await sidebar.count(), 1);
   await workbenchPage.evaluate(async id => {
     const store = await import('/src/app/workbench/workbench-store.ts');

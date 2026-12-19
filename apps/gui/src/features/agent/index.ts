@@ -19,7 +19,7 @@ export {
   type DisplaySettings,
 } from "./agent";
 export { AgentWorkspace, type AgentWorkspaceMode } from "./agent-workspace";
-export { AgentTranscript } from "./agent-transcript";
+export { AgentTranscript, AssistantMarkdown } from "./agent-transcript";
 export type { AgentFileLink } from "./agent-link-card";
 export { ToolPayloadView } from "./agent-json";
 export { QueuedMessages } from "./queued-messages";

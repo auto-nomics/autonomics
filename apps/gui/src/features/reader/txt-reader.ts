@@ -1,3 +1,4 @@
+import { readerSelectionAnchor } from "./reader-selection-anchor";
 import { annotationPath, readerLocationId, beginReaderSession, isReaderSession, registerReaderSession, releaseReaderSession, findTextRanges, trapReaderFocus, restoreReaderFocus, type ReaderSearchTarget, type ReaderWorkspaceOptions } from "./reader-target";
 import { i18next } from "./i18n";
 import { fetchBibFulltextRaw, gatewayRequest } from "@/gateway";
@@ -118,6 +119,7 @@ export async function openTxtReader(options: {
   /** Legacy single-window mode: close every live reader before opening. */
   supersede?: boolean;
   host?: HTMLElement;
+  onSelectionAssist?: ReaderWorkspaceOptions["onSelectionAssist"];
   onReference?: ReaderWorkspaceOptions["onReference"];
   onClosed?: () => void;
 }): Promise<TxtReaderHandle> {
@@ -172,6 +174,7 @@ class ZoteroStyleTxtReader {
   private searchPane: HTMLElement;
   private searchInput: HTMLInputElement;
   private selectionPopup: HTMLDivElement;
+  private assistantAction: ReturnType<NonNullable<ReaderWorkspaceOptions["onSelectionAssist"]>> | undefined;
   // Touch selection never fires mouseup; selectionchange drives the popup
   // for non-mouse pointers instead.
   private lastPointerType = "mouse";
@@ -195,6 +198,7 @@ class ZoteroStyleTxtReader {
     this.appearance = this.readAppearance();
     this.root = document.createElement("div");
     this.root.className = "zotero-pdf-reader";
+    if (workspace.onSelectionAssist) this.root.dataset.selectionAssistantNative = "";
     this.root.setAttribute("role",this.workspace.host ? "region" : "dialog");if (!this.workspace.host) this.root.setAttribute("aria-modal","true");this.root.setAttribute("aria-label",title);this.root.tabIndex=-1;
     this.root.addEventListener("keydown",event=>{ if (!this.workspace.host) trapReaderFocus(event,this.root); });
     this.root.dataset.readerKind = "txt";
@@ -294,6 +298,7 @@ class ZoteroStyleTxtReader {
         <button type="button" data-color="red">${i18next.t("reader:selection.red")}</button>
         <button type="button" data-action="add-note">${i18next.t("reader:selection.note")}</button>
         <button type="button" data-action="copy-selection">${i18next.t("reader:selection.copy")}</button>
+          ${this.workspace.onSelectionAssist ? `<button type="button" class="reader-popup-action px-1.5" data-action="ask-selection" data-selection-assistant-trigger>${escapeHtml(i18next.t("context:assistant.ask"))}</button>` : ""}
           ${this.workspace.onReference ? `<button type="button" data-action="add-selection-context">${i18next.t("reader:context.add")}</button>` : ""}
       </div>
       <div class="reader-appearance-popup" role="dialog" aria-label="${i18next.t("reader:reading.textAppearanceAria")}" hidden></div>
@@ -585,6 +590,14 @@ class ZoteroStyleTxtReader {
     };
     action("add-context", addReference);
     action("add-selection-context", addReference);
+    this.selectionPopup.querySelector('[data-action="ask-selection"]')?.addEventListener("mousedown", event => event.preventDefault());
+    action("ask-selection", () => {
+      const action = this.assistantAction;
+      if (action) {
+        this.hideSelectionPopup();
+        action.open();
+      }
+    });
 
     action("tool-clear", () => {
       window.getSelection()?.removeAllRanges();
@@ -765,9 +778,17 @@ class ZoteroStyleTxtReader {
     this.selectionPopup.style.left = `${Math.max(8, Math.min(this.anchor.x, window.innerWidth - 280))}px`;
     this.selectionPopup.style.top = `${Math.max(8, Math.min(this.anchor.y, window.innerHeight - 60))}px`;
     this.selectionPopup.hidden = false;
+    if (this.workspace.onSelectionAssist) {
+      this.assistantAction?.clear();
+      this.assistantAction = this.workspace.onSelectionAssist(this.root, readerSelectionAnchor(this.root, range), {
+        text: this.anchor.text, start: this.anchor.start, end: this.anchor.end,
+      });
+    }
   }
 
   private hideSelectionPopup() {
+    this.assistantAction?.clear();
+    this.assistantAction = undefined;
     this.selectionPopup.hidden = true;
     this.anchor = null;
   }
@@ -1216,6 +1237,7 @@ class ZoteroStyleTxtReader {
   }
 
   destroy() {
+    this.assistantAction?.clear();
     if (this.destroyed) return;
     this.saveReadingLocation();
     this.destroyed = true;

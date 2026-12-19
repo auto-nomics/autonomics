@@ -12,7 +12,10 @@
 import i18n from "@/i18n";
 import { wikiTitleHref } from "@/lib/wiki-reference";
 import { toast } from "sonner";
-import { renderedTextOffset, useContextBasket } from "@/features/context";
+import {
+  clearSelectionAssistant, openSelectionAssistant, publishSelectionAssistant, renderedTextOffset,
+  selectionRangeAnchor, useContextBasket, type ContextResource, type SelectionAssistantSource,
+} from "@/features/context";
 import type { WikiEntry } from "./wiki-types";
 
 /** Longer passages are cut; the source pointer lets the agent read the rest. */
@@ -61,7 +64,7 @@ export function selectionText(fragment: Node): string {
   return out.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
-type Passage = { text: string; rect: DOMRect; renderedStart: number; renderedEnd: number; cellId?: string };
+type Passage = { text: string; rect: DOMRect; range: Range; renderedStart: number; renderedEnd: number; cellId?: string };
 
 function readSelection(container: HTMLElement): Passage | null {
   const selection = window.getSelection();
@@ -77,7 +80,7 @@ function readSelection(container: HTMLElement): Passage | null {
   const rect = range.getBoundingClientRect();
   if (!rect.width && !rect.height) return null;
   return {
-    text, rect,
+    text, rect, range: range.cloneRange(),
     renderedStart: renderedTextOffset(container, range.startContainer, range.startOffset),
     renderedEnd: renderedTextOffset(container, range.endContainer, range.endOffset),
     cellId: container.closest<HTMLElement>("[data-cell-id]")?.dataset.cellId,
@@ -89,8 +92,8 @@ export function attachSelectionSend(
   entry: Pick<WikiEntry, "id" | "title" | "mtime">,
   basket: ReturnType<typeof useContextBasket>,
 ): () => void {
-  // The action is a single button outside the selectable body, so clicking it
-  // does not disturb the selection it refers to.
+  // Keep the actions outside the selectable body so they can use its snapshot.
+  container.dataset.selectionAssistantNative = "";
   const popup = document.createElement("div");
   popup.className = "wiki-selection-send";
   popup.setAttribute("role", "toolbar");
@@ -101,22 +104,38 @@ export function attachSelectionSend(
   button.className = "wiki-selection-send-action";
   button.textContent = i18n.t("context:tray.add");
   button.title = button.textContent;
-  popup.append(button);
+  const ask = document.createElement("button");
+  ask.type = "button";
+  ask.className = "wiki-selection-send-action";
+  ask.dataset.selectionAssistantTrigger = "";
+  ask.textContent = i18n.t("context:assistant.ask");
+  ask.addEventListener("mousedown", event => event.preventDefault());
+  popup.append(button, ask);
   document.body.append(popup);
 
   let passage: Passage | null = null;
+  let assistant: SelectionAssistantSource | null = null;
   let pointerDown = false;
   let frame = 0;
 
   const hide = () => {
     cancelAnimationFrame(frame);
     passage = null;
+    assistant = null;
+    clearSelectionAssistant(container);
     popup.hidden = true;
   };
   const show = () => {
     const next = readSelection(container);
     if (!next) { hide(); return; }
     passage = next;
+    assistant = {
+      owner: container,
+      hasToolbar: true,
+      resource: toResource(next, next.text),
+      anchor: () => selectionRangeAnchor(next.range),
+    };
+    publishSelectionAssistant(assistant);
     // Measure before placing: the button's width decides the clamping.
     popup.hidden = false;
     const { left, bottom, right } = next.rect;
@@ -138,6 +157,16 @@ export function attachSelectionSend(
     frame = requestAnimationFrame(show);
   };
 
+  const toResource = (passage: Passage, text: string): ContextResource => ({
+    kind: "knowledge",
+    id: JSON.stringify([entry.id, passage.cellId, passage.renderedStart, passage.renderedEnd, text]),
+    title: `${entry.title} · ${text.replace(/\s+/g, " ").slice(0, 14)}${text.length > 14 ? "…" : ""}`,
+    scope: "知识词条中被选中的片段（非全文）",
+    source: wikiTitleHref(entry.title),
+    location: { uri: `wiki:${entry.id}`, entryId: entry.id, cellId: passage.cellId, renderedStart: passage.renderedStart, renderedEnd: passage.renderedEnd },
+    revision: entry.mtime ? String(entry.mtime) : undefined,
+    content: text,
+  });
   const send = () => {
     if (!passage) return;
     if (!basket?.available) {
@@ -145,25 +174,19 @@ export function attachSelectionSend(
       return;
     }
     const text = passage.text.length > MAX_CHARS ? `${passage.text.slice(0, MAX_CHARS)}…` : passage.text;
-    basket.add({
-      kind: "knowledge",
-      // Same entry + same passage = same resource: re-adding refreshes it
-      // instead of stacking a duplicate in the basket.
-      id: JSON.stringify([entry.id, passage.cellId, passage.renderedStart, passage.renderedEnd, text]),
-      // The chip shows the opening words, so two passages of one entry
-      // stay distinguishable in the basket strip.
-      title: `${entry.title} · ${text.replace(/\s+/g, " ").slice(0, 14)}${text.length > 14 ? "…" : ""}`,
-      scope: "知识词条中被选中的片段（非全文）",
-      source: wikiTitleHref(entry.title),
-      location: { uri: `wiki:${entry.id}`, entryId: entry.id, cellId: passage.cellId, renderedStart: passage.renderedStart, renderedEnd: passage.renderedEnd },
-      revision: entry.mtime ? String(entry.mtime) : undefined,
-      content: text,
-    });
+    basket.add(toResource(passage, text));
     toast.success(i18n.t("context:tray.collected"));
     window.getSelection()?.removeAllRanges();
     hide();
   };
   button.addEventListener("click", send);
+  ask.addEventListener("click", () => {
+    const source = assistant;
+    if (source) {
+      hide();
+      openSelectionAssistant(source);
+    }
+  });
 
   const onPointerDown = (event: PointerEvent) => {
     if (event.button !== 0) return;
@@ -173,6 +196,7 @@ export function attachSelectionSend(
   const onPointerUp = (event: PointerEvent) => {
     if (event.button !== 0) return;
     pointerDown = false;
+    if (event.target instanceof Element && event.target.closest("[data-selection-assistant], .wiki-selection-send")) return;
     refresh();
   };
   const onScroll = (event: Event) => {
@@ -191,6 +215,8 @@ export function attachSelectionSend(
   window.addEventListener("resize", hide);
   window.addEventListener("scroll", onScroll, true);
   return () => {
+    delete container.dataset.selectionAssistantNative;
+    clearSelectionAssistant(container);
     cancelAnimationFrame(frame);
     container.removeEventListener("pointerdown", onPointerDown);
     document.removeEventListener("pointerup", onPointerUp);

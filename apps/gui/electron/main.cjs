@@ -1,4 +1,4 @@
-const { app, BrowserWindow, WebContentsView, dialog, ipcMain, session, shell } = require("electron");
+const { app, BrowserWindow, Menu, WebContentsView, dialog, ipcMain, session, shell } = require("electron");
 const path = require("node:path");
 const os = require("node:os");
 const net = require("node:net");
@@ -6,6 +6,7 @@ const fs = require("node:fs/promises");
 const { existsSync, readFileSync } = require("node:fs");
 const { spawn } = require("node:child_process");
 const { startAgentBrowser } = require("./agent-browser.cjs");
+const { captureBrowserSelection } = require("./browser-selection.cjs");
 
 const stateDir = process.env.AUTONOMICS_STATE_DIR || path.join(os.homedir(), ".autonomics");
 function publishedAddress() {
@@ -220,6 +221,28 @@ app.whenReady().then(async () => {
     if (!mainFrame || code === -3) return;
     error = description;
     publish();
+  });
+
+  async function selectedText(frame, point) {
+    if (!view.getVisible() || !frame || !allowedPage(page.getURL()) || !allowedPage(frame.url)) return null;
+    return captureBrowserSelection(page, frame, point).catch(() => null);
+  }
+
+  page.on("context-menu", (_event, params) => {
+    if (!params.selectionText.trim() || params.isEditable) return;
+    const label = app.getLocale().startsWith("zh") ? "询问网页选区" : "Ask about page selection";
+    Menu.buildFromTemplate([
+      { role: "copy" },
+      { label, click: async () => {
+        const selection = await selectedText(params.frame ?? page.mainFrame, { x: params.x, y: params.y, height: 1 });
+        if (selection && !shell.isDestroyed()) shell.send("browser:selection-opened", selection);
+      } },
+    ]).popup({ window });
+  });
+
+  ipcMain.handle("browser:selection", (event) => {
+    if (!fromWorkbench(event)) throw new Error("Unknown browser selection sender");
+    return selectedText(page.focusedFrame ?? page.mainFrame);
   });
 
   ipcMain.on("browser:bounds", (event, bounds) => {

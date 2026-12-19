@@ -63,7 +63,7 @@ function pinCenter(mark: Mark, unit: number, size: ImageSize) {
   };
 }
 
-export function drawMarks(ctx: CanvasRenderingContext2D, marks: Mark[], size: ImageSize) {
+export function drawMarks(ctx: CanvasRenderingContext2D, marks: Mark[], size: ImageSize, selected?: Mark) {
   const unit = markUnit(size);
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
@@ -100,6 +100,25 @@ export function drawMarks(ctx: CanvasRenderingContext2D, marks: Mark[], size: Im
         ctx.shadowBlur = unit * 0.75;
       }
       ctx.stroke(trace(mark, unit));
+    }
+    if (mark === selected) {
+      ctx.globalAlpha = 1;
+      ctx.shadowColor = "#000";
+      ctx.shadowBlur = unit;
+      ctx.strokeStyle = "#fff";
+      ctx.lineWidth = unit * 0.7;
+      ctx.setLineDash([unit * 1.5, unit]);
+      if (mark.kind === "note") {
+        const center = pinCenter(mark, unit, size);
+        ctx.beginPath();
+        ctx.arc(center.x, center.y, 4 * unit, 0, 2 * Math.PI);
+        ctx.stroke();
+      } else if (mark.kind === "text") {
+        const box = labelBounds(ctx, mark, unit, size);
+        ctx.strokeRect(box.x, box.y, box.width, box.height);
+      } else {
+        ctx.stroke(trace(mark, unit));
+      }
     }
     ctx.restore();
   }

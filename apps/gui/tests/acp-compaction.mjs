@@ -106,6 +106,7 @@ const mock = http.createServer((req, res) => {
     req.on('close', () => sseClients.delete(res));
     return;
   }
+  if (path === '/api/v1/acp/workspaces') return json([]);
   if (path === '/api/v1/acp/presets') return json([]);
   if (path === '/api/v1/acp/harnesses') {
     return json([
@@ -130,6 +131,9 @@ const mock = http.createServer((req, res) => {
   if (path === '/api/v1/acp/sessions') {
     const { events: _e, config_options: _c, available_commands: _a, plan: _p, pending_permissions: _pp, queued_prompts: _q, stderr: _s, ...summary } = session;
     return json([summary]);
+  }
+  if (path === `/api/v1/acp/sessions/${session.id}/mcp`) {
+    return json({ servers: [], running: true, restart_recommended: false });
   }
   if (path === `/api/v1/acp/sessions/${session.id}` && req.method === 'GET') {
     return json(session);

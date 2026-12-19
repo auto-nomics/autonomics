@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { ExternalLink, FilePlus2, FileText } from "lucide-react";
-import mermaid from "mermaid";
 import { Badge } from "@/components/ui/badge";
 import { HoverCard, HoverCardContent } from "@/components/ui/hover-card";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
@@ -39,6 +38,7 @@ async function renderMermaidSvg(source: string, dark: boolean): Promise<string> 
   const cached = mermaidPreviewCache.get(key);
   if (cached) return cached;
 
+  const { default: mermaid } = await import("mermaid");
   if (mermaidPreviewTheme !== theme) {
     mermaid.initialize({
       startOnLoad: false,

@@ -121,7 +121,14 @@ try {
     if (path === '/acp/harnesses' && method === 'GET') return route.fulfill({ json: [harness] });
     if (path === '/acp/sessions' && method === 'GET') return route.fulfill({ json: [summary, looseSummary] });
     if (path === '/acp/workspaces') return route.fulfill({ json: [workspace] });
-    if (path === '/acp/workspaces/ws-1/files') return route.fulfill({ json: [] });
+    if (path === '/acp/workspaces/ws-1/files') {
+      const entries = {
+        '': [{ path: 'notes', is_dir: true }, { path: 'work', is_dir: true }, { path: 'clean.txt', is_dir: false }],
+        notes: [{ path: 'notes/new.txt', is_dir: false }],
+        work: [{ path: 'work/analysis.py', is_dir: false }],
+      };
+      return route.fulfill({ json: entries[url.searchParams.get('path') ?? ''] ?? [] });
+    }
     if (path === '/acp/workspaces/ws-1/outputs') return route.fulfill({ json: { entries: [], truncated: false } });
     if (path === '/acp/workspaces/ws-1/git') {
       return route.fulfill({
@@ -265,6 +272,22 @@ try {
   const filesBounds = await filesPanel.boundingBox();
   const scrollBounds = await fileScroll.boundingBox();
   assert.ok(scrollBounds.height > filesBounds.height / 2, 'file list fills the available space');
+  const fileManager = filesPanel.getByTestId('file-manager');
+  assert.equal(await fileManager.evaluate((el) => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)');
+  assert.equal(await fileManager.getByText(/^(Size|Modified)$/).count(), 0);
+  const cleanFile = fileManager.locator('[data-file-row="clean.txt"]');
+  await cleanFile.waitFor();
+  assert.equal(await cleanFile.locator('[data-file-decoration]').count(), 0);
+
+  await fileManager.locator('[data-file-row="work"]').dblclick();
+  const modified = fileManager.locator('[data-file-row="work/analysis.py"] [data-file-decoration="M"]');
+  await modified.waitFor();
+  assert.equal(await modified.getAttribute('aria-label'), 'modified');
+  await fileManager.locator('[data-file-row="work/analysis.py"] [data-slot="file-type"][data-type="py"]').waitFor();
+  await fileManager.locator('[data-file-row="notes"]').dblclick();
+  await fileManager.locator('[data-file-row="notes/new.txt"] [data-file-decoration="U"]').waitFor();
+  await fileManager.locator('[data-file-row="notes/new.txt"] [data-slot="file-type"][data-type="txt"]').waitFor();
+
 
   await settingsTab.click();
   await settingsSidebar.getByText('Run differential expression script').waitFor();

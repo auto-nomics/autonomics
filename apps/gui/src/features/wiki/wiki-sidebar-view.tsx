@@ -140,7 +140,7 @@ export function WikiSidebarView({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex h-9 shrink-0 items-center gap-0.5 border-b px-2">
+      <div className="tab-header flex items-center gap-0.5 border-b px-2">
         <Button size="icon-xs" variant={!graphActive && mode === "browse" ? "secondary" : "ghost"} aria-label={t("sidebar.browse")} title={t("sidebar.browse")} onClick={() => { closeGraph(); setMode("browse"); }}><Folder /></Button>
         <Button size="icon-xs" variant={!graphActive && mode === "search" ? "secondary" : "ghost"} aria-label={t("sidebar.searchEntries")} title={t("sidebar.searchEntries")} onClick={() => { closeGraph(); setMode("search"); requestAnimationFrame(() => inputRef.current?.focus()); }}><Search /></Button>
         <Button size="icon-xs" variant={graphActive ? "secondary" : "ghost"} aria-label={t("sidebar.graph")} title={t("sidebar.graph")} onClick={openGraph}><Network /></Button>

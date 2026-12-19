@@ -7,14 +7,14 @@ use axum::{
 };
 
 const GUI_INDEX: &str = include_str!("../../gui-dist/index.html");
-const GUI_JAVASCRIPT: &str = include_str!("../../gui-dist/assets/gui.js");
-const GUI_WORKER: &str = include_str!("../../gui-dist/assets/gui.mjs");
-const GUI_STYLESHEET: &str = include_str!("../../gui-dist/assets/gui.css");
 const GUI_MANIFEST: &str = include_str!("../../gui-dist/manifest.webmanifest");
 const GUI_ICON_512: &[u8] = include_bytes!("../../gui-dist/icons/icon-512.png");
 const GUI_APPLE_TOUCH_ICON: &[u8] = include_bytes!("../../gui-dist/icons/apple-touch-icon.png");
 
 // Generated next to the copied bundle by `npm run build:gateway`.
+#[path = "../../gui-dist/gui-assets.rs"]
+mod assets;
+
 #[path = "../../gui-dist/gui-fonts.rs"]
 mod fonts;
 
@@ -27,9 +27,7 @@ mod fonts;
 pub fn router() -> Router {
     Router::new()
         .route("/", get(gui_index))
-        .route("/assets/gui.js", get(gui_javascript))
-        .route("/assets/gui.mjs", get(gui_worker))
-        .route("/assets/gui.css", get(gui_stylesheet))
+        .route("/assets/{*path}", get(gui_asset))
         .route("/manifest.webmanifest", get(gui_manifest))
         .route("/icons/icon-512.png", get(gui_icon_512))
         .route("/icons/apple-touch-icon.png", get(gui_apple_touch_icon))
@@ -40,34 +38,20 @@ async fn gui_index() -> Html<&'static str> {
     Html(GUI_INDEX)
 }
 
-async fn gui_javascript() -> impl IntoResponse {
+async fn gui_asset(Path(path): Path<String>) -> axum::response::Response {
+    let Ok(index) = assets::ASSETS.binary_search_by_key(&path.as_str(), |(name, _, _)| *name)
+    else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let (_, mime, bytes) = assets::ASSETS[index];
     (
         [
-            (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
+            (header::CONTENT_TYPE, mime),
             (header::CACHE_CONTROL, "no-cache"),
         ],
-        GUI_JAVASCRIPT,
+        bytes,
     )
-}
-
-async fn gui_worker() -> impl IntoResponse {
-    (
-        [
-            (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
-            (header::CACHE_CONTROL, "no-cache"),
-        ],
-        GUI_WORKER,
-    )
-}
-
-async fn gui_stylesheet() -> impl IntoResponse {
-    (
-        [
-            (header::CONTENT_TYPE, "text/css; charset=utf-8"),
-            (header::CACHE_CONTROL, "no-cache"),
-        ],
-        GUI_STYLESHEET,
-    )
+        .into_response()
 }
 
 async fn gui_manifest() -> impl IntoResponse {
@@ -148,9 +132,6 @@ mod tests {
     async fn serves_embedded_assets() {
         let app = router();
         for uri in [
-            "/assets/gui.js",
-            "/assets/gui.mjs",
-            "/assets/gui.css",
             "/manifest.webmanifest",
             "/icons/icon-512.png",
             "/icons/apple-touch-icon.png",
@@ -161,6 +142,43 @@ mod tests {
                 .await
                 .unwrap();
             assert!(response.status().is_success(), "{uri}");
+        }
+    }
+
+    #[tokio::test]
+    async fn serves_only_embedded_build_assets() {
+        let app = router();
+        assert!(assets::ASSETS.iter().any(|(name, _, _)| {
+            GUI_INDEX.contains(&format!("/assets/{name}")) && name.ends_with(".js")
+        }));
+        assert!(assets::ASSETS.iter().any(|(name, _, _)| {
+            !GUI_INDEX.contains(&format!("/assets/{name}")) && name.ends_with(".js")
+        }));
+        for &(name, mime, bytes) in assets::ASSETS {
+            let uri = format!("/assets/{name}");
+            let response = app
+                .clone()
+                .oneshot(Request::builder().uri(&uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{uri}");
+            assert_eq!(response.headers()[header::CONTENT_TYPE], mime, "{uri}");
+            assert_eq!(
+                axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap()
+                    .as_ref(),
+                bytes,
+                "{uri}"
+            );
+        }
+        for uri in ["/assets/missing.js", "/assets/../index.html"] {
+            let response = app
+                .clone()
+                .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{uri}");
         }
     }
 

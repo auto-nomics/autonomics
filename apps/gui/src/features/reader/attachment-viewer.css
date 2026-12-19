@@ -20,11 +20,13 @@
 
 .attachment-viewer-toolbar {
   display: flex;
-  flex-wrap: wrap;
+  flex: none;
   align-items: center;
   gap: 8px;
-  min-height: 34px;
-  padding: 4px 10px;
+  height: var(--tab-header-height);
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 0 10px;
   border-bottom: 1px solid var(--border);
   background: color-mix(in srgb, var(--muted) 40%, transparent);
 }
@@ -162,14 +164,14 @@
   font-size: 12px;
   line-height: 1.55;
   tab-size: 4;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 @media (max-width: 768px), (pointer: coarse) {
   .attachment-viewer-toolbar {
     gap: 6px;
-    padding: 6px 10px;
   }
   .attachment-viewer-toolbar button {
     min-height: 36px;

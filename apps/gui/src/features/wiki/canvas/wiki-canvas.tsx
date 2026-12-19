@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -27,7 +29,6 @@ import { AgentCell } from "../agent-cell";
 import { AcpCell } from "../acp-cell";
 import { QuizCellEditor, QuizView } from "../quiz-cell";
 import { DemoAttachment, DemoCellEditor } from "../demo-attachment";
-import { ExcalidrawCellEditor, ExcalidrawCellView } from "../excalidraw-cell";
 import { WikiMarkdownEditor } from "../markdown-editor";
 import {
   getCells,
@@ -95,6 +96,9 @@ import {
   type SnapGuide,
   type ViewportState,
 } from "./types";
+
+const ExcalidrawCellEditor = lazy(() => import("../excalidraw-cell").then(module => ({ default: module.ExcalidrawCellEditor })));
+const ExcalidrawCellView = lazy(() => import("../excalidraw-cell").then(module => ({ default: module.ExcalidrawCellView })));
 
 const VIEWPORT_STORAGE_PREFIX = "autonomics:wiki-canvas-vp:";
 const TILING_STORAGE_PREFIX = "autonomics:wiki-canvas-tiling:";
@@ -2723,32 +2727,36 @@ export function WikiCanvas({
     if (cell.kind === "excalidraw") {
       if (editingHere) {
         return (
-          <ExcalidrawCellEditor
-            key={cell.id}
-            entryId={entry.id}
-            attachmentId={owned?.attachment_id}
-            initialFilename={owned?.filename}
-            saving={saving}
-            onCancel={closeEdit}
-            onSave={async (result) => {
-              const attachmentId = result.attachment.attachment_id ?? result.attachment.id ?? "";
-              const ok = await updateCellBody(cell.id, {
-                entry_id: entry.id,
-                attachment_id: attachmentId,
-                filename: result.attachment.filename,
-              });
-              if (ok) closeEdit();
-              return ok;
-            }}
-          />
+          <Suspense>
+            <ExcalidrawCellEditor
+              key={cell.id}
+              entryId={entry.id}
+              attachmentId={owned?.attachment_id}
+              initialFilename={owned?.filename}
+              saving={saving}
+              onCancel={closeEdit}
+              onSave={async (result) => {
+                const attachmentId = result.attachment.attachment_id ?? result.attachment.id ?? "";
+                const ok = await updateCellBody(cell.id, {
+                  entry_id: entry.id,
+                  attachment_id: attachmentId,
+                  filename: result.attachment.filename,
+                });
+                if (ok) closeEdit();
+                return ok;
+              }}
+            />
+          </Suspense>
         );
       }
       return owned ? (
-        <ExcalidrawCellView
-          key={`${owned.entry_id}/${owned.attachment_id}`}
-          body={owned}
-          onEdit={() => startEditCell(cell.id)}
-        />
+        <Suspense>
+          <ExcalidrawCellView
+            key={`${owned.entry_id}/${owned.attachment_id}`}
+            body={owned}
+            onEdit={() => startEditCell(cell.id)}
+          />
+        </Suspense>
       ) : (
         <p className="m-0 text-sm text-muted-foreground" data-wiki-excalidraw-empty="">空绘图卡片，双击开始绘制</p>
       );
@@ -2762,6 +2770,8 @@ export function WikiCanvas({
           <WikiMarkdownEditor
             key={editSessionKeyRef.current}
             entryId={entry.id}
+            cellId={cell.id}
+            entryTitle={entry.title}
             initialContent={draft}
             getContent={() => draftRef.current}
             onChange={(text) => {

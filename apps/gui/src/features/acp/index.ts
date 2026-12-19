@@ -19,7 +19,8 @@ export { AcpSettingsSidebar } from "./acp-settings-sidebar";
 export { acpAgentStatus } from "./acp-transcript";
 export { AcpUsageSettings } from "./acp-usage-settings";
 export { AcpUsageStatusSegment } from "./acp-usage-status-segment";
-export { createAcpSession } from "./acp-api";
+export { cancelAcpSelectionTurn, createAcpSelectionSession, createAcpSession } from "./acp-api";
+export { AcpPermissionGate } from "./acp-permission-gate";
 export { AcpWorkspacePanel } from "./acp-workspace-panel";
 export {
   ensureAcpWorkspacesLoaded,
@@ -39,12 +40,14 @@ export {
   openAcpWorkspaceTab,
   recordAcpSessionError,
   refreshAcpOverview,
+  submitAcpPrompt,
   registerAcpOpeners,
   useAcpPendingPermissionCount,
   useAcpState,
 } from "./acp-store";
 export type {
   AcpGatewayEvent,
+  AcpPromptAttachment,
   HarnessConfig,
   HarnessInput,
   HarnessPreset,
@@ -53,6 +56,7 @@ export type {
   SessionDetail,
   SessionStatus,
   SessionSummary,
+  SelectionIntent,
 } from "./acp-types";
 
 export { acpFileLocation } from "./acp-file-context";

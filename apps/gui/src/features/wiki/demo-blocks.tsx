@@ -1,7 +1,7 @@
-import { useLayoutEffect, useState, type RefObject } from "react";
+import { lazy, Suspense, useLayoutEffect, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { WikiDemoBlock } from "./demo-attachment";
-import { WikiExcalidrawBlock } from "./excalidraw-cell";
+const WikiExcalidrawBlock = lazy(() => import("./excalidraw-cell").then(module => ({ default: module.WikiExcalidrawBlock })));
 
 const codeSelector = 'pre > code[class~="language-wiki-demo" i], pre > code[class~="language-wiki-excalidraw" i]';
 
@@ -68,5 +68,5 @@ export function WikiVisualBlocks({ root }: {
   }, [root]);
 
   return blocks.map(({ host, source, drawing, key }) => createPortal(
-    drawing ? <WikiExcalidrawBlock source={source} /> : <WikiDemoBlock source={source} />, host, key));
+    drawing ? <Suspense><WikiExcalidrawBlock source={source} /></Suspense> : <WikiDemoBlock source={source} />, host, key));
 }

@@ -465,8 +465,8 @@ export function AcpSessionBody({
         );
       }}
       showEffort={Boolean(effort)}
-      permission={{ value: detail.permission_mode, label: t(`permissions.${detail.permission_mode}`) }}
-      permissionOptions={PERMISSION_MODES.map((mode) => ({
+      permission={detail.selection_only ? undefined : { value: detail.permission_mode, label: t(`permissions.${detail.permission_mode}`) }}
+      permissionOptions={detail.selection_only ? [] : PERMISSION_MODES.map((mode) => ({
         value: mode,
         label: t(`permissions.${mode}`),
         description: t(PERMISSION_DESCRIPTION_KEYS[mode]),
@@ -480,7 +480,7 @@ export function AcpSessionBody({
           reportAcpSessionError(id, cause);
         }
       }}
-      showCompact={detail.available_commands.some((command) => command.name === "compact")}
+      showCompact={!detail.selection_only && detail.available_commands.some((command) => command.name === "compact")}
       // Pasted images go out as native ACP image blocks (saved to a file and
       // referenced by path when the harness lacks `promptCapabilities.image`).
       contextControl={binding.control}
@@ -512,7 +512,7 @@ export function AcpSessionBody({
       data-context-drop={basket?.scope ?? undefined}
     >
       {/* Same thin status row as `AgentWorkspace`. */}
-      <div className="flex min-h-9 md:h-8 shrink-0 items-center gap-1.5 md:gap-2 overflow-hidden border-b px-2 md:px-1.5 text-xs text-muted-foreground">
+      <div className="tab-header flex items-center gap-1.5 md:gap-2 overflow-hidden border-b px-2 md:px-1.5 text-xs text-muted-foreground">
         {headerStart}
         {detail.live && (
           <Button
@@ -537,6 +537,9 @@ export function AcpSessionBody({
           />
         )}
         <span className="min-w-0 truncate font-medium text-foreground">{detail.title}</span>
+        {detail.selection_only && <span className="shrink-0 rounded bg-primary/10 px-1.5 text-[10px] text-primary">
+          {t("context:assistant.restricted")}
+        </span>}
         <span className="shrink-0">·</span>
         <span
           className="inline-flex max-w-36 shrink-0 items-center gap-1.5 sm:max-w-none"
@@ -597,7 +600,7 @@ export function AcpSessionBody({
         streaming={transcript.streaming}
         status={status}
         onFork={handleForkResponse}
-        renderHandOff={renderHandOff}
+        renderHandOff={detail.selection_only ? undefined : renderHandOff}
         onOpenForkSource={handleOpenForkSource}
         resolveFileLink={describeFileLink}
         onFileLinkContextMenu={showFileLinkMenu}
@@ -678,7 +681,7 @@ export function AcpSessionView(props: {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         {props.headerStart && (
-          <div className="flex h-8 shrink-0 items-center gap-2 border-b px-1.5 text-xs text-muted-foreground">
+          <div className="tab-header flex items-center gap-2 border-b px-1.5 text-xs text-muted-foreground">
             {props.headerStart}
           </div>
         )}

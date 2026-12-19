@@ -89,14 +89,6 @@ export default defineConfig({
   },
   build: {
     target: "es2022",
-    assetsInlineLimit: (filePath) => /\.(woff2?|ttf)$/.test(filePath) ? true : undefined,
-    rolldownOptions: {
-      output: {
-        codeSplitting: false,
-        entryFileNames: "assets/gui.js",
-        chunkFileNames: "assets/gui.js",
-        assetFileNames: "assets/gui.[ext]",
-      },
-    },
+    manifest: true,
   },
 });

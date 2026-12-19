@@ -62,6 +62,7 @@ export type ChatItem = {
   sourceSeq?: number;
   /** ACP turn id backing this row. */
   turnId?: string;
+  selectionIntent?: "ask" | "rewrite";
   /** True when this assistant response is the finished last reply of its turn and can be forked. */
   forkable?: boolean;
   /** Present on the divider row where the chat switched from one harness to

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { gatewayRequest } from "@/gateway";
 import {
@@ -27,7 +27,6 @@ import type {
   ProviderRow,
   StateSnapshot,
 } from "@/types";
-import { MonacoSettingsForm } from "@/components/editor/monaco-settings-form";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -46,6 +45,7 @@ import { setLanguage } from "@/i18n";
 import { languages } from "@/i18n/languages";
 import { openPalette } from "@/app/workbench/command-registry";
 import { AcpHarnessesView, AcpMcpPanel, AcpSkillsPanel, AcpUsageSettings } from "@/features/acp";
+import { SelectionShortcutSettings } from "@/features/selection-assistant";
 import { ExternalResourcesPanel } from "./external-resources-panel";
 import { GeminiOAuthPanel } from "./gemini-oauth-panel";
 import { WikiPreferencesPanel } from "./wiki-preferences-panel";
@@ -168,6 +168,8 @@ function providerModels(catalog: Catalog, provider: string): ModelRow[] {
 function supportsRemoteCatalog(providerType: string) {
   return ["openai", "openrouter", "ollama"].includes(providerType);
 }
+
+const MonacoSettingsForm = lazy(() => import("@/components/editor/monaco-settings-form").then(module => ({ default: module.MonacoSettingsForm })));
 
 export function ConfigView({
   activeAgent,
@@ -518,6 +520,16 @@ export function ConfigView({
         description: t("config.commandPaletteHint"),
         keywords: "command palette shortcut ctrl+k quick open 命令面板 快捷键",
         targetId: "command-palette",
+      },
+      {
+        id: "general.selectionShortcuts",
+        tab: "general",
+        tabLabel: t("config.tabs.general"),
+        sectionLabel: t("config.workspaceSection"),
+        title: t("context:assistant.shortcuts"),
+        description: t("context:assistant.shortcutHint"),
+        keywords: "selection assistant shortcut ACP 选区 快捷键",
+        targetId: "selection-shortcuts",
       },
       {
         id: "appearance.theme",
@@ -1088,6 +1100,10 @@ export function ConfigView({
                   {t("config.openButton")}
                 </Button>
               </SettingsRow>
+              <SettingsRow id="selection-shortcuts" highlighted={highlightedId === "selection-shortcuts"}
+                title={t("context:assistant.shortcuts")} description={t("context:assistant.shortcutHint")}>
+                <SelectionShortcutSettings />
+              </SettingsRow>
             </SettingsCard>
           </SettingsSection>
         </>
@@ -1105,7 +1121,7 @@ export function ConfigView({
         <SettingsSection heading={t("monaco.settings")} description={t("monaco.description")}>
           <SettingsCard>
             <div data-setting-id="monaco-editor" className={cn("p-4 sm:p-5", highlightedId === "monaco-editor" && "bg-primary/8")}>
-              <MonacoSettingsForm />
+              <Suspense><MonacoSettingsForm /></Suspense>
             </div>
           </SettingsCard>
         </SettingsSection>

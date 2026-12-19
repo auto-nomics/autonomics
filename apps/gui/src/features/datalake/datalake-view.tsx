@@ -359,7 +359,7 @@ export function DatalakeView({
   const sidebar = (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* Sidebar Header */}
-      <div className="flex h-11 shrink-0 items-center gap-2 border-b px-3">
+      <div className="tab-header flex items-center gap-2 overflow-x-auto border-b px-3">
         <Database className="size-4 text-muted-foreground" />
         <span className="text-xs font-semibold tracking-tight">{t("title")}</span>
         <span className="flex-1" />
@@ -625,7 +625,7 @@ export function DatalakeView({
         sidebar={sidebar}
       >
         {/* Single-row top toolbar */}
-        <div className="flex h-11 shrink-0 items-center gap-2 border-b px-3">
+        <div className="tab-header flex items-center gap-2 overflow-x-auto border-b px-3">
           <Button
             size="icon-sm"
             variant="ghost"

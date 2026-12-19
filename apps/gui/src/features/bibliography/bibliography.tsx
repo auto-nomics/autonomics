@@ -1,6 +1,5 @@
-import { ManuscriptsWorkspace } from "./manuscripts";
 import { AddToContext, articleContext, useContextBasket } from "@/features/context";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -483,6 +482,8 @@ function AttachmentTypeIcons({ summary }: { summary: AttachmentSummary }) {
   );
 }
 
+const ManuscriptsWorkspace = lazy(() => import("./manuscripts").then(module => ({ default: module.ManuscriptsWorkspace })));
+
 export type BibliographyWorkspace = "library" | "discover" | "subscriptions" | "manuscripts";
 
 // Each bibliography workspace renders inside its own editor tab and
@@ -494,7 +495,7 @@ export function BibliographyView({ workspace = "library", active = true, focusAr
     setMounted(current => (current.has(workspace) ? current : new Set([...current, workspace])));
   }, [workspace]);
   return <div className="flex min-h-0 flex-1 flex-col">
-    {mounted.has("manuscripts") && <div hidden={workspace !== "manuscripts"} className={workspace === "manuscripts" ? "flex min-h-0 flex-1 flex-col" : "hidden"}><ManuscriptsWorkspace active={active && workspace === "manuscripts"} /></div>}
+    {mounted.has("manuscripts") && <div hidden={workspace !== "manuscripts"} className={workspace === "manuscripts" ? "flex min-h-0 flex-1 flex-col" : "hidden"}><Suspense><ManuscriptsWorkspace active={active && workspace === "manuscripts"} /></Suspense></div>}
     {mounted.has("library") && <div hidden={workspace !== "library"} className={workspace === "library" ? "flex min-h-0 flex-1 flex-col" : "hidden"}><LibraryView focusArticleId={workspace === "library" ? focusArticleId ?? null : null} focusNonce={focusNonce} active={active && workspace === "library"} /></div>}
     {mounted.has("discover") && <div hidden={workspace !== "discover"} className={workspace === "discover" ? "flex min-h-0 flex-1 flex-col" : "hidden"}><DiscoveryView /></div>}
     {mounted.has("subscriptions") && <div hidden={workspace !== "subscriptions"} className={workspace === "subscriptions" ? "flex min-h-0 flex-1 flex-col" : "hidden"}><RssSubscriptions active={active && workspace === "subscriptions"} /></div>}
@@ -1276,7 +1277,7 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
           !roomy && !libraryOpen && "-translate-x-full pointer-events-none",
         )}
       >
-        <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b px-3">
+        <div className="tab-header flex items-center justify-between gap-2 border-b px-3">
           <span className="text-xs font-semibold tracking-wide uppercase">{t("main.library")}</span>
           <div className="flex shrink-0 items-center gap-1">
             <Badge variant="secondary" aria-label={t("main.articlesInLibraryAria")} title={t("main.articlesInLibraryTitle")}>{libraryTotal.toLocaleString()}</Badge>
@@ -1300,7 +1301,7 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
       </aside>}
 
       <section className="flex min-h-0 flex-col overflow-hidden bg-card">
-        <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-1.5 border-b px-2 py-1.5 md:h-10 md:flex-nowrap md:gap-2 md:py-0">
+        <div className="tab-header flex items-center gap-1.5 overflow-x-auto whitespace-nowrap border-b px-2 md:gap-2">
           <Button
             size="icon-sm"
             variant={(roomy ? sidebarOpen : libraryOpen) ? "secondary" : "ghost"}
@@ -1809,7 +1810,7 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
           void uploadFilesToArticle(selected, Array.from(event.dataTransfer.files));
         }}
       >
-        <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b px-3">
+        <div className="tab-header flex items-center justify-between gap-2 border-b px-3">
           <div className="flex min-w-0 items-center gap-1.5">
             {!roomy && (
               <Button

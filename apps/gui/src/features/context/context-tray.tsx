@@ -1,4 +1,4 @@
-import { GripVertical } from "lucide-react";
+import { Bookmark, Eye, GripVertical, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -46,16 +46,18 @@ export function ContextTray({ onLoaded }: { onLoaded: () => void }) {
   const allSelected = selected.length === resources.length;
   return (
     <div data-context-dragging={drag.overlay ? "" : undefined} className="flex min-h-0 flex-col overflow-auto">
-      <div className="flex items-center gap-2 px-3 py-2 text-xs">
+      <div className="flex items-center gap-2 py-2 pl-3 pr-[calc(1.25rem+1px)] text-xs">
         <Button size="xs" variant="ghost" onClick={() => setChecked(allSelected ? [] : resources.map(resourceKey))}>
           {allSelected ? t("tray.deselect") : t("tray.selectAll")}
         </Button>
         <span className="tabular-nums text-muted-foreground">{selected.length} / {resources.length}</span>
-        <Button className="ml-auto hover:text-destructive" size="xs" variant="ghost" onClick={() => {
+        <Button className="ml-auto hover:text-destructive" size="icon-xs" variant="ghost" aria-label={t("tray.clear")} title={t("tray.clear")} onClick={() => {
           basket?.clear();
           clearAllEditorSelections();
           setChecked([]);
-        }}>{t("tray.clear")}</Button>
+        }}>
+          <Trash2 aria-hidden />
+        </Button>
       </div>
       <p className="px-3 pb-2 text-xs text-muted-foreground">{t("tray.drag")}</p>
       {drag.overlay}
@@ -76,12 +78,18 @@ export function ContextTray({ onLoaded }: { onLoaded: () => void }) {
               {item.kind === "image" ? <img draggable={false} className="size-10 object-contain" src={item.content} alt="" /> : <span className="truncate text-xs">{item.content}</span>}
               <div className="flex items-center gap-1">
                 <span className="mr-auto truncate text-xs text-muted-foreground">{contextKindLabel[item.kind]} · {item.source}</span>
-                {current && !kept && <Button size="xs" variant="outline" onClick={() => basket?.add(item)}>{t("tray.keep")}</Button>}
-                <Button size="xs" variant="ghost" onClick={() => setPreview(item)}>{t("tray.preview")}</Button>
-                <Button size="xs" variant="ghost" className="hover:text-destructive" onClick={() => {
+                {current && !kept && <Button size="icon-xs" variant="ghost" aria-label={t("tray.keep")} title={t("tray.keep")} onClick={() => basket?.add(item)}>
+                  <Bookmark aria-hidden />
+                </Button>}
+                <Button size="icon-xs" variant="ghost" aria-label={t("tray.preview")} title={t("tray.preview")} onClick={() => setPreview(item)}>
+                  <Eye aria-hidden />
+                </Button>
+                <Button size="icon-xs" variant="ghost" aria-label={t("tray.remove")} title={t("tray.remove")} className="hover:text-destructive" onClick={() => {
                   if (kept) basket?.remove(item);
                   if (current) clearEditorSelection(current.editorId);
-                }}>{t("tray.remove")}</Button>
+                }}>
+                  <X aria-hidden />
+                </Button>
               </div>
             </div>
           );

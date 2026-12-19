@@ -1,3 +1,4 @@
+import { lazy } from "react";
 // Bibliography domain. Also the shared search substrate: discovery reuses
 // the query model, dialog, builder and list renderer exported here.
 export { BibliographyView } from "./bibliography";
@@ -11,4 +12,4 @@ export { searchLibraryForPalette, snippetRanges, type PaletteLiteratureResult } 
 /** `[@` citation completion for Markdown editors. */
 export { searchLibraryForCitation, type CitationSuggestion } from "./citation-suggest-search";
 
-export { PdfPreview } from "./manuscripts/pdf-preview";
+export const PdfPreview = lazy(() => import("./manuscripts/pdf-preview").then(module => ({ default: module.PdfPreview })));

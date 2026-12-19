@@ -71,6 +71,14 @@ try {
   // when RSS shrinks below its breakpoint it automatically switches to drawer mode.
   await page.evaluate(async id => { const s = await import('/src/app/workbench/workbench-store.ts'); s.activateEditorById(id); s.splitEditor(); }, libraryId);
   await page.evaluate(async id => (await import('/src/app/workbench/workbench-store.ts')).activateEditorById(id), rssId);
+  const libraryHeader = page.locator('.tab-header').filter({ has: page.getByLabel('Search bibliography') });
+  const rssHeader = editor.locator('.rss-header');
+  await libraryHeader.waitFor();
+  await rssHeader.waitFor();
+  const libraryHeaderBox = await libraryHeader.boundingBox();
+  const rssHeaderBox = await rssHeader.boundingBox();
+  assert.equal(libraryHeaderBox.y, rssHeaderBox.y);
+  assert.equal(libraryHeaderBox.height, rssHeaderBox.height);
   await page.setViewportSize({ width: 390, height: 850 });
   await editor.getByRole('button', { name: 'Show subscriptions sidebar' }).click();
   await sidebar.waitFor({ state: 'visible' });

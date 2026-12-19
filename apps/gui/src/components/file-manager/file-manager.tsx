@@ -1,4 +1,4 @@
-// Adapter-driven, Orca-style file manager: a lazy directory cache projected
+// Adapter-driven file manager: a lazy directory cache projected
 // into a single flattened, virtualized tree with inline folders, keyboard
 // navigation, search, drag-and-drop upload, context menus and inline dialogs.
 // Supply a `FileManagerSource` to browse a host directory, a workspace, or an
@@ -7,6 +7,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -14,30 +15,20 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import {
   ChevronRight,
   CircleAlert,
-  Download,
   FolderPlus,
   ListCollapse,
   Loader2,
-  Pencil,
   RefreshCw,
   Search,
-  Trash2,
   Upload,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuSeparator,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu";
 import {
   Dialog,
   DialogContent,
@@ -48,15 +39,16 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { FileEntryIcon } from "./file-icon";
+import { FILE_TREE_ROW_HEIGHT, FileTreeRow } from "./file-tree-row";
 import {
   EMPTY_DIR_CACHE,
-  flattenTree,
+  buildFileTree,
+  findCachedEntry,
   joinRel,
   leafName,
+  normalizeEntry,
   normalizeRel,
   parentPathOf,
-  searchTree,
   sortEntries,
   type DirCacheEntry,
   type FlatNode,
@@ -69,35 +61,6 @@ import type {
 } from "./types";
 
 const errorText = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
-
-function normalizeEntry(entry: FileManagerEntry): FileManagerEntry {
-  return { ...entry, path: normalizeRel(entry.path) };
-}
-
-function formatSize(bytes?: number): string {
-  if (bytes == null || !Number.isFinite(bytes)) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  const units = ["KB", "MB", "GB", "TB"];
-  let value = bytes / 1024;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  return `${value >= 10 ? value.toFixed(0) : value.toFixed(1)} ${units[unit]}`;
-}
-
-function formatModified(modifiedAt?: number | null): string {
-  if (modifiedAt == null || !Number.isFinite(modifiedAt)) return "";
-  const date = new Date(modifiedAt * 1000);
-  if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
 
 type PendingDialog =
   | { kind: "new-folder" }
@@ -285,8 +248,7 @@ export function FileManager(props: FileManagerProps) {
       if (!next) {
         latestRef.current.onSelect?.(null);
       } else {
-        const parent = parentPathOf(next);
-        const entry = cacheRef.current[parent]?.entries.find((item) => normalizeRel(item.path) === next);
+        const entry = findCachedEntry(cacheRef.current, next);
         if (entry) latestRef.current.onSelect?.(entry);
       }
     }
@@ -295,16 +257,14 @@ export function FileManager(props: FileManagerProps) {
   const findEntry = useCallback((path: string): FileManagerEntry | null => {
     const norm = normalizeRel(path);
     if (!norm) return null;
-    return cacheRef.current[parentPathOf(norm)]?.entries.find((item) => normalizeRel(item.path) === norm) ?? null;
+    return findCachedEntry(cacheRef.current, norm) ?? null;
   }, []);
 
   const isProtectedPath = useCallback((path: string): boolean => {
     if (readOnly) return true;
     let cursor = normalizeRel(path);
     while (cursor) {
-      const entry = cacheRef.current[parentPathOf(cursor)]?.entries.find(
-        (item) => normalizeRel(item.path) === cursor,
-      );
+      const entry = findCachedEntry(cacheRef.current, cursor);
       if (entry && entry.writable === false) return true;
       if (entry && entry.readable === false) return true;
       cursor = parentPathOf(cursor);
@@ -688,32 +648,38 @@ export function FileManager(props: FileManagerProps) {
     return () => onReadyRef.current?.(null);
   }, [actions]);
 
-  const flatRows = useMemo(() => {
-    if (query.trim()) return searchTree(cache, query);
-    return flattenTree(cache, expanded);
-  }, [cache, expanded, query]);
-
+  const { nodes: flatRows, indexByPath } = useMemo(
+    () => buildFileTree(cache, expanded, query),
+    [cache, expanded, query],
+  );
+  const treeId = useId();
+  const selectedIndex = selectedPath === null ? undefined : indexByPath.get(selectedPath);
+  const getItemKey = useCallback((index: number) => flatRows[index]?.path ?? index, [flatRows]);
   const virtualizer = useVirtualizer({
     count: flatRows.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => 26,
+    estimateSize: () => FILE_TREE_ROW_HEIGHT,
     overscan: 12,
-    getItemKey: (index) => flatRows[index]?.path ?? index,
+    getItemKey,
+    rangeExtractor: (range) => {
+      const indices = defaultRangeExtractor(range);
+      if (selectedIndex === undefined || indices.includes(selectedIndex)) return indices;
+      // Keep the ARIA active descendant mounted when the user scrolls away.
+      return selectedIndex < indices[0] ? [selectedIndex, ...indices] : [...indices, selectedIndex];
+    },
     useFlushSync: false,
   });
 
   useLayoutEffect(() => {
-    virtualizer.measure();
-  }, [flatRows, virtualizer]);
+    if (ready && selectedIndex !== undefined) {
+      virtualizer.scrollToIndex(selectedIndex, { align: "auto" });
+    }
+  }, [ready, selectedPath, selectedIndex, virtualizer]);
 
-  const rowsRef = useRef(flatRows);
-  rowsRef.current = flatRows;
-  const selectedPathRefForScroll = selectedPath;
-  useEffect(() => {
-    if (!selectedPathRefForScroll) return;
-    const index = rowsRef.current.findIndex((row) => row.path === selectedPathRefForScroll);
-    if (index >= 0) virtualizer.scrollToIndex(index, { align: "auto" });
-  }, [selectedPathRefForScroll, flatRows, virtualizer]);
+  const keyboardContainerRef = useRef<HTMLDivElement>(null);
+  const focusTree = useCallback(() => keyboardContainerRef.current?.focus({ preventScroll: true }), []);
+  const requestRename = useCallback((node: FlatNode) => setDialog({ kind: "rename", node }), []);
+  const requestDelete = useCallback((node: FlatNode) => setDialog({ kind: "delete", nodes: [node] }), []);
 
   const toggleFolder = useCallback(
     async (node: FlatNode, options: { enter?: boolean } = {}) => {
@@ -755,6 +721,7 @@ export function FileManager(props: FileManagerProps) {
 
   const handleRowClick = useCallback(
     (node: FlatNode) => {
+      focusTree();
       const entry = node.entry;
       if (entry.readable === false) {
         toast.error(latestRef.current.t("unreadable"));
@@ -770,7 +737,7 @@ export function FileManager(props: FileManagerProps) {
         void revealPath(node.path);
       }
     },
-    [revealPath, selectPath],
+    [focusTree, revealPath, selectPath],
   );
 
   const handleRowDoubleClick = useCallback(
@@ -801,6 +768,7 @@ export function FileManager(props: FileManagerProps) {
   const handleChevron = useCallback(
     (event: ReactMouseEvent, node: FlatNode) => {
       event.stopPropagation();
+      focusTree();
       if (node.entry.readable === false) {
         toast.error(latestRef.current.t("unreadable"));
         return;
@@ -808,39 +776,49 @@ export function FileManager(props: FileManagerProps) {
       // Clicking the chevron enters the directory as the active location as well.
       void toggleFolder(node, { enter: true });
     },
-    [toggleFolder],
+    [focusTree, toggleFolder],
   );
 
-  const keyboardContainerRef = useRef<HTMLDivElement>(null);
   const handleKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement>) => {
-      const target = event.target as HTMLElement | null;
-      if (target && ["INPUT", "TEXTAREA"].includes(target.tagName)) return;
-      const rows = rowsRef.current;
-      if (rows.length === 0) return;
-      const currentIndex = selectedPathRef.current
-        ? rows.findIndex((row) => row.path === selectedPathRef.current)
-        : -1;
-      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      const target = event.target as HTMLElement;
+      if (event.defaultPrevented || (target !== event.currentTarget && !target.matches("[data-file-row]"))) return;
+      if (flatRows.length === 0 || event.altKey || event.ctrlKey || event.metaKey) return;
+
+      const currentIndex = selectedPathRef.current === null
+        ? undefined
+        : indexByPath.get(selectedPathRef.current);
+      if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
         event.preventDefault();
-        const delta = event.key === "ArrowDown" ? 1 : -1;
-        const nextIndex = currentIndex === -1 ? (delta > 0 ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, currentIndex + delta));
-        const next = rows[nextIndex];
-        if (!next) return;
-        selectPath(next.path);
+        const lastIndex = flatRows.length - 1;
+        const nextIndex = event.key === "Home" ? 0
+          : event.key === "End" ? lastIndex
+          : event.key === "ArrowDown" ? Math.min(lastIndex, (currentIndex ?? -1) + 1)
+          : Math.max(0, (currentIndex ?? flatRows.length) - 1);
+        selectPath(flatRows[nextIndex].path);
         virtualizer.scrollToIndex(nextIndex, { align: "auto" });
         return;
       }
-      const selected = currentIndex >= 0 ? rows[currentIndex] : null;
-      if (!selected) return;
-      if (event.key === "ArrowRight" && selected.entry.isDir) {
+      if (currentIndex === undefined) return;
+      const selected = flatRows[currentIndex];
+      if (event.key === "ArrowRight" && selected.entry.isDir && !selected.searchResult) {
         event.preventDefault();
-        if (!expandedRef.current.has(selected.path)) void toggleFolder(selected);
+        if (selected.entry.readable === false) return;
+        if (!expandedRef.current.has(selected.path)) {
+          void toggleFolder(selected);
+        } else {
+          const child = flatRows[currentIndex + 1];
+          if (child?.parentPath === selected.path) selectPath(child.path);
+        }
         return;
       }
-      if (event.key === "ArrowLeft" && selected.entry.isDir) {
+      if (event.key === "ArrowLeft" && !selected.searchResult) {
         event.preventDefault();
-        if (expandedRef.current.has(selected.path)) void toggleFolder(selected);
+        if (selected.entry.isDir && expandedRef.current.has(selected.path)) {
+          void toggleFolder(selected);
+        } else if (selected.parentPath && indexByPath.has(selected.parentPath)) {
+          selectPath(selected.parentPath);
+        }
         return;
       }
       if (event.key === "Enter") {
@@ -850,19 +828,15 @@ export function FileManager(props: FileManagerProps) {
       }
       if (event.key === "F2" && !readOnly && sourceRef.current.rename && !isProtectedPath(selected.path)) {
         event.preventDefault();
-        openDialogFor({ kind: "rename", node: selected });
+        requestRename(selected);
         return;
       }
       if ((event.key === "Delete" || event.key === "Backspace") && !readOnly && sourceRef.current.delete) {
         event.preventDefault();
-        const selectedPaths = new Set(
-          [...(keyboardContainerRef.current?.querySelectorAll<HTMLElement>("[data-file-row][aria-selected='true']") ?? [])].map((el) => el.getAttribute("data-file-row") ?? ""),
-        );
-        const targets = rows.filter((row) => row.path === selected.path || selectedPaths.has(row.path));
-        openDialogFor({ kind: "delete", nodes: targets });
+        requestDelete(selected);
       }
     },
-    [handleRowDoubleClick, isProtectedPath, openDialogFor, readOnly, selectPath, toggleFolder, virtualizer],
+    [flatRows, handleRowDoubleClick, indexByPath, isProtectedPath, readOnly, requestDelete, requestRename, selectPath, toggleFolder, virtualizer],
   );
 
   const submitDialog = useCallback(
@@ -918,7 +892,7 @@ export function FileManager(props: FileManagerProps) {
 
   const toolbar = compact ? null : (
     <div
-      className="flex h-9 shrink-0 items-center gap-1 border-b bg-background px-2"
+      className="flex h-9 shrink-0 items-center gap-1 px-2"
       data-testid="file-manager-toolbar"
     >
       <span className="min-w-0 flex-1 truncate text-xs font-medium" title={currentRootLabel}>
@@ -996,7 +970,7 @@ export function FileManager(props: FileManagerProps) {
   );
 
   const searchStrip = !compact && searchOpen ? (
-    <div className="flex shrink-0 items-center gap-1 border-b bg-muted/30 px-2 py-1">
+    <div className="flex shrink-0 items-center gap-1 px-2 py-1">
       <div className="relative min-w-0 flex-1">
         <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
         <Input
@@ -1029,7 +1003,7 @@ export function FileManager(props: FileManagerProps) {
 
   const breadcrumbBar = (
     <div
-      className="flex h-7 shrink-0 items-center gap-0.5 overflow-x-auto border-b bg-muted/20 px-2 text-[11px] text-muted-foreground"
+      className="flex h-7 shrink-0 items-center gap-0.5 overflow-x-auto px-2 text-[11px] text-muted-foreground"
       data-testid="file-manager-breadcrumb"
     >
       {breadcrumbs.map((item, index) => (
@@ -1054,7 +1028,7 @@ export function FileManager(props: FileManagerProps) {
   const content = (
     <div
       className={cn(
-        "flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-xs",
+        "flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden text-xs",
         props.className,
       )}
       data-testid="file-manager"
@@ -1064,18 +1038,26 @@ export function FileManager(props: FileManagerProps) {
       {compact && uploadInput}
       {searchStrip}
       {(!compact || currentDir !== "") && breadcrumbBar}
-      <div className="flex shrink-0 items-center border-b px-2 py-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-        <span className="min-w-0 flex-1 truncate">
-          {query.trim()
-            ? t("searchResults", { count: flatRows.length })
-            : currentDir || currentRootLabel}
-        </span>
-        <span className="w-16 shrink-0 text-right">{t("size")}</span>
-        <span className="hidden w-28 shrink-0 text-right sm:block">{t("modified")}</span>
-      </div>
+      {(props.showFileDetails || query.trim()) && (
+        <div className="flex shrink-0 items-center gap-1 px-2 py-1 text-[10px] text-muted-foreground">
+          <span className="min-w-0 flex-1 truncate">
+            {query.trim() && t("searchResults", { count: flatRows.length })}
+          </span>
+          {props.showFileDetails && (
+            <>
+              <span className="w-16 shrink-0 text-right">{t("size")}</span>
+              <span className="w-28 shrink-0 text-right sm:w-40">{t("modified")}</span>
+            </>
+          )}
+        </div>
+      )}
       <div
         ref={keyboardContainerRef}
-        className="relative flex min-h-0 flex-1 flex-col overflow-hidden outline-none"
+        role="tree"
+        aria-label={currentRootLabel}
+        aria-busy={!ready}
+        aria-activedescendant={ready && selectedIndex !== undefined ? `${treeId}-${selectedIndex}` : undefined}
+        className="relative flex min-h-0 flex-1 flex-col overflow-hidden outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
         tabIndex={0}
         onKeyDown={handleKeyDown}
         onDragOver={(event) => {
@@ -1122,150 +1104,29 @@ export function FileManager(props: FileManagerProps) {
               {virtualizer.getVirtualItems().map((virtualRow) => {
                 const node = flatRows[virtualRow.index];
                 if (!node) return null;
-                const isSelected = selectedPath === node.path;
-                const isDirExpanded = node.entry.isDir && expanded.has(node.path);
-                const dirState = node.entry.isDir ? cache[node.path] : undefined;
-                const loading = Boolean(dirState?.loading);
-                const loadError = dirState?.error ?? null;
-                const protectedEntry = node.entry.writable === false;
-                const writable = !readOnly && !protectedEntry && !isProtectedPath(node.path);
-                const rowDrop = node.entry.isDir ? node.path : node.parentPath;
-                const hasDownload = !node.entry.isDir && Boolean(props.source.download);
-                const hasRename = writable && Boolean(props.source.rename);
-                const hasDelete = writable && Boolean(props.source.delete);
-                const hasMenu = hasDownload || hasRename || hasDelete;
-                const rowButton = (
-                  <button
-                    type="button"
-                    role="treeitem"
-                    aria-level={(query.trim() ? 0 : node.depth) + 1}
-                    aria-expanded={node.entry.isDir ? isDirExpanded : undefined}
-                    aria-selected={isSelected}
-                    data-file-row={node.path}
-                    data-file-id={`:/${node.path}`}
-                    data-file-explorer-drop-dir={rowDrop}
-                    className={cn(
-                      "flex h-[26px] w-full items-center gap-1 px-2 text-left text-xs outline-none transition-colors focus-visible:bg-accent",
-                      isSelected
-                        ? "bg-accent text-accent-foreground"
-                        : "hover:bg-accent/60 hover:text-foreground",
-                      protectedEntry && "text-muted-foreground",
-                    )}
-                    style={{ paddingLeft: `${(node.searchResult ? 0 : node.depth) * 16 + 8}px` }}
-                    onClick={(event) => {
-                      if (event.detail <= 1 || !props.openFilesOnClick || node.entry.isDir) handleRowClick(node);
-                    }}
-                    onDoubleClick={() => {
-                      if (!props.openFilesOnClick || node.entry.isDir) handleRowDoubleClick(node);
-                    }}
-                    onContextMenu={(event) => {
-                      if (!hasMenu) {
-                        event.preventDefault();
-                        return;
-                      }
-                      if (!isSelected) {
-                        selectForContext(node);
-                      }
-                    }}
-                  >
-                    {node.searchResult ? (
-                      <span className="size-3 shrink-0" />
-                    ) : node.entry.isDir ? (
-                      <span
-                        role="button"
-                        tabIndex={-1}
-                        aria-label={isDirExpanded ? t("collapseFolder") : t("expandFolder")}
-                        className="grid size-3 shrink-0 place-items-center rounded-sm text-muted-foreground hover:text-foreground"
-                        onClick={(event) => handleChevron(event, node)}
-                      >
-                        <ChevronRight
-                          aria-hidden
-                          className={cn(
-                            "size-3 transition-transform",
-                            isDirExpanded && "rotate-90",
-                          )}
-                        />
-                      </span>
-                    ) : (
-                      <span className="size-3 shrink-0" />
-                    )}
-                    {loading ? (
-                      <Loader2 aria-hidden className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
-                    ) : loadError ? (
-                      <CircleAlert aria-hidden className="size-3.5 shrink-0 text-destructive" />
-                    ) : (
-                      <FileEntryIcon
-                        path={node.path}
-                        isDir={node.entry.isDir}
-                        open={isDirExpanded}
-                      />
-                    )}
-                    <span className="min-w-0 flex-1 truncate">
-                      {leafName(node.path)}
-                      {node.searchResult && node.parentPath ? (
-                        <span className="ml-1.5 text-[10px] text-muted-foreground">
-                          {node.parentPath}
-                        </span>
-                      ) : null}
-                    </span>
-                    {loadError ? (
-                      <span className="w-0 flex-1 truncate text-destructive" title={loadError}>
-                        {loadError}
-                      </span>
-                    ) : null}
-                    <span className="w-16 shrink-0 text-right text-[10px] tabular-nums text-muted-foreground">
-                      {node.entry.isDir ? "" : formatSize(node.entry.size)}
-                    </span>
-                    <span className="hidden w-28 shrink-0 text-right text-[10px] tabular-nums text-muted-foreground sm:block">
-                      {formatModified(node.entry.modifiedAt)}
-                    </span>
-                  </button>
-                );
                 return (
-                  <div
+                  <FileTreeRow
                     key={virtualRow.key}
-                    data-index={virtualRow.index}
-                    className={cn(
-                      "absolute left-0 right-0",
-                      dragOverDir !== null && node.entry.isDir && dragOverDir === node.path && "bg-accent/60",
-                    )}
-                    style={{ height: `${virtualRow.size}px`, transform: `translateY(${virtualRow.start}px)` }}
-                  >
-                    {hasMenu ? (
-                      <ContextMenu>
-                        <ContextMenuTrigger render={rowButton} />
-                        <ContextMenuContent data-testid="file-manager-context-menu">
-                          {hasDownload && (
-                            <ContextMenuItem
-                              onClick={() => {
-                                void Promise.resolve(props.source.download!(node.path)).catch((cause) => toast.error(errorText(cause)));
-                              }}
-                            >
-                              <Download className="size-3.5" />
-                              {t("download")}
-                            </ContextMenuItem>
-                          )}
-                          {hasRename && (
-                            <ContextMenuItem onClick={() => openDialogFor({ kind: "rename", node })}>
-                              <Pencil className="size-3.5" />
-                              {t("rename")}
-                            </ContextMenuItem>
-                          )}
-                          {hasDelete && (
-                            <>
-                              {(hasRename || hasDownload) && <ContextMenuSeparator />}
-                              <ContextMenuItem variant="destructive" onClick={() => openDialogFor({ kind: "delete", nodes: [node] })}>
-                                <Trash2 className="size-3.5" />
-                                {t("delete")}
-                              </ContextMenuItem>
-                            </>
-                          )}
-                        </ContextMenuContent>
-                      </ContextMenu>
-                    ) : (
-                      rowButton
-                    )}
-                  </div>
+                    node={node}
+                    showFileDetails={props.showFileDetails}
+                    decoration={node.entry.isDir ? undefined : props.fileDecorations?.get(node.path)}
+                    id={`${treeId}-${virtualRow.index}`}
+                    index={virtualRow.index}
+                    top={virtualRow.start}
+                    isSelected={selectedPath === node.path}
+                    isDirExpanded={node.entry.isDir && expanded.has(node.path)}
+                    dirState={node.entry.isDir ? cache[node.path] : undefined}
+                    writable={!isProtectedPath(node.path)}
+                    dropTarget={node.entry.isDir && dragOverDir === node.path}
+                    source={props.source}
+                    openFilesOnClick={props.openFilesOnClick}
+                    onClick={handleRowClick}
+                    onOpen={handleRowDoubleClick}
+                    onContextSelect={selectForContext}
+                    onToggle={handleChevron}
+                    onRename={requestRename}
+                    onDelete={requestDelete}
+                  />
                 );
               })}
             </div>

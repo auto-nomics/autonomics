@@ -56,12 +56,20 @@
   --color-success: var(--success);
 }
 
+@utility tab-header {
+  box-sizing: border-box;
+  height: var(--tab-header-height);
+  flex-shrink: 0;
+  scrollbar-width: none;
+}
+
 /* ── GitHub Theme palette (ported from the Obsidian "GitHub Theme" by
    @krios2146, v1.1.7). All UI chrome colors must come from these tokens;
    the only literals allowed outside this block are content-appearance
    palettes (reader paper themes, annotation data colors) and pure-black
    elevation shadows. ── */
 :root {
+  --tab-header-height: 40px;
   --background: #ffffff;
   --foreground: #24292f;
   --muted: #f6f8fa;

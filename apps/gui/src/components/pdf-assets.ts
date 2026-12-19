@@ -6,26 +6,25 @@
  * embedding them. Without these files PDF.js fails to translate those fonts and
  * draws scattered fragments, although the downloaded file is fine.
  *
- * Vite inlines the files from `pdfjs-dist` so the gateway can serve the GUI
- * from its embedded bundle. The page fetches these resources on behalf of
+ * Vite emits the files from `pdfjs-dist` as assets embedded by the gateway. The page fetches these resources on behalf of
  * the worker so the same code works across web and desktop URL schemes.
  */
 
 // Packed (binary) CMaps: one per character-map name PDF.js asks for.
 const cmaps = import.meta.glob("/node_modules/pdfjs-dist/cmaps/*.bcmap", {
-  query: "?url&inline",
+  query: "?url&no-inline",
   eager: true,
   import: "default",
 }) as Record<string, string>;
 // Metric files for the standard 14 fonts and a few common extras.
 const fonts = import.meta.glob("/node_modules/pdfjs-dist/standard_fonts/*", {
-  query: "?url&inline",
+  query: "?url&no-inline",
   eager: true,
   import: "default",
 }) as Record<string, string>;
 
 const wasm = import.meta.glob("/node_modules/pdfjs-dist/wasm/*.wasm", {
-  query: "?url&inline",
+  query: "?url&no-inline",
   eager: true,
   import: "default",
 }) as Record<string, string>;

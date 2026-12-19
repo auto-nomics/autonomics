@@ -446,7 +446,6 @@ export function AcpWorkspacePanel(props: {
 
       {showFiles && (
         <section className={fillHeight ? "flex min-h-0 flex-1 flex-col" : undefined}>
-          <InspectorHeading className="shrink-0">{t("workspace.files")}</InspectorHeading>
           <AcpWorkspaceFiles
             fillHeight={fillHeight}
             workspaceId={workspace.id}

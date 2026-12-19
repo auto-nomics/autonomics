@@ -16,6 +16,7 @@
     "rectangle": "Rectangle",
     "ellipse": "Ellipse",
     "text": "Text",
+    "deleteMark": "Delete markup",
     "eraser": "Eraser",
     "color": "Markup color",
     "undo": "Undo",
@@ -604,6 +605,7 @@
       "modified": "modified",
       "deleted": "deleted",
       "renamed": "renamed",
+      "copied": "copied",
       "untracked": "untracked",
       "conflicted": "Conflict"
     },

@@ -14,9 +14,10 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
+  flex: none;
+  height: var(--tab-header-height);
   gap: 8px;
-  padding: 6px 12px;
+  padding: 0 12px;
   border-bottom: 1px solid var(--border)
 }
 
@@ -424,10 +425,6 @@
 }
 
 @container rss (max-width:580px) {
-  .rss-header {
-    padding: 8px 12px;
-    gap: 8px
-  }
   .rss-header-actions {
     gap: 6px;
     flex-wrap: wrap
@@ -464,3 +461,14 @@
 
 .rss-feed-error { padding: 4px 6px; font-size: 11px; color: var(--destructive); overflow-wrap: anywhere; }
 .rss-feed-error p + p { margin-top: 4px; color: var(--muted-foreground); }
+
+/* The search row is the first toolbar when the subscription header is hidden. */
+@media (width < 48rem) {
+  .rss-timeline-header {
+    display: grid;
+    align-content: center;
+    flex: none;
+    height: var(--tab-header-height);
+    padding-block: 0;
+  }
+}

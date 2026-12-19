@@ -23,6 +23,7 @@ import i18n from "@/i18n";
 import { appAlert } from "@/app/app-alert-dialog";
 import { AgentWorkspace, AgentDialogs, SpawnAgentDialog, leafName } from "@/features/agent";
 import { ContextBasketScope, parseContextMessage, serializeContext, useAgentContextDraft } from "@/features/context";
+import { SelectionAssistant } from "@/features/selection-assistant";
 import { registerWikiSearchOpener } from "@/features/wiki/wiki-state";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { cn } from "@/lib/utils";
@@ -349,6 +350,7 @@ export function WorkbenchShell({ runtime }: { runtime: AgentRuntime }) {
           data-mobile={mobile || undefined}
           className="relative grid h-full w-full min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto] bg-background text-foreground"
         >
+          <SelectionAssistant viewKey={getGroup(state.groups, state.groups.active)?.activeId ?? ""} />
           <div className={cn("flex min-h-0 min-w-0", mobile && "flex-col")}>
             {mobile ? (
               <MobileAppBar onOpenTabs={() => sheets.setTabsOpen(true)} />

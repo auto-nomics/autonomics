@@ -1,10 +1,11 @@
-import type { SourceRange } from "@/features/context";
+import { clearSelectionAssistant, sourceRange, type SelectionSourceInfo, type SourceRange } from "@/features/context";
 import { useEffect, useMemo, useRef } from "react";
 import * as monaco from "monaco-editor";
 import { useTheme } from "@/hooks/use-theme";
 import "./monaco-workers";
 import { MONACO_SYSTEM_THEME, useMonacoSystemTheme, watchMonacoSystemTheme } from "./monaco-theme";
 import { getMonacoPreferences, MONACO_DEFAULT_OPTIONS, subscribeMonacoPreferences } from "./monaco-preferences";
+import { publishMonacoSelection } from "./monaco-selection-assistant";
 
 let nextModelId = 0;
 
@@ -24,7 +25,7 @@ export function monacoLanguageForPath(path: string): string {
   return extensions.find(({ extension }) => name.endsWith(extension))?.id ?? "plaintext";
 }
 
-export function MonacoTextEditor({ path, initialText, position, ariaLabel, readOnly, onChange, onSave, onSelectionChange }: {
+export function MonacoTextEditor({ path, initialText, position, ariaLabel, readOnly, onChange, onSave, onSelectionChange, selectionSource }: {
   path: string;
   initialText: string;
   position?: monaco.IPosition;
@@ -33,10 +34,11 @@ export function MonacoTextEditor({ path, initialText, position, ariaLabel, readO
   onChange: (text: string) => void;
   onSave: () => void;
   onSelectionChange: (text: string, lines?: string, ranges?: readonly SourceRange[]) => void;
+  selectionSource?: () => SelectionSourceInfo;
 }) {
   const host = useRef<HTMLDivElement>(null);
-  const callbacks = useRef({ onChange, onSave, onSelectionChange, ariaLabel, readOnly });
-  callbacks.current = { onChange, onSave, onSelectionChange, ariaLabel, readOnly };
+  const callbacks = useRef({ onChange, onSave, onSelectionChange, ariaLabel, readOnly, selectionSource });
+  callbacks.current = { onChange, onSave, onSelectionChange, ariaLabel, readOnly, selectionSource };
   const { resolved } = useTheme();
   const language = useMemo(() => monacoLanguageForPath(path), [path]);
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
@@ -86,6 +88,12 @@ export function MonacoTextEditor({ path, initialText, position, ariaLabel, readO
         const text = ranges.map(range => selectionModel.getValueInRange(range, monaco.editor.EndOfLinePreference.LF)).join("\n");
         const lines = ranges.map(range => `L${range.startLineNumber}-L${range.endLineNumber}`).join(", ");
         callbacks.current.onSelectionChange(text, lines || undefined, ranges);
+        if (callbacks.current.selectionSource && editor.hasTextFocus()) {
+          const source = callbacks.current.selectionSource();
+          publishMonacoSelection(element, () => editorRef.current, selectionModel, selection, secondarySelections, {
+            ...source, location: { ...source.location, ranges: ranges.map(sourceRange) },
+          });
+        }
       });
       editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => callbacks.current.onSave());
       if (focus) editor.focus();
@@ -99,6 +107,7 @@ export function MonacoTextEditor({ path, initialText, position, ariaLabel, readO
       editorRef.current = null;
       model?.dispose();
       callbacks.current.onSelectionChange("");
+      clearSelectionAssistant(element);
     };
   }, [initialText, language, path]);
   useEffect(() => editorRef.current?.updateOptions({ ariaLabel, readOnly, domReadOnly: readOnly }), [ariaLabel, initialText, language, path, readOnly]);

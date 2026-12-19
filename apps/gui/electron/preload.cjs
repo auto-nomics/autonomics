@@ -3,6 +3,12 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("autonomicsBrowser", {
   setBounds: (bounds) => ipcRenderer.send("browser:bounds", bounds),
   command: (action, address) => ipcRenderer.invoke("browser:command", action, address),
+  selection: () => ipcRenderer.invoke("browser:selection"),
+  onSelectionOpened: (listener) => {
+    const receive = (_event, selection) => listener(selection);
+    ipcRenderer.on("browser:selection-opened", receive);
+    return () => ipcRenderer.removeListener("browser:selection-opened", receive);
+  },
   subscribe: (listener) => {
     const receive = (_event, state) => listener(state);
     ipcRenderer.on("browser:state", receive);

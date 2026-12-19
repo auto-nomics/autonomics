@@ -50,7 +50,7 @@ export function AcpSettingsSidebar({ sessionId }: { sessionId: string }) {
       className="flex min-h-0 flex-1 flex-col"
       data-acp-settings-sidebar=""
     >
-      <div className="flex h-9 shrink-0 items-center gap-0.5 border-b px-2">
+      <div className="tab-header flex items-center gap-0.5 border-b px-2">
         <div role="tablist" aria-label={t("rightSidebar.title")} className="flex items-center gap-0.5">
           {tabs.map((tab) => {
             const label = t(tab.labelKey);

@@ -742,6 +742,7 @@ pub fn parse_permission_request(
     PendingPermission {
         request_id,
         session_id,
+        turn_id: None,
         tool_call_id,
         title,
         kind,
@@ -1009,6 +1010,7 @@ mod tests {
             },
         ];
         let edit_inside = PendingPermission {
+            turn_id: None,
             request_id: "r1".into(),
             session_id: "s1".into(),
             tool_call_id: None,
@@ -1054,6 +1056,7 @@ mod tests {
             kind: "allow_once".into(),
         }];
         let edit = |paths: &[&str]| PendingPermission {
+            turn_id: None,
             request_id: "r".into(),
             session_id: "s".into(),
             tool_call_id: None,
@@ -1169,6 +1172,7 @@ mod tests {
         let project = project.canonicalize().unwrap().display().to_string();
         let raw = raw.canonicalize().unwrap().display().to_string();
         let edit = |path: &str| PendingPermission {
+            turn_id: None,
             request_id: "r".into(),
             session_id: "s".into(),
             tool_call_id: None,

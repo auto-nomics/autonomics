@@ -1,4 +1,4 @@
-// Pure tree helpers for the Orca-style file manager: directory cache shaping,
+// File tree model: directory cache shaping,
 // lazy expansion flattening, search projection, and natural sorting.
 import type { FileManagerEntry } from "./types";
 
@@ -70,8 +70,27 @@ export function sortEntries(entries: FileManagerEntry[]): FileManagerEntry[] {
   return [...entries].sort(compareEntries);
 }
 
+const entryIndexes = new WeakMap<FileManagerEntry[], Map<string, FileManagerEntry>>();
+
+export function findCachedEntry(
+  cache: Readonly<Record<string, DirCacheEntry>>,
+  path: string,
+): FileManagerEntry | undefined {
+  const entries = cache[parentPathOf(path)]?.entries;
+  if (!entries) return undefined;
+  let index = entryIndexes.get(entries);
+  if (!index) {
+    index = new Map();
+    for (const entry of entries) {
+      if (!index.has(entry.path)) index.set(entry.path, entry);
+    }
+    entryIndexes.set(entries, index);
+  }
+  return index.get(path);
+}
+
 /** Flattens loaded tree cache under the current expansion set. */
-export function flattenTree(
+function flattenTree(
   dirCache: Readonly<Record<string, DirCacheEntry>>,
   expanded: ReadonlySet<string>,
 ): FlatNode[] {
@@ -80,14 +99,14 @@ export function flattenTree(
     const dir = dirCache[dirPath];
     if (!dir) return;
     for (const entry of dir.entries) {
-      const path = normalizeRel(entry.path);
+      const path = entry.path;
       if (!path || seen.has(path)) continue;
       seen.add(path);
       rows.push({
         path,
         parentPath: dirPath,
         depth,
-        entry: { ...entry, path },
+        entry,
       });
       if (entry.isDir && expanded.has(path)) {
         if (dirCache[path]?.loaded || (dirCache[path]?.entries.length ?? 0) > 0) {
@@ -109,7 +128,7 @@ function tokenize(query: string): string[] {
 }
 
 /** Name search across every already loaded directory, ranked by filename hits then path length. */
-export function searchTree(
+function searchTree(
   dirCache: Readonly<Record<string, DirCacheEntry>>,
   query: string,
   limit = 500,
@@ -120,7 +139,7 @@ export function searchTree(
   for (const dir of Object.values(dirCache)) {
     if (!dir.loaded) continue;
     for (const entry of dir.entries) {
-      const path = normalizeRel(entry.path);
+      const path = entry.path;
       if (!path || byPath.has(path)) continue;
       const lower = path.toLowerCase();
       if (!tokens.every((token) => lower.includes(token))) continue;
@@ -128,7 +147,7 @@ export function searchTree(
         path,
         parentPath: parentPathOf(path),
         depth: 0,
-        entry: { ...entry, path },
+        entry,
         searchResult: true,
       });
     }
@@ -144,4 +163,37 @@ export function searchTree(
     return compareEntries(a.entry, b.entry);
   });
   return ranked.slice(0, limit);
+}
+
+export type FileTreeNode = FlatNode & {
+  position: number;
+  siblingCount: number;
+};
+
+/** Project the current tree into the list's index space, independent of mounted rows. */
+export function buildFileTree(
+  cache: Readonly<Record<string, DirCacheEntry>>,
+  expanded: ReadonlySet<string>,
+  query: string,
+) {
+  const searching = Boolean(query.trim());
+  const rows = searching ? searchTree(cache, query) : flattenTree(cache, expanded);
+  const siblings = new Map<string, FileTreeNode[]>();
+  const indexByPath = new Map<string, number>();
+  const nodes = rows.map((row, index): FileTreeNode => {
+    const parent = searching ? "" : row.parentPath;
+    let group = siblings.get(parent);
+    if (!group) {
+      group = [];
+      siblings.set(parent, group);
+    }
+    const node = { ...row, position: group.length + 1, siblingCount: 0 };
+    group.push(node);
+    indexByPath.set(node.path, index);
+    return node;
+  });
+  for (const group of siblings.values()) {
+    for (const node of group) node.siblingCount = group.length;
+  }
+  return { nodes, indexByPath };
 }

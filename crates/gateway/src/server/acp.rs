@@ -23,6 +23,7 @@ pub(super) fn routes() -> Router<GatewayState> {
         )
         .route("/acp/harnesses/{id}/probe", post(probe_harness))
         .route("/acp/sessions", get(list_sessions).post(create_session))
+        .route("/acp/sessions/selection", post(create_selection_session))
         .route(
             "/acp/sessions/{id}",
             get(get_session)
@@ -42,6 +43,10 @@ pub(super) fn routes() -> Router<GatewayState> {
             get(get_prompt_image),
         )
         .route("/acp/sessions/{id}/cancel", post(cancel_turn))
+        .route(
+            "/acp/sessions/{id}/turns/{turn_id}/cancel",
+            post(cancel_selection_turn),
+        )
         .route("/acp/sessions/{id}/stop", post(stop_session))
         .route(
             "/acp/sessions/{id}/permissions/{request_id}",
@@ -401,15 +406,72 @@ pub(crate) async fn send_prompt(
     Path(id): Path<String>,
     Json(req): Json<acp::PromptRequest>,
 ) -> GatewayResult<(StatusCode, Json<PromptAcceptedResponse>)> {
-    let (turn_id, queued) = state
-        .acp
-        .send_prompt_enqueued_with(&id, req.text, req.attachments)
-        .await
-        .map_err(map_err)?;
+    let result = match req.selection {
+        Some(selection) => {
+            // A dropped HTTP connection must not abort a turn between
+            // reservation, recording the prompt and starting the harness.
+            tokio::spawn(async move {
+                state
+                    .acp
+                    .send_selection_prompt(&id, req.text, req.attachments, selection)
+                    .await
+            })
+            .await
+            .map_err(|error| {
+                GatewayError::Status(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+            })?
+        }
+        None => {
+            state
+                .acp
+                .send_prompt_enqueued_with(&id, req.text, req.attachments)
+                .await
+        }
+    };
+    let (turn_id, queued) = result.map_err(map_err)?;
     Ok((
         StatusCode::ACCEPTED,
         Json(PromptAcceptedResponse { turn_id, queued }),
     ))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/sessions/selection",
+    tag = "acp",
+    request_body = acp::CreateSelectionSessionRequest,
+    responses((status = 201, body = acp::SessionDetail))
+)]
+pub(crate) async fn create_selection_session(
+    State(state): State<GatewayState>,
+    Json(req): Json<acp::CreateSelectionSessionRequest>,
+) -> GatewayResult<(StatusCode, Json<acp::SessionDetail>)> {
+    let detail = state
+        .acp
+        .create_selection_session(req)
+        .await
+        .map_err(map_err)?;
+    Ok((StatusCode::CREATED, Json(detail)))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/sessions/{id}/turns/{turn_id}/cancel",
+    tag = "acp",
+    params(("id" = String, Path), ("turn_id" = String, Path)),
+    responses((status = 204, description = "Cancellation signaled"), (status = 409, description = "Turn is no longer active"))
+)]
+pub(crate) async fn cancel_selection_turn(
+    State(state): State<GatewayState>,
+    Path((id, turn_id)): Path<(String, String)>,
+) -> GatewayResult<StatusCode> {
+    if state.acp.cancel_turn_if_current(&id, &turn_id).await {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(map_err(acp::AcpError::Conflict(
+            "the requested ACP turn is no longer active".into(),
+        )))
+    }
 }
 
 #[utoipa::path(

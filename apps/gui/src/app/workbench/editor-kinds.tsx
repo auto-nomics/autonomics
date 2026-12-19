@@ -151,7 +151,7 @@ function AcpWorkspaceBody({ editor }: EditorContext) {
         />
       }
     >
-      <div className="flex h-9 shrink-0 items-center gap-2 border-b px-2">
+      <div className="tab-header flex items-center gap-2 border-b px-2">
         <Button
           size="icon-sm"
           variant={sidebarOpen ? "secondary" : "ghost"}
@@ -261,7 +261,7 @@ function AgentsWorkspaceBody({ editor }: EditorContext) {
       openInitiallyAsDrawer
       sidebar={<AgentSidebar onSpawn={openSpawn} />}
     >
-      <div className="flex h-9 shrink-0 items-center gap-2 border-b px-2">
+      <div className="tab-header flex items-center gap-2 border-b px-2">
         <Button
           size="icon-sm"
           variant={sidebarOpen ? "secondary" : "ghost"}
@@ -376,7 +376,7 @@ function WikiWorkspaceBody({ editor }: EditorContext) {
       defaultWidth={240}
       sidebar={<WikiSidebarView graph={<WikiLocalGraph />} />}
     >
-      <div className="flex h-9 shrink-0 items-center gap-2 border-b px-2">
+      <div className="tab-header flex items-center gap-2 border-b px-2">
         <Button
           size="icon-sm"
           variant={sidebarOpen ? "secondary" : "ghost"}

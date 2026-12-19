@@ -53,6 +53,7 @@
     "test:bib-workflow": "node tests/bibliography-workflow.mjs",
     "test:workbench": "node tests/workbench-context.mjs",
     "test:context-draft": "node tests/context-draft.mjs",
+    "test:selection-assistant": "node tests/selection-assistant.mjs",
     "test:agent-tab-cache": "node tests/agent-tab-cache.mjs",
     "test:workbench:cold-context": "node tests/editor-context-binding.mjs && node tests/workbench-cold-context.mjs",
     "test:bib-management": "node tests/bibliography-menu.mjs && node tests/bibliography-transfer.mjs && node tests/zotero-bundle.mjs && node tests/zotero-bundle-gui.mjs",
@@ -129,6 +130,19 @@
     "vite": "^8.4.1"
   },
   "overrides": {
+    "@excalidraw/excalidraw": {
+      "@radix-ui/react-tabs": "1.2.6",
+      "nanoid": "3.3.20",
+      "png-chunks-encode": {
+        "sliced": "npm:array-slice@1.1.0"
+      }
+    },
+    "@excalidraw/mermaid-to-excalidraw": {
+      "nanoid": "5.1.16"
+    },
+    "chevrotain": {
+      "lodash-es": "4.18.1"
+    },
     "mermaid": {
       "katex": "0.19.1"
     },

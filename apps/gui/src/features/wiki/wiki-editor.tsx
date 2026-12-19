@@ -101,7 +101,7 @@ export function WikiEntrySurface({
   if (entry === null) {
     return (
       <div className="flex h-full flex-col text-sm text-muted-foreground">
-        <div className="flex items-center p-2">{navigation}</div>
+        <div className="tab-header flex items-center px-2">{navigation}</div>
         <div className="grid flex-1 place-items-center">{t("surface.missing")}</div>
       </div>
     );

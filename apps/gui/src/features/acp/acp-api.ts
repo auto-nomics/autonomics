@@ -1,6 +1,8 @@
 import { gatewayRequest } from "@/gateway";
 import type {
   AcpPromptAttachment,
+  AcpPromptReceipt,
+  AcpSelectionPrompt,
   AvailableCommand,
   ConfigOption,
   CreateSessionRequest,
@@ -130,12 +132,21 @@ export function sendAcpPrompt(
   id: string,
   text: string,
   attachments: AcpPromptAttachment[] = [],
-): Promise<{ turn_id: string; queued?: boolean }> {
-  return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(id)}/prompt`, { text, attachments });
+  selection?: AcpSelectionPrompt,
+): Promise<AcpPromptReceipt> {
+  return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(id)}/prompt`, { text, attachments, selection });
 }
 
 export function cancelAcpTurn(id: string): Promise<void> {
   return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(id)}/cancel`);
+}
+
+export function cancelAcpSelectionTurn(id: string, turnId: string): Promise<void> {
+  return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(id)}/turns/${encodeURIComponent(turnId)}/cancel`);
+}
+
+export function createAcpSelectionSession(request: Pick<CreateSessionRequest, "workspace_id" | "harness_id" | "title">): Promise<SessionDetail> {
+  return gatewayRequest("POST", "/acp/sessions/selection", request);
 }
 
 export function stopAcpSession(id: string): Promise<SessionSummary> {

@@ -270,7 +270,11 @@ try {
     }
     if (path === '/acp/workspaces/ws-1/git' && method === 'GET') return route.fulfill({ json: null });
     if (path === '/acp/workspaces/ws-2/files' && method === 'GET') {
-      return route.fulfill({ json: [file('README.md', false, true, 40), file('.git', true, false)] });
+      const dir = url.searchParams.get('path') ?? '';
+      if (dir === 'src') {
+        return route.fulfill({ json: Array.from({ length: 1000 }, (_, i) => file(`src/file${i + 1}.txt`)) });
+      }
+      return route.fulfill({ json: [file('README.md', false, true, 40), file('.git', true, false), file('src', true)] });
     }
     if (path === '/acp/workspaces/ws-2/git' && method === 'GET') return route.fulfill({ json: null });
     if (/^\/acp\/workspaces\/[^/]+\/(outputs|git)$/.test(path)) return route.fulfill({ json: null });
@@ -397,7 +401,18 @@ try {
   ]);
   await reference.waitForURL('https://example.test/reference');
   await reference.close();
+  const sessionHeader = session.locator(':scope > .tab-header');
+  const sessionHeaderBox = await sessionHeader.boundingBox();
   await linkedFileTab.click();
+  const fileHeader = page.getByTestId('acp-workspace-file').filter({ visible: true }).locator('header');
+  await fileHeader.waitFor();
+  const fileHeaderBox = await fileHeader.boundingBox();
+  const headerHeight = await fileHeader.evaluate(element =>
+    parseFloat(getComputedStyle(element).getPropertyValue('--tab-header-height')),
+  );
+  assert.equal(sessionHeaderBox.height, headerHeight);
+  assert.equal(fileHeaderBox.height, headerHeight);
+  assert.equal(sessionHeaderBox.y + sessionHeaderBox.height, fileHeaderBox.y + fileHeaderBox.height);
   const selectionEditor = page.getByTestId('monaco-text-editor').filter({ visible: true });
   await selectionEditor.locator('.view-line').first().click();
   await page.keyboard.press('Control+a');
@@ -444,6 +459,33 @@ try {
   await page.getByTestId('file-manager-context-menu').getByText('Delete', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
 
+  // Navigate an expanded directory by keyboard, including rows outside the render window.
+  const explorer = repoTree.getByRole('tree');
+  const srcRow = explorer.locator('[data-file-row="src"]');
+  await srcRow.click();
+  await explorer.press('ArrowRight');
+  const firstSourceFile = explorer.locator('[data-file-row="src/file1.txt"]');
+  await firstSourceFile.waitFor();
+  assert.equal(await srcRow.getAttribute('aria-expanded'), 'true');
+  assert.equal(await firstSourceFile.getAttribute('aria-level'), '2');
+  assert.equal(await firstSourceFile.getAttribute('aria-setsize'), '1000');
+  assert.ok(await explorer.getByRole('treeitem').count() < 100, 'the directory is virtualized');
+  await explorer.press('ArrowRight');
+  assert.equal(await firstSourceFile.getAttribute('aria-selected'), 'true');
+  await explorer.press('ArrowLeft');
+  assert.equal(await srcRow.getAttribute('aria-selected'), 'true');
+  await explorer.press('End');
+  await readme.waitFor();
+  assert.equal(await explorer.getAttribute('aria-activedescendant'), await readme.getAttribute('id'));
+  assert.ok(await repoTree.getByTestId('file-manager-scroll').evaluate((el) => el.scrollTop) > 0);
+  await explorer.press('Home');
+  await gitRow.waitFor();
+  assert.equal(await gitRow.getAttribute('aria-selected'), 'true');
+  await explorer.press('ArrowDown');
+  await explorer.press('ArrowLeft');
+  assert.equal(await srcRow.getAttribute('aria-expanded'), 'false');
+  await firstSourceFile.waitFor({ state: 'detached' });
+
   // 3. The managed workspace: outputs are highlighted, the manifest and inputs are locked.
   await page.locator('[data-acp-sidebar-tab="overview"]').waitFor();
   await backToList();
@@ -489,7 +531,10 @@ try {
   const movedToolbar = await toolbar.boundingBox();
   assert.ok(movedToolbar.y < initialToolbar.y - 20, 'the handle moves the floating toolbar');
   assert.ok(movedToolbar.x >= viewport.x && movedToolbar.y >= viewport.y, 'dragging is bounded by the preview');
-  await markup.getByRole('button', { name: 'Zoom in', exact: true }).click();
+  const imageHeader = markup.locator('header');
+  await imageHeader.getByRole('heading', { name: 'outputs/plot.png', exact: true }).waitFor();
+  await imageHeader.getByText(/^[0-9]+ × [0-9]+$/).waitFor();
+  await imageHeader.getByRole('button', { name: 'Zoom in', exact: true }).click();
   assert.equal(await markup.locator('output').textContent(), '125%');
   await canvas.hover();
   await page.keyboard.down('Control');
@@ -505,6 +550,10 @@ try {
   await markup.getByRole('button', { name: 'Undo', exact: true }).click();
   assert.equal(await markup.getByText('1. Review this peak').count(), 0);
   await markup.getByRole('button', { name: 'Redo', exact: true }).click();
+  await canvas.click({ position: { x: 100, y: 85 } });
+  const notePopup = markup.locator('[data-slot="popover-content"]');
+  assert.equal(await notePopup.getByRole('textbox', { name: 'Write a note' }).inputValue(), 'Review this peak');
+  await notePopup.getByRole('button', { name: 'Cancel' }).click();
   await markup.getByRole('button', { name: 'Draw', exact: true }).click();
   await markup.getByRole('button', { name: 'Rectangle', exact: true }).click();
   const bounds = await canvas.boundingBox();
@@ -512,9 +561,13 @@ try {
   await page.mouse.down();
   await page.mouse.move(bounds.x + 220, bounds.y + 160, { steps: 4 });
   await page.mouse.up();
+  await toolbar.getByRole('button', { name: 'Grab', exact: true }).click();
+  await canvas.click({ position: { x: 170, y: 100 } });
+  await markup.getByRole('dialog', { name: 'Rectangle' }).getByRole('button', { name: 'Delete markup' }).click();
+  await toolbar.getByRole('button', { name: 'Undo', exact: true }).click();
   assert.equal(await toolbar.getByRole('combobox').count(), 0);
   await toolbar.getByRole('button', { name: 'Add to context tray' }).click();
-  await markup.getByText('Added to context tray', { exact: true }).waitFor();
+  await page.locator('[data-sonner-toast]').getByText('Added to context tray', { exact: true }).waitFor();
   await openTray();
   const imageRow = contextPanel.getByRole('checkbox', { name: 'plot.png' }).locator('../..');
   await imageRow.getByRole('button', { name: 'Preview', exact: true }).click();
@@ -522,10 +575,15 @@ try {
   assert.match(await imagePreview.getByRole('img').getAttribute('src'), /^data:image\/png;base64,/);
   await imagePreview.getByText('1. Review this peak').waitFor();
   await page.keyboard.press('Escape');
-  await contextPanel.getByRole('button', { name: /collapse|close/i }).click();
+  // The preview keeps the tray outside the accessibility tree until its modal closes.
+  await imagePreview.waitFor({ state: 'hidden' });
+  if (await contextPanel.isVisible()) {
+    await contextPanel.getByRole('button', { name: 'Close', exact: true }).click();
+  }
+  await contextPanel.waitFor({ state: 'hidden' });
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
   await toolbar.getByRole('button', { name: 'Copy markup', exact: true }).click();
-  await markup.getByText('Annotated image copied.', { exact: true }).waitFor();
+  await page.locator('[data-sonner-toast]').getByText('Annotated image copied.', { exact: true }).waitFor();
   const hasMarkup = await page.evaluate(async () => {
     const [item] = await navigator.clipboard.read();
     const picture = await createImageBitmap(await item.getType('image/png'));
@@ -701,11 +759,25 @@ try {
   assert.deepEqual(calls.find((call) => call.path === '/acp/workspaces/ws-1/files/rename')?.body, { from: 'work', to: 'scratch', overwrite: false });
 
   // 5b. Expanding opens the full File Manager dialog.
-  await files.getByTestId('acp-workspace-files-expand').click();
+  const expandFiles = files.getByTestId('acp-workspace-files-expand');
+  assert.equal((await expandFiles.textContent()).trim(), '');
+  assert.equal(await expandFiles.getAttribute('aria-label'), 'Open File Manager');
+  assert.equal(await expandFiles.evaluate((el) => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)');
+  assert.equal(await filesTree.locator('[data-file-size], [data-file-modified]').count(), 0);
+  await expandFiles.click();
   const fullModal = page.getByTestId('acp-workspace-files-modal');
   await fullModal.waitFor();
   await fullModal.locator('[data-file-row="scratch"]').waitFor();
-  await fullModal.locator('[data-file-row="report.pdf"]').click();
+  await fullModal.getByText('Size', { exact: true }).waitFor();
+  await fullModal.getByText('Modified', { exact: true }).waitFor();
+  const reportRow = fullModal.locator('[data-file-row="report.pdf"]');
+  assert.equal(await reportRow.locator('[data-file-size]').textContent(), '400 B');
+  const expectedModified = await page.evaluate((timestamp) => new Intl.DateTimeFormat(undefined, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(timestamp), now);
+  assert.equal(await reportRow.locator('[data-file-modified]').textContent(), expectedModified);
+  await reportRow.click();
   await fullModal.waitFor({ state: 'detached' });
   const pdfTab = page.getByRole('tab', { name: 'report.pdf', exact: true });
   await pdfTab.waitFor();

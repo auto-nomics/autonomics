@@ -32,31 +32,42 @@ const gateway = await serve(async (request, response) => {
     }));
     if (pathname === "/api/v1/wiki/entries") return response.end('{"entries":[]}');
     if (pathname === "/api/v1/wiki/tasks") return response.end('{"tasks":[]}');
+    if (pathname === "/api/v1/acp/sessions" || pathname === "/api/v1/acp/harnesses" ||
+      pathname === "/api/v1/acp/workspaces" || pathname === "/api/v1/acp/presets") return response.end("[]");
+    if (pathname === "/api/v1/acp/usage") return response.end(JSON.stringify({
+      providers: {}, credentials: {}, refreshing: false,
+      preferences: { pinned_providers: [], enabled_providers: {}, status_bar_windows: {}, status_bar_mode: "selected" },
+    }));
     if (pathname === "/api/v1/storage/agents") return response.end("[]");
     if (pathname.endsWith("/context")) return response.end(JSON.stringify({
       agent_id: "browser-test", active_context: { id: "main", title: "Main" },
     }));
     return response.end("{}");
   }
-  const files = {
-    "/": ["index.html", "text/html"],
-    "/assets/gui.js": ["assets/gui.js", "text/javascript"],
-    "/assets/gui.css": ["assets/gui.css", "text/css"],
-    "/assets/gui.mjs": ["assets/gui.mjs", "text/javascript"],
-  };
-  const asset = files[pathname];
-  if (!asset) {
+  const asset = pathname === "/" ? "index.html" : pathname.slice(1);
+  if (asset !== "index.html" && !/^assets\/[a-zA-Z0-9_.-]+$/.test(asset)) {
     response.writeHead(404);
     return response.end();
   }
-  response.writeHead(200, { "Content-Type": asset[1] });
-  response.end(await readFile(new URL(`../dist/${asset[0]}`, import.meta.url)));
+  try {
+    const bytes = await readFile(new URL(`../dist/${asset}`, import.meta.url));
+    const mime = asset.endsWith(".html") ? "text/html"
+      : asset.endsWith(".css") ? "text/css"
+      : /\.m?js$/.test(asset) ? "text/javascript"
+      : "application/octet-stream";
+    response.writeHead(200, { "Content-Type": mime });
+    response.end(bytes);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    response.writeHead(404);
+    response.end();
+  }
 });
 const fixture = await serve((request, response) => {
   response.writeHead(200, { "Content-Type": "text/html" });
   response.end(request.url === "/second"
     ? "<title>Second fixture</title><h1>Second page</h1>"
-    : '<title>First fixture</title><p>Visible fixture text</p><input id="note"><a id="next" href="/second">Next</a>');
+    : '<title>First fixture</title><p id="passage">Visible fixture text</p><input id="note"><a id="next" href="/second">Next</a>');
 });
 
 let app;
@@ -75,7 +86,20 @@ try {
   await shell.setViewportSize({ width: 1280, height: 800 });
   shell.setDefaultTimeout(15000);
   shell.on("pageerror", error => console.error(error));
-  await shell.locator(`[data-agent-workspace="${agent}"]`).waitFor();
+  await shell.locator("main[data-workbench]").waitFor();
+  const manifest = JSON.parse(await readFile(new URL("../dist/.vite/manifest.json", import.meta.url), "utf8"));
+  const initialResources = await shell.evaluate(() =>
+    performance.getEntriesByType("resource").map(entry => new URL(entry.name).pathname));
+  assert.ok(initialResources.includes(`/${manifest["index.html"].file}`));
+  for (const source of [
+    "src/components/editor/monaco-text-editor.tsx",
+    "src/features/bibliography/manuscripts/index.ts",
+    "src/features/reader/pdf-reader.ts",
+    "src/features/wiki/excalidraw-cell.tsx",
+  ]) {
+    assert.ok(manifest[source]?.isDynamicEntry, `${source} has an on-demand entry`);
+    assert.ok(!initialResources.includes(`/${manifest[source].file}`), `${source} stays out of startup`);
+  }
   await shell.keyboard.press(process.platform === "darwin" ? "Meta+Shift+p" : "Control+Shift+p");
   await shell.getByPlaceholder("Run a command…").fill("Open Browser");
   await shell.getByText("Open Browser", { exact: true }).click();
@@ -83,6 +107,29 @@ try {
   await address.fill(fixture.origin);
   await address.press("Enter");
   await shell.getByLabel("First fixture").waitFor();
+  await app.evaluate(async ({ BrowserWindow }) => {
+    const contents = BrowserWindow.getAllWindows()[0].contentView.children.at(-1).webContents;
+    await contents.executeJavaScript(`(() => {
+      const node = document.querySelector("#passage").firstChild;
+      const range = document.createRange();
+      range.setStart(node, 8);
+      range.setEnd(node, 20);
+      window.getSelection().removeAllRanges();
+      window.getSelection().addRange(range);
+    })()`);
+  });
+  await shell.getByRole("button", { name: /Ask about page selection|询问网页选区/ }).click();
+  const assistant = shell.getByRole("dialog", { name: /Selection assistant|选区助手/ });
+  await assistant.getByRole("textbox", { name: /Selection instruction|选区指令/ }).waitFor();
+  await assistant.locator("summary").first().click();
+  await assistant.getByText("fixture text", { exact: true }).waitFor();
+  const selectionLocation = JSON.parse(await assistant.locator("pre").first().textContent());
+  assert.equal(selectionLocation.uri, fixture.origin + "/");
+  assert.deepEqual(selectionLocation.start, { selector: "#passage", childNodeIndex: 0, offset: 8 });
+  assert.deepEqual(selectionLocation.end, { selector: "#passage", childNodeIndex: 0, offset: 20 });
+  await shell.locator("[data-selection-preview] img").waitFor();
+  await assistant.getByRole("button", { name: /Discard|放弃/ }).click();
+  await assistant.waitFor({ state: "hidden" });
   await shell.getByRole("button", { name: `Share with ${agent}` }).click();
   await shell.getByText(`Shared with ${agent}`).waitFor();
 
@@ -137,7 +184,7 @@ try {
   await shell.getByRole("textbox", { name: "Address" }).waitFor({ state: "detached" });
   assert.equal((await action({ action: "read" })).status, 403);
   assert.equal((await action({ action: "read" }, acp)).status, 403);
-  console.log("Electron browser: desktop authentication, shared reads and actions, agent isolation, revocation");
+  console.log("Electron browser: selection source and popup, desktop authentication, shared reads and actions, agent isolation, revocation");
 } finally {
   await app?.close();
   gateway.server.close();

@@ -44,8 +44,18 @@ export interface FileManagerActions {
   uploadFiles(files: File[]): Promise<void>;
 }
 
+export interface FileTreeDecoration {
+  badge: string;
+  label: string;
+  color: string;
+}
+
 export interface FileManagerProps {
   source: FileManagerSource;
+  /** File decorations keyed by root-relative path. */
+  fileDecorations?: ReadonlyMap<string, FileTreeDecoration>;
+  /** Show size and modification date columns. */
+  showFileDetails?: boolean;
   /**
    * Changing this value performs a full reset: clears caches and bootstraps the
    * tree from the root down to `initialPath`. Use it when switching workspace

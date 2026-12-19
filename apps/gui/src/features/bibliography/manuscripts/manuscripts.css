@@ -159,9 +159,8 @@
 .manuscript-source > .manuscript-pane-heading,
 .manuscript-preview > .manuscript-pane-heading {
   box-sizing: border-box;
-  height: 40px;
-  min-height: 40px;
-  flex: 0 0 40px;
+  height: var(--tab-header-height);
+  flex: none;
   padding: 0 12px;
 }
 .manuscript-pane-heading > span:first-child {

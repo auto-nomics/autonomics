@@ -1,11 +1,13 @@
 import { acpFileLocation } from "./acp-file-context";
-import { readContextImage, supportsContextImage, useContextBasket } from "@/features/context";
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type PointerEvent } from "react";
+import { openSelectionAssistant, readContextImage, supportsContextImage, useContextBasket, type ContextResource } from "@/features/context";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import {
   ArrowUpRight, Circle, Eraser, GripVertical, Hand, Highlighter, MessageSquarePlus, Minus, Pencil,
   Plus, Redo2, Square, Trash2, Type, Undo2,
 } from "lucide-react";
+import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
+import { Popover, PopoverContent } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
 import { drawMarks, hitMark, type ImageSize, type Mark, type Point } from "./image-markup";
 
@@ -41,12 +43,13 @@ type Gesture =
   | { pointer: number; mark: Mark };
 
 export function AcpWorkspaceImage({
-  path, workspaceId, bytes, contentType, onCloseStateChange,
+  path, workspaceId, bytes, contentType, renderHeader, onCloseStateChange,
 }: {
   path: string;
   workspaceId: string;
   bytes: Uint8Array<ArrayBuffer>;
   contentType: string;
+  renderHeader: (controls: ReactNode) => ReactNode;
   onCloseStateChange: (dirty: boolean, saving: boolean) => void;
 }) {
   const { t } = useTranslation("acp", { keyPrefix: "image" });
@@ -62,11 +65,12 @@ export function AcpWorkspaceImage({
   const [color, setColor] = useState("#ff5656");
   const [{ before, marks, after }, edit] = useReducer(updateHistory, { before: [], marks: [], after: [] });
   const [preview, setPreview] = useState<Mark>();
-  const [editor, setEditor] = useState<{ mark: Mark; index?: number }>();
+  const [editor, setEditor] = useState<{ mark: Mark; index?: number; anchor: Point }>();
   const [toolbarPosition, setToolbarPosition] = useState(DEFAULT_TOOLBAR_POSITION);
-  const [feedback, setFeedback] = useState("");
   const [collecting, setCollecting] = useState(false);
-  const [error, setError] = useState("");
+  const textInput = useRef<HTMLTextAreaElement>(null);
+  const anchor = useRef<HTMLSpanElement>(null);
+  const root = useRef<HTMLDivElement>(null);
   const image = useRef<HTMLImageElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const overlay = useRef<HTMLCanvasElement>(null);
@@ -90,7 +94,7 @@ export function AcpWorkspaceImage({
     return () => observer.disconnect();
   }, []);
   useLayoutEffect(() => {
-    onCloseStateChange(Boolean(marks.length || editor), false);
+    onCloseStateChange(Boolean(marks.length || editor?.mark.text?.trim()), false);
     return () => onCloseStateChange(false, false);
   }, [marks.length, editor, onCloseStateChange]);
 
@@ -124,8 +128,11 @@ export function AcpWorkspaceImage({
     const ctx = overlay.current?.getContext("2d");
     if (!ctx || !natural) return;
     ctx.clearRect(0, 0, width, height);
-    drawMarks(ctx, [...marks, ...(preview ? [preview] : [])], { width, height });
-  }, [natural, width, height, marks, preview]);
+    const visible = [...marks];
+    if (preview) visible.push(preview);
+    if (editor) visible[editor.index ?? visible.length] = editor.mark;
+    drawMarks(ctx, visible, { width, height }, editor?.mark);
+  }, [natural, width, height, marks, preview, editor]);
 
   function point(event: PointerEvent<HTMLCanvasElement>): Point {
     const bounds = event.currentTarget.getBoundingClientRect();
@@ -140,6 +147,16 @@ export function AcpWorkspaceImage({
     const position = point(event);
     const ctx = event.currentTarget.getContext("2d");
     const scroll = scroller.current;
+    const erasing = mode === "draw" && tool === "eraser";
+    const index = ctx ? hitMark(ctx, marks, position, { width, height }) : -1;
+    if (erasing) {
+      if (index >= 0) edit(marks.filter((_, i) => i !== index));
+      return;
+    }
+    if (index >= 0 && (mode !== "draw" || tool === "text")) {
+      setEditor({ mark: marks[index], index, anchor: position });
+      return;
+    }
     if (mode === "grab") {
       if (!scroll) return;
       gesture.current = {
@@ -147,19 +164,11 @@ export function AcpWorkspaceImage({
         scroll: { x: scroll.scrollLeft, y: scroll.scrollTop },
       };
     } else if (mode === "annotate" || tool === "text") {
-      const index = ctx ? hitMark(ctx, marks, position, { width, height }) : -1;
       const kind = mode === "annotate" ? "note" : "text";
-      if (index >= 0 && marks[index].kind === kind) setEditor({ mark: marks[index], index });
-      else {
-        const number = kind === "note" ? Math.max(0, ...marks.map(mark => mark.number ?? 0)) + 1 : undefined;
-        setEditor({ mark: { kind, points: [position], color, number, text: "" } });
-      }
+      const number = kind === "note" ? Math.max(0, ...marks.map(mark => mark.number ?? 0)) + 1 : undefined;
+      setEditor({ anchor: position, mark: { kind, points: [position], color, number, text: "" } });
       return;
-    } else if (tool === "eraser") {
-      const index = ctx ? hitMark(ctx, marks, position, { width, height }) : -1;
-      if (index >= 0) edit(marks.filter((_, i) => i !== index));
-      return;
-    } else {
+    } else if (tool !== "eraser") {
       const mark = { kind: tool, points: [position], color };
       gesture.current = { pointer: event.pointerId, mark };
       setPreview(mark);
@@ -209,42 +218,44 @@ export function AcpWorkspaceImage({
     return canvas;
   }
 
-  async function collect() {
-    setError("");
-    setFeedback("");
+  async function collect(target?: HTMLElement) {
     setCollecting(true);
     try {
       const original = !marks.length && supportsContextImage(contentType);
       const content = original ? await readContextImage(new Blob([bytes], { type: contentType })) : snapshot().toDataURL("image/png");
       if (content === "data:,") throw new Error(t("exportFailed"));
-      basket?.add({
+      const resource: ContextResource = {
         kind: "image", id: crypto.randomUUID(), title: path.split("/").pop() ?? path,
         scope: original && natural ? `${natural.width} × ${natural.height}` : `${width} × ${height}`, source: `acp:${workspaceId}/${path}`,
         location: { ...acpFileLocation(workspaceId, path), originalSize: natural, markupCanvas: { width, height }, marks },
         content,
         description: marks.filter(mark => mark.text).map(mark =>
           mark.kind === "note" ? `${mark.number}. ${mark.text}` : mark.text).join("\n"),
-      });
-      setFeedback(contextText("tray.collected"));
+      };
+      const owner = root.current;
+      if (target && owner) {
+        openSelectionAssistant({ owner, resource, anchor: () => target.isConnected ? target.getBoundingClientRect() : null });
+      } else if (!target) {
+        basket?.add(resource);
+        toast.success(contextText("tray.collected"));
+      }
     } catch {
-      setError(t("exportFailed"));
+      toast.error(t("exportFailed"));
     } finally {
       setCollecting(false);
     }
   }
 
   async function copy() {
-    setError("");
-    setFeedback("");
     try {
       const canvas = snapshot();
       await navigator.clipboard.write([new ClipboardItem({
         "image/png": new Promise<Blob>((resolve, reject) =>
           canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error(t("exportFailed"))), "image/png")),
       })]);
-      setFeedback(t("copied"));
+      toast.success(t("copied"));
     } catch {
-      setError(t("copyFailed"));
+      toast.error(t("copyFailed"));
     }
   }
 
@@ -281,21 +292,21 @@ export function AcpWorkspaceImage({
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-testid="acp-workspace-image"
+    <div ref={root} className="flex min-h-0 flex-1 flex-col" data-testid="acp-workspace-image"
       onKeyDown={event => {
         if (event.target instanceof HTMLElement && event.target.closest("input,textarea,select")) return;
         if (editor || !(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== "z") return;
         event.preventDefault();
         edit(event.shiftKey ? "redo" : "undo");
       }}>
-      <div className="flex flex-wrap items-center gap-1 border-b px-3 py-1">
+      {renderHeader(<div className="flex min-w-0 items-center gap-1 overflow-x-auto whitespace-nowrap [scrollbar-width:none]">
         {toolButton(t("zoomOut"), Minus, () => changeZoom(1 / 1.25), { disabled: !natural })}
         <output className="min-w-12 text-center text-xs tabular-nums">{Math.round(scale * 100)}%</output>
         {toolButton(t("zoomIn"), Plus, () => changeZoom(1.25), { disabled: !natural })}
         <Button size="sm" variant="ghost" disabled={!natural} onClick={() => setZoom(null)}>{t("fit")}</Button>
         <Button size="sm" variant="ghost" disabled={!natural} onClick={() => setZoom(1)}>100%</Button>
-        {natural && <span className="ml-auto text-xs tabular-nums text-muted-foreground">{natural.width} × {natural.height}</span>}
-      </div>
+        {natural && <span className="mx-1 shrink-0 text-xs tabular-nums text-muted-foreground">{natural.width} × {natural.height}</span>}
+      </div>)}
 
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div className="min-h-0 flex-1 overflow-auto overscroll-contain bg-muted/35" ref={scroller} tabIndex={0} aria-label={t("viewport")}>
@@ -309,6 +320,8 @@ export function AcpWorkspaceImage({
                     if (!naturalWidth || !naturalHeight) setFailed(true);
                     else setNatural({ width: naturalWidth, height: naturalHeight });
                   }} onError={() => setFailed(true)} />}
+                {editor && <span ref={anchor} className="pointer-events-none absolute size-px"
+                  style={{ left: editor.anchor.x / width * 100 + "%", top: editor.anchor.y / height * 100 + "%" }} />}
                 {natural && <canvas ref={overlay} width={width} height={height} aria-hidden="true" data-testid="image-markup-canvas"
                   className={`absolute inset-0 size-full touch-none ${mode === "grab" ? "cursor-grab active:cursor-grabbing" : "cursor-crosshair"}`}
                   onPointerDown={start} onPointerMove={move} onPointerUp={event => finish(event, true)}
@@ -358,37 +371,53 @@ export function AcpWorkspaceImage({
             {toolButton(t("clear"), Trash2, () => edit([]), { disabled: !marks.length || Boolean(editor) })}
             <Button size="sm" variant="outline" disabled={!marks.length || Boolean(editor || preview)} onClick={() => void copy()}>{t("copy")}</Button>
             <Button size="sm" variant="outline" disabled={!basket || !natural || collecting || Boolean(editor || preview)} onClick={() => void collect()}>{contextText("tray.add")}</Button>
+            <Button size="sm" variant="outline" data-selection-assistant-trigger disabled={!natural || collecting || Boolean(editor || preview)}
+              onClick={event => void collect(event.currentTarget)}>{contextText("assistant.modeAsk")}</Button>
           </div>
         </div>
       </div>
 
-      {editor && <form className="flex flex-wrap items-center gap-2 border-t px-3 py-2" onSubmit={event => {
-        event.preventDefault();
-        const text = editor.mark.text?.trim();
-        if (!text) return;
-        const mark = { ...editor.mark, text };
-        edit(editor.index === undefined ? [...marks, mark] : marks.map((item, index) => index === editor.index ? mark : item));
-        setEditor(undefined);
-      }} onKeyDown={event => {
-        if (event.key === "Escape") { event.stopPropagation(); setEditor(undefined); }
-      }}>
-        <input autoFocus aria-label={t(editor.mark.kind === "note" ? "noteText" : "labelText")}
-          placeholder={t(editor.mark.kind === "note" ? "noteText" : "labelText")}
-          className="min-w-32 flex-1 rounded-md border bg-background px-2 py-1 text-sm"
-          maxLength={editor.mark.kind === "note" ? 2000 : 160}
-          value={editor.mark.text} onChange={event => setEditor({ ...editor, mark: { ...editor.mark, text: event.target.value } })} />
-        <Button type="submit" size="sm" disabled={!editor.mark.text?.trim()}>{t("apply")}</Button>
-        <Button size="sm" variant="ghost" onClick={() => setEditor(undefined)}>{t("cancel")}</Button>
-      </form>}
-      {marks.some(mark => mark.kind === "note") && <ul className="max-h-24 overflow-auto border-t px-3 py-1 text-sm">
-        {marks.map((mark, index) => mark.kind === "note" && <li key={mark.number}>
-          <button type="button" className="block w-full truncate rounded px-1 py-1 text-left hover:bg-muted"
-            title={mark.text} onClick={() => setEditor({ mark, index })}>{mark.number}. {mark.text}</button>
-        </li>)}
-      </ul>}
-
-      {feedback && <p role="status" className="border-t px-3 py-1 text-xs">{feedback}</p>}
-      {error && <p role="alert" className="border-t px-3 py-1 text-xs text-destructive">{error}</p>}
+      {editor && <Popover open onOpenChange={open => { if (!open) setEditor(undefined); }}>
+        <PopoverContent container={root.current} anchor={anchor} initialFocus={editor.mark.text !== undefined ? textInput : true} sideOffset={16} aria-label={t(editor.mark.kind === "note" ? "annotate" : editor.mark.kind)}>
+          <form className="flex flex-col gap-2" onSubmit={event => {
+            event.preventDefault();
+            const mark = { ...editor.mark, text: editor.mark.text?.trim() };
+            if (mark.text === "") return;
+            if (editor.index === undefined) edit([...marks, mark]);
+            else if (mark.text !== marks[editor.index].text || mark.color !== marks[editor.index].color) {
+              edit(marks.map((item, index) => index === editor.index ? mark : item));
+            }
+            setEditor(undefined);
+          }}>
+            <div className="flex items-center gap-2">
+              <input type="color" className="size-6 rounded border bg-background p-0.5" aria-label={t("color")}
+                value={editor.mark.color} onChange={event => setEditor({ ...editor, mark: { ...editor.mark, color: event.target.value } })} />
+              <span className="font-medium">{t(editor.mark.kind === "note" ? "annotate" : editor.mark.kind)} {editor.mark.number}</span>
+              {editor.index !== undefined && <Button className="ml-auto" type="button" variant="ghost" size="icon-sm"
+                aria-label={t("deleteMark")} title={t("deleteMark")} onClick={() => {
+                  edit(marks.filter((_, index) => index !== editor.index));
+                  setEditor(undefined);
+                }}><Trash2 /></Button>}
+            </div>
+            {editor.mark.text !== undefined && <textarea ref={textInput} rows={editor.mark.kind === "note" ? 3 : 1}
+              aria-label={t(editor.mark.kind === "note" ? "noteText" : "labelText")}
+              placeholder={t(editor.mark.kind === "note" ? "noteText" : "labelText")}
+              className="resize-y rounded-md border bg-background px-2 py-1.5 text-sm"
+              maxLength={editor.mark.kind === "note" ? 2000 : 160}
+              onKeyDown={event => {
+                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  event.currentTarget.form?.requestSubmit();
+                }
+              }}
+              value={editor.mark.text} onChange={event => setEditor({ ...editor, mark: { ...editor.mark, text: event.target.value } })} />}
+            <div className="flex justify-end gap-2">
+              <Button type="button" size="sm" variant="ghost" onClick={() => setEditor(undefined)}>{t("cancel")}</Button>
+              <Button type="submit" size="sm" disabled={editor.mark.text?.trim() === ""}>{t("apply")}</Button>
+            </div>
+          </form>
+        </PopoverContent>
+      </Popover>}
     </div>
   );
 }

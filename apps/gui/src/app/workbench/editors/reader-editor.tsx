@@ -14,7 +14,10 @@ import { registerReaderOpener } from "@/features/reader/reader-opener";
 import type { ReaderSearchTarget } from "@/features/reader/reader-target";
 import { gatewayRequest } from "@/gateway";
 import type { BibArticle } from "@/types";
-import { useContextBasket } from "@/features/context";
+import {
+  clearSelectionAssistant, openSelectionAssistant, publishSelectionAssistant, selectionResource, useContextBasket,
+  type SelectionAssistantSource,
+} from "@/features/context";
 import { registerEditorKind, type EditorContext } from "../editor-registry";
 import { useEditorSidebarToggle } from "../sidebar-toggle-registry";
 import { closeEditor, openEditor } from "../workbench-store";
@@ -71,6 +74,23 @@ function ReaderEditorBody({ editor }: EditorContext) {
           expectedHash: params.expectedHash ?? null,
           search: params.search ?? undefined,
           host,
+          onSelectionAssist: (owner, anchor, { text, description, ...position }) => {
+            const uri = `bib:${params.articleId}${params.attachmentKey ? `/${params.attachmentKey}` : ""}`;
+            const source: SelectionAssistantSource = {
+              owner, anchor, hasToolbar: true,
+              focus: () => owner.focus({ preventScroll: true }),
+              resource: {
+                ...selectionResource({
+                  title: params.title, source: uri,
+                  location: { uri, articleId: params.articleId, attachmentKey: params.attachmentKey,
+                    contentHash: params.expectedHash, ...position },
+                }, text),
+                description,
+              },
+            };
+            publishSelectionAssistant(source);
+            return { open: () => openSelectionAssistant(source), clear: () => clearSelectionAssistant(owner) };
+          },
           onReference: (selection) => {
             const current = basketRef.current;
             if (!current?.available) {

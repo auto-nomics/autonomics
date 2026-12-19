@@ -1,4 +1,4 @@
-import { clearEditorSelection, setEditorSelection, sourceRange } from "@/features/context";
+import { clearEditorSelection, clearSelectionAssistant, setEditorSelection, sourceRange } from "@/features/context";
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import * as monaco from "monaco-editor";
@@ -11,6 +11,7 @@ import {
 } from "@/components/editor/monaco-theme";
 import { useTheme } from "@/hooks/use-theme";
 import { attachCitations, type CitationScope } from "./editor-citations";
+import { publishMonacoSelection } from "@/components/editor/monaco-selection-assistant";
 
 export function SourceEditor({
   path,
@@ -52,8 +53,10 @@ export function SourceEditor({
   };
   const { resolved } = useTheme();
   useEffect(() => {
+    const element = host.current;
+    if (!element) return;
     const model = monaco.editor.createModel(value, "latex");
-    const editor = monaco.editor.create(host.current!, {
+    const editor = monaco.editor.create(element, {
       model,
       automaticLayout: true,
       occurrencesHighlight: "off",
@@ -93,6 +96,13 @@ export function SourceEditor({
           text: ranges
             .map(item => model.getValueInRange(item)).join("\n"),
         });
+        if (editor.hasTextFocus()) {
+          publishMonacoSelection(element, () => editorRef.current, model, selection, event.secondarySelections, {
+            title: path,
+            source: contextId,
+            location: { uri: contextId, path, ranges: ranges.map(sourceRange) },
+          });
+        }
       }
       const range = selection.isEmpty() ? null : {
         text: model.getValueInRange(selection),
@@ -112,6 +122,7 @@ export function SourceEditor({
       }),
     });
     return () => {
+      clearSelectionAssistant(element);
       if (contextId) clearEditorSelection(contextId);
       detachCitations();
       window.clearTimeout(cursorTimer);
