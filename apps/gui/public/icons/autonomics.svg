@@ -1,10 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1254 1254" width="1254" height="1254" role="img" aria-label="Autonomics">
+  <style>
+    @media (prefers-color-scheme: light) {
+      #green-stop { stop-color: #38cf83; }
+    }
+  </style>
   <defs>
     <linearGradient id="flow" gradientUnits="userSpaceOnUse" x1="315" y1="700" x2="990" y2="575">
       <stop stop-color="#4262ff"/>
       <stop offset=".47" stop-color="#00dfff"/>
       <stop offset=".7" stop-color="#11fae6"/>
-      <stop offset="1" stop-color="#8afba6"/>
+      <stop id="green-stop" offset="1" stop-color="#8afba6"/>
     </linearGradient>
     <radialGradient id="violet" gradientUnits="userSpaceOnUse" cx="185" cy="765" r="350">
       <stop stop-color="#8466ff"/>
@@ -33,7 +38,6 @@
       M 771 651 a 84 84 0 1 0 168 0 a 84 84 0 1 0 -168 0 Z
       M 338 807 a 114 114 0 1 0 228 0 a 114 114 0 1 0 -228 0 Z"/>
   </defs>
-  <rect width="1254" height="1254" fill="#02022f"/>
   <use href="#cells" fill="url(#flow)"/>
   <use href="#cells" fill="url(#violet)"/>
   <use href="#cells" fill="url(#cyan)"/>
