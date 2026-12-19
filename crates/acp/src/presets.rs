@@ -535,8 +535,8 @@ const PRESETS: &[PresetSpec] = &[
         command_aliases: &[],
         args: &["acp"],
         host_cli: None,
-        fallback_command: None,
-        fallback_args: &[],
+        fallback_command: Some("npx"),
+        fallback_args: &["-y", "@mimo-ai/cli", "acp"],
         env: &[("MIMOCODE_ENABLE_QUESTION_TOOL", "false")],
         env_remove: &[],
         home_bin_dirs: &[".mimocode/bin", ".local/bin"],
@@ -695,8 +695,8 @@ const PRESETS: &[PresetSpec] = &[
         command_aliases: &["cmd"],
         args: &["acp"],
         host_cli: None,
-        fallback_command: None,
-        fallback_args: &[],
+        fallback_command: Some("npx"),
+        fallback_args: &["-y", "command-code", "acp"],
         env: &[],
         env_remove: &[],
         home_bin_dirs: &[".local/bin"],
@@ -807,7 +807,7 @@ fn materialize_preset(spec: &PresetSpec) -> HarnessPreset {
             true,
             Some(path.display().to_string()),
         )
-    } else if let Some(runner_path) = fallback_resolved {
+    } else if let Some(runner_path) = &fallback_resolved {
         (
             PresetAvailability::Fallback,
             false,
@@ -825,6 +825,12 @@ fn materialize_preset(spec: &PresetSpec) -> HarnessPreset {
         command: active_command.to_string(),
         args: spec.args.iter().map(|s| (*s).to_string()).collect(),
         fallback_command: spec.fallback_command.map(ToOwned::to_owned),
+        native_deployable: crate::vendor_native::known_preset(spec.id),
+        fallback_deployable: fallback_resolved.is_some()
+            || spec
+                .fallback_command
+                .and_then(crate::adapter_version::AdapterRunner::from_command)
+                .is_some_and(crate::runners::RunnerManager::supported),
         fallback_args: match crate::adapter_version::builtin_adapter(spec.id) {
             Some((package, version)) => vec!["-y".into(), format!("{package}@{version}")],
             None => spec

@@ -213,6 +213,33 @@
     "registryPackageUnavailable": "An available package runner and a named, versioned package are required.",
     "restoreBinary": "Restore previous binary",
     "binaryRestored": "Restored {{name}} and verified ACP startup.",
+    "runners": {
+      "title": "Package runners",
+      "managed": "Managed {{runtime}} {{release}} · runner {{runnerVersion}}",
+      "system": "Using the system runner",
+      "missing": "Installs automatically on the first package deployment",
+      "unsupported": "No managed release for this gateway platform",
+      "current": "The managed release is current",
+      "check": "Check {{runner}} releases",
+      "working": "Working…",
+      "install": "Install {{runtime}} {{release}}",
+      "update": "Update {{runtime}} to {{release}}",
+      "restore": "Restore {{runtime}} {{release}}",
+      "retry": "Reload runners",
+      "conflict": "Runner selection or release changed. Check the current version again."
+    },
+    "nativeCli": {
+      "title": "Vendor native CLI",
+      "check": "Check native release",
+      "checking": "Checking release…",
+      "offer": "Available {{version}} from {{source}}",
+      "installed": "Managed version {{version}}",
+      "current": "The configured release is current.",
+      "install": "Install native CLI {{version}}",
+      "upgrade": "Upgrade native CLI to {{version}}",
+      "deploying": "Deploying and verifying ACP…",
+      "conflict": "The release or harness configuration changed. Check again."
+    },
     "adapterVersion": {
       "deploy": "Deploy and verify {{version}}",
       "deploying": "Deploying…",

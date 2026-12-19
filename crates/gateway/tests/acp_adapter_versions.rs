@@ -67,6 +67,50 @@ async fn adapter_version_endpoints_use_read_only_metadata_and_revision_checked_w
         );
     }
 
+    let runners = format!("http://{}/api/v1/acp/runners", gateway.addr);
+    let states: Vec<Value> = http
+        .get(&runners)
+        .bearer_auth(&gateway.token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(states.len(), 2);
+    assert_eq!(states[0]["runner"], "npx");
+    assert_eq!(states[1]["runner"], "uvx");
+    let invalid = http
+        .post(format!("{runners}/npx/install"))
+        .bearer_auth(&gateway.token)
+        .json(&json!({"revision": 0, "version": "latest"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+    let restore_missing = http
+        .post(format!("{runners}/uvx/restore"))
+        .bearer_auth(&gateway.token)
+        .json(&json!({"revision": 0}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(restore_missing.status(), StatusCode::CONFLICT);
+
+    let bad_native_digest = http
+        .post(format!(
+            "{}/native/omp/deploy",
+            harnesses.trim_end_matches("/harnesses")
+        ))
+        .bearer_auth(&gateway.token)
+        .json(&json!({"version": "1.0.0", "digest": "not-a-release-digest"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_native_digest.status(), StatusCode::BAD_REQUEST);
+
     let config = json!({
         "name": "Codex version fixture",
         "preset": "codex",

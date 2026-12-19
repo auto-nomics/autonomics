@@ -50,6 +50,8 @@ pub(super) fn routes() -> Router<GatewayState> {
         .merge(super::acp_mcp_skills::routes())
         .merge(super::acp_usage::routes())
         .merge(super::acp_versions::routes())
+        .merge(super::acp_runners::routes())
+        .merge(super::acp_native::routes())
         .merge(super::acp_workspaces::routes())
         .merge(super::acp_git::routes())
 }

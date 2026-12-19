@@ -248,6 +248,11 @@ pub struct HarnessPreset {
     pub fallback_command: Option<String>,
     #[serde(default)]
     pub fallback_args: Vec<String>,
+    /// A packaged fallback can be deployed on this Gateway, bootstrapping the runner if needed.
+    #[serde(default)]
+    pub fallback_deployable: bool,
+    #[serde(default)]
+    pub native_deployable: bool,
     pub env: BTreeMap<String, String>,
     pub env_remove: Vec<String>,
     pub detected: bool,
@@ -290,6 +295,10 @@ pub struct RegistryAgentEntry {
     pub archive_url: Option<String>,
     #[serde(default)]
     pub installable: bool,
+    #[serde(default)]
+    pub has_native_release: bool,
+    #[serde(skip)]
+    pub(crate) binary_entrypoint: Option<String>,
     #[serde(skip)]
     pub(crate) binary_artifact: Option<crate::deployment::BinaryArtifact>,
 }

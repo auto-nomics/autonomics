@@ -4,9 +4,9 @@ use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityRequirement
 use utoipa::{Modify, OpenApi};
 
 use super::{
-    acp as acp_routes, acp_git as acp_git_routes, acp_usage as acp_usage_routes, acp_versions,
-    acp_workspaces as acp_workspace_routes, agents, config, context, events, hydration, lifecycle,
-    model_config, settings, storage,
+    acp as acp_routes, acp_git as acp_git_routes, acp_native, acp_runners,
+    acp_usage as acp_usage_routes, acp_versions, acp_workspaces as acp_workspace_routes, agents,
+    config, context, events, hydration, lifecycle, model_config, settings, storage,
 };
 use crate::proto::*;
 
@@ -74,6 +74,12 @@ use crate::proto::*;
         acp_versions::apply,
         acp_versions::restore,
         acp_versions::restore_binary,
+        acp_runners::list_runners,
+        acp_runners::check_runner,
+        acp_runners::install_runner,
+        acp_runners::restore_runner,
+        acp_native::check_native,
+        acp_native::deploy_native,
         acp_routes::probe_draft,
         acp_routes::list_sessions,
         acp_routes::create_session,
@@ -190,6 +196,15 @@ use crate::proto::*;
         acp::PresetAvailability,
         acp::HarnessConfig,
         acp::adapter_version::AdapterVersionState,
+        acp::adapter_version::AdapterRunner,
+        acp::runners::RunnerStatus,
+        acp::runners::RunnerVersion,
+        acp::runners::RunnerOffer,
+        acp_runners::InstallRunner,
+        acp_runners::RestoreRunner,
+        acp::vendor_native::NativeCliOffer,
+        acp_native::CheckNativeCli,
+        acp_native::DeployNativeCli,
         acp::adapter_version::AdapterVerification,
         acp_versions::AdapterReleaseCheck,
         acp_versions::AdapterReleaseStatus,

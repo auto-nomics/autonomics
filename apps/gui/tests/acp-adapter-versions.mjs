@@ -46,13 +46,20 @@ try {
     permission_mode: "ask", attach_mcp: true, mcp_access: "read_only", enabled: true,
     created_at: 1, updated_at: 1, launch_revision: 0,
   };
+  let nodeCandidate = "24.1.0";
+  let runnerWrites = 0;
+  const runnerState = {
+    npx: { runner: "npx", supported: true, system_available: true, installed: null, previous: null, revision: 0 },
+    uvx: { runner: "uvx", supported: true, system_available: false, installed: null, previous: null, revision: 0 },
+  };
   let catalogVersion = "3.1.0";
   let deployedNative;
+  const nativeDigest = () => (catalogVersion === "3.1.0" ? "a" : "b").repeat(64);
   const registry = () => [{
     id: "native-demo", preset: "native-demo", name: "Native fixture",
     version: catalogVersion, description: "Catalog binary fixture",
     distribution: "binary", command: "native-demo", args: [], env: {},
-    installable: true, runnable: false,
+    installable: true, runnable: false, has_native_release: true,
   }];
   let configured = null;
   let previous = null;
@@ -92,11 +99,47 @@ try {
       return route.fulfill({ json: { enabled: false, base_url: "", model: "", batch_size: 32, timeout_secs: 30 } });
     }
     if (path === "/gateway/status") return route.fulfill({ json: { running: true } });
+    if (path === "/acp/runners") return route.fulfill({ json: Object.values(runnerState) });
+    const match = /^\/acp\/runners\/(npx|uvx)\/(check|install|restore)$/.exec(path);
+    if (match) {
+      const [, runner, action] = match;
+      const current = runnerState[runner];
+      const release = runner === "npx" ? nodeCandidate : "0.14.0";
+      if (action === "check") {
+        return route.fulfill({
+          json: { current, release, update_available: current.installed?.release !== release },
+        });
+      }
+      runnerWrites++;
+      const requestBody = request.postDataJSON();
+      assert.equal(requestBody.revision, current.revision);
+      if (action === "install") {
+        assert.equal(requestBody.version, release);
+        current.previous = current.installed;
+        current.installed = { release, runner_version: runner === "npx" ? "11.0.1" : release };
+      } else {
+        current.installed = current.previous;
+        current.previous = null;
+      }
+      current.revision++;
+      return route.fulfill({ json: current });
+    }
     if (path === "/acp/harnesses") return route.fulfill({ json: deployedNative ? [harness, deployedNative] : [harness] });
     if (path === "/acp/registry") return route.fulfill({ json: registry() });
-    if (path === "/acp/registry/native-demo/deploy") {
+    if (path === "/acp/native/native-demo/check") {
+      const configured = deployedNative?.command.split("/").at(-2) ?? null;
+      return route.fulfill({
+        json: {
+          id: "native-demo", version: catalogVersion, digest: nativeDigest(),
+          source: "Vendor release manifest", configured_version: configured,
+          update_available: catalogVersion !== configured,
+        },
+      });
+    }
+    if (path === "/acp/native/native-demo/deploy") {
       const input = request.postDataJSON();
       assert.equal(input.version, catalogVersion);
+      assert.equal(input.digest, nativeDigest());
       if (deployedNative) {
         assert.equal(input.harness_id, deployedNative.id);
         assert.equal(input.revision, deployedNative.launch_revision);
@@ -167,6 +210,22 @@ try {
   const shell = page.locator("[data-settings-shell]");
   await shell.getByRole("tab", { name: "ACP Harness" }).click();
   const harnesses = shell.locator('[data-settings-block="acp"]');
+  const runners = harnesses.getByRole("region", { name: "Package runners" });
+  const checkNpx = runners.getByRole("button", { name: "Check npx releases" });
+  await checkNpx.click();
+  assert.equal(runnerWrites, 0);
+  await runners.getByRole("button", { name: "Install Node.js 24.1.0" }).click();
+  await runners.getByText("Managed Node.js 24.1.0 · runner 11.0.1", { exact: true }).waitFor();
+  nodeCandidate = "24.2.0";
+  await checkNpx.click();
+  await runners.getByRole("button", { name: "Update Node.js to 24.2.0" }).click();
+  await runners.getByRole("button", { name: "Restore Node.js 24.1.0" }).click();
+  await runners.getByText("Managed Node.js 24.1.0 · runner 11.0.1", { exact: true }).waitFor();
+  await runners.getByRole("button", { name: "Check uvx releases" }).click();
+  await runners.getByRole("button", { name: "Install uv 0.14.0" }).click();
+  await runners.getByText("Managed uv 0.14.0 · runner 0.14.0", { exact: true }).waitFor();
+  assert.equal(runnerWrites, 4);
+
   await harnesses.getByRole("button", { name: "Expand settings" }).click();
   const panel = harnesses.getByRole("region", { name: "ACP adapter version" });
   await panel.getByText("Unpinned", { exact: true }).waitFor();
@@ -211,13 +270,21 @@ try {
   assert.equal(savedRevision, String(harness.launch_revision));
 
   await harnesses.getByRole("button", { name: "ACP Registry", exact: true }).click();
-  await harnesses.getByRole("button", { name: "Deploy 3.1.0", exact: true }).click();
+  const nativeRow = harnesses.getByRole("button", { name: /^Native fixture/ }).last();
+  const nativePanel = harnesses.getByRole("region", { name: "Vendor native CLI" });
+  await nativeRow.click();
+  await nativePanel.getByRole("button", { name: "Check native release" }).click();
+  await nativePanel.getByText("Available 3.1.0 from Vendor release manifest", { exact: true }).waitFor();
+  assert.equal(deployedNative, undefined);
+  await nativePanel.getByRole("button", { name: "Install native CLI 3.1.0" }).click();
   await harnesses.getByRole("button", { name: "Deploy update 3.1.0", exact: true }).waitFor();
   catalogVersion = "3.2.0";
-  await harnesses.getByRole("button", { name: "Refresh", exact: true }).last().click();
+  await nativeRow.click();
+  await nativePanel.getByRole("button", { name: "Check native release" }).click();
+  await nativePanel.getByText("Managed version 3.1.0", { exact: true }).waitFor();
   await Promise.all([
-    page.waitForResponse((response) => response.url().endsWith("/acp/registry/native-demo/deploy") && response.ok()),
-    harnesses.getByRole("button", { name: "Deploy update 3.2.0", exact: true }).click(),
+    page.waitForResponse((response) => response.url().endsWith("/acp/native/native-demo/deploy") && response.ok()),
+    nativePanel.getByRole("button", { name: "Upgrade native CLI to 3.2.0" }).click(),
   ]);
   assert.equal(deployedNative.launch_revision, 1);
   const restoreBinary = harnesses.getByRole("button", { name: "Restore previous binary", exact: true });

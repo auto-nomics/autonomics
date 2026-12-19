@@ -23,6 +23,10 @@ import type {
   McpWorkspaces,
   PermissionDecision,
   ProbeResult,
+  NativeCliOffer,
+  PackageRunner,
+  RunnerOffer,
+  RunnerStatus,
   RegistryAgentEntry,
   RuntimeMcpConfig,
   SessionDetail,
@@ -41,6 +45,41 @@ import type {
   UpdateUsagePreferencesRequest,
   UsageProviderId,
 } from "./acp-types";
+
+export function fetchAcpRunners(): Promise<RunnerStatus[]> {
+  return gatewayRequest("GET", "/acp/runners");
+}
+
+export function checkAcpRunner(runner: PackageRunner): Promise<RunnerOffer> {
+  return gatewayRequest("POST", `/acp/runners/${runner}/check`);
+}
+
+export function installAcpRunner(runner: PackageRunner, revision: number, version: string): Promise<RunnerStatus> {
+  return gatewayRequest("POST", `/acp/runners/${runner}/install`, { revision, version });
+}
+
+export function restoreAcpRunner(runner: PackageRunner, revision: number): Promise<RunnerStatus> {
+  return gatewayRequest("POST", `/acp/runners/${runner}/restore`, { revision });
+}
+
+export function checkAcpNativeCli(id: string, harnessId?: string): Promise<NativeCliOffer> {
+  return gatewayRequest("POST", `/acp/native/${encodeURIComponent(id)}/check`, {
+    harness_id: harnessId,
+  });
+}
+
+export function deployAcpNativeCli(
+  id: string,
+  offer: NativeCliOffer,
+  harness?: HarnessConfig,
+): Promise<HarnessConfig> {
+  return gatewayRequest("POST", `/acp/native/${encodeURIComponent(id)}/deploy`, {
+    version: offer.version,
+    digest: offer.digest,
+    harness_id: harness?.id,
+    revision: harness?.launch_revision,
+  });
+}
 
 export function fetchAcpPresets(): Promise<HarnessPreset[]> {
   return gatewayRequest("GET", "/acp/presets");

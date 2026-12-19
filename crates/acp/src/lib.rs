@@ -20,10 +20,12 @@ pub mod mcp;
 pub mod presets;
 pub mod protocol;
 pub mod registry;
+pub mod runners;
 pub mod skills;
 pub mod storage;
 pub mod types;
 pub mod usage;
+pub mod vendor_native;
 pub mod version;
 pub mod workspace;
 

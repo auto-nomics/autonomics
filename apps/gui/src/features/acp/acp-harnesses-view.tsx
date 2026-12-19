@@ -40,6 +40,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { GatewayHttpError } from "@/gateway";
 import { AcpAdapterVersionPanel } from "./acp-adapter-version-panel";
+import { AcpNativeCliPanel, type NativeCliPanelProps } from "./acp-native-cli-panel";
+import { AcpRunnersPanel } from "./acp-runners-panel";
 import {
   applyAcpAdapterVersion,
   checkAcpAdapterVersion,
@@ -770,6 +772,7 @@ function AgentRow({
   onVersionConflict,
   onReloadDraft,
   onDeploy,
+  nativeDeployment,
   deployLabel,
   deploying = false,
 }: {
@@ -794,6 +797,7 @@ function AgentRow({
   onVersionConflict?: () => Promise<void>;
   onReloadDraft?: () => void;
   onDeploy?: () => void;
+  nativeDeployment?: NativeCliPanelProps;
   deployLabel?: string;
   deploying?: boolean;
 }) {
@@ -962,7 +966,8 @@ function AgentRow({
               </Button>
             </div>
           )}
-          {row.registry && !row.registry.installable && (
+          {nativeDeployment && <AcpNativeCliPanel {...nativeDeployment} />}
+          {row.registry && !row.registry.installable && !nativeDeployment && (
             <p className="mb-3 text-xs text-muted-foreground">
               {t(row.registry.distribution === "binary"
                 ? row.registry.archive_url
@@ -1335,7 +1340,8 @@ export function AcpHarnessesView({ embedded = false }: { embedded?: boolean }) {
         const saved = await deployAcpRegistryHarness(row.registry, existing);
         toast.success(t("harnesses.deployed", { name: saved.name }));
       } else {
-        const saved = await createAcpHarness(draftToInput(seedDraftForRow(row)));
+        const seed = row.preset ? draftFromPreset(row.preset, true) : seedDraftForRow(row);
+        const saved = await createAcpHarness(draftToInput(seed));
         const release = await checkAcpAdapterVersion(saved.id);
         if (release.status === "available") {
           await applyAcpAdapterVersion(saved.id, release.current.revision, release.candidate_version, true);
@@ -1374,6 +1380,31 @@ export function AcpHarnessesView({ embedded = false }: { embedded?: boolean }) {
     }
   };
 
+  const nativeProps = (row: UnifiedRow): NativeCliPanelProps | undefined => {
+    const harness = row.harness ?? (row.registry ? registryHarness(row.registry) : undefined);
+    if (harness?.command === "npx" || harness?.command === "uvx") return undefined;
+    const deploymentSource = harness?.command.replaceAll("\\", "/")
+      .match(/\/acp-deployments\/([^/]+)\//)?.[1];
+    const id = row.registry?.id ?? deploymentSource ?? row.presetId;
+    if (!id || !(row.preset?.native_deployable || row.registry?.has_native_release || deploymentSource)) {
+      return undefined;
+    }
+    return {
+      id,
+      harness,
+      onDeployed: async (saved) => {
+        if (row.harness) {
+          await handleVersionChanged(row, saved.launch_revision ?? 0);
+        } else {
+          closeRow(row.key);
+          await refreshAcpOverview();
+        }
+        toast.success(t("harnesses.deployed", { name: saved.name }));
+      },
+      onConflict: () => refreshAcpOverview(),
+    };
+  };
+
   const deployProps = (row: UnifiedRow) => {
     if (row.harness?.previous_deployed_command && row.harness.launch_revision !== undefined) {
       return {
@@ -1394,7 +1425,10 @@ export function AcpHarnessesView({ embedded = false }: { embedded?: boolean }) {
         deploying: deployingKey === row.key,
       };
     }
-    if (!row.harness && row.preferFallback && (row.command === "npx" || row.command === "uvx")) {
+    const fallback = row.preset?.fallback_command;
+    if (!row.harness && !row.preset?.detected
+      && (row.preset?.fallback_deployable ?? row.preferFallback)
+      && (fallback === "npx" || fallback === "uvx")) {
       return {
         onDeploy: () => void handleDeploy(row),
         deployLabel: t("harnesses.deployPackage"),
@@ -1589,6 +1623,8 @@ export function AcpHarnessesView({ embedded = false }: { embedded?: boolean }) {
         </section>
       )}
 
+      <AcpRunnersPanel harnesses={acp.harnesses} onChanged={() => refreshAcpOverview({ silent: true })} />
+
       {/* Section 1: Installed (Orca style) */}
       <section className="space-y-2.5">
         <div className="flex items-center justify-between gap-3">
@@ -1621,6 +1657,7 @@ export function AcpHarnessesView({ embedded = false }: { embedded?: boolean }) {
               <AgentRow
                 key={row.key}
                 {...deployProps(row)}
+                nativeDeployment={nativeProps(row)}
                 row={row}
                 expanded={expandedKeys.has(row.key)}
                 draft={drafts[row.key] ?? null}
@@ -1743,6 +1780,7 @@ export function AcpHarnessesView({ embedded = false }: { embedded?: boolean }) {
                 <AgentRow
                   key={row.key}
                   {...deployProps(row)}
+                  nativeDeployment={nativeProps(row)}
                   row={row}
                   expanded={expandedKeys.has(row.key)}
                   draft={drafts[row.key] ?? null}
@@ -1774,6 +1812,7 @@ export function AcpHarnessesView({ embedded = false }: { embedded?: boolean }) {
               <AgentRow
                 key={row.key}
                 {...deployProps(row)}
+                nativeDeployment={nativeProps(row)}
                 row={row}
                 expanded={expandedKeys.has(row.key)}
                 draft={drafts[row.key] ?? null}

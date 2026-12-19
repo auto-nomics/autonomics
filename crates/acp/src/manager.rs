@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use tokio::sync::{Mutex, RwLock, broadcast, mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
+use crate::adapter_version::AdapterRunner;
 use crate::adapter_version::AdapterVerification;
 use crate::client::{
     AcpProcess, AcpProcessChannels, InboundNotification, InboundRequest, probe_harness,
@@ -53,6 +54,7 @@ use crate::protocol::{
     resolve_permission_wire_write,
 };
 use crate::registry::AcpRegistryClient;
+use crate::runners::RunnerManager;
 use crate::skills::discovery::{SkillScanRequest, scan_skills_with, scanned_commands};
 use crate::skills::install::{
     ConflictResolution, InstallSkillRequest, ManagedSkillInstall, SkillInstallOutcome,
@@ -76,6 +78,7 @@ use crate::types::{
     StoredSessionEvent, ToolCallDigest, TurnOutcome, TurnProgress, UpdateSessionRequest, UsageInfo,
 };
 use crate::usage::AccountUsageMonitor;
+use crate::vendor_native::{NativeCliOffer, VendorNativeClient};
 use crate::version::VersionCache;
 use crate::workspace::{Workspace, WorkspaceService, session_scope};
 
@@ -298,6 +301,8 @@ struct LiveSession {
 pub struct AcpManager {
     storage: Arc<AcpStorage>,
     registry: AcpRegistryClient,
+    runners: RunnerManager,
+    vendor_native: VendorNativeClient,
     default_cwd: PathBuf,
     state_dir: PathBuf,
     home_dir: PathBuf,
@@ -386,6 +391,8 @@ impl AcpManager {
         Ok(Arc::new(Self {
             storage,
             registry: AcpRegistryClient::default(),
+            runners: RunnerManager::new(state_dir.join("package-runners"))?,
+            vendor_native: VendorNativeClient::new()?,
             default_cwd,
             state_dir: state_dir.clone(),
             home_dir,
@@ -553,13 +560,46 @@ impl AcpManager {
 
     // ── Presets, Registry & Auto-Discovery ───────────────────────────
 
+    pub fn runners(&self) -> &RunnerManager {
+        &self.runners
+    }
+
     pub fn list_presets(&self) -> Vec<HarnessPreset> {
-        builtin_presets()
+        let mut presets = builtin_presets();
+        for preset in &mut presets {
+            if preset.availability == PresetAvailability::Unavailable
+                && preset
+                    .fallback_command
+                    .as_deref()
+                    .and_then(AdapterRunner::from_command)
+                    .is_some_and(|runner| self.runners.available(runner))
+            {
+                preset.availability = PresetAvailability::Fallback;
+            }
+        }
+        presets
+    }
+
+    async fn probe_with_runner(
+        &self,
+        input: &HarnessInput,
+        timeout: Duration,
+    ) -> Result<ProbeResult> {
+        self.runners.ensure(input).await?;
+        let mut launch = input.clone();
+        self.runners.prepare(&mut launch)?;
+        Ok(crate::client::probe_harness_with_timeout(&launch, timeout).await)
     }
 
     /// Fetch the official ACP Registry catalog (cached 1h, offline fallback).
     pub async fn list_registry(&self, force_refresh: bool) -> Result<Vec<RegistryAgentEntry>> {
-        self.registry.list(force_refresh).await
+        let mut entries = self.registry.list(force_refresh).await?;
+        for entry in &mut entries {
+            if let Some(runner) = AdapterRunner::from_command(&entry.distribution) {
+                entry.runnable = self.runners.available(runner);
+            }
+        }
+        Ok(entries)
     }
 
     /// Stage the selected catalog release, verify ACP, then publish its launch configuration.
@@ -569,8 +609,6 @@ impl AcpManager {
         expected_version: &str,
         existing: Option<(&str, i64)>,
     ) -> Result<HarnessConfig> {
-        use crate::adapter_version::{managed_adapter, stable_version};
-
         let entry = self
             .registry
             .list(false)
@@ -580,6 +618,101 @@ impl AcpManager {
             .ok_or_else(|| {
                 AcpError::NotFound(format!("ACP Registry entry `{registry_id}` not found"))
             })?;
+        self.deploy_release(entry, expected_version, existing).await
+    }
+
+    pub async fn check_native_cli(
+        &self,
+        id: &str,
+        harness_id: Option<&str>,
+    ) -> Result<NativeCliOffer> {
+        use crate::adapter_version::stable_version;
+        let resolved = self.vendor_native.lookup(&self.registry, id, true).await?;
+        let entry = &resolved.entry;
+        let artifact = entry
+            .binary_artifact
+            .as_ref()
+            .ok_or_else(|| AcpError::Protocol("native release has no verified artifact".into()))?;
+        let harness = if let Some(id) = harness_id {
+            Some(self.get_harness(id).await?)
+        } else {
+            None
+        };
+        if harness.as_ref().is_some_and(|config| {
+            !matches!(config.preset.as_deref(), Some(preset) if preset == entry.id || preset == entry.preset)
+        }) {
+            return Err(AcpError::Conflict("harness is configured for a different release source".into()));
+        }
+        let installed = harness
+            .as_ref()
+            .and_then(|config| self.native_identity(&entry.id, &config.command));
+        let update_available = installed.is_none_or(|(version, digest)| {
+            if version == entry.version {
+                digest != artifact.digest()
+            } else {
+                stable_version(version)
+                    .zip(stable_version(&entry.version))
+                    .is_none_or(|(current, candidate)| current < candidate)
+            }
+        });
+        Ok(NativeCliOffer {
+            id: entry.id.clone(),
+            version: entry.version.clone(),
+            digest: artifact.digest().into(),
+            source: resolved.source,
+            configured_version: installed.map(|(version, _)| version.into()),
+            update_available,
+        })
+    }
+
+    pub async fn deploy_native_cli(
+        &self,
+        id: &str,
+        expected_version: &str,
+        digest: &str,
+        existing: Option<(&str, i64)>,
+    ) -> Result<HarnessConfig> {
+        let resolved = self.vendor_native.lookup(&self.registry, id, false).await?;
+        if resolved
+            .entry
+            .binary_artifact
+            .as_ref()
+            .map(|artifact| artifact.digest())
+            != Some(digest)
+        {
+            return Err(AcpError::Conflict(
+                "native release changed; check again".into(),
+            ));
+        }
+        self.deploy_release(resolved.entry, expected_version, existing)
+            .await
+    }
+
+    fn native_identity<'a>(
+        &self,
+        catalog_id: &str,
+        command: &'a str,
+    ) -> Option<(&'a str, &'a str)> {
+        let base = self
+            .state_dir
+            .join(crate::deployment::DIRECTORY)
+            .join(catalog_id);
+        let path = Path::new(command).strip_prefix(base).ok()?;
+        let label = path.iter().next()?.to_str()?;
+        let (version, digest) = label.rsplit_once('-')?;
+        (digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .then_some((version, digest))
+    }
+
+    async fn deploy_release(
+        &self,
+        entry: RegistryAgentEntry,
+        expected_version: &str,
+        existing: Option<(&str, i64)>,
+    ) -> Result<HarnessConfig> {
+        use crate::adapter_version::{managed_adapter, stable_version};
+
+        let registry_id = entry.id.as_str();
         if entry.version != expected_version {
             return Err(AcpError::Conflict(
                 "catalog release changed; refresh and select it again".into(),
@@ -610,6 +743,9 @@ impl AcpManager {
             .command
             .as_deref()
             .ok_or_else(|| AcpError::InvalidConfig("catalog release has no command".into()))?;
+        let preset = builtin_presets()
+            .into_iter()
+            .find(|preset| preset.id == entry.preset);
         let mut input = installed
             .as_ref()
             .map(harness_to_input)
@@ -618,8 +754,17 @@ impl AcpManager {
                 preset: Some(entry.preset.clone()),
                 command: command.to_owned(),
                 args: entry.args.clone(),
-                env: entry.env.clone(),
-                env_remove: Vec::new(),
+                env: preset
+                    .as_ref()
+                    .map(|preset| preset.env.clone())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .chain(entry.env.clone())
+                    .collect(),
+                env_remove: preset
+                    .as_ref()
+                    .map(|preset| preset.env_remove.clone())
+                    .unwrap_or_default(),
                 default_cwd: None,
                 auth_method: None,
                 permission_mode: PermissionMode::Ask,
@@ -629,31 +774,36 @@ impl AcpManager {
                 mcp_access: McpAccessMode::ReadOnly,
                 enabled: true,
             });
-        let native_preset_command = builtin_presets()
-            .into_iter()
-            .find(|preset| preset.id == entry.preset)
-            .map(|preset| preset.command);
-        let replacing_native = installed
-            .as_ref()
-            .is_some_and(|old| native_preset_command.as_deref() == Some(old.command.as_str()));
+        let replacing_native = installed.as_ref().is_some_and(|old| {
+            let program = Path::new(&old.command);
+            let same_command = |expected: &str| {
+                old.command == expected
+                    || (program.is_absolute()
+                        && program
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .is_some_and(|name| {
+                                name == expected
+                                    || (cfg!(windows)
+                                        && name.strip_suffix(".exe").is_some_and(|stem| {
+                                            stem.eq_ignore_ascii_case(expected)
+                                        }))
+                            }))
+            };
+            preset
+                .as_ref()
+                .is_some_and(|preset| same_command(&preset.command))
+                || (entry.binary_artifact.is_some() && same_command(command))
+        });
         let mut package_version = None;
         let mut previous_binary = None;
         if let Some(artifact) = &entry.binary_artifact {
-            let base = self
-                .state_dir
-                .join(crate::deployment::DIRECTORY)
-                .join(registry_id);
             if let Some(old) = &installed {
-                if let Ok(relative) = Path::new(&old.command).strip_prefix(&base) {
+                if let Some((installed_version, _)) =
+                    self.native_identity(registry_id, &old.command)
+                {
                     previous_binary = Some(old.command.as_str());
-                    let installed_version = relative
-                        .iter()
-                        .next()
-                        .and_then(|value| value.to_str())
-                        .and_then(|release| release.rsplit_once('-'))
-                        .map(|(version, _)| version);
-                    if installed_version
-                        .and_then(stable_version)
+                    if stable_version(installed_version)
                         .zip(stable_version(&entry.version))
                         .is_some_and(|(current, candidate)| candidate < current)
                     {
@@ -716,8 +866,9 @@ impl AcpManager {
             package_version = Some(version);
         }
 
-        let probe =
-            crate::client::probe_harness_with_timeout(&input, Duration::from_secs(180)).await;
+        let probe = self
+            .probe_with_runner(&input, Duration::from_secs(180))
+            .await?;
         if !probe.ok {
             return Err(AcpError::Process(probe.error.unwrap_or_else(|| {
                 "deployed harness did not complete the ACP handshake".into()
@@ -804,8 +955,9 @@ impl AcpManager {
         }
         let mut input = harness_to_input(&current);
         input.command = previous.to_owned();
-        let probe =
-            crate::client::probe_harness_with_timeout(&input, Duration::from_secs(180)).await;
+        let probe = self
+            .probe_with_runner(&input, Duration::from_secs(180))
+            .await?;
         if !probe.ok {
             return Err(AcpError::Process(probe.error.unwrap_or_else(|| {
                 "previous deployment failed ACP verification".into()
@@ -824,7 +976,7 @@ impl AcpManager {
     /// fallback are both present, such as `codex` via `@agentclientprotocol/codex-acp`)
     /// that are not yet registered in `acp_harnesses`.
     pub async fn discover_and_import_harnesses(&self) -> Result<DiscoverHarnessesResult> {
-        let presets = builtin_presets();
+        let presets = self.list_presets();
         let existing = self.storage.list_harnesses().await?;
         let existing_presets: HashSet<String> =
             existing.iter().filter_map(|h| h.preset.clone()).collect();
@@ -992,8 +1144,9 @@ impl AcpManager {
         let mut input = harness_to_input(&harness);
         input.args[adapter.index] =
             format!("{}{}{version}", adapter.package, adapter.runner.separator());
-        let probe =
-            crate::client::probe_harness_with_timeout(&input, Duration::from_secs(180)).await;
+        let probe = self
+            .probe_with_runner(&input, Duration::from_secs(180))
+            .await?;
         if !probe.ok {
             return Err(AcpError::Process(
                 probe
@@ -1059,9 +1212,12 @@ impl AcpManager {
         let harness = self.get_harness(id).await?;
         let input = harness_to_input(&harness);
         let probe = if harness.adapter_version().is_some() {
-            crate::client::probe_harness_with_timeout(&input, Duration::from_secs(180)).await
+            self.probe_with_runner(&input, Duration::from_secs(180))
+                .await?
         } else {
-            probe_harness(&input).await
+            let mut launch = input.clone();
+            self.runners.prepare(&mut launch)?;
+            probe_harness(&launch).await
         };
         let result = if probe.ok && probe.protocol_version == Some(1) {
             Ok(probe.agent_info.as_ref())
@@ -1073,7 +1229,13 @@ impl AcpManager {
     }
 
     pub async fn probe_harness_draft(&self, input: &HarnessInput) -> Result<ProbeResult> {
-        let validated = validate_harness_input(input)?;
+        let mut validated = validate_harness_input(input)?;
+        if AdapterRunner::from_command(&validated.command).is_some() {
+            return self
+                .probe_with_runner(&validated, Duration::from_secs(180))
+                .await;
+        }
+        self.runners.prepare(&mut validated)?;
         Ok(probe_harness(&validated).await)
     }
 
@@ -2962,7 +3124,8 @@ impl AcpManager {
         }
         // Dormant probe: spawn an ephemeral session, wait briefly for
         // `available_commands_update`, then close & kill it cleanly.
-        let input = harness_to_input(&harness);
+        let mut input = harness_to_input(&harness);
+        self.runners.prepare(&mut input)?;
         let Ok((process, mut channels)) = AcpProcess::spawn(&input, Path::new(&row.cwd), None)
         else {
             return Ok(scanned);
@@ -3218,6 +3381,13 @@ impl AcpManager {
         let preset = harness.preset.as_deref().unwrap_or("");
         let cwd_path = Path::new(&row.cwd);
         let mut spawn_input = harness_to_input(&harness);
+        if let Err(error) = self.runners.ensure(&spawn_input).await {
+            let message = error.to_string();
+            self.record_adapter_verification(&harness, Err(&message))
+                .await;
+            self.fail_session_startup(session_id, &message).await;
+            return Err(error);
+        }
         let effective_env = build_effective_env(&harness.env, &harness.env_remove);
 
         // 0a. Probe CLI version when preset uses version-gated features.
@@ -3364,7 +3534,11 @@ impl AcpManager {
         }
 
         let (stderr_tx, stderr_rx) = mpsc::unbounded_channel();
-        let (process, channels) = match AcpProcess::spawn(&spawn_input, cwd_path, Some(stderr_tx)) {
+        let launch = self
+            .runners
+            .prepare(&mut spawn_input)
+            .and_then(|()| AcpProcess::spawn(&spawn_input, cwd_path, Some(stderr_tx)));
+        let (process, channels) = match launch {
             Ok(pair) => pair,
             Err(err) => {
                 if let Some(launch) = &instructions_launch {
@@ -5475,6 +5649,177 @@ fn merge_opencode_config_env(env: &mut BTreeMap<String, String>, incoming: &str)
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn native_upgrade_keeps_the_verified_release_until_replacement_is_ready() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path().join("state");
+        let manager = AcpManager::with_state_dir(
+            AcpStorage::open_in_memory().await.unwrap(),
+            directory.path().to_owned(),
+            state.clone(),
+            None,
+        )
+        .await
+        .unwrap();
+        let fixture = |version: &str, digest: &str, valid: bool| {
+            let release = state
+                .join(crate::deployment::DIRECTORY)
+                .join("fixture")
+                .join(format!("{version}-{digest}"));
+            std::fs::create_dir_all(&release).unwrap();
+            let program = release.join("fixture");
+            let script = if valid {
+                r#"#!/bin/sh
+read -r request
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}'
+"#
+            } else {
+                "#!/bin/sh\nexit 1\n"
+            };
+            std::fs::write(&program, script).unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+            RegistryAgentEntry {
+                id: "fixture".into(),
+                preset: "fixture".into(),
+                name: "Native fixture".into(),
+                version: version.into(),
+                description: String::new(),
+                repository: None,
+                distribution: "binary".into(),
+                command: Some("fixture".into()),
+                args: Vec::new(),
+                env: Default::default(),
+                runnable: false,
+                archive_url: None,
+                installable: true,
+                has_native_release: true,
+                binary_entrypoint: Some("fixture".into()),
+                binary_artifact: crate::deployment::BinaryArtifact::new(
+                    "https://example.com/vendor-release.tar.gz".parse().unwrap(),
+                    digest,
+                    "fixture",
+                    false,
+                ),
+            }
+        };
+        let first = manager
+            .deploy_release(fixture("1.0.0", &"a".repeat(64), true), "1.0.0", None)
+            .await
+            .unwrap();
+        assert!(
+            manager
+                .deploy_release(
+                    fixture("1.1.0", &"b".repeat(64), false),
+                    "1.1.0",
+                    Some((&first.id, first.launch_revision)),
+                )
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            manager.get_harness(&first.id).await.unwrap().command,
+            first.command
+        );
+        let second = manager
+            .deploy_release(
+                fixture("1.2.0", &"c".repeat(64), true),
+                "1.2.0",
+                Some((&first.id, first.launch_revision)),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            second.previous_deployed_command.as_deref(),
+            Some(first.command.as_str())
+        );
+        let restored = manager
+            .restore_binary_deployment(&second.id, second.launch_revision)
+            .await
+            .unwrap();
+        assert_eq!(restored.command, first.command);
+        assert!(restored.previous_deployed_command.is_none());
+    }
+
+    #[tokio::test]
+    #[ignore = "downloads and launches public vendor native releases"]
+    async fn deploys_native_clis_from_official_sources() {
+        let directory = tempfile::tempdir().unwrap();
+        let manager = AcpManager::with_state_dir(
+            AcpStorage::open_in_memory().await.unwrap(),
+            directory.path().to_owned(),
+            directory.path().join("state"),
+            None,
+        )
+        .await
+        .unwrap();
+        let mut errors = Vec::new();
+        let selection = std::env::var("AUTONOMICS_NATIVE_SMOKE").ok();
+        for id in ["omp", "devin", "cursor", "ante"] {
+            if selection
+                .as_deref()
+                .is_some_and(|selection| selection != id)
+            {
+                continue;
+            }
+            let result = async {
+                let preset = builtin_presets()
+                    .into_iter()
+                    .find(|preset| preset.id == id)
+                    .unwrap();
+                let mut input = preset_to_harness_input(&preset, false);
+                let home = directory.path().join(id);
+                std::fs::create_dir(&home).unwrap();
+                for key in [
+                    "HOME",
+                    "USERPROFILE",
+                    "XDG_CONFIG_HOME",
+                    "XDG_CACHE_HOME",
+                    "XDG_DATA_HOME",
+                ] {
+                    input.env.insert(key.into(), home.display().to_string());
+                }
+                input.env_remove.extend(
+                    [
+                        "OPENAI_API_KEY",
+                        "ANTHROPIC_API_KEY",
+                        "CURSOR_API_KEY",
+                        "DEVIN_API_KEY",
+                    ]
+                    .map(str::to_owned),
+                );
+                let current = manager.create_harness(&input).await?;
+                let offer = manager.check_native_cli(id, Some(&current.id)).await?;
+                assert!(offer.update_available);
+                let updated = manager
+                    .deploy_native_cli(
+                        id,
+                        &offer.version,
+                        &offer.digest,
+                        Some((&current.id, current.launch_revision)),
+                    )
+                    .await?;
+                assert!(
+                    updated
+                        .command
+                        .starts_with(directory.path().to_str().unwrap())
+                );
+                assert!(updated.launch_revision > current.launch_revision);
+                let installed = manager.native_identity(id, &updated.command).unwrap();
+                assert_eq!(installed, (offer.version.as_str(), offer.digest.as_str()));
+                Ok::<_, AcpError>(offer.version)
+            }
+            .await;
+            match result {
+                Ok(version) => println!("Verified {id} {version}"),
+                Err(error) => errors.push(format!("{id}: {error}")),
+            }
+        }
+        assert!(errors.is_empty(), "{}", errors.join("\n"));
+    }
 
     #[tokio::test]
     async fn full_turn_with_permission_gate_wire_sync_and_legacy_model_switch() {

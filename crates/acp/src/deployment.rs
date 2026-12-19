@@ -23,14 +23,19 @@ pub(crate) struct BinaryArtifact {
     url: Url,
     digest: String,
     executable: PathBuf,
+    node_layout: bool,
 }
 
 impl BinaryArtifact {
     pub(crate) fn from_registry(value: &Value, executable: &str) -> Option<Self> {
         let url = Url::parse(value.get("archive")?.as_str()?).ok()?;
         let digest = value.get("sha256")?.as_str()?;
+        Self::new(url, digest, executable, false)
+    }
+
+    pub(crate) fn new(url: Url, digest: &str, executable: &str, node_layout: bool) -> Option<Self> {
         let digest = digest.strip_prefix("sha256:").unwrap_or(digest);
-        let executable = relative_path(executable).ok()?;
+        let executable = relative_path(&executable.replace('\\', "/")).ok()?;
         if executable.as_os_str().is_empty()
             || !allowed_url(&url)
             || digest.len() != 64
@@ -42,7 +47,12 @@ impl BinaryArtifact {
             url,
             digest: digest.to_ascii_lowercase(),
             executable,
+            node_layout,
         })
+    }
+
+    pub(crate) fn digest(&self) -> &str {
+        &self.digest
     }
 
     pub(crate) async fn install(&self, state: &Path, id: &str, version: &str) -> Result<PathBuf> {
@@ -68,8 +78,21 @@ impl BinaryArtifact {
         let staged_executable = payload.join(&self.executable);
         let extracted_executable = staged_executable.clone();
         let payload_to_extract = payload.clone();
+        let node_root = self.node_layout.then(|| {
+            self.executable
+                .components()
+                .next()
+                .expect("valid Node archive root")
+                .as_os_str()
+                .to_owned()
+        });
         tokio::task::spawn_blocking(move || {
-            unpack(&archive, &payload_to_extract, &extracted_executable)
+            unpack(
+                &archive,
+                &payload_to_extract,
+                &extracted_executable,
+                node_root.as_deref().map(Path::new),
+            )
         })
         .await
         .map_err(|error| AcpError::Process(error.to_string()))?
@@ -167,15 +190,22 @@ fn relative_path(path: &str) -> io::Result<PathBuf> {
     Ok(PathBuf::from(path))
 }
 
-fn unpack(archive: &Path, payload: &Path, executable: &Path) -> io::Result<()> {
+fn unpack(
+    archive: &Path,
+    payload: &Path,
+    executable: &Path,
+    node_root: Option<&Path>,
+) -> io::Result<()> {
     fs::create_dir(payload)?;
     let mut magic = [0; 4];
     let read = File::open(archive)?.read(&mut magic)?;
     match &magic[..read] {
-        [0x1f, 0x8b, ..] => unpack_tar(GzDecoder::new(File::open(archive)?), payload),
-        [b'B', b'Z', b'h', ..] => {
-            unpack_tar(bzip2::read::BzDecoder::new(File::open(archive)?), payload)
-        }
+        [0x1f, 0x8b, ..] => unpack_tar(GzDecoder::new(File::open(archive)?), payload, node_root),
+        [b'B', b'Z', b'h', ..] => unpack_tar(
+            bzip2::read::BzDecoder::new(File::open(archive)?),
+            payload,
+            node_root,
+        ),
         b"PK\x03\x04" => unpack_zip(File::open(archive)?, payload),
         _ => {
             if let Some(parent) = executable.parent() {
@@ -187,8 +217,9 @@ fn unpack(archive: &Path, payload: &Path, executable: &Path) -> io::Result<()> {
     }
 }
 
-fn unpack_tar(reader: impl Read, payload: &Path) -> io::Result<()> {
+fn unpack_tar(reader: impl Read, payload: &Path, node_root: Option<&Path>) -> io::Result<()> {
     let mut bytes_left = MAX_EXPANDED;
+    let mut node_links = Vec::new();
     for (index, entry) in tar::Archive::new(reader).entries()?.enumerate() {
         let mut entry = entry?;
         let kind = entry.header().entry_type();
@@ -197,7 +228,8 @@ fn unpack_tar(reader: impl Read, payload: &Path) -> io::Result<()> {
         }
         let raw = entry.path_bytes();
         let raw = std::str::from_utf8(&raw).map_err(io::Error::other)?;
-        let target = payload.join(relative_path(raw)?);
+        let member = relative_path(raw)?;
+        let target = payload.join(&member);
         if index >= MAX_MEMBERS {
             return Err(io::Error::other("too many archive members"));
         }
@@ -207,9 +239,29 @@ fn unpack_tar(reader: impl Read, payload: &Path) -> io::Result<()> {
             let size = entry.size();
             let mode = entry.header().mode()?;
             write_member(&target, &mut entry, size, mode, &mut bytes_left)?;
+        } else if kind.is_symlink() && node_root.is_some() {
+            let root = node_root.expect("checked Node archive root");
+            let expected = match member.strip_prefix(root).ok().and_then(Path::to_str) {
+                Some("bin/npm") => "../lib/node_modules/npm/bin/npm-cli.js",
+                Some("bin/npx") => "../lib/node_modules/npm/bin/npx-cli.js",
+                Some("bin/corepack") => "../lib/node_modules/corepack/dist/corepack.js",
+                _ => return Err(io::Error::other("unexpected link in Node archive")),
+            };
+            if entry.link_name()?.as_deref() != Some(Path::new(expected)) {
+                return Err(io::Error::other("invalid Node launcher link target"));
+            }
+            node_links.push((target, expected));
         } else {
             return Err(io::Error::other("unsupported archive member type"));
         }
+    }
+    for (link, target) in node_links {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link)?;
+        #[cfg(not(unix))]
+        return Err(io::Error::other(format!(
+            "unsupported launcher link {link:?} -> {target}"
+        )));
     }
     Ok(())
 }
@@ -311,7 +363,7 @@ mod tests {
             .unwrap();
         let data = archive.into_inner().unwrap();
         let target = tempfile::tempdir().unwrap();
-        unpack_tar(data.as_slice(), target.path()).unwrap();
+        unpack_tar(data.as_slice(), target.path(), None).unwrap();
         assert_eq!(fs::read(target.path().join("bin/agent")).unwrap(), contents);
     }
 
@@ -325,7 +377,7 @@ mod tests {
         archive.append_link(&mut header, "bin", "/tmp").unwrap();
         let data = archive.into_inner().unwrap();
         let target = tempfile::tempdir().unwrap();
-        assert!(unpack_tar(data.as_slice(), target.path()).is_err());
+        assert!(unpack_tar(data.as_slice(), target.path(), None).is_err());
         assert!(!target.path().join("bin").exists());
     }
 }

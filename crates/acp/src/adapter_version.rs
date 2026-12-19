@@ -9,7 +9,7 @@ pub(crate) const CODEX_PACKAGE: &str = "@agentclientprotocol/codex-acp";
 pub(crate) const CLAUDE_VERSION: &str = "0.118.1";
 pub(crate) const CODEX_VERSION: &str = "2.16.1";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub enum AdapterRunner {
@@ -18,6 +18,21 @@ pub enum AdapterRunner {
 }
 
 impl AdapterRunner {
+    pub(crate) fn command(self) -> &'static str {
+        match self {
+            Self::Npx => "npx",
+            Self::Uvx => "uvx",
+        }
+    }
+
+    pub(crate) fn from_command(command: &str) -> Option<Self> {
+        match command {
+            "npx" => Some(Self::Npx),
+            "uvx" => Some(Self::Uvx),
+            _ => None,
+        }
+    }
+
     pub(crate) fn separator(self) -> &'static str {
         match self {
             Self::Npx => "@",
