@@ -234,7 +234,7 @@ export function cancelAcpSelectionTurn(id: string, turnId: string): Promise<void
   return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(id)}/turns/${encodeURIComponent(turnId)}/cancel`);
 }
 
-export function createAcpSelectionSession(request: Pick<CreateSessionRequest, "workspace_id" | "harness_id" | "title">): Promise<SessionDetail> {
+export function createAcpSelectionSession(request: Pick<CreateSessionRequest, "workspace_id" | "harness_id" | "title"> & { selection_read_tools?: boolean }): Promise<SessionDetail> {
   return gatewayRequest("POST", "/acp/sessions/selection", request);
 }
 

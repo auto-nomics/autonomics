@@ -1,6 +1,6 @@
 import type { SessionDetail } from "@/features/acp";
 
-export function selectionResult(events: Readonly<SessionDetail["events"]>, turnId: string) {
+export function selectionResult(events: Readonly<SessionDetail["events"]>, turnId: string, readTools = false) {
   const turn = events.filter(event => event.turn_id === turnId).sort((a, b) => a.seq - b.seq);
   const prompt = turn.find(event => event.kind === "user_prompt");
   const end = turn.filter(event => event.kind === "turn_end").at(-1);
@@ -11,7 +11,8 @@ export function selectionResult(events: Readonly<SessionDetail["events"]>, turnI
       .map(event => typeof event.payload?.text === "string" ? event.payload.text : "").join("\n\n"),
     reason: end ? String(end.payload?.stop_reason ?? "") : undefined,
     error: error ? String(error.payload?.message ?? "") : undefined,
-    usedTools: turn.some(event => ["tool_call", "permission_request", "permission_resolved"].includes(event.kind)),
+    usedTools: turn.some(event => (event.kind === "tool_call" && (!readTools || ["edit", "delete", "move", "execute"].includes(event.payload?.kind))) ||
+      ["permission_request", "permission_resolved"].includes(event.kind)),
   };
 }
 

@@ -90,18 +90,29 @@ const CONTROL_TIMEOUT: Duration = Duration::from_secs(15);
 const CANCEL_TIMEOUT: Duration = Duration::from_secs(8);
 const CLAUDE_SELECTION_MIN_VERSION: &str = "0.115.1";
 
+const PI_ACP_SELECTION_MIN_VERSION: &str = "0.0.36";
+const PI_SELECTION_MIN_VERSION: &str = "1.10.0";
+
+fn supports_selection_profile(preset: &str) -> bool {
+    preset == "claude-code" || (cfg!(unix) && preset == "pi")
+}
+
 enum PromptDispatch {
     Queue,
     RejectIfBusy,
     Selection(SelectionPrompt),
 }
 
-fn selection_session_meta() -> Value {
-    // Claude Agent SDK interprets an empty tools array as a session with no
-    // built-in tools. Do not load user/project settings, hooks, plugins or
-    // MCP in this session, including on resume.
+fn selection_session_meta(read_tools: bool) -> Value {
+    // Give the SDK an explicit allowlist and ignore user/project tool config on startup and resume.
+    let tools = if read_tools {
+        vec!["Read", "Glob", "Grep"]
+    } else {
+        vec![]
+    };
+    let deny = if read_tools { vec![] } else { vec!["*"] };
     json!({ "claudeCode": { "options": {
-        "tools": [],
+        "tools": tools,
         "settingSources": [],
         "strictMcpConfig": true,
         "mcpServers": {},
@@ -110,9 +121,45 @@ fn selection_session_meta() -> Value {
         "allowDangerouslySkipPermissions": false,
         "settings": {
             "disableAllHooks": true,
-            "permissions": { "deny": ["*"] }
+            "permissions": { "deny": deny }
         }
     } } })
+}
+
+async fn write_pi_selection_wrapper(path: &Path, read_tools: bool) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let tools = if read_tools {
+            "--tools read,grep,find,ls"
+        } else {
+            "--no-tools"
+        };
+        const SCRIPT: &str = concat!(
+            "#!/bin/sh\n",
+            "case \"$#:$*\" in\n",
+            "  '1:--version') exec \"$AUTONOMICS_SELECTION_PI\" --version ;;\n",
+            "  '3:--mode rpc --no-themes') ;;\n",
+            "  *) printf '%s\\n' 'Unsupported Pi ACP selection launch arguments' >&2; exit 64 ;;\n",
+            "esac\n",
+            "exec \"$AUTONOMICS_SELECTION_PI\" @TOOLS@ --no-extensions --no-mcp ",
+            "--no-skills --no-prompt-templates --no-context-files --no-approve --no-session --mode rpc --no-themes\n",
+        );
+        tokio::fs::write(path, SCRIPT.replace("@TOOLS@", tools))
+            .await
+            .map_err(|err| AcpError::Process(err.to_string()))?;
+        tokio::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
+            .await
+            .map_err(|err| AcpError::Process(err.to_string()))?;
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (path, read_tools);
+        Err(AcpError::InvalidConfig(
+            "Pi text-only selection sessions require a Unix gateway".into(),
+        ))
+    }
 }
 
 /// Configuration allowing ACP sessions to attach Autonomics's local Streamable
@@ -292,6 +339,7 @@ impl LiveSessionState {
 struct LiveSession {
     session_id: String,
     selection_only: bool,
+    selection_read_tools: bool,
     harness_preset: Option<String>,
     external_session_id: String,
     process: Arc<AcpProcess>,
@@ -1286,7 +1334,7 @@ impl AcpManager {
         self: &Arc<Self>,
         req: CreateSessionRequest,
     ) -> Result<SessionDetail> {
-        self.create_session_with_profile(req, false).await
+        self.create_session_with_profile(req, false, false).await
     }
 
     pub async fn create_selection_session(
@@ -1310,6 +1358,7 @@ impl AcpManager {
                 auto_start: false,
             },
             true,
+            req.selection_read_tools,
         )
         .await
     }
@@ -1318,6 +1367,7 @@ impl AcpManager {
         self: &Arc<Self>,
         req: CreateSessionRequest,
         selection_only: bool,
+        selection_read_tools: bool,
     ) -> Result<SessionDetail> {
         let workspace = match req.workspace_id.as_deref().and_then(non_empty) {
             Some(id) => {
@@ -1351,9 +1401,9 @@ impl AcpManager {
             None => req.harness_id.clone(),
         };
         let harness = self.get_harness(&harness_id).await?;
-        if selection_only && harness.preset.as_deref() != Some("claude-code") {
+        if selection_only && !supports_selection_profile(harness.preset.as_deref().unwrap_or("")) {
             return Err(AcpError::InvalidConfig(
-                "selection-only sessions require Claude Code ACP".into(),
+                "this ACP adapter does not support text-only selection sessions".into(),
             ));
         }
         if !harness.enabled {
@@ -1395,6 +1445,7 @@ impl AcpManager {
         let row = StoredSessionRow {
             id: id.clone(),
             selection_only,
+            selection_read_tools,
             harness_id: harness.id.clone(),
             harness_name: harness.name.clone(),
             title,
@@ -1592,6 +1643,7 @@ impl AcpManager {
         let row = StoredSessionRow {
             id: id.clone(),
             selection_only: source.selection_only,
+            selection_read_tools: source.selection_read_tools,
             harness_id: source.harness_id.clone(),
             harness_name: source.harness_name.clone(),
             title,
@@ -3404,6 +3456,47 @@ impl AcpManager {
         self.get_session(session_id).await
     }
 
+    async fn configure_pi_selection(
+        &self,
+        input: &mut HarnessInput,
+        cwd: &Path,
+        read_tools: bool,
+    ) -> Result<()> {
+        let env = build_effective_env(&input.env, &input.env_remove);
+        let command = env.get("PI_ACP_PI_COMMAND").map_or("pi", String::as_str);
+        let path = Path::new(command);
+        let pi = if path.components().count() > 1 {
+            Some(cwd.join(path))
+        } else {
+            env.get("PATH")
+                .into_iter()
+                .flat_map(std::env::split_paths)
+                .map(|dir| cwd.join(dir).join(path))
+                .find(|candidate| candidate.is_file())
+        }
+        .ok_or_else(|| AcpError::InvalidConfig("Pi executable was not found".into()))?;
+        let version = self.versions.version_of(&pi, &[], cwd, &env).await;
+        if !version
+            .as_deref()
+            .is_some_and(|version| crate::version::has_reached(version, PI_SELECTION_MIN_VERSION))
+        {
+            return Err(AcpError::InvalidConfig(format!(
+                "Pi selection sessions require Pi {PI_SELECTION_MIN_VERSION} or newer"
+            )));
+        }
+        let wrapper = cwd.join("selection-pi");
+        write_pi_selection_wrapper(&wrapper, read_tools).await?;
+        for (key, value) in [
+            ("AUTONOMICS_SELECTION_PI", pi.to_string_lossy().into_owned()),
+            ("PI_ACP_PI_COMMAND", wrapper.to_string_lossy().into_owned()),
+            ("PI_SKIP_VERSION_CHECK", "1".to_owned()),
+        ] {
+            input.env_remove.retain(|name| name != key);
+            input.env.insert(key.to_owned(), value);
+        }
+        Ok(())
+    }
+
     /// Return the session's available slash commands and skills.
     ///
     /// When the session is live, merges its reported commands with scanned disk
@@ -3420,6 +3513,9 @@ impl AcpManager {
             .get_session(session_id)
             .await?
             .ok_or_else(|| AcpError::NotFound(format!("session `{session_id}` not found")))?;
+        if row.selection_only {
+            return Ok(Vec::new());
+        }
         let harness = self.get_harness(&row.harness_id).await?;
         let preset = harness.preset.as_deref();
         let scanned = self
@@ -3693,9 +3789,10 @@ impl AcpManager {
         self.emit_session_summary(session_id).await;
 
         let preset = harness.preset.as_deref().unwrap_or("");
-        if row.selection_only && preset != "claude-code" {
-            let err =
-                AcpError::InvalidConfig("selection-only sessions require Claude Code ACP".into());
+        if row.selection_only && !supports_selection_profile(preset) {
+            let err = AcpError::InvalidConfig(
+                "this ACP adapter does not support text-only selection sessions".into(),
+            );
             self.fail_session_startup(session_id, &err.to_string())
                 .await;
             return Err(err);
@@ -3715,7 +3812,7 @@ impl AcpManager {
             Path::new(&row.cwd)
         };
         let mut spawn_input = harness_to_input(&harness);
-        if row.selection_only {
+        if row.selection_only && preset == "claude-code" {
             for (key, value) in [
                 ("CLAUDE_AGENT_ACP_PROTOCOL", "v1"),
                 ("CLAUDE_CODE_ENABLE_CLAUDE_AI_MCP_SERVERS", "false"),
@@ -3730,6 +3827,16 @@ impl AcpManager {
             self.record_adapter_verification(&harness, Err(&message))
                 .await;
             self.fail_session_startup(session_id, &message).await;
+            return Err(error);
+        }
+        if row.selection_only
+            && preset == "pi"
+            && let Err(error) = self
+                .configure_pi_selection(&mut spawn_input, cwd_path, row.selection_read_tools)
+                .await
+        {
+            self.fail_session_startup(session_id, &error.to_string())
+                .await;
             return Err(error);
         }
         let effective_env = build_effective_env(&harness.env, &harness.env_remove);
@@ -3961,21 +4068,30 @@ impl AcpManager {
 
         self.record_adapter_verification(&harness, Ok(init.agent_info.as_ref()))
             .await;
-        if row.selection_only
-            && !init.agent_info.as_ref().is_some_and(|info| {
-                info.name == "@agentclientprotocol/claude-agent-acp"
-                    && info.version.as_deref().is_some_and(|version| {
-                        crate::version::has_reached(version, CLAUDE_SELECTION_MIN_VERSION)
-                    })
-            })
-        {
-            process.shutdown(None, false).await;
-            let err = AcpError::InvalidConfig(format!(
-                "selection-only sessions require @agentclientprotocol/claude-agent-acp {CLAUDE_SELECTION_MIN_VERSION} or newer"
-            ));
-            self.fail_session_startup(session_id, &err.to_string())
-                .await;
-            return Err(err);
+        if row.selection_only {
+            let (name, minimum) = if preset == "pi" {
+                ("pi-acp", PI_ACP_SELECTION_MIN_VERSION)
+            } else {
+                (
+                    "@agentclientprotocol/claude-agent-acp",
+                    CLAUDE_SELECTION_MIN_VERSION,
+                )
+            };
+            if !init.agent_info.as_ref().is_some_and(|info| {
+                info.name == name
+                    && info
+                        .version
+                        .as_deref()
+                        .is_some_and(|version| crate::version::has_reached(version, minimum))
+            }) {
+                process.shutdown(None, false).await;
+                let err = AcpError::InvalidConfig(format!(
+                    "selection-only sessions require {name} {minimum} or newer"
+                ));
+                self.fail_session_startup(session_id, &err.to_string())
+                    .await;
+                return Err(err);
+            }
         }
 
         let initialize_meta = init
@@ -4069,8 +4185,11 @@ impl AcpManager {
                     ),
                 );
             }
-            if row.selection_only {
-                obj.insert("_meta".into(), selection_session_meta());
+            if row.selection_only && preset == "claude-code" {
+                obj.insert(
+                    "_meta".into(),
+                    selection_session_meta(row.selection_read_tools),
+                );
             } else if let Some(meta) = session_open_meta(
                 instructions_launch.as_ref(),
                 is_resume,
@@ -4087,7 +4206,9 @@ impl AcpManager {
         let mut resumed_existing = false;
         let mut resumed_notice: Option<String> = None;
         let auth_route = agy_auth_route(resolved_auth.as_deref());
-        let allow_resume = if preset == "antigravity" && row.external_session_id.is_some() {
+        let allow_resume = if row.selection_only && preset == "pi" {
+            false
+        } else if preset == "antigravity" && row.external_session_id.is_some() {
             if let Some(reason) = diagnose_before_resume(
                 row.mcp_resume_cursor.as_deref(),
                 auth_route,
@@ -4409,6 +4530,7 @@ impl AcpManager {
         let live = Arc::new(LiveSession {
             session_id: session_id.to_string(),
             selection_only: row.selection_only,
+            selection_read_tools: row.selection_read_tools,
             harness_preset: harness.preset.clone(),
             external_session_id,
             process,
@@ -4716,7 +4838,13 @@ impl AcpManager {
                 self.flush_text_buffers(live, turn_id.as_deref()).await;
                 let (merged, progress_tx) = {
                     let mut st = live.state.lock().await;
+                    let merged = merge_tool_call(&mut st.tool_calls, raw);
                     if live.selection_only
+                        && (!live.selection_read_tools
+                            || matches!(
+                                merged.get("kind").and_then(Value::as_str),
+                                Some("edit" | "delete" | "move" | "execute")
+                            ))
                         && let Some(turn) = st
                             .active_turn
                             .as_ref()
@@ -4724,7 +4852,6 @@ impl AcpManager {
                     {
                         turn.cancel.cancel();
                     }
-                    let merged = merge_tool_call(&mut st.tool_calls, raw);
                     let tc_id = merged
                         .get("toolCallId")
                         .or_else(|| merged.get("tool_call_id"))
@@ -5598,6 +5725,7 @@ impl AcpManager {
                 SessionSummary {
                     id: row.id,
                     selection_only: row.selection_only,
+                    selection_read_tools: row.selection_read_tools,
                     harness_id: row.harness_id,
                     harness_name: row.harness_name,
                     title: row.title,
@@ -5628,6 +5756,7 @@ impl AcpManager {
             None => SessionSummary {
                 id: row.id,
                 selection_only: row.selection_only,
+                selection_read_tools: row.selection_read_tools,
                 harness_id: row.harness_id,
                 harness_name: row.harness_name,
                 title: row.title,
@@ -6181,6 +6310,35 @@ fn merge_opencode_config_env(env: &mut BTreeMap<String, String>, incoming: &str)
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[tokio::test]
+    async fn selection_tool_profiles_use_explicit_allowlists() {
+        let empty = selection_session_meta(false);
+        let read_only = selection_session_meta(true);
+        assert_eq!(empty["claudeCode"]["options"]["tools"], json!([]));
+        assert_eq!(
+            read_only["claudeCode"]["options"]["tools"],
+            json!(["Read", "Glob", "Grep"])
+        );
+        assert_eq!(read_only["claudeCode"]["options"]["mcpServers"], json!({}));
+
+        let dir = tempfile::tempdir().unwrap();
+        let wrapper = dir.path().join("pi");
+        write_pi_selection_wrapper(&wrapper, false).await.unwrap();
+        assert!(
+            tokio::fs::read_to_string(&wrapper)
+                .await
+                .unwrap()
+                .contains("--no-tools --no-extensions --no-mcp")
+        );
+        write_pi_selection_wrapper(&wrapper, true).await.unwrap();
+        assert!(
+            tokio::fs::read_to_string(&wrapper)
+                .await
+                .unwrap()
+                .contains("--tools read,grep,find,ls --no-extensions --no-mcp")
+        );
+    }
 
     #[cfg(unix)]
     #[tokio::test]

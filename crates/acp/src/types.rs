@@ -669,6 +669,8 @@ pub struct SessionSummary {
     pub title: String,
     #[serde(default)]
     pub selection_only: bool,
+    #[serde(default)]
+    pub selection_read_tools: bool,
     pub cwd: String,
     #[serde(default)]
     pub additional_dirs: Vec<String>,
@@ -879,6 +881,8 @@ pub struct SelectionPrompt {
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct CreateSelectionSessionRequest {
     pub harness_id: String,
+    #[serde(default)]
+    pub selection_read_tools: bool,
     pub title: Option<String>,
     pub workspace_id: Option<String>,
 }

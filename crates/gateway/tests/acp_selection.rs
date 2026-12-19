@@ -230,7 +230,7 @@ async fn selection_prompt_stores_history_and_never_queues_or_cancels_another_tur
 
 #[tokio::test]
 #[ignore = "requires Claude Agent ACP 0.115.1 or later on PATH"]
-async fn claude_selection_profile_keeps_tools_off_on_start_and_resume() {
+async fn claude_selection_profile_preserves_tool_allowlist_on_start_and_resume() {
     use axum::{Json, Router, extract::State, http::header, response::IntoResponse, routing::any};
     use std::sync::{Arc, Mutex};
 
@@ -304,10 +304,157 @@ async fn claude_selection_profile_keeps_tools_off_on_start_and_resume() {
         .json()
         .await
         .unwrap();
-    let session: Value = http
-        .post(format!("{base}/sessions/selection"))
-        .header("Authorization", &auth)
-        .json(&json!({"harness_id":harness["id"]}))
+    for read_tools in [false, true] {
+        calls.lock().unwrap().clear();
+        let session: Value = http
+            .post(format!("{base}/sessions/selection"))
+            .header("Authorization", &auth)
+            .json(&json!({"harness_id":harness["id"], "selection_read_tools":read_tools}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let sid = session["id"].as_str().unwrap();
+        let url = format!("{base}/sessions/{sid}");
+        for id in [
+            "204012c1-e1c1-4d66-ba0b-3d63b2be17d9",
+            "231c0835-392e-4e1e-bbeb-dbdf97b11dc1",
+        ] {
+            let receipt = http.post(format!("{url}/prompt")).header("Authorization", &auth)
+            .json(&json!({"text":"Rewrite SelectionFixture123 without tools.","selection":{"request_id":id,"intent":"rewrite"}}))
+            .send().await.unwrap();
+            assert_eq!(
+                receipt.status(),
+                StatusCode::ACCEPTED,
+                "{}",
+                receipt.text().await.unwrap()
+            );
+            tokio::time::timeout(Duration::from_secs(20), async {
+                loop {
+                    let detail: Value = http
+                        .get(&url)
+                        .header("Authorization", &auth)
+                        .send()
+                        .await
+                        .unwrap()
+                        .error_for_status()
+                        .unwrap()
+                        .json()
+                        .await
+                        .unwrap();
+                    let result = detail["events"].as_array().unwrap();
+                    assert!(
+                        !result
+                            .iter()
+                            .any(|event| event["turn_id"] == id && event["kind"] == "error"),
+                        "{result:?}"
+                    );
+                    if detail["status"] == "idle"
+                        && result.iter().any(|event| {
+                            event["turn_id"] == id
+                                && event["kind"] == "turn_end"
+                                && event["payload"]["stop_reason"] == "end_turn"
+                        })
+                    {
+                        assert!(result.iter().any(|event| event["turn_id"] == id
+                            && event["kind"] == "assistant_message"
+                            && event["payload"]["text"] == "{\"replacement\":\"new content\"}"));
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(30)).await;
+                }
+            })
+            .await
+            .unwrap();
+            http.post(format!("{url}/stop"))
+                .header("Authorization", &auth)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap();
+        }
+        {
+            let calls = calls.lock().unwrap();
+            let turns: Vec<_> = calls
+                .iter()
+                .filter(|body| body["messages"].to_string().contains("SelectionFixture123"))
+                .collect();
+            assert!(turns.len() >= 2);
+            let expected: std::collections::BTreeSet<_> =
+                ["Read", "Glob", "Grep"].into_iter().collect();
+            let mut observed = 0;
+            for call in turns {
+                let names = call["tools"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|tool| tool["name"].as_str().unwrap())
+                    .collect::<std::collections::BTreeSet<_>>();
+                // Ancillary requests such as title generation may carry no tools.
+                if !names.is_empty() {
+                    assert!(read_tools);
+                    assert_eq!(names, expected);
+                    observed += 1;
+                }
+            }
+            if read_tools {
+                assert!(
+                    observed >= 2,
+                    "each rewrite should expose the read-only allowlist"
+                );
+            }
+        }
+    }
+    gateway.stop().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn pi_selection_preserves_read_only_policy_on_restart() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = tempfile::tempdir().unwrap();
+    let pi = fixture.path().join("pi");
+    std::fs::write(
+        &pi,
+        r#"#!/bin/sh
+if [ "$1" = --version ]; then printf '1.10.0\n'; exit; fi
+[ "$*" = '--tools read,grep,find,ls --no-extensions --no-mcp --no-skills --no-prompt-templates --no-context-files --no-approve --no-session --mode rpc --no-themes' ]
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&pi, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let adapter = r#"
+IFS= read -r initialize
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"pi-acp","version":"0.0.36"},"agentCapabilities":{"loadSession":true}}}'
+IFS= read -r setup
+case "$setup" in *'"method":"session/new"'*'"mcpServers":[]'*) ;; *) exit 20;; esac
+"$PI_ACP_PI_COMMAND" --mode rpc --no-themes || exit 21
+if "$PI_ACP_PI_COMMAND" --mode rpc --no-themes --tools bash; then exit 23; fi
+printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"pi-selection"}}'
+IFS= read -r prompt
+case "$prompt" in *'single string property named replacement'*) ;; *) exit 22;; esac
+printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"pi-selection","update":{"sessionUpdate":"tool_call","toolCallId":"read-local","title":"Read reference","kind":"read","status":"completed"}}}'
+printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"pi-selection","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"{\"replacement\":\"new\"}"}}}}'
+printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+while IFS= read -r line; do :; done
+"#;
+
+    let gateway = start_mock_gateway("unused").await;
+    let base = format!("http://{}/api/v1/acp", gateway.addr);
+    let http = reqwest::Client::new();
+    let harness: Value = http
+        .post(format!("{base}/harnesses"))
+        .bearer_auth(&gateway.token)
+        .json(
+            &json!({"name":"Pi fixture","preset":"pi","command":"sh","args":["-c",adapter],
+            "env":{"PI_ACP_PI_COMMAND":pi}}),
+        )
         .send()
         .await
         .unwrap()
@@ -316,51 +463,58 @@ async fn claude_selection_profile_keeps_tools_off_on_start_and_resume() {
         .json()
         .await
         .unwrap();
-    let sid = session["id"].as_str().unwrap();
-    let url = format!("{base}/sessions/{sid}");
-    for id in [
-        "204012c1-e1c1-4d66-ba0b-3d63b2be17d9",
-        "231c0835-392e-4e1e-bbeb-dbdf97b11dc1",
+    let session: Value = http
+        .post(format!("{base}/sessions/selection"))
+        .bearer_auth(&gateway.token)
+        .json(&json!({"harness_id":harness["id"], "selection_read_tools":true}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(session["selection_read_tools"], true);
+    let id = session["id"].as_str().unwrap();
+    let url = format!("{base}/sessions/{id}");
+    for turn in [
+        "cb38523b-49bc-4a4a-9ae2-11bcb981c619",
+        "6562adae-c366-4232-a326-c70bedd3ee0e",
     ] {
-        let receipt = http.post(format!("{url}/prompt")).header("Authorization", &auth)
-            .json(&json!({"text":"Rewrite SelectionFixture123 without tools.","selection":{"request_id":id,"intent":"rewrite"}}))
-            .send().await.unwrap();
-        assert_eq!(
-            receipt.status(),
-            StatusCode::ACCEPTED,
+        let response = http
+            .post(format!("{url}/prompt"))
+            .bearer_auth(&gateway.token)
+            .json(
+                &json!({"text":"Rewrite this", "selection":{"intent":"rewrite","request_id":turn}}),
+            )
+            .send()
+            .await
+            .unwrap();
+        assert!(
+            response.status().is_success(),
             "{}",
-            receipt.text().await.unwrap()
+            response.text().await.unwrap()
         );
-        tokio::time::timeout(Duration::from_secs(20), async {
+        tokio::time::timeout(Duration::from_secs(10), async {
             loop {
-                let detail: Value = http
+                let details: Value = http
                     .get(&url)
-                    .header("Authorization", &auth)
+                    .bearer_auth(&gateway.token)
                     .send()
                     .await
-                    .unwrap()
-                    .error_for_status()
                     .unwrap()
                     .json()
                     .await
                     .unwrap();
-                let result = detail["events"].as_array().unwrap();
-                assert!(
-                    !result
-                        .iter()
-                        .any(|event| event["turn_id"] == id && event["kind"] == "error"),
-                    "{result:?}"
-                );
-                if detail["status"] == "idle"
-                    && result.iter().any(|event| {
-                        event["turn_id"] == id
-                            && event["kind"] == "turn_end"
-                            && event["payload"]["stop_reason"] == "end_turn"
-                    })
+                let events = details["events"].as_array().unwrap();
+                if events
+                    .iter()
+                    .any(|event| event["turn_id"] == turn && event["kind"] == "turn_end")
                 {
-                    assert!(result.iter().any(|event| event["turn_id"] == id
+                    assert!(events.iter().any(|event| event["turn_id"] == turn
                         && event["kind"] == "assistant_message"
-                        && event["payload"]["text"] == "{\"replacement\":\"new content\"}"));
+                        && event["payload"]["text"] == r#"{"replacement":"new"}"#));
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(30)).await;
@@ -369,24 +523,11 @@ async fn claude_selection_profile_keeps_tools_off_on_start_and_resume() {
         .await
         .unwrap();
         http.post(format!("{url}/stop"))
-            .header("Authorization", &auth)
+            .bearer_auth(&gateway.token)
             .send()
             .await
             .unwrap()
             .error_for_status()
             .unwrap();
     }
-    {
-        let calls = calls.lock().unwrap();
-        let turns: Vec<_> = calls
-            .iter()
-            .filter(|body| body["messages"].to_string().contains("SelectionFixture123"))
-            .collect();
-        assert!(turns.len() >= 2);
-        for call in turns {
-            assert!(call["tools"].is_null() || call["tools"].as_array().is_some_and(Vec::is_empty));
-        }
-    }
-    gateway.stop().await;
-    server.abort();
 }

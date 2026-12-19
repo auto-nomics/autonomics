@@ -19,7 +19,7 @@ export { AcpSettingsSidebar } from "./acp-settings-sidebar";
 export { acpAgentStatus } from "./acp-transcript";
 export { AcpUsageSettings } from "./acp-usage-settings";
 export { AcpUsageStatusSegment } from "./acp-usage-status-segment";
-export { cancelAcpSelectionTurn, createAcpSelectionSession, createAcpSession } from "./acp-api";
+export { cancelAcpSelectionTurn, createAcpSelectionSession, createAcpSession, deleteAcpSession } from "./acp-api";
 export { AcpPermissionGate } from "./acp-permission-gate";
 export { AcpWorkspacePanel } from "./acp-workspace-panel";
 export {
@@ -62,3 +62,4 @@ export type {
 export { acpFileLocation } from "./acp-file-context";
 export { AcpWorkspaceFile } from "./acp-workspace-file";
 export { registerAcpWorkspaceFileOpener, type AcpWorkspaceFileSpec } from "./acp-workspace-file-opener";
+export { configureAcpSessionModel, discoverAcpModels } from "./acp-model-selection";

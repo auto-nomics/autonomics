@@ -328,6 +328,9 @@
     "deleted": "Harness deleted"
   },
   "session": {
+    "harnessStart": "{{name}} is inactive. Click to start",
+    "harnessStarting": "Starting {{name}}…",
+    "harnessStopping": "Stopping {{name}}…",
     "fileLinkOpen": "Open file",
     "fileLinkDefaultApp": "Open with default app",
     "fileLinkContainingFolder": "Open containing folder",

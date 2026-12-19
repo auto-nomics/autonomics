@@ -142,6 +142,8 @@ try {
   let sessions = [];
   const details = {};
   const calls = [];
+  const harnessStartup = Promise.withResolvers();
+  const harnessShutdown = Promise.withResolvers();
 
   await page.route(`${origin}/api/session`, (r) => r.fulfill({ json: {} }));
   await page.route('**/api/v1/**', async (route) => {
@@ -283,8 +285,8 @@ try {
         permission_mode: body.permission_mode ?? 'ask',
         attach_mcp: body.attach_mcp ?? true,
         mcp_attached: true,
-        status: 'waiting_permission',
-        live: true,
+        status: 'stopped',
+        live: false,
         pending_permissions_count: 1,
         last_error: null,
         created_at: now,
@@ -364,6 +366,22 @@ try {
     }
     if (path === '/acp/sessions/sess-1' && method === 'GET') {
       return route.fulfill({ json: details['sess-1'] });
+    }
+    if (path === '/acp/sessions/sess-1/start' && method === 'POST') {
+      calls.push({ method, path });
+      await harnessStartup.promise;
+      const active = { status: 'waiting_permission', live: true };
+      Object.assign(details['sess-1'], active);
+      sessions = [{ ...sessions[0], ...active }];
+      return route.fulfill({ json: details['sess-1'] });
+    }
+    if (path === '/acp/sessions/sess-1/stop' && method === 'POST') {
+      calls.push({ method, path });
+      await harnessShutdown.promise;
+      const stopped = { status: 'stopped', live: false };
+      Object.assign(details['sess-1'], stopped);
+      sessions = [{ ...sessions[0], ...stopped }];
+      return route.fulfill({ json: sessions[0] });
     }
     if (path === '/acp/sessions/sess-1' && method === 'PATCH') {
       const body = req.postDataJSON();
@@ -483,6 +501,22 @@ try {
   //    The session inspector (overview, shared AgentPlan, settings, view
   //    toggles) docks in the right-hand settings sidebar.
   const sessionView = page.locator('[data-acp-session="sess-1"]');
+  const composer = sessionView.locator('[data-composer-input]');
+  await sessionView.getByRole('button', { name: 'Google Antigravity is inactive. Click to start' }).click();
+  const starting = sessionView.getByRole('button', { name: 'Starting Google Antigravity…' });
+  await starting.waitFor();
+  assert.equal(await starting.isDisabled(), true);
+  await composer.fill('Keep this draft through startup');
+  harnessStartup.resolve();
+  await sessionView.getByRole('button', { name: 'Send', exact: true }).waitFor();
+  assert.equal(await composer.getAttribute('data-composer-value'), 'Keep this draft through startup');
+  assert.equal(calls.filter((call) => call.path === '/acp/sessions/sess-1/start').length, 1);
+  assert.equal(calls.some((call) => call.path === '/acp/sessions/sess-1/prompt'), false);
+  await composer.fill('');
+
+  const stopProcess = sessionView.getByRole('button', { name: 'Stop process', exact: true });
+  assert.equal(await stopProcess.count(), 0, 'waiting for permission is not idle');
+
   // The gate's heading is the request's own title; `Permission approval required` is only its aria-label.
   await sessionView.locator('[data-acp-permission-gate="perm-1"]').waitFor();
   await sessionView.getByText('Run Rscript analysis.R').waitFor();
@@ -552,9 +586,12 @@ try {
     { outcome: 'selected', option_id: 'allow-once' },
   );
 
+  await stopProcess.waitFor();
+  await composer.fill(' ');
+  await stopProcess.waitFor({ state: 'hidden' });
+
   // 5. Failed ACP prompt renders the error directly in that session's message
   //    list (not only as a toast notification) and restores the user draft.
-  const composer = sessionView.locator('[data-composer-input]');
   await composer.fill('Trigger startup error');
   await composer.press('Control+Enter');
   await sessionView
@@ -563,6 +600,15 @@ try {
     )
     .waitFor();
   assert.equal(await composer.getAttribute('data-composer-value'), 'Trigger startup error');
+
+  await composer.fill('');
+  await stopProcess.click();
+  const stopping = sessionView.getByRole('button', { name: 'Stopping Google Antigravity…' });
+  await stopping.waitFor();
+  assert.equal(await stopping.isDisabled(), true);
+  harnessShutdown.resolve();
+  await sessionView.getByRole('button', { name: 'Google Antigravity is inactive. Click to start' }).waitFor();
+  assert.equal(calls.filter((call) => call.path === '/acp/sessions/sess-1/stop').length, 1);
 
   assert.equal(errors.length, 0, `unexpected page errors: ${errors.join('; ')}`);
   console.log('PASS: acp-workspace.mjs');

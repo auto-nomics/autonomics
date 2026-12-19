@@ -45,7 +45,7 @@ import { setLanguage } from "@/i18n";
 import { languages } from "@/i18n/languages";
 import { openPalette } from "@/app/workbench/command-registry";
 import { AcpHarnessesView, AcpMcpPanel, AcpSkillsPanel, AcpUsageSettings } from "@/features/acp";
-import { SelectionShortcutSettings } from "@/features/selection-assistant";
+import { SelectionHarnessSettings, SelectionShortcutSettings } from "@/features/selection-assistant";
 import { RemoteHostsPanel } from "./remote-hosts-panel";
 import { ExternalResourcesPanel } from "./external-resources-panel";
 import { GeminiOAuthPanel } from "./gemini-oauth-panel";
@@ -541,6 +541,16 @@ export function ConfigView({
         description: t("config.commandPaletteHint"),
         keywords: "command palette shortcut ctrl+k quick open 命令面板 快捷键",
         targetId: "command-palette",
+      },
+      {
+        id: "general.selectionHarness",
+        tab: "general",
+        tabLabel: t("config.tabs.general"),
+        sectionLabel: t("config.workspaceSection"),
+        title: t("context:assistant.harnessSettings"),
+        description: t("context:assistant.harnessHint"),
+        keywords: "selection assistant ACP harness 提问 改写",
+        targetId: "selection-harness",
       },
       {
         id: "general.selectionShortcuts",
@@ -1126,6 +1136,10 @@ export function ConfigView({
                 >
                   {t("config.openButton")}
                 </Button>
+              </SettingsRow>
+              <SettingsRow id="selection-harness" highlighted={highlightedId === "selection-harness"}
+                title={t("context:assistant.harnessSettings")} description={t("context:assistant.harnessHint")}>
+                <SelectionHarnessSettings />
               </SettingsRow>
               <SettingsRow id="selection-shortcuts" highlighted={highlightedId === "selection-shortcuts"}
                 title={t("context:assistant.shortcuts")} description={t("context:assistant.shortcutHint")}>

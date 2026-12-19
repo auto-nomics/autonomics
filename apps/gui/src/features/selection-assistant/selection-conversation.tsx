@@ -1,20 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUp, Check, Copy, ExternalLink, LoaderCircle, Minus, PencilLine, Sparkles, Square } from "lucide-react";
+import { Check, Copy, ExternalLink, LoaderCircle, PencilLine, Square, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { openConfigEditor } from "@/app/workbench/workbench-store";
 import { Button } from "@/components/ui/button";
 import { GatewayHttpError, newGatewayRequestId } from "@/gateway";
 import {
-  AcpPermissionGate, cancelAcpSelectionTurn, ensureAcpLoaded, loadAcpSessionDetail,
+  AcpPermissionGate, cacheAcpSessionDetail, cancelAcpSelectionTurn, configureAcpSessionModel, createAcpSelectionSession, createAcpSession, deleteAcpSession, ensureAcpLoaded, loadAcpSessionDetail,
   openAcpSessionTab, submitAcpPrompt, useAcpState, type AcpPromptAttachment, type SelectionIntent,
 } from "@/features/acp";
-import { AssistantMarkdown } from "@/features/agent";
+import { AgentComposer, AssistantMarkdown } from "@/features/agent";
 import {
-  parseSelectionReplacement, resourceKey, SELECTION_ASSISTANT_MAX_CHARS, serializeContext, splitContextImages, useContextBasket,
-  type SelectionAssistantSource,
+  parseContextMessage, parseSelectionReplacement, resourceKey, SELECTION_ASSISTANT_MAX_CHARS, serializeContext, splitContextImages, useContextBasket,
+  type ContextResource, type SelectionAssistantSource,
 } from "@/features/context";
 import { SelectionDiff } from "./selection-diff";
 import { selectionResult } from "./selection-result";
-import { recommendedSession, rememberSelectionSession, SelectionSessionPicker } from "./selection-session-picker";
+import { useSelectionExecution, useRewriteReadTools } from "./selection-harness-settings";
 
 const EMPTY_EVENTS = [] as const;
 
@@ -39,9 +40,11 @@ export function SelectionConversation({ source, intent, visible, onIntentChange,
   const { t } = useTranslation("context");
   const acp = useAcpState();
   const tray = useContextBasket();
-  const input = useRef<HTMLTextAreaElement>(null);
   const sending = useRef(false);
-  const [sessionChoices, setSessionChoices] = useState<Partial<Record<SelectionIntent, string>>>({});
+  const readTools = useRewriteReadTools();
+  const { harness, model } = useSelectionExecution(intent);
+  const [creating, setCreating] = useState(false);
+  const [priorExchange, setPriorExchange] = useState<ContextResource>();
   const [instruction, setInstruction] = useState("");
   const [selectedItems, setSelectedItems] = useState<string[]>([]);
   const [request, setRequest] = useState<Request | null>(null);
@@ -57,15 +60,16 @@ export function SelectionConversation({ source, intent, visible, onIntentChange,
   const sourceResource = source.resource;
   const tooLong = sourceResource.kind !== "image" && sourceResource.content.length > SELECTION_ASSISTANT_MAX_CHARS;
   const rewrite = intent === "rewrite";
-  const targetId = sessionChoices[intent] ?? recommendedSession(source, intent, acp.sessions);
-  const session = acp.sessions.find(item => item.id === (request?.sessionId ?? targetId));
+  const session = acp.sessions.find(item => item.id === request?.sessionId);
   const detail = request ? acp.details[request.sessionId] : undefined;
   const stream = request ? acp.streaming[request.sessionId] : undefined;
   const events = detail?.events ?? EMPTY_EVENTS;
-  const result = useMemo(() => request ? selectionResult(events, request.id) : null, [events, request]);
+  const allowReadTools = detail?.selection_read_tools;
+  const result = useMemo(() => request ? selectionResult(events, request.id, allowReadTools) : null,
+    [events, request, allowReadTools]);
   const finished = result?.reason !== undefined || result?.error !== undefined;
   const accepted = request?.status === "accepted" || Boolean(result?.accepted);
-  const running = request !== null && !finished && (accepted || request.status === "sending");
+  const running = creating || (request !== null && !finished && (accepted || request.status === "sending"));
   const answer = (result?.text ?? "") + (running && request && stream?.turnId === request.id
     ? (result?.text ? "\n\n" : "") + stream.text : "");
   const responseIntent = request?.intent ?? intent;
@@ -74,8 +78,11 @@ export function SelectionConversation({ source, intent, visible, onIntentChange,
   const rawReplacement = useMemo(() => isSuggestion ? parseSelectionReplacement(answer) : null, [isSuggestion, answer]);
   const replacement = rawReplacement === null ? null : source.edit?.normalize(rawReplacement) ?? rawReplacement;
   const permissions = detail?.pending_permissions.filter(item => item.turn_id === request?.id) ?? [];
-  const sessionBusy = session?.status === "running" || session?.status === "waiting_permission" || session?.status === "starting";
   const needInstruction = !running && !finished && !applied;
+  const composerDraft = parseContextMessage(instruction);
+  const instructionText = (composerDraft?.text ?? instruction).trim();
+  const canSend = Boolean(instructionText && harness && needInstruction && request?.status !== "uncertain" &&
+    !tooLong && (!rewrite || !stale));
   const status = running ? "running" : finished || applied ? "result" : "idle";
 
   useEffect(() => ensureAcpLoaded(), []);
@@ -83,13 +90,9 @@ export function SelectionConversation({ source, intent, visible, onIntentChange,
   useEffect(() => {
     if (request && acp.loaded && !session && !finished) {
       setRequest(null);
-      setSessionChoices(choices => ({ ...choices, [request.intent]: "" }));
       setError(t("assistant.deleted"));
     }
   }, [acp.loaded, finished, request, session, t]);
-  useEffect(() => {
-    if (visible && needInstruction) input.current?.focus({ preventScroll: true });
-  }, [needInstruction, visible, intent]);
 
   useEffect(() => {
     if (!request || finished) return;
@@ -116,55 +119,85 @@ export function SelectionConversation({ source, intent, visible, onIntentChange,
     return edit.subscribe(update);
   }, [source.edit]);
 
-  function perform(submission: Request) {
-    if (sending.current) return;
+  async function perform(submission: Omit<Request, "sessionId"> & { sessionId?: string }) {
+    if (sending.current || (!submission.sessionId && !harness)) return;
     sending.current = true;
     setCopied(false);
     setError("");
     setStopRequested(false);
-    setRequest({ ...submission, status: "sending" });
-    void (async () => {
-      try {
-        // Hydrate the cache even if the chat has never been opened.
-        await loadAcpSessionDetail(submission.sessionId);
-        const receipt = await submitAcpPrompt(submission.sessionId, submission.text, submission.attachments,
-          { request_id: submission.id, intent: submission.intent });
-        if (receipt?.turn_id !== submission.id || receipt.queued) throw new Error(t("assistant.uncertain"));
-        setRequest({ ...submission, status: "accepted" });
-      } catch (cause) {
-        const message = cause instanceof Error ? cause.message : String(cause);
-        if (cause instanceof GatewayHttpError && cause.status < 500 &&
-          !(cause.status === 409 && submission.status === "uncertain")) {
-          setError(cause.status === 409 ? t("assistant.busy") : cause.status === 404 ? t("assistant.deleted") : message);
-          setRequest(null);
-        } else {
-          setError(message);
-          setRequest({ ...submission, status: "uncertain" });
+    let pending: Request | undefined;
+    try {
+      let sessionId = submission.sessionId;
+      if (!sessionId && harness) {
+        setCreating(true);
+        const workspace = sourceResource.location?.workspaceId;
+        const input = {
+          harness_id: harness.id,
+          workspace_id: typeof workspace === "string" ? workspace : undefined,
+          title: t("assistant.selectionSession", { title: sourceResource.title.slice(0, 80) }),
+        };
+        const created = submission.intent === "rewrite"
+          ? await createAcpSelectionSession({ ...input, selection_read_tools: readTools })
+          : await createAcpSession(input);
+        cacheAcpSessionDetail(created);
+        if (model) {
+          try {
+            cacheAcpSessionDetail(await configureAcpSessionModel(created, model, t("assistant.modelUnavailable", { model })));
+          } catch (cause) {
+            // This session has not received a prompt. Remove it if setup fails.
+            await deleteAcpSession(created.id).catch(() => {});
+            throw cause;
+          }
         }
-      } finally {
-        sending.current = false;
-        void loadAcpSessionDetail(submission.sessionId);
+        sessionId = created.id;
+        if (submission.intent === "rewrite" && !source.edit?.isCurrent()) return;
       }
-    })();
+      if (!sessionId) return;
+      pending = { ...submission, sessionId, status: "sending" };
+      setRequest(pending);
+      setCreating(false);
+      const receipt = await submitAcpPrompt(sessionId, pending.text, pending.attachments,
+        { request_id: pending.id, intent: pending.intent });
+      if (receipt?.turn_id !== pending.id || receipt.queued) throw new Error(t("assistant.uncertain"));
+      setRequest({ ...pending, status: "accepted" });
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      if (!pending || (cause instanceof GatewayHttpError && cause.status < 500 &&
+          !(cause.status === 409 && submission.status === "uncertain"))) {
+        setError(pending && cause instanceof GatewayHttpError && cause.status === 404 ? t("assistant.deleted") : message);
+        setRequest(null);
+      } else {
+        setError(message);
+        setRequest({ ...pending, status: "uncertain" });
+      }
+    } finally {
+      setCreating(false);
+      sending.current = false;
+      if (pending) void loadAcpSessionDetail(pending.sessionId);
+    }
   }
 
   function send() {
-    if (!instruction.trim() || !session || running || sessionBusy || tooLong || (rewrite && (!session.selection_only || stale))) return;
-    const resources = [sourceResource, ...(tray?.resources ?? []).filter(item => selectedItems.includes(resourceKey(item)) && resourceKey(item) !== resourceKey(sourceResource))];
+    if (!canSend) return;
+    const related = new Map([
+      ...(composerDraft?.resources ?? []),
+      ...(tray?.resources ?? []).filter(item => selectedItems.includes(resourceKey(item))),
+    ].map(item => [resourceKey(item), item]));
+    related.delete(resourceKey(sourceResource));
+    const resources = [sourceResource, ...related.values()];
+    if (priorExchange) resources.push(priorExchange);
     const { attachments, references } = splitContextImages(resources);
     if (attachments.length !== resources.filter(item => item.kind === "image").length) {
       setError(t("assistant.invalidImage"));
       return;
     }
-    const text = instruction.trim() + serializeContext(references);
+    const text = instructionText + serializeContext(references);
     if (new TextEncoder().encode(text).length > 256 * 1024 || attachments.length > 16 ||
       attachments.some(item => item.data.length > Math.ceil(8 * 1024 * 1024 / 3) * 4)) {
       setError(t("assistant.longAttachment"));
       return;
     }
-    rememberSelectionSession(source, session, intent);
-    setSessionChoices(choices => ({ ...choices, [intent]: session.id }));
-    perform({ id: newGatewayRequestId(), sessionId: session.id, text, attachments, intent, status: "sending" });
+    void perform({ id: newGatewayRequestId(), text, attachments, intent, status: "sending" });
   }
 
   async function stop() {
@@ -184,8 +217,16 @@ export function SelectionConversation({ source, intent, visible, onIntentChange,
   }
 
   function editAgain(next: SelectionIntent, keepInstruction: boolean) {
-    if (next !== intent && session?.selection_only) {
-      setSessionChoices(choices => choices[next] === undefined ? { ...choices, [next]: session.id } : choices);
+    if (request && answer && cleanEnd) {
+      const previousQuestion = (parseContextMessage(request.text)?.text ?? request.text).slice(0, SELECTION_ASSISTANT_MAX_CHARS);
+      setPriorExchange({
+        kind: "evidence",
+        id: request.id,
+        title: t("assistant.previousExchange"),
+        scope: t("assistant.previousExchange"),
+        source: "acp:" + request.sessionId,
+        content: previousQuestion + "\n\n" + answer.slice(0, SELECTION_ASSISTANT_MAX_CHARS),
+      });
     }
     setRequest(null);
     setError("");
@@ -226,41 +267,29 @@ export function SelectionConversation({ source, intent, visible, onIntentChange,
   const sourceLabel = [sourceResource.title, position].filter(Boolean).join(" · ");
 
   return <>
-    <div className="flex items-center gap-2 border-b px-3 py-2">
-      {rewrite ? <PencilLine className="size-4 shrink-0 text-primary" aria-hidden /> : <Sparkles className="size-4 shrink-0 text-primary" aria-hidden />}
-      <strong className="min-w-0 truncate text-sm">{t(rewrite ? "assistant.modeRewrite" : "assistant.modeAsk")}</strong>
-      <div className="ml-auto flex min-w-0 items-center gap-1">
-        {session && (running || finished) && <span className="truncate text-xs text-muted-foreground" title={session.title}>{session.title}</span>}
-        {session && <Button type="button" size="icon-xs" variant="ghost" aria-label={t("assistant.history")} title={t("assistant.history")} onClick={openHistory}><ExternalLink /></Button>}
-        <Button type="button" size="icon-xs" variant="ghost" aria-label={t("assistant.fold")} title={t("assistant.fold")} onClick={onFold}><Minus /></Button>
+    <div className="min-h-0 space-y-2 overflow-y-auto p-3">
+      <div className="flex items-start gap-1">
+        <details className="min-w-0 flex-1 pt-1">
+          <summary className="cursor-pointer truncate text-xs text-muted-foreground" aria-label={t("assistant.source")} title={sourceLabel}>{sourceLabel}</summary>
+          <p className="mt-1 break-all text-xs">{sourceResource.source}</p>
+          {location && <pre className="mt-1 max-h-28 overflow-auto whitespace-pre-wrap break-all text-xs text-muted-foreground">{JSON.stringify(location, null, 2)}</pre>}
+          {sourceResource.kind === "image"
+            ? <img className="mt-2 max-h-24 rounded object-contain" src={sourceResource.content} alt={sourceResource.title} />
+            : <pre className="mt-2 max-h-24 overflow-auto whitespace-pre-wrap break-words rounded border bg-muted/30 p-2 text-xs">{sourceResource.content.slice(0, SELECTION_ASSISTANT_MAX_CHARS)}</pre>}
+        </details>
+        {session && (running || finished) && <Button type="button" size="icon-xs" variant="ghost"
+          aria-label={t("assistant.history")} title={t("assistant.history")} onClick={openHistory}><ExternalLink /></Button>}
+        {!running && <Button type="button" size="icon-xs" variant="ghost"
+          aria-label={t("assistant.discard")} title={t("assistant.discard")} onClick={onDiscard}><X /></Button>}
       </div>
-    </div>
-    <div className="min-h-0 space-y-3 overflow-y-auto p-3">
-      <details>
-        <summary className="cursor-pointer truncate text-xs text-muted-foreground" aria-label={t("assistant.source")} title={sourceLabel}>{sourceLabel}</summary>
-        <p className="mt-1 break-all text-xs">{sourceResource.source}</p>
-        {location && <pre className="mt-1 max-h-28 overflow-auto whitespace-pre-wrap break-all text-xs text-muted-foreground">{JSON.stringify(location, null, 2)}</pre>}
-        {sourceResource.kind === "image"
-          ? <img className="mt-2 max-h-24 rounded object-contain" src={sourceResource.content} alt={sourceResource.title} />
-          : <pre className="mt-2 max-h-24 overflow-auto whitespace-pre-wrap break-words rounded border bg-muted/30 p-2 text-xs">{sourceResource.content.slice(0, SELECTION_ASSISTANT_MAX_CHARS)}</pre>}
-      </details>
       {applied ? <p role="status" className="flex items-center gap-1.5 text-sm"><Check className="size-4 text-primary" />{t("assistant.applied")}</p>
         : needInstruction && request?.status !== "uncertain" ? <>
-          <SelectionSessionPicker source={source} intent={intent} value={targetId}
-            onChange={selected => {
-              setSessionChoices(choices => ({ ...choices, [intent]: selected?.id ?? "" }));
-              setError("");
-            }} />
-          {source.edit && <div className="flex gap-1">
-            <Button type="button" size="xs" aria-pressed={!rewrite} variant={!rewrite ? "secondary" : "ghost"} onClick={() => editAgain("ask", true)}>{t("assistant.ask")}</Button>
-            <Button type="button" size="xs" aria-pressed={rewrite} variant={rewrite ? "secondary" : "ghost"} onClick={() => editAgain("rewrite", true)}>{t("assistant.rewrite")}</Button>
+          {!harness && (acp.loaded || acp.error) && <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            {acp.error ? <span role="alert" className="text-destructive">{acp.error}</span> : <span>{t("assistant.configureHarness")}</span>}
+            <Button type="button" size="xs" variant="outline" onClick={() => { onFold(); openConfigEditor("general"); }}>
+              {t("assistant.openSelectionSettings")}
+            </Button>
           </div>}
-          <textarea ref={input} aria-label={t("assistant.input")} placeholder={t(rewrite ? "assistant.instructions" : "assistant.question")}
-            rows={2} maxLength={SELECTION_ASSISTANT_MAX_CHARS} value={instruction} onChange={event => setInstruction(event.target.value)}
-            className="w-full resize-y rounded-md border bg-background p-2 text-sm placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"
-            onKeyDown={event => {
-              if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) { event.preventDefault(); send(); }
-            }} />
           {!!tray?.resources.length && <details className="text-xs">
             <summary className="cursor-pointer text-muted-foreground">{t("assistant.related")}{selectedItems.length ? " (" + selectedItems.length + ")" : ""}</summary>
             <div className="mt-1 max-h-24 space-y-1 overflow-y-auto">
@@ -275,11 +304,10 @@ export function SelectionConversation({ source, intent, visible, onIntentChange,
             </div>
           </details>}
           {tooLong && <p role="alert" className="text-xs text-destructive">{t("assistant.tooLong", { limit: SELECTION_ASSISTANT_MAX_CHARS })}</p>}
-          {sessionBusy && <p role="status" className="text-xs text-muted-foreground">{t("assistant.busy")}</p>}
         </> : null}
       {running && <>
         {responseIntent === "ask" && answer ? <AssistantMarkdown text={answer} streaming /> : <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
-          <LoaderCircle className="size-3.5 motion-safe:animate-spin" />{t(accepted ? "assistant.working" : "assistant.submitting")}
+          <LoaderCircle className="size-3.5 motion-safe:animate-spin" />{t(creating ? "assistant.creatingSession" : accepted ? "assistant.working" : "assistant.submitting")}
         </p>}
         {request && permissions.map(permission => <AcpPermissionGate key={permission.request_id} permission={permission}
           sessionId={request.sessionId} onResolved={() => { void loadAcpSessionDetail(request.sessionId); }} />)}
@@ -310,17 +338,26 @@ export function SelectionConversation({ source, intent, visible, onIntentChange,
       </>}
       {error && <p role="alert" className="break-words text-xs text-destructive">{error}</p>}
     </div>
+    {needInstruction && request?.status !== "uncertain" && <AgentComposer
+      activeAgent={intent}
+      draft={instruction}
+      busy={null}
+      streamingActive={false}
+      inputLabel={t("assistant.input")}
+      placeholder={t(rewrite ? "assistant.instructions" : "assistant.question")}
+      focusInput={visible}
+      sendDisabled={!canSend}
+      onDraftChange={setInstruction}
+      onSend={send}
+      onCancel={() => void stop()}
+    />}
+    {((running && request) || request?.status === "uncertain" || (finished && !applied) || (rewrite && stale && !applied)) &&
     <div className="flex shrink-0 flex-wrap justify-end gap-1.5 border-t px-3 py-2">
-      {running && <Button type="button" size="xs" variant="outline" disabled={!accepted || stopping || stopRequested} onClick={() => void stop()}><Square />{t(stopping || stopRequested ? "assistant.stopping" : "assistant.stop")}</Button>}
+      {running && request && <Button type="button" size="xs" variant="outline" disabled={!accepted || stopping || stopRequested} onClick={() => void stop()}><Square />{t(stopping || stopRequested ? "assistant.stopping" : "assistant.stop")}</Button>}
       {!running && !finished && request?.status === "uncertain" && <>
         <Button type="button" variant="ghost" size="xs" onClick={() => void loadAcpSessionDetail(request.sessionId)}>{t("assistant.refresh")}</Button>
-        <Button type="button" size="xs" onClick={() => perform(request)}>{t("assistant.retry")}</Button>
+        <Button type="button" size="xs" onClick={() => void perform(request)}>{t("assistant.retry")}</Button>
       </>}
-      {!running && (!rewrite || !stale || applied)
-        && <Button type="button" size="xs" variant="ghost" onClick={onDiscard}>{t("assistant.discard")}</Button>}
-      {needInstruction && request?.status !== "uncertain" && !(rewrite && stale) && <Button type="button" size="xs"
-        disabled={!instruction.trim() || !session || tooLong || sessionBusy || (rewrite && !session.selection_only)}
-        onClick={send}><ArrowUp />{t(rewrite ? "assistant.generate" : "assistant.send")}</Button>}
       {finished && !applied && <>
         {answer && <Button type="button" size="icon-xs" variant="ghost" aria-label={t("assistant.copy")} title={t("assistant.copy")}
           onClick={() => { void navigator.clipboard.writeText(replacement ?? answer).then(() => setCopied(true), () => {}); }}>
@@ -340,7 +377,7 @@ export function SelectionConversation({ source, intent, visible, onIntentChange,
           </Button>}
       </>}
       {rewrite && stale && !applied && !running && <Button type="button" size="xs" onClick={onDiscard}>{t("assistant.reselect")}</Button>}
-    </div>
+    </div>}
   </>;
 }
 

@@ -9,6 +9,11 @@ const port = process.env.SELECTION_ASSISTANT_TEST_PORT ?? "1487";
 const origin = "http://127.0.0.1:" + port;
 const history = new Map();
 const requests = [];
+const createdSessions = [];
+const discoverySessions = [];
+const removedDiscoverySessions = [];
+const removedSetupSessions = [];
+const usedModels = new Map();
 const cancels = [];
 const clients = new Set();
 const errors = [];
@@ -38,6 +43,7 @@ const session = (id, title, restricted = false) => ({
 const sessions = [session("main", "Existing session"), session("other", "Other session")];
 let seq = 1;
 let diskWrites = 0;
+let omitQuestionModel = false;
 
 function textPdf() {
   const stream = "BT /F1 20 Tf 82 700 Td (PDF selection fixture) Tj ET";
@@ -100,12 +106,22 @@ const mock = createServer(async (req, res) => {
   if (path === "/api/v1/model-config") return json({ models: [], providers: [], groups: [], active_model: null });
   if (path === "/api/v1/embedding-config") return json({ enabled: false });
   if (path === "/api/v1/acp/presets") return json([]);
-  if (path === "/api/v1/acp/harnesses") return json([harness]);
+  if (path === "/api/v1/acp/harnesses") return json([harness, { id: "pi", name: "Pi", preset: "pi", enabled: true }]);
   if (path === "/api/v1/acp/workspaces") return json([workspace]);
   if (path === "/api/v1/acp/workspaces/ws/files" || path === "/api/v1/acp/workspaces/ws/outputs") return json([]);
-  if (path === "/api/v1/acp/sessions") return json(sessions);
-  if (path === "/api/v1/acp/sessions/selection" && req.method === "POST") {
-    const detail = session("selection", "Text-only selection session", true);
+  if (path === "/api/v1/acp/sessions" && req.method === "GET") return json(sessions);
+  if ((path === "/api/v1/acp/sessions" || path === "/api/v1/acp/sessions/selection") && req.method === "POST") {
+    let data = "";
+    for await (const part of req) data += part;
+    const body = JSON.parse(data);
+    const restricted = path.endsWith("/selection");
+    const discovery = body.title === "Discovering models";
+    const detail = {
+      ...session(discovery ? "probe-" + (discoverySessions.length + 1) : "new-" + (createdSessions.length + 1), body.title, restricted),
+      harness_id: body.harness_id, workspace_id: body.workspace_id, live: false,
+      selection_read_tools: Boolean(body.selection_read_tools),
+    };
+    (discovery ? discoverySessions : createdSessions).push(detail);
     sessions.push(detail);
     emit({ kind: "session_created", session: detail });
     return json(detail, 201);
@@ -162,6 +178,43 @@ const mock = createServer(async (req, res) => {
     const [, id, action] = match;
     const summary = sessions.find(item => item.id === id);
     if (!summary) return json({}, 404);
+    if (!action && req.method === "DELETE") {
+      sessions.splice(sessions.indexOf(summary), 1);
+      (id.startsWith("probe-") ? removedDiscoverySessions : removedSetupSessions).push(id);
+      emit({ kind: "session_deleted", session_id: id });
+      res.writeHead(204);
+      return res.end();
+    }
+    if (action === "/start") {
+      summary.live = true;
+      if (summary.selection_only) {
+        summary.config_options = [{
+          id: "model", name: "Model", category: "model", current_value: "claude-default",
+          options: [{ value: "claude-default", name: "Claude Default" }, { value: "claude-rewrite", name: "Claude Rewrite" }],
+        }];
+      } else {
+        summary.models = {
+          current_model_id: "pi-default",
+          available_models: [{ model_id: "pi-default", name: "Pi Default" },
+            ...(omitQuestionModel ? [] : [{ model_id: "pi-question", name: "Pi Question" }])],
+        };
+      }
+      return json(summary);
+    }
+    if (req.method === "PUT" && (action === "/model" || action === "/config")) {
+      let data = "";
+      for await (const part of req) data += part;
+      const body = JSON.parse(data);
+      if (action === "/model" && summary.models) {
+        summary.models.current_model_id = body.model_id;
+        return json(summary.models);
+      }
+      if (action === "/config" && summary.config_options[0]?.id === body.config_id) {
+        summary.config_options[0].current_value = body.value;
+        return json(summary.config_options);
+      }
+      return json({ error: "Invalid model switch" }, 400);
+    }
     if (!action) return json({ ...summary, events: history.get(id) ?? [] });
     if (action === "/prompt") {
       let data = "";
@@ -173,6 +226,7 @@ const mock = createServer(async (req, res) => {
       }
       const request = { sessionId: id, body };
       requests.push(request);
+      usedModels.set(id, summary.models?.current_model_id ?? summary.config_options[0]?.current_value);
       if (body.text.startsWith("Busy")) return json({ error: "session busy" }, 409);
       status(id, "running");
       // Deliberately send updates before the HTTP acknowledgement.
@@ -252,56 +306,105 @@ try {
     await page.keyboard.press("Shift+End");
   };
   const instruction = popup.getByRole("textbox", { name: "Selection instruction" });
-  const target = popup.getByRole("combobox", { name: "Target ACP session" });
   const click = (name, root = popup) => root.getByRole("button", { name, exact: true }).click();
 
   await selectLine();
   await toolbar.getByRole("button", { name: "Ask", exact: true }).waitFor();
   assert.equal(requests.length, 0, "capture alone does not send");
+  assert.equal(createdSessions.length, 0, "capture alone does not create a session");
   await page.keyboard.press("Control+Alt+y");
   await popup.waitFor();
-  await target.selectOption("main");
+  assert.equal(await popup.getByText("Selection question", { exact: true }).count(), 0);
+  assert.equal(await popup.getByRole("button", { name: "Rewrite", exact: true }).count(), 0);
   await instruction.fill("What does this selection contain?");
-  await click("Send");
+  assert.ok(await popup.getByRole("button", { name: "Send", exact: true }).isDisabled());
+  assert.equal(await popup.getByRole("combobox").count(), 0);
+  await click("Open settings");
+  const pick = async (label, option) => {
+    const trigger = page.getByRole("combobox", { name: label, exact: true });
+    assert.equal(await trigger.getAttribute("data-slot"), "select-trigger");
+    await trigger.click();
+    const choice = page.getByRole("option", { name: option, exact: true });
+    await choice.click();
+    await choice.waitFor({ state: "hidden" });
+  };
+  await pick("Question harness", "Pi");
+  await page.getByRole("combobox", { name: "Rewrite harness", exact: true }).click();
+  await page.getByRole("option", { name: "Pi", exact: true }).waitFor();
+  const claudeOption = page.getByRole("option", { name: "Claude Code", exact: true });
+  await claudeOption.click();
+  await claudeOption.waitFor({ state: "hidden" });
+  await pick("Question model", "Pi Question");
+  await pick("Rewrite model", "Claude Rewrite");
+  const allowReadTools = page.getByRole("switch", { name: "Allow read-only tools in rewrites" });
+  assert.equal(await allowReadTools.getAttribute("aria-checked"), "false");
+  await allowReadTools.click();
+  assert.equal(await allowReadTools.getAttribute("aria-checked"), "true");
+  assert.deepEqual(removedDiscoverySessions, discoverySessions.map(item => item.id));
+  assert.equal(discoverySessions[1].selection_only, true);
+  assert.equal(createdSessions.length, 0);
+  await focus(opened.file);
+  await page.getByRole("button", { name: "Resume selection assistant" }).click();
+  assert.equal(await instruction.textContent(), "What does this selection contain?");
+  await instruction.evaluate((input, png) => {
+    const clipboardData = new DataTransfer();
+    const bytes = Uint8Array.from(atob(png), char => char.charCodeAt(0));
+    clipboardData.items.add(new File([bytes], "selection-note.png", { type: "image/png" }));
+    input.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+  }, imageBytes.toString("base64"));
+  await popup.getByRole("button", { name: "selection-note.png", exact: true }).waitFor();
+  await instruction.press("Control+Enter");
   await popup.getByText("Streaming answer", { exact: true }).waitFor();
   assert.equal(await popup.getByText("Unrelated turn", { exact: true }).count(), 0);
-  assert.equal(requests[0].sessionId, "main");
+  assert.equal(requests[0].sessionId, createdSessions[0].id);
+  assert.equal(createdSessions[0].harness_id, "pi");
+  assert.equal(usedModels.get(requests[0].sessionId), "pi-question");
+  assert.equal(createdSessions[0].workspace_id, "ws");
+  assert.equal(requests[0].body.attachments[0].data, imageBytes.toString("base64"));
   assert.ok(!requests[0].body.text.includes("Chat draft"));
   const first = JSON.parse(requests[0].body.text.split("）：\n")[1])[0];
   assert.equal(first.content, "  old 🧪  ");
   assert.equal(first.location.path, "src/notes.txt");
   assert.equal(first.location.ranges[0].startLineNumber, 2);
   assert.equal(first.location.ranges[0].startColumn, 1);
-  await click("Collapse");
+  await page.keyboard.press("Escape");
   await popup.waitFor({ state: "hidden" });
   finish(requests[0], "The selected line includes an emoji.");
   await page.getByRole("button", { name: "Resume selection assistant" }).click();
   await popup.getByText("The selected line includes an emoji.").waitFor();
   await click("Open in session");
+  await page.locator(`[data-acp-session="${requests[0].sessionId}"]`).getByText("Selection question", { exact: true }).waitFor();
+  await focus(opened.chat);
   await composer.waitFor();
   assert.equal(await composer.textContent(), "Chat draft remains here");
-  await page.locator('[data-acp-session="main"]').getByText("Selection question", { exact: true }).waitFor();
   await focus(opened.file);
   await page.getByRole("button", { name: "Resume selection assistant" }).click();
+  await click("Ask a follow-up");
+  await instruction.fill("Which emoji?");
+  await click("Send");
+  await popup.getByText("Streaming answer", { exact: true }).waitFor();
+  assert.notEqual(requests.at(-1).sessionId, requests[0].sessionId);
+  assert.match(requests.at(-1).body.text, /The selected line includes an emoji/);
+  finish(requests.at(-1), "The emoji is a test tube.");
+  await popup.getByText("The emoji is a test tube.", { exact: true }).waitFor();
   await click("Rewrite");
-  assert.equal(await target.inputValue(), "", "switching to a rewrite clears the ineligible target");
-  await click("Ask");
-  assert.equal(await target.inputValue(), "main", "switching back restores the previously selected session");
+  assert.equal(await popup.getByRole("combobox").count(), 0);
   await click("Discard");
 
   await selectLine();
   await click("Rewrite", toolbar);
-  assert.equal(await target.locator('option[value="main"]').count(), 0, "general ACP is unavailable for rewrites");
-  await click("New text-only session");
-  await popup.getByRole("button", { name: "New text-only session", exact: true }).last().click();
-  await target.locator('option[value="selection"]').waitFor({ state: "attached" });
-  assert.equal(await target.inputValue(), "selection");
+  assert.equal(await popup.getByRole("combobox").count(), 0);
   await instruction.fill("Use new words and preserve the indentation.");
-  await click("Generate suggestion");
+  await click("Send");
   await popup.getByText("Waiting for ACP", { exact: true }).waitFor();
-  assert.equal(requests[1].sessionId, "selection");
-  assert.equal(requests[1].body.selection.intent, "rewrite");
-  finish(requests[1], JSON.stringify({ replacement: "  new 🧪  " }));
+  assert.equal(requests.at(-1).sessionId, createdSessions.at(-1).id);
+  assert.equal(createdSessions.at(-1).harness_id, "claude");
+  assert.equal(createdSessions.at(-1).selection_only, true);
+  assert.equal(createdSessions.at(-1).selection_read_tools, true);
+  assert.equal(usedModels.get(requests.at(-1).sessionId), "claude-rewrite");
+  assert.equal(requests.at(-1).body.selection.intent, "rewrite");
+  event(requests.at(-1), "tool_call", { kind: "read", title: "Read local reference" });
+  finish(requests.at(-1), JSON.stringify({ replacement: "  new 🧪  " }));
   const diff = popup.getByRole("region", { name: "Selection diff" });
   await diff.waitFor();
   assert.match(await diff.textContent(), /old 🧪[\s\S]*new 🧪/);
@@ -320,12 +423,12 @@ try {
   await selectLine();
   await click("Rewrite", toolbar);
   await instruction.fill("Generate a patch while I type.");
-  await click("Generate suggestion");
+  await click("Send");
   await popup.getByText("Waiting for ACP", { exact: true }).waitFor();
   await editor.locator(".view-line").first().click();
   await page.keyboard.press("Home");
   await page.keyboard.insertText("Updated ");
-  finish(requests[2], JSON.stringify({ replacement: "this patch should be stale" }));
+  finish(requests.at(-1), JSON.stringify({ replacement: "this patch should be stale" }));
   await page.getByRole("button", { name: "Resume selection assistant" }).click();
   await popup.getByText(/The source changed or is read-only/).waitFor();
   await popup.getByText("Current text at this location", { exact: true }).click();
@@ -337,14 +440,14 @@ try {
   await selectLine();
   await click("Rewrite", toolbar);
   await instruction.fill("Remove the selected text.");
-  await click("Generate suggestion");
+  await click("Send");
   await popup.getByText("Waiting for ACP", { exact: true }).waitFor();
   finish(requests.at(-1), '{"replacement":"","path":"another-file"}');
   await popup.getByRole("alert").filter({ hasText: /complete replacement/ }).waitFor();
   assert.equal(await popup.getByRole("button", { name: "Apply to selection" }).count(), 0);
   await click("Regenerate");
-  assert.equal(await instruction.inputValue(), "Remove the selected text.");
-  await click("Generate suggestion");
+  assert.equal(await instruction.textContent(), "Remove the selected text.");
+  await click("Send");
   await popup.getByText("Waiting for ACP", { exact: true }).waitFor();
   finish(requests.at(-1), JSON.stringify({ replacement: "" }));
   const selectedLine = editor.locator(".view-line").filter({ hasText: /old\s+🧪/ });
@@ -375,17 +478,25 @@ try {
   const bounds = await popup.boundingBox();
   assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 391, "popup fits the narrow viewport");
   assert.equal(await popup.getByRole("button", { name: "Rewrite", exact: true }).count(), 0);
-  await target.selectOption("main");
+  omitQuestionModel = true;
+  const countBeforeRejectedModel = requests.length;
+  await instruction.fill("Check the missing model.");
+  await click("Send");
+  await popup.getByRole("alert").filter({ hasText: /pi-question is unavailable/ }).waitFor();
+  assert.equal(await instruction.textContent(), "Check the missing model.");
+  assert.equal(requests.length, countBeforeRejectedModel);
+  assert.deepEqual(removedSetupSessions, [createdSessions.at(-1).id]);
+  omitQuestionModel = false;
   await instruction.fill("Busy request");
   await click("Send");
-  await popup.getByRole("alert").filter({ hasText: /This session is busy/ }).waitFor();
-  assert.equal(await instruction.inputValue(), "Busy request");
+  await popup.getByRole("alert").filter({ hasText: /session busy/ }).waitFor();
+  assert.equal(await instruction.textContent(), "Busy request");
   await instruction.fill("What is in the reader?");
   await click("Send");
   await popup.getByText("Streaming answer", { exact: true }).waitFor();
   await click("Stop this request");
   await popup.getByText("This request was stopped.").waitFor();
-  assert.deepEqual(cancels, [["main", requests.at(-1).body.selection.request_id]]);
+  assert.deepEqual(cancels, [[requests.at(-1).sessionId, requests.at(-1).body.selection.request_id]]);
   const readerContext = JSON.parse(requests.at(-1).body.text.split("）：\n")[1])[0];
   assert.equal(readerContext.location.articleId, "doc");
   assert.equal(readerContext.location.attachmentKey, "TXT");
@@ -406,7 +517,6 @@ try {
     getSelection().addRange(range);
   });
   await page.locator(".wiki-selection-send:visible").getByRole("button", { name: "Ask", exact: true }).click();
-  await target.selectOption("main");
   await instruction.fill("Explain the Wiki selection.");
   await click("Send");
   await popup.getByText("Streaming answer", { exact: true }).waitFor();
@@ -423,9 +533,8 @@ try {
   await wikiInput.click();
   await page.keyboard.press("Control+a");
   await click("Rewrite", toolbar);
-  await target.selectOption("selection");
   await instruction.fill("Rewrite the Wiki text.");
-  await click("Generate suggestion");
+  await click("Send");
   await popup.getByText("Waiting for ACP", { exact: true }).waitFor();
   const wikiRequest = requests.at(-1);
   const wikiContext = JSON.parse(wikiRequest.body.text.split("）：\n")[1])[0];
@@ -436,7 +545,6 @@ try {
   await wikiInput.getByText("Wiki updated", { exact: true }).waitFor();
   await page.keyboard.press("Control+z");
   await wikiInput.getByText("Wiki baseline", { exact: true }).waitFor();
-  await click("Discard");
 
   await page.evaluate(async () => {
     const { openEditor } = await import("/src/app/workbench/workbench-store.ts");
@@ -450,7 +558,6 @@ try {
     node.closest(".reader-page-area").dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
   });
   await page.locator(".reader-selection-popup:visible").getByRole("button", { name: "Ask", exact: true }).click();
-  await target.selectOption("main");
   await instruction.fill("Summarize the PDF selection.");
   await click("Send");
   await popup.getByText("Streaming answer", { exact: true }).waitFor();
@@ -467,7 +574,6 @@ try {
     openEditor({ kind: "acp-workspace-file", params: { workspaceId: "ws", path: "plot.png", writable: true } });
   });
   await page.getByTestId("acp-workspace-image").getByRole("button", { name: "Selection question", exact: true }).click();
-  await target.selectOption("main");
   await instruction.fill("Describe this image.");
   await click("Send");
   await popup.getByText("Streaming answer", { exact: true }).waitFor();
@@ -487,9 +593,8 @@ try {
   await page.keyboard.press("Home");
   await page.keyboard.press("Shift+End");
   await click("Rewrite", toolbar);
-  await target.selectOption("selection");
   await instruction.fill("Rewrite the manuscript line.");
-  await click("Generate suggestion");
+  await click("Send");
   await popup.getByText("Waiting for ACP", { exact: true }).waitFor();
   const manuscriptRequest = requests.at(-1);
   const manuscriptContext = JSON.parse(manuscriptRequest.body.text.split("）：\n")[1])[0];
@@ -521,7 +626,6 @@ try {
     getSelection().addRange(range);
   });
   await click("Ask", toolbar);
-  await target.selectOption("main");
   await instruction.fill("Explain this table cell.");
   await click("Send");
   await popup.getByText("Streaming answer", { exact: true }).waitFor();
@@ -535,6 +639,11 @@ try {
   assert.equal(tableContext.location.start.column, "1");
   finish(tableRequest, "Table source retained.");
   await popup.getByText("Table source retained.").waitFor();
+  assert.equal(createdSessions.length - removedSetupSessions.length, requests.length);
+  for (const request of requests) {
+    assert.equal(usedModels.get(request.sessionId), request.body.selection.intent === "rewrite" ? "claude-rewrite" : "pi-question");
+  }
+  assert.equal(new Set(requests.map(request => request.sessionId)).size, requests.length);
   assert.deepEqual(errors, []);
   console.log("PASS: Monaco, LaTeX and Wiki rewrites, streaming, turn isolation, conflict, PDF/TXT, image and sorted table sources, scoped cancellation");
 } catch (error) {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowLeftRight, ExternalLink, File, FolderOpen, GitFork, Square } from "lucide-react";
+import { ArrowLeftRight, ExternalLink, File, FolderOpen, GitFork } from "lucide-react";
 import { toast } from "sonner";
 import { useWorkbenchRuntime } from "@/app/workbench/runtime-context";
 import { AgentComposer, AgentStatusIcon, AgentTranscript, QueuedMessages, summarizeReportedUsage, type AgentFileLink, type SlashCommandItem } from "@/features/agent";
@@ -10,7 +10,6 @@ import {
 } from "@/features/context";
 import type { ChatItem, QueuedMessage } from "@/types";
 import { useAgentContextBinding } from "@/app/workbench/agent-context-binding";
-import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel } from "@/components/ui/dropdown-menu";
 import { openAcpWorkspaceFileOnDesktop, type AcpFileOpenAction } from "@/gateway";
 import {
@@ -31,6 +30,7 @@ import { acpEffortSource, acpModelSource, reportAcpSessionError } from "./acp-in
 import { AcpPermissionGate } from "./acp-permission-gate";
 import { acpAgentStatus, acpMessages } from "./acp-transcript";
 import {
+  applyAcpEvent,
   cacheAcpSessionDetail,
   discoverAcpSessionCommands,
   ensureAcpLoaded,
@@ -109,6 +109,10 @@ export function AcpSessionBody({
   const pendingPrompts = acpState.pendingPrompts[detail.id];
 
   const [draft, setDraft] = useState("");
+  const [startingSessionId, setStartingSessionId] = useState<string>();
+  const sessionStarts = useRef(new Map<string, Promise<void>>());
+  const [stoppingSessionId, setStoppingSessionId] = useState<string>();
+  const sessionStops = useRef(new Set<string>());
   const inFlightAttachments = useRef(new Set<ContextResource>());
   const [probingCommands, setProbingCommands] = useState(false);
   const [forking, setForking] = useState(false);
@@ -417,6 +421,52 @@ export function AcpSessionBody({
     workspaceId ? searchAcpWorkspaceFiles(workspaceId, query, signal) : Promise.resolve([]),
   [workspaceId]);
 
+  const startHarness = () => {
+    const id = detail.id;
+    const pending = sessionStarts.current.get(id);
+    if (pending) return pending;
+
+    setStartingSessionId(id);
+    const start = startAcpSession(id)
+      .then(cacheAcpSessionDetail)
+      .catch((cause: unknown) => {
+        reportAcpSessionError(id, cause);
+        throw cause;
+      })
+      .finally(() => {
+        sessionStarts.current.delete(id);
+        setStartingSessionId((current) => current === id ? undefined : current);
+      });
+    sessionStarts.current.set(id, start);
+    return start;
+  };
+
+  const stopHarness = async () => {
+    const id = detail.id;
+    if (sessionStops.current.has(id)) return;
+    sessionStops.current.add(id);
+    setStoppingSessionId(id);
+    try {
+      const session = await stopAcpSession(id);
+      applyAcpEvent({ kind: "session_updated", session });
+    } catch (cause) {
+      reportAcpSessionError(id, cause);
+    } finally {
+      sessionStops.current.delete(id);
+      setStoppingSessionId((current) => current === id ? undefined : current);
+    }
+  };
+
+  const harnessStarting = startingSessionId === detail.id || detail.status === "starting";
+  const harnessActivation = harnessStarting
+    ? { label: t("session.harnessStarting", { name: detail.harness_name }), pending: true as const }
+    : !detail.live
+      ? {
+        label: t("session.harnessStart", { name: detail.harness_name }),
+        onActivate: () => void startHarness().catch(NOOP),
+      }
+      : undefined;
+
   const composer = showComposer ? (
     <AgentComposer
       hasAssignedContext={Boolean(basket?.resources.length)}
@@ -427,19 +477,19 @@ export function AcpSessionBody({
       busy={null}
       streamingActive={Boolean(stream?.text || stream?.thought)}
       status={status}
+      activation={stoppingSessionId === detail.id
+        ? { label: t("session.harnessStopping", { name: detail.harness_name }), pending: true }
+        : harnessActivation}
+      emptyDraftAction={detail.live && detail.status === "idle" && !queuedMessages.length
+        ? { label: t("session.stop"), onActivate: () => void stopHarness() }
+        : undefined}
       currentModelSpec={currentModelName ? `${ACP_MODEL_SPEC}:${currentModelName}` : null}
       modelCatalog={models ? models.choices.map((choice) => toModelRow(choice.name)) : []}
       modelGroups={[]}
       groupModelsByProvider={false}
       onLoadModelCatalog={async () => {
-        if (models || (detail.live && detail.status !== "starting")) return;
-        try {
-          const started = await startAcpSession(detail.id);
-          cacheAcpSessionDetail(started);
-        } catch (cause) {
-          reportAcpSessionError(detail.id, cause);
-          throw cause;
-        }
+        if (sessionStops.current.has(detail.id) || models || (detail.live && detail.status !== "starting")) return;
+        await startHarness();
       }}
       onChangeModel={async (_session, spec) => {
         const choice = models?.choices.find((item) => item.name === spec.slice(`${ACP_MODEL_SPEC}:`.length));
@@ -514,21 +564,6 @@ export function AcpSessionBody({
       {/* Same thin status row as `AgentWorkspace`. */}
       <div className="tab-header flex items-center gap-1.5 md:gap-2 overflow-hidden border-b px-2 md:px-1.5 text-xs text-muted-foreground">
         {headerStart}
-        {detail.live && (
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label={t("session.stop")}
-            title={t("session.stopProcess")}
-            onClick={() =>
-              void stopAcpSession(detail.id).catch((cause) =>
-                reportAcpSessionError(detail.id, cause),
-              )
-            }
-          >
-            <Square className="size-3" />
-          </Button>
-        )}
         <AgentStatusIcon status={status} />
         {detail.forked_from && (
           <GitFork

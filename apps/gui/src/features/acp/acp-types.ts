@@ -322,6 +322,7 @@ export type SessionSummary = {
   harness_name: string;
   title: string;
   selection_only?: boolean;
+  selection_read_tools?: boolean;
   cwd: string;
   additional_dirs: string[];
   /** The workspace the session was opened in, if any. */

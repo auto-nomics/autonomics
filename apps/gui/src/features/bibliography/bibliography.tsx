@@ -1829,6 +1829,7 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-1">
+            {selected && <AddToContext resource={articleContext(selected)} iconOnly />}
             {selected && <Button size="icon-xs" variant="ghost" aria-label={t("main.editMetadata")} title={t("main.editMetadata")}
               disabled={detailLoading || !activeDetail} onClick={() => { if (activeDetail) { setEditingRevision(activeDetail.revision); setEditingArticle(activeDetail.article); } }}><Pencil /></Button>}
             {selected && <Button size="icon-xs" variant="ghost" aria-label={t("main.uploadAttachment")} title={t("main.uploadAttachment")}
@@ -1863,7 +1864,6 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
             <div className="grid h-full place-items-center text-sm text-muted-foreground">{t("main.selectAnItem")}</div>
           ) : (
             <div className="space-y-3">
-              <AddToContext resource={articleContext(selected)} />
               {searchActive && indexGeneration && resultContext===JSON.stringify(currentRequest) && articles.some(article=>article.id===selected.id) && <SearchEvidencePanel articleId={selected.id} request={currentRequest} generation={indexGeneration} onOpen={evidence => void openEvidence(evidence)} />}
               <Section title={t("main.attachmentInfo")} count={attachments.length} action={
                 <Button size="xs" variant="ghost" className="h-6 gap-1 px-1.5 text-[11px]" disabled={busy === "upload"}

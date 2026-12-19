@@ -100,6 +100,7 @@ const THEME_DARK_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentCol
 const THEME_LIGHT_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>`;
 const NOTE_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v3"/><path d="M21 15h-5a2 2 0 0 0-2 2v6"/></svg>`;
 const COPY_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`;
+const ASK_ICON = `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9.9 2 8 7l-5 1.9L8 11l1.9 5 2.1-5 5-2.1L12 7 9.9 2Z"/><path d="M18 11v6m-3-3h6M5 16v4m-2-2h4"/></svg>`;
 const CONTEXT_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 7v6M9 10h6"/></svg>`;
 
 const TOOLBAR_ICONS: Record<string, string> = {
@@ -343,7 +344,7 @@ class ZoteroStylePdfReader {
           <span class="reader-popup-divider" aria-hidden="true"></span>
           <button type="button" class="reader-popup-action" data-action="add-note" title="${i18next.t("reader:toolbar.addNote")}" aria-label="${i18next.t("reader:toolbar.addNote")}">${NOTE_ICON}</button>
           <button type="button" class="reader-popup-action" data-action="copy-selection" title="${i18next.t("reader:selection.copy")}" aria-label="${i18next.t("reader:selection.copy")}">${COPY_ICON}</button>
-          ${this.workspace.onSelectionAssist ? `<button type="button" class="reader-popup-action px-1.5" data-action="ask-selection" data-selection-assistant-trigger>${escapeHtml(i18next.t("context:assistant.ask"))}</button>` : ""}
+          ${this.workspace.onSelectionAssist ? `<button type="button" class="reader-popup-action" data-action="ask-selection" data-selection-assistant-trigger title="${escapeHtml(i18next.t("context:assistant.ask"))}" aria-label="${escapeHtml(i18next.t("context:assistant.ask"))}">${ASK_ICON}</button>` : ""}
           ${this.workspace.onReference ? `<button type="button" class="reader-popup-action" data-action="add-selection-context" title="${i18next.t("reader:context.add")}" aria-label="${i18next.t("reader:context.add")}">${CONTEXT_ICON}</button>` : ""}
         </div>
           <div class="reader-status">

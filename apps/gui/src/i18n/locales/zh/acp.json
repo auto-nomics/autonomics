@@ -328,6 +328,9 @@
     "deleted": "已删除 Harness"
   },
   "session": {
+    "harnessStart": "{{name}} 未运行，点击启动",
+    "harnessStarting": "正在启动 {{name}}…",
+    "harnessStopping": "正在终止 {{name}}…",
     "fileLinkOpen": "打开文件",
     "fileLinkDefaultApp": "用系统默认应用打开",
     "fileLinkContainingFolder": "打开所在文件夹",

@@ -281,7 +281,7 @@
   cursor: pointer;
 }
 .reader-selection-popup .reader-popup-action:hover { background: var(--accent); }
-.reader-selection-popup .reader-popup-action[data-action="ask-selection"] { width: auto; padding: 0 6px; }
+.reader-selection-popup .reader-popup-action[data-action="ask-selection"]:not(:has(svg)) { width: auto; padding: 0 6px; }
 .reader-selection-popup .reader-popup-action svg { width: 14px; height: 14px; }
 .reader-search-field {
   width: 120px;
