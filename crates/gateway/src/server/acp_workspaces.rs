@@ -67,7 +67,7 @@ pub(super) fn routes() -> Router<GatewayState> {
 }
 
 /// A workspace with how many sessions were opened in it.
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 pub(crate) struct WorkspaceView {
     #[serde(flatten)]
     pub workspace: acp::Workspace,

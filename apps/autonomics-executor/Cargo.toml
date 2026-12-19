@@ -1,0 +1,20 @@
+[package]
+name = "autonomics-executor"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+remote-execution-protocol = { path = "../../crates/remote-execution-protocol" }
+axum = "0.8"
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile = "3"
+tokio = { workspace = true, features = ["fs"] }
+toml.workspace = true
+uuid = { workspace = true, features = ["v4", "serde"] }
+
+[lints]
+workspace = true

@@ -21,6 +21,7 @@ local-fs = { path = "../local-fs" }
 data-lake = { path = "../data-lake" }
 bib-base = { path = "../bib-base" }
 bib-types = { path = "../bib-types" }
+remote-execution-protocol = { path = "../remote-execution-protocol" }
 axum = { version = "0.8", features = ["macros", "ws"] }
 async-trait.workspace = true
 tokio.workspace = true

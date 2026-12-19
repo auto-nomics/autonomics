@@ -9,6 +9,8 @@ members = [
   "crates/agentik-shell",
   "crates/gwascatalog-sdk",
   "apps/autonomics",
+  "apps/autonomics-executor",
+  "crates/remote-execution-protocol",
   "crates/i18n",
   "crates/autonomics-tui",
   "crates/opengwas",

@@ -220,6 +220,9 @@ pub async fn run_daemon(
     // Poll external harness account quotas until the daemon stops.
     acp_manager.start_usage_monitor(shutdown.clone());
     let state = GatewayState {
+        #[cfg(unix)]
+        remote_hosts: crate::server::remote_hosts::RemoteHosts::load(&config.state_dir)
+            .map_err(|error| DaemonError::Message(format!("load remote hosts: {error}")))?,
         hub: hub.clone(),
         contexts: contexts.clone(),
         control: host.control(),
