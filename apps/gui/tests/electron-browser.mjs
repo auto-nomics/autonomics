@@ -45,7 +45,7 @@ const gateway = await serve(async (request, response) => {
     return response.end("{}");
   }
   const asset = pathname === "/" ? "index.html" : pathname.slice(1);
-  if (asset !== "index.html" && !/^assets\/[a-zA-Z0-9_.-]+$/.test(asset)) {
+  if (asset !== "index.html" && asset !== "icons/autonomics.svg" && !/^assets\/[a-zA-Z0-9_.-]+$/.test(asset)) {
     response.writeHead(404);
     return response.end();
   }
@@ -53,6 +53,7 @@ const gateway = await serve(async (request, response) => {
     const bytes = await readFile(new URL(`../dist/${asset}`, import.meta.url));
     const mime = asset.endsWith(".html") ? "text/html"
       : asset.endsWith(".css") ? "text/css"
+      : asset.endsWith(".svg") ? "image/svg+xml"
       : /\.m?js$/.test(asset) ? "text/javascript"
       : "application/octet-stream";
     response.writeHead(200, { "Content-Type": mime });
@@ -87,6 +88,12 @@ try {
   shell.setDefaultTimeout(15000);
   shell.on("pageerror", error => console.error(error));
   await shell.locator("main[data-workbench]").waitFor();
+  assert.equal(await shell.locator('link[rel="icon"]').getAttribute("href"), "/icons/autonomics.svg");
+  await shell.evaluate(async () => {
+    const icon = new Image();
+    icon.src = document.querySelector('link[rel="icon"]').href;
+    await icon.decode();
+  });
   const manifest = JSON.parse(await readFile(new URL("../dist/.vite/manifest.json", import.meta.url), "utf8"));
   const initialResources = await shell.evaluate(() =>
     performance.getEntriesByType("resource").map(entry => new URL(entry.name).pathname));

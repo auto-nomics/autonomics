@@ -8,8 +8,6 @@ use axum::{
 
 const GUI_INDEX: &str = include_str!("../../gui-dist/index.html");
 const GUI_MANIFEST: &str = include_str!("../../gui-dist/manifest.webmanifest");
-const GUI_ICON_512: &[u8] = include_bytes!("../../gui-dist/icons/icon-512.png");
-const GUI_APPLE_TOUCH_ICON: &[u8] = include_bytes!("../../gui-dist/icons/apple-touch-icon.png");
 
 // Generated next to the copied bundle by `npm run build:gateway`.
 #[path = "../../gui-dist/gui-assets.rs"]
@@ -29,8 +27,7 @@ pub fn router() -> Router {
         .route("/", get(gui_index))
         .route("/assets/{*path}", get(gui_asset))
         .route("/manifest.webmanifest", get(gui_manifest))
-        .route("/icons/icon-512.png", get(gui_icon_512))
-        .route("/icons/apple-touch-icon.png", get(gui_apple_touch_icon))
+        .route("/icons/{name}", get(gui_icon))
         .route("/excalidraw/fonts/{*path}", get(excalidraw_font))
 }
 
@@ -67,24 +64,34 @@ async fn gui_manifest() -> impl IntoResponse {
     )
 }
 
-async fn gui_icon_512() -> impl IntoResponse {
+async fn gui_icon(Path(name): Path<String>) -> axum::response::Response {
+    let (mime, bytes): (_, &[u8]) = match name.as_str() {
+        "autonomics.svg" => (
+            "image/svg+xml",
+            include_bytes!("../../gui-dist/icons/autonomics.svg"),
+        ),
+        "autonomics-180.png" => (
+            "image/png",
+            include_bytes!("../../gui-dist/icons/autonomics-180.png"),
+        ),
+        "autonomics-192.png" => (
+            "image/png",
+            include_bytes!("../../gui-dist/icons/autonomics-192.png"),
+        ),
+        "autonomics-512.png" => (
+            "image/png",
+            include_bytes!("../../gui-dist/icons/autonomics-512.png"),
+        ),
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
     (
         [
-            (header::CONTENT_TYPE, "image/png"),
-            (header::CACHE_CONTROL, "public, max-age=86400"),
+            (header::CONTENT_TYPE, mime),
+            (header::CACHE_CONTROL, "no-cache"),
         ],
-        GUI_ICON_512,
+        bytes,
     )
-}
-
-async fn gui_apple_touch_icon() -> impl IntoResponse {
-    (
-        [
-            (header::CONTENT_TYPE, "image/png"),
-            (header::CACHE_CONTROL, "public, max-age=86400"),
-        ],
-        GUI_APPLE_TOUCH_ICON,
-    )
+        .into_response()
 }
 
 /// A font Excalidraw resolves through `EXCALIDRAW_ASSET_PATH`. Only the
@@ -131,10 +138,15 @@ mod tests {
     #[tokio::test]
     async fn serves_embedded_assets() {
         let app = router();
-        for uri in [
-            "/manifest.webmanifest",
-            "/icons/icon-512.png",
-            "/icons/apple-touch-icon.png",
+        for (uri, mime) in [
+            (
+                "/manifest.webmanifest",
+                "application/manifest+json; charset=utf-8",
+            ),
+            ("/icons/autonomics.svg", "image/svg+xml"),
+            ("/icons/autonomics-180.png", "image/png"),
+            ("/icons/autonomics-192.png", "image/png"),
+            ("/icons/autonomics-512.png", "image/png"),
         ] {
             let response = app
                 .clone()
@@ -142,6 +154,7 @@ mod tests {
                 .await
                 .unwrap();
             assert!(response.status().is_success(), "{uri}");
+            assert_eq!(response.headers()[header::CONTENT_TYPE], mime);
         }
     }
 

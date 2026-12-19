@@ -1,3 +1,5 @@
+import png2icons from "png2icons";
+import { renderIcon } from "./build-icons.mjs";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { chmod, cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -77,6 +79,19 @@ try {
   await mkdir(appStaging);
   await mkdir(resourceStaging);
   await cp(new URL("../electron/", import.meta.url), path.join(appStaging, "electron"), { recursive: true });
+  const iconDir = path.join(appStaging, "public", "icons");
+  await mkdir(iconDir, { recursive: true });
+  await cp(new URL("../public/icons/autonomics-512.png", import.meta.url), path.join(iconDir, "autonomics-512.png"));
+  let icon;
+  if (process.platform === "darwin" || process.platform === "win32") {
+    const mac = process.platform === "darwin";
+    icon = path.join(staging, mac ? "autonomics.icns" : "autonomics.ico");
+    const bytes = mac
+      ? png2icons.createICNS(renderIcon(1024), png2icons.BICUBIC, 0)
+      : png2icons.createICO(renderIcon(256), png2icons.BICUBIC, 0, true, true);
+    if (!bytes) throw new Error("Unable to encode desktop icon");
+    await writeFile(icon, bytes);
+  }
   const stagedBackend = path.join(resourceStaging, backendName);
   await cp(backend, stagedBackend);
   if (process.platform !== "win32") await chmod(stagedBackend, 0o755);
@@ -87,6 +102,7 @@ try {
   }));
   const bundles = await packager({
     dir: appStaging,
+    icon,
     name: "Autonomics",
     electronVersion: manifest.devDependencies.electron,
     asar: true,

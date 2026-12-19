@@ -125,6 +125,8 @@ app.on("second-instance", () => {
 });
 
 app.whenReady().then(async () => {
+  const icon = path.join(__dirname, "../public/icons/autonomics-512.png");
+  app.dock?.setIcon(icon);
   await ensureBundledBackend();
   gateway = resolveGatewayUrl();
   workbench = useVite
@@ -158,6 +160,7 @@ app.whenReady().then(async () => {
       });
   }
   const window = new BrowserWindow({
+    icon,
     title: "Autonomics",
     width: 1280,
     height: 850,

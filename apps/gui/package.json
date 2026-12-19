@@ -4,6 +4,11 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "predev": "node scripts/build-icons.mjs",
+    "prebuild": "node scripts/build-icons.mjs",
+    "preelectron:dev": "node scripts/build-icons.mjs",
+    "predesktop": "node scripts/build-icons.mjs",
+    "pretest:electron": "node scripts/build-icons.mjs",
     "dev": "node scripts/sync-excalidraw-assets.mjs && vite --host 127.0.0.1 --port 1420 --strictPort",
     "build": "node scripts/sync-excalidraw-assets.mjs && tsc --noEmit && vite build",
     "build:gateway": "npm run build && node scripts/build-wiki-demo-preview.mjs && node scripts/sync-gateway-dist.mjs",
@@ -117,6 +122,7 @@
   },
   "devDependencies": {
     "@electron/packager": "20.3.1",
+    "@resvg/resvg-js": "^2.6.2",
     "@tailwindcss/vite": "^4.3.5",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
@@ -124,6 +130,7 @@
     "electron": "45.8.2",
     "esbuild": "0.28.2",
     "playwright": "^1.65.2",
+    "png2icons": "^2.0.1",
     "shadcn": "^4.24.1",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.0.2",

@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1254 1254" width="1254" height="1254" role="img" aria-label="Autonomics">
+  <defs>
+    <linearGradient id="flow" gradientUnits="userSpaceOnUse" x1="315" y1="700" x2="990" y2="575">
+      <stop stop-color="#4262ff"/>
+      <stop offset=".47" stop-color="#00dfff"/>
+      <stop offset=".7" stop-color="#11fae6"/>
+      <stop offset="1" stop-color="#8afba6"/>
+    </linearGradient>
+    <radialGradient id="violet" gradientUnits="userSpaceOnUse" cx="185" cy="765" r="350">
+      <stop stop-color="#8466ff"/>
+      <stop offset="1" stop-color="#584cff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="cyan" gradientUnits="userSpaceOnUse" cx="550" cy="225" r="335">
+      <stop stop-color="#00fff3"/>
+      <stop offset="1" stop-color="#00faff" stop-opacity="0"/>
+    </radialGradient>
+    <path id="cells" fill-rule="evenodd" d="
+      M 593 492
+      C 518 490 459 432 459 357
+      C 459 282 521 221 597 221
+      C 677 221 742 284 734 378
+      C 726 459 771 487 839 480
+      C 942 469 1029 549 1029 651
+      C 1029 772 909 857 790 808
+      C 727 782 681 809 665 877
+      C 639 983 552 1044 452 1044
+      C 322 1044 216 938 216 806
+      C 216 674 316 568 440 568
+      C 493 568 530 582 570 608
+      C 633 649 688 622 688 566
+      C 688 519 651 494 593 492 Z
+      M 528 358 a 70 70 0 1 0 140 0 a 70 70 0 1 0 -140 0 Z
+      M 771 651 a 84 84 0 1 0 168 0 a 84 84 0 1 0 -168 0 Z
+      M 338 807 a 114 114 0 1 0 228 0 a 114 114 0 1 0 -228 0 Z"/>
+  </defs>
+  <rect width="1254" height="1254" fill="#02022f"/>
+  <use href="#cells" fill="url(#flow)"/>
+  <use href="#cells" fill="url(#violet)"/>
+  <use href="#cells" fill="url(#cyan)"/>
+</svg>
