@@ -32,12 +32,31 @@ pub(crate) struct ArtifactCreatedResponse {
 #[derive(utoipa::ToSchema)]
 #[allow(dead_code)]
 pub(crate) struct CellOut {
+    title: String,
     id: String,
     position: i64,
     kind: String,
     body: serde_json::Value,
     stored: bool,
     layout: wiki::cells::CellLayout,
+}
+
+#[derive(utoipa::ToSchema)]
+#[allow(dead_code)]
+pub(crate) struct CellHit {
+    id: String,
+    title: String,
+    kind: String,
+    preview: String,
+}
+
+#[derive(utoipa::ToSchema)]
+#[allow(dead_code)]
+pub(crate) struct StandaloneCell {
+    #[serde(flatten)]
+    cell: CellOut,
+    markdown: String,
+    references: Vec<wiki::cells::CellReference>,
 }
 
 /// `GET`/`PUT /entries/{id}/cells` answers with the entry's cells and canvas edges.
@@ -290,6 +309,11 @@ pub(crate) struct DetachResponse {
         crate::wiki::save_excalidraw,
         crate::wiki::read_excalidraw,
         crate::wiki::detach_attachment,
+        crate::wiki::search_cells,
+        crate::wiki::get_cell,
+        crate::wiki::rename_cell,
+        crate::wiki::edit_cell_body,
+        crate::wiki::reference_cell,
         crate::wiki::get_cells,
         crate::wiki::put_cells,
         crate::wiki::patch_canvas,
@@ -318,7 +342,10 @@ pub(crate) struct DetachResponse {
         wiki::artifacts::NewArtifact,
         ArtifactListResponse,
         ArtifactCreatedResponse,
+        crate::wiki::RenameCellBody,
         CellOut,
+        CellHit,
+        StandaloneCell,
         CellsResponse,
         PatchCanvasResponse,
     )),

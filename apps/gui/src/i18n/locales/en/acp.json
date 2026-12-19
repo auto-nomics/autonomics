@@ -1,4 +1,13 @@
 {
+  "question": {
+    "waiting": "Waiting for your answer",
+    "label": "Agent question",
+    "reply": "Reply",
+    "decline": "Decline",
+    "choose": "Choose an answer",
+    "yes": "Yes",
+    "no": "No"
+  },
   "remoteTargets": {
     "label": "Remote execution access",
     "revoke": "Revoke",

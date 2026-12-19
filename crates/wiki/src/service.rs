@@ -11,7 +11,9 @@ use std::sync::Arc;
 
 use tokio::sync::{broadcast, mpsc, oneshot};
 
-use crate::cells::{CanvasEdge, CanvasEdgeInput, CanvasPatch, Cell, CellInput};
+use crate::cells::{
+    CanvasEdge, CanvasEdgeInput, CanvasPatch, Cell, CellBodyEdit, CellInput, CellReference,
+};
 use crate::error::{Error, Result};
 use crate::storage::types::{
     AttachmentMeta, EntryVersionSummary, KnowledgeEntryData, ListEntrySummary, ListFilter,
@@ -89,6 +91,35 @@ pub enum WikiCommand {
         old: String,
         new: String,
         reply: oneshot::Sender<Result<Vec<RewrittenLinkSource>>>,
+    },
+    SearchCells {
+        query: String,
+        limit: usize,
+        offset: usize,
+        reply: oneshot::Sender<Result<Vec<Cell>>>,
+    },
+    GetCell {
+        id: String,
+        reply: oneshot::Sender<Result<Cell>>,
+    },
+    CellReferences {
+        id: String,
+        reply: oneshot::Sender<Result<Vec<CellReference>>>,
+    },
+    EditCellBody {
+        id: String,
+        edit: CellBodyEdit,
+        reply: oneshot::Sender<Result<Cell>>,
+    },
+    RenameCell {
+        id: String,
+        title: String,
+        reply: oneshot::Sender<Result<Cell>>,
+    },
+    ReferenceCell {
+        entry: uuid::Uuid,
+        id: String,
+        reply: oneshot::Sender<Result<()>>,
     },
     ListCells {
         id: uuid::Uuid,
@@ -280,6 +311,12 @@ impl WikiCommand {
             WikiCommand::UpdateEntry { .. } => "UpdateEntry",
             WikiCommand::UpdateEntryBatch { .. } => "UpdateEntryBatch",
             WikiCommand::RewriteEntryLinks { .. } => "RewriteEntryLinks",
+            WikiCommand::SearchCells { .. } => "SearchCells",
+            WikiCommand::GetCell { .. } => "GetCell",
+            WikiCommand::CellReferences { .. } => "CellReferences",
+            WikiCommand::EditCellBody { .. } => "EditCellBody",
+            WikiCommand::RenameCell { .. } => "RenameCell",
+            WikiCommand::ReferenceCell { .. } => "ReferenceCell",
             WikiCommand::ListCells { .. } => "ListCells",
             WikiCommand::ListEdges { .. } => "ListEdges",
             WikiCommand::GetCellDocument { .. } => "GetCellDocument",
@@ -693,6 +730,70 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
                     {
                         self.notify(WikiChange::Updated {
                             ids: sources.iter().map(|entry| entry.id.clone()).collect(),
+                        });
+                    }
+                    let _ = reply.send(result);
+                }
+                WikiCommand::SearchCells {
+                    query,
+                    limit,
+                    offset,
+                    reply,
+                } => {
+                    let result = self
+                        .store
+                        .search_cells(&query, limit, offset)
+                        .await
+                        .map_err(Error::from);
+                    let _ = reply.send(result);
+                }
+                WikiCommand::GetCell { id, reply } => {
+                    let result = self.store.get_cell(&id).await.map_err(Error::from);
+                    let _ = reply.send(result);
+                }
+                WikiCommand::CellReferences { id, reply } => {
+                    let _ = reply.send(self.store.cell_references(&id).await.map_err(Error::from));
+                }
+                WikiCommand::EditCellBody { id, edit, reply } => {
+                    let result = self
+                        .store
+                        .edit_cell_body(&id, edit)
+                        .await
+                        .map_err(Error::from);
+                    if result.is_ok() {
+                        let ids = self
+                            .store
+                            .cell_references(&id)
+                            .await
+                            .unwrap_or_default()
+                            .into_iter()
+                            .filter(|reference| !reference.recycled)
+                            .map(|reference| reference.entry_id)
+                            .collect();
+                        self.notify(WikiChange::Updated { ids });
+                    }
+                    let _ = reply.send(result);
+                }
+                WikiCommand::RenameCell { id, title, reply } => {
+                    let result = self
+                        .store
+                        .rename_cell(&id, &title)
+                        .await
+                        .map_err(Error::from);
+                    if result.is_ok() {
+                        self.notify(WikiChange::Updated { ids: Vec::new() });
+                    }
+                    let _ = reply.send(result);
+                }
+                WikiCommand::ReferenceCell { entry, id, reply } => {
+                    let result = self
+                        .store
+                        .reference_cell(entry, &id)
+                        .await
+                        .map_err(Error::from);
+                    if result.is_ok() {
+                        self.notify(WikiChange::Updated {
+                            ids: vec![entry.to_string()],
                         });
                     }
                     let _ = reply.send(result);
@@ -1221,6 +1322,45 @@ impl WikiHandle {
     }
 
     /// 词条的 cell,按顺序。尚无 cell 的词条返回空。
+    pub async fn search_cells(
+        &self,
+        query: String,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<Cell>> {
+        self.call(|reply| WikiCommand::SearchCells {
+            query,
+            limit,
+            offset,
+            reply,
+        })
+        .await
+    }
+
+    pub async fn get_cell(&self, id: String) -> Result<Cell> {
+        self.call(|reply| WikiCommand::GetCell { id, reply }).await
+    }
+
+    pub async fn cell_references(&self, id: String) -> Result<Vec<CellReference>> {
+        self.call(|reply| WikiCommand::CellReferences { id, reply })
+            .await
+    }
+
+    pub async fn edit_cell_body(&self, id: String, edit: CellBodyEdit) -> Result<Cell> {
+        self.call(|reply| WikiCommand::EditCellBody { id, edit, reply })
+            .await
+    }
+
+    pub async fn rename_cell(&self, id: String, title: String) -> Result<Cell> {
+        self.call(|reply| WikiCommand::RenameCell { id, title, reply })
+            .await
+    }
+
+    pub async fn reference_cell(&self, entry: uuid::Uuid, id: String) -> Result<()> {
+        self.call(|reply| WikiCommand::ReferenceCell { entry, id, reply })
+            .await
+    }
+
     pub async fn list_cells(&self, id: uuid::Uuid) -> Result<Vec<crate::cells::Cell>> {
         self.call(|reply| WikiCommand::ListCells { id, reply })
             .await

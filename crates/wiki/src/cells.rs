@@ -1,7 +1,7 @@
 //! Cell:知识库的最小单位。
 //!
 //! 一篇词条是 cell 的容器(标题、别名、标签挂在词条上),正文由有序的
-//! cell 组成。cell 存在独立的 `wiki_cells` 表里,是正文的事实来源;
+//! cell 组成。内容存在 `wiki_cell_records`，词条中的位置存在 `wiki_entry_cells`;
 //! 词条的 `content` 列只是全部 cell 的拼接投影,检索、双向链接、版本
 //! 快照继续建立在投影上,因此不必为 cell 重写这些能力。
 //!
@@ -1830,6 +1830,8 @@ pub fn arrange_canvas_layouts(
 /// 存储里的一行 cell。
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Cell {
+    #[serde(default)]
+    pub title: String,
     pub id: String,
     pub position: i64,
     pub kind: String,
@@ -1841,6 +1843,25 @@ pub struct Cell {
     /// 2D 画布几何与视觉属性。
     #[serde(default)]
     pub layout: CellLayout,
+}
+
+/// An entry placement of a standalone cell.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct CellReference {
+    pub entry_id: String,
+    pub title: String,
+    pub stored: bool,
+    pub recycled: bool,
+}
+
+/// Optimistic edit of the typed cell body.
+#[derive(Debug, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct CellBodyEdit {
+    pub kind: String,
+    pub expected_body: serde_json::Value,
+    pub body: serde_json::Value,
 }
 
 /// 待写入的 cell:没有 `id` 的会分到新 id。
@@ -1883,6 +1904,7 @@ pub fn materialize(cells: &[CellInput]) -> Result<Vec<Cell>> {
             )));
         }
         out.push(Cell {
+            title: String::new(),
             id,
             position: position as i64,
             kind: cell.kind.clone(),
@@ -1911,6 +1933,7 @@ mod tests {
 
     fn cell(id: &str, kind: &str, content: &str) -> Cell {
         Cell {
+            title: String::new(),
             id: id.into(),
             position: 0,
             kind: kind.into(),

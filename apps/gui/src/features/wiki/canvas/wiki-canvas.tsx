@@ -1,3 +1,4 @@
+import { LEGACY_ID_PREFIX, isTransientId } from "./canvas-cell-id";
 import {
   lazy,
   Suspense,
@@ -174,8 +175,6 @@ function saveTilingState(entryId: string, state: SavedTilingState) {
   }
 }
 
-const LEGACY_ID_PREFIX = "__legacy__:";
-const isTransientId = (id?: string | null) => !id || id.startsWith(LEGACY_ID_PREFIX);
 
 const outgoingCell = (cell: WikiCell): PutCellInput => ({
   id: isTransientId(cell.id) ? undefined : cell.id,

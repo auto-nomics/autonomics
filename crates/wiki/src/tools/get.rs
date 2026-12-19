@@ -48,6 +48,7 @@ impl ToolFunction for WikiGetTool {
         let e = document.entry;
         if document.cells.is_empty() && !e.content.trim().is_empty() {
             document.cells.push(Cell {
+                title: String::new(),
                 id: String::new(),
                 position: 0,
                 kind: "md".into(),

@@ -22,6 +22,8 @@ pub enum Error {
     CorruptRow(String),
     #[error("{0}")]
     InvalidAttachment(String),
+    #[error("invalid cell body: {0}")]
+    InvalidCellBody(String),
     #[error("附件仍被引用，无法删除：{0}")]
     AttachmentInUse(String),
     /// 读到词条之后、写入之前,词条被别处改过。

@@ -150,6 +150,7 @@
     "collapseAll": "折叠全部服务商"
   },
   "composer": {
+    "acceptSuggestion": "采用建议",
     "workspaceFiles": "工作区文件",
     "workspaceFilesLoading": "正在搜索工作区文件…",
     "workspaceFilesError": "无法搜索工作区文件",

@@ -206,8 +206,14 @@ enum PumpCommand {
     },
 }
 
+enum InputCancellation {
+    Question(crate::question::QuestionProtocol, CancellationToken),
+    Remote(CancellationToken, CancellationToken),
+}
+
 struct PendingPermissionEntry {
     info: PendingPermission,
+    question_protocol: Option<crate::question::QuestionProtocol>,
     tx: oneshot::Sender<PermissionDecision>,
 }
 
@@ -311,6 +317,7 @@ struct LiveSessionState {
     modes: Option<SessionModesState>,
     models: Option<SessionModelsState>,
     available_commands: Vec<AvailableCommand>,
+    prompt_suggestion: Option<String>,
     plan: Vec<PlanEntry>,
     usage: Option<UsageInfo>,
     pending_permissions: HashMap<String, PendingPermissionEntry>,
@@ -1573,6 +1580,7 @@ impl AcpManager {
                 modes: st.modes.clone(),
                 models: st.models.clone(),
                 available_commands,
+                prompt_suggestion: st.prompt_suggestion.clone(),
                 plan: st.plan.clone(),
                 usage: st.usage.clone(),
                 pending_permissions,
@@ -1589,6 +1597,7 @@ impl AcpManager {
                 modes: row.modes,
                 models: row.models,
                 available_commands: scanned,
+                prompt_suggestion: None,
                 plan: vec![],
                 usage: None,
                 pending_permissions: vec![],
@@ -1615,7 +1624,16 @@ impl AcpManager {
             .get_session(source_id)
             .await?
             .ok_or_else(|| AcpError::NotFound(format!("session `{source_id}` not found")))?;
-        let events = self.storage.list_events(source_id).await?;
+        self.fork_session_to(source, req, None).await
+    }
+
+    async fn fork_session_to(
+        self: &Arc<Self>,
+        mut source: StoredSessionRow,
+        req: ForkSessionRequest,
+        target: Option<HarnessConfig>,
+    ) -> Result<SessionDetail> {
+        let events = self.storage.list_events(&source.id).await?;
         let boundary = fork_boundary(&events, &req)?;
         let copied: Vec<crate::types::StoredSessionEvent> = events
             .iter()
@@ -1624,12 +1642,25 @@ impl AcpManager {
             .collect();
         let mut kind = SessionForkKind::Portable;
         let mut external_session_id = None;
-        if !source.selection_only
+        if target.is_none()
+            && !source.selection_only
             && boundary.latest
             && let Some(forked_external) = self.native_fork_session(&source).await
         {
             kind = SessionForkKind::Native;
             external_session_id = Some(forked_external);
+        }
+        if let Some(target) = target {
+            source.harness_id = target.id;
+            source.harness_name = target.name;
+            source.permission_mode = target.permission_mode;
+            source.attach_mcp = target.attach_mcp;
+            source.mcp_access = target.mcp_access;
+            source.agent_info = None;
+            source.capabilities = None;
+            source.config_options.clear();
+            source.modes = None;
+            source.models = None;
         }
         let now = now_ms();
         let id = uuid::Uuid::new_v4().to_string();
@@ -1668,7 +1699,7 @@ impl AcpManager {
             standing_instructions: source.standing_instructions.clone(),
             workspace_id: source.workspace_id.clone(),
             read_only_dirs: source.read_only_dirs.clone(),
-            forked_from_session_id: Some(source_id.to_string()),
+            forked_from_session_id: Some(source.id),
             forked_from_event_seq: Some(boundary.through_seq),
             fork_kind: Some(kind),
             fork_context_pending: kind == SessionForkKind::Portable,
@@ -1738,7 +1769,8 @@ impl AcpManager {
         }
     }
 
-    /// Switch a chat to another harness, handing its conversation over.
+    /// Hand off through a finished response into a new chat, or switch the
+    /// existing chat to another harness when no response is specified.
     ///
     /// The chat keeps its transcript. The outgoing harness's process is
     /// stopped and its native session remembered; the incoming harness starts
@@ -1773,6 +1805,19 @@ impl AcpManager {
                 "this chat already runs on {}",
                 target.name
             )));
+        }
+        if req.through_seq.is_some() || req.through_turn_id.is_some() {
+            return self
+                .fork_session_to(
+                    row,
+                    ForkSessionRequest {
+                        through_seq: req.through_seq,
+                        through_turn_id: req.through_turn_id,
+                        title: None,
+                    },
+                    Some(target),
+                )
+                .await;
         }
         self.ensure_handoff_idle(session_id).await?;
         // An earlier switch nobody has answered yet still holds the original
@@ -2350,6 +2395,7 @@ impl AcpManager {
                 });
                 (Some(st.queued_prompts_snapshot()), None)
             } else {
+                self.set_prompt_suggestion(&live, &mut st, None);
                 st.active_turn = Some(ActiveTurn {
                     turn_id: turn_id.clone(),
                     cancel: cancel.clone(),
@@ -2732,6 +2778,7 @@ impl AcpManager {
                         } else {
                             None
                         };
+                    self.set_prompt_suggestion(&live, &mut st, None);
                     st.active_turn = Some(ActiveTurn {
                         turn_id: next.turn_id.clone(),
                         cancel: next_cancel.clone(),
@@ -2754,6 +2801,9 @@ impl AcpManager {
                         Some(snapshot),
                     )
                 } else {
+                    if next_status != SessionStatus::Idle || stop_reason == "cancelled" {
+                        self.set_prompt_suggestion(&live, &mut st, None);
+                    }
                     st.status = next_status;
                     st.last_error = error_msg.clone();
                     let cleared = if st.queued_turns.is_empty() {
@@ -3013,6 +3063,21 @@ impl AcpManager {
             .ok_or_else(|| AcpError::NotFound(format!("session `{session_id}` is not running")))?;
         let entry = {
             let mut st = live.state.lock().await;
+            if let Some(entry) = st.pending_permissions.get(request_id) {
+                let valid = match (&entry.info.question, &decision) {
+                    (_, PermissionDecision::Cancelled) => true,
+                    (Some(question), PermissionDecision::Answered { content }) => entry
+                        .question_protocol
+                        .is_some_and(|protocol| protocol.accept(question, content)),
+                    (None, PermissionDecision::Selected { .. }) => true,
+                    _ => false,
+                };
+                if !valid {
+                    return Err(AcpError::InvalidConfig(
+                        "Answer does not match the pending request".into(),
+                    ));
+                }
+            }
             st.pending_permissions.remove(request_id)
         };
         let entry = entry.ok_or_else(|| {
@@ -4017,7 +4082,15 @@ impl AcpManager {
         // 1. ACP v1 `initialize`
         let init_val = match process
             .rpc
-            .call("initialize", build_initialize_params(), Some(INIT_TIMEOUT))
+            .call(
+                "initialize",
+                if row.selection_only {
+                    build_initialize_params()
+                } else {
+                    crate::protocol::build_interactive_initialize_params()
+                },
+                Some(INIT_TIMEOUT),
+            )
             .await
         {
             Ok(v) => v,
@@ -4560,6 +4633,7 @@ impl AcpManager {
                 available_commands: vec![],
                 plan: vec![],
                 usage: None,
+                prompt_suggestion: None,
                 pending_permissions: HashMap::new(),
                 active_turn: None,
                 compaction: None,
@@ -4748,6 +4822,21 @@ impl AcpManager {
                 }
             }
         });
+    }
+
+    fn set_prompt_suggestion(
+        &self,
+        live: &LiveSession,
+        state: &mut LiveSessionState,
+        suggestion: Option<String>,
+    ) {
+        if state.prompt_suggestion != suggestion {
+            state.prompt_suggestion = suggestion.clone();
+            self.emit(AcpGatewayEvent::PromptSuggestionUpdated {
+                session_id: live.session_id.clone(),
+                suggestion,
+            });
+        }
     }
 
     async fn handle_notification(
@@ -5049,7 +5138,23 @@ impl AcpManager {
                     }
                 }
             }
+            ParsedSessionUpdate::PromptSuggestionsUpdate(suggestion) => {
+                if !suppress_replay && !live.selection_only {
+                    let mut st = live.state.lock().await;
+                    self.set_prompt_suggestion(live, &mut st, suggestion);
+                }
+            }
             ParsedSessionUpdate::SessionInfoUpdate { title, meta } => {
+                if !suppress_replay
+                    && !live.selection_only
+                    && let Some(suggestions) = meta
+                        .as_ref()
+                        .and_then(|meta| meta.pointer("/promptSuggestions/suggestions"))
+                {
+                    let suggestion = crate::protocol::parse_prompt_suggestions(suggestions);
+                    let mut st = live.state.lock().await;
+                    self.set_prompt_suggestion(live, &mut st, suggestion);
+                }
                 if let Some(title) = title {
                     let _ = self
                         .storage
@@ -5074,6 +5179,11 @@ impl AcpManager {
     }
 
     async fn handle_inbound_request(self: &Arc<Self>, live: Arc<LiveSession>, req: InboundRequest) {
+        if let Some(protocol) = crate::question::QuestionProtocol::detect(&req.method, &req.params)
+        {
+            self.handle_question_request(live, req, protocol).await;
+            return;
+        }
         if req.method != "session/request_permission" {
             let _ = live.process.rpc.respond_error(
                 req.rpc_id,
@@ -5176,6 +5286,71 @@ impl AcpManager {
         });
     }
 
+    async fn handle_question_request(
+        self: &Arc<Self>,
+        live: Arc<LiveSession>,
+        req: InboundRequest,
+        protocol: crate::question::QuestionProtocol,
+    ) {
+        let rpc = &live.process.rpc;
+        let session_id = req.params["sessionId"].as_str();
+        // Cursor's extension can omit sessionId. The ACP child serves this one session.
+        if session_id != Some(live.external_session_id.as_str())
+            && !(session_id.is_none()
+                && matches!(protocol, crate::question::QuestionProtocol::Cursor))
+        {
+            let _ = rpc.respond_error(req.rpc_id, -32602, "Invalid ACP question session");
+            return;
+        }
+        let turn = {
+            let st = live.state.lock().await;
+            st.active_turn
+                .as_ref()
+                .map(|turn| (turn.turn_id.clone(), turn.cancel.clone()))
+        };
+        let Some((turn_id, turn_cancel)) = turn else {
+            let _ = rpc.respond_ok(req.rpc_id, protocol.cancel_reply(true));
+            return;
+        };
+        if live.selection_only {
+            let _ = rpc.respond_ok(req.rpc_id, protocol.cancel_reply(true));
+            turn_cancel.cancel();
+            return;
+        }
+        let Some(mut question) = protocol.parse(
+            &req.params,
+            uuid::Uuid::new_v4().to_string(),
+            live.session_id.clone(),
+            now_ms(),
+        ) else {
+            let _ = rpc.respond_error(req.rpc_id, -32602, "Unsupported ACP question");
+            return;
+        };
+        let cancellation = req.cancellation.unwrap_or_default();
+        question.turn_id = Some(turn_id.clone());
+        self.flush_text_buffers(&live, Some(&turn_id)).await;
+        let manager = Arc::clone(self);
+        tokio::spawn(async move {
+            let decision = manager
+                .wait_for_permission(
+                    &live,
+                    question.clone(),
+                    Some(turn_id),
+                    Some(turn_cancel.clone()),
+                    None,
+                    Some(InputCancellation::Question(protocol, cancellation.clone())),
+                )
+                .await;
+            let withdrawn = cancellation.is_cancelled() || turn_cancel.is_cancelled();
+            let reply = if withdrawn {
+                protocol.cancel_reply(true)
+            } else {
+                protocol.reply(&question, decision, &req.params)
+            };
+            let _ = live.process.rpc.respond_ok(req.rpc_id, reply);
+        });
+    }
+
     /// Resolve a Gateway-owned tool operation through the normal session UI.
     pub async fn approve_remote_operation(
         self: &Arc<Self>,
@@ -5212,6 +5387,7 @@ impl AcpManager {
             kind: Some("execute".into()),
             locations: vec![],
             raw_input: Some(input),
+            question: None,
             options: vec![
                 crate::types::PermissionOption {
                     option_id: "allow-once".into(),
@@ -5239,7 +5415,7 @@ impl AcpManager {
                     Some(turn_id.clone()),
                     Some(turn_cancel.clone()),
                     progress_tx,
-                    Some((abandoned, revoked.clone())),
+                    Some(InputCancellation::Remote(abandoned, revoked.clone())),
                 )
                 .await;
             let state = live.state.lock().await;
@@ -5270,13 +5446,21 @@ impl AcpManager {
         turn_id: Option<String>,
         turn_cancel: Option<CancellationToken>,
         progress_tx: Option<mpsc::UnboundedSender<TurnProgress>>,
-        remote_cancellation: Option<(CancellationToken, CancellationToken)>,
+        input_cancellation: Option<InputCancellation>,
     ) -> PermissionDecision {
         let request_id = permission.request_id.clone();
-        let require_active = remote_cancellation.is_some();
+        let require_active = input_cancellation.is_some();
+        let question_protocol = match &input_cancellation {
+            Some(InputCancellation::Question(protocol, _)) => Some(*protocol),
+            _ => None,
+        };
         let (tx, rx) = oneshot::channel::<PermissionDecision>();
         {
             let mut st = live.state.lock().await;
+            if matches!(&input_cancellation, Some(InputCancellation::Question(_, cancel)) if cancel.is_cancelled())
+            {
+                return PermissionDecision::Cancelled;
+            }
             if (require_active || turn_id.is_some())
                 && !st.active_turn.as_ref().is_some_and(|turn| {
                     Some(turn.turn_id.as_str()) == turn_id.as_deref()
@@ -5292,6 +5476,7 @@ impl AcpManager {
                 request_id.clone(),
                 PendingPermissionEntry {
                     info: permission.clone(),
+                    question_protocol,
                     tx,
                 },
             );
@@ -5301,15 +5486,16 @@ impl AcpManager {
             .storage
             .update_session_status(&live.session_id, SessionStatus::WaitingPermission, None)
             .await;
-        if let Ok(ev) = self
-            .storage
-            .append_event(
-                &live.session_id,
-                turn_id.as_deref(),
-                "permission_request",
-                &serde_json::to_value(&permission).unwrap_or(Value::Null),
-            )
-            .await
+        if question_protocol.is_none()
+            && let Ok(ev) = self
+                .storage
+                .append_event(
+                    &live.session_id,
+                    turn_id.as_deref(),
+                    "permission_request",
+                    &serde_json::to_value(&permission).unwrap_or(Value::Null),
+                )
+                .await
         {
             self.emit(AcpGatewayEvent::SessionEvent {
                 session_id: live.session_id.clone(),
@@ -5330,14 +5516,16 @@ impl AcpManager {
         let decision = tokio::select! {
             biased;
             _ = async {
-                if let Some((abandoned, revoked)) = remote_cancellation {
-                    tokio::select! {
-                        _ = abandoned.cancelled() => {}
-                        _ = revoked.cancelled() => {}
-                        _ = tokio::time::sleep(Duration::from_secs(120)) => {}
+                match input_cancellation {
+                    Some(InputCancellation::Question(_, cancel)) => cancel.cancelled().await,
+                    Some(InputCancellation::Remote(abandoned, revoked)) => {
+                        tokio::select! {
+                            _ = abandoned.cancelled() => {}
+                            _ = revoked.cancelled() => {}
+                            _ = tokio::time::sleep(Duration::from_secs(120)) => {}
+                        }
                     }
-                } else {
-                    std::future::pending::<()>().await;
+                    None => std::future::pending::<()>().await,
                 }
             } => PermissionDecision::Cancelled,
             _ = async {
@@ -5378,6 +5566,14 @@ impl AcpManager {
                 .storage
                 .update_session_status(&live.session_id, status, None)
                 .await;
+        }
+        if question_protocol.is_some() {
+            self.emit(AcpGatewayEvent::QuestionResolved {
+                session_id: live.session_id.clone(),
+                request_id,
+            });
+            self.emit_session_summary(&live.session_id).await;
+            return decision;
         }
         if let Ok(ev) = self
             .storage
@@ -6048,6 +6244,7 @@ fn format_decision_label(decision: &PermissionDecision) -> String {
     match decision {
         PermissionDecision::Selected { option_id } => format!("selected:{option_id}"),
         PermissionDecision::Cancelled => "cancelled".to_string(),
+        PermissionDecision::Answered { .. } => "answered".to_string(),
     }
 }
 
@@ -7267,6 +7464,139 @@ done
         (dir, manager, session.summary.id)
     }
 
+    #[tokio::test]
+    async fn harness_question_round_trip_and_ephemeral_prompt_suggestion() {
+        let script = r#"
+            read -r initialize
+            case "$initialize" in *'"elicitation":{"form":{}}'* ) ;; *) exit 1 ;; esac
+            case "$initialize" in *'"promptSuggestions":{}'* ) ;; *) exit 1 ;; esac
+            printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}'
+            read -r line
+            printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"ext-question"}}'
+            read -r line
+            printf '%s\n' '{"jsonrpc":"2.0","id":"ask-1","method":"elicitation/create","params":{"sessionId":"ext-question","toolCallId":"call-1","mode":"form","message":"Which checks should I run?","requestedSchema":{"type":"object","properties":{"checks":{"type":"array","items":{"anyOf":[{"const":"unit","title":"Unit tests"},{"const":"ui","title":"Browser tests"}]}},"notes":{"type":"string"}},"required":["checks"]}}}'
+            read -r answer
+            printf '%s' "$answer" > "$ACP_TEST_CAPTURE"
+            printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+            printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-question","update":{"sessionUpdate":"prompt_suggestions_update","suggestions":[{"prompt":[{"type":"text","text":"Summarize the results"}]}]}}}'
+            read -r line
+            printf '%s\n' '{"jsonrpc":"2.0","id":"ask-2","method":"elicitation/create","params":{"sessionId":"ext-question","mode":"form","message":"Withdrawn question","requestedSchema":{"type":"object","properties":{"answer":{"type":"string"}}}}}'
+            printf '%s\n' '{"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":"ask-2"}}'
+            read -r answer
+            case "$answer" in *'"action":"cancel"'* ) ;; *) exit 1 ;; esac
+            printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}'
+            while read -r line; do :; done
+        "#;
+        let (dir, manager, sid) = capturing_manager(script.into()).await;
+        manager
+            .update_session(
+                &sid,
+                UpdateSessionRequest {
+                    permission_mode: Some(PermissionMode::AutoAllowAll),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let mut events = manager.subscribe();
+        let turn = manager
+            .send_prompt_tracked(&sid, "Run checks".into())
+            .await
+            .unwrap();
+        let question = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let AcpGatewayEvent::PermissionRequested { permission, .. } =
+                    events.recv().await.unwrap()
+                {
+                    break permission;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(question.tool_call_id.as_deref(), Some("call-1"));
+        let detail = manager.get_session(&sid).await.unwrap();
+        assert_eq!(detail.pending_permissions, vec![question.clone()]);
+        assert!(
+            manager
+                .respond_permission(
+                    &sid,
+                    &question.request_id,
+                    PermissionDecision::Answered {
+                        content: json!({"checks":["arbitrary"]}),
+                    }
+                )
+                .await
+                .is_err()
+        );
+        manager
+            .respond_permission(
+                &sid,
+                &question.request_id,
+                PermissionDecision::Answered {
+                    content: json!({"checks":["unit","ui"],"notes":"Private answer"}),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), turn.outcome)
+                .await
+                .unwrap()
+                .unwrap()
+                .stop_reason,
+            "end_turn"
+        );
+        assert_eq!(
+            read_capture(dir.path()),
+            json!({
+                "jsonrpc":"2.0", "id":"ask-1",
+                "result":{"action":"accept","content":{"checks":["unit","ui"],"notes":"Private answer"}},
+            })
+        );
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let AcpGatewayEvent::PromptSuggestionUpdated {
+                    suggestion: Some(text),
+                    ..
+                } = events.recv().await.unwrap()
+                {
+                    assert_eq!(text, "Summarize the results");
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        let detail = manager.get_session(&sid).await.unwrap();
+        assert_eq!(
+            detail.prompt_suggestion.as_deref(),
+            Some("Summarize the results")
+        );
+        assert!(detail.pending_permissions.is_empty());
+        let journal = serde_json::to_string(&detail.events).unwrap();
+        assert!(!journal.contains("Private answer"));
+        assert!(!journal.contains("Summarize the results"));
+
+        let next = manager
+            .send_prompt_tracked(&sid, "Next prompt".into())
+            .await
+            .unwrap();
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), next.outcome)
+                .await
+                .unwrap()
+                .unwrap()
+                .stop_reason,
+            "end_turn"
+        );
+        let detail = manager.get_session(&sid).await.unwrap();
+        assert!(detail.prompt_suggestion.is_none());
+        assert!(detail.pending_permissions.is_empty());
+        manager.stop_session(&sid).await.unwrap();
+    }
+
     fn png_attachment() -> PromptAttachment {
         PromptAttachment {
             name: "../shot one.png".into(),
@@ -8226,6 +8556,7 @@ done
         let script = handoff_harness_script(&log);
         let alpha = handoff_harness(&manager, "Alpha", &script, true).await;
         let beta = handoff_harness(&manager, "Beta", &script, true).await;
+        let branch_target = handoff_harness(&manager, "Branch", &script, true).await;
         let _disabled = handoff_harness(&manager, "Off", &script, false).await;
         let session = manager
             .create_session(CreateSessionRequest {
@@ -8293,8 +8624,67 @@ done
             manager.get_session(&sid).await.unwrap().summary.harness_id,
             alpha.id
         );
+        let busy_source = manager.get_session(&sid).await.unwrap();
+        let finished_response = busy_source
+            .events
+            .iter()
+            .find(|event| event.kind == "assistant_message")
+            .unwrap();
+        let through_turn_id = finished_response.turn_id.clone();
+        let branches = [
+            HandoffRequest {
+                harness_id: branch_target.id.clone(),
+                through_seq: Some(finished_response.seq),
+                ..Default::default()
+            },
+            HandoffRequest {
+                harness_id: branch_target.id.clone(),
+                through_turn_id,
+                ..Default::default()
+            },
+        ];
+        let mut branch_ids = Vec::new();
+        for request in branches {
+            let branch = manager.handoff_session(&sid, request).await.unwrap();
+            assert_ne!(branch.summary.id, sid);
+            assert_eq!(branch.summary.harness_id, branch_target.id);
+            assert!(branch.summary.external_session_id.is_none());
+            assert!(
+                branch
+                    .events
+                    .iter()
+                    .all(|event| { event.turn_id.as_deref() != Some(held.turn_id.as_str()) })
+            );
+            branch_ids.push(branch.summary.id);
+        }
+        assert!(matches!(
+            manager.ensure_handoff_idle(&sid).await,
+            Err(AcpError::Busy(_))
+        ));
         std::fs::remove_file(log.with_extension("log.hold")).unwrap();
-        finish(held).await;
+        let outcome = tokio::time::timeout(Duration::from_secs(5), held.outcome)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(outcome.assistant_text, "Answer");
+        assert!(outcome.error.is_none());
+        for branch_id in branch_ids {
+            finish(
+                manager
+                    .send_prompt_tracked(&branch_id, "continue on Branch".into())
+                    .await
+                    .unwrap(),
+            )
+            .await;
+            manager.stop_session(&branch_id).await.unwrap();
+        }
+        let branch_prompts = handoff_prompt_log(&log, "Branch");
+        assert_eq!(branch_prompts.len(), 2);
+        for prompt in branch_prompts {
+            assert!(prompt.contains("hello from Alpha"));
+            assert!(prompt.contains("continue on Branch"));
+            assert!(!prompt.contains("held prompt"));
+        }
 
         // Refusals that would send the chat nowhere.
         let err = manager

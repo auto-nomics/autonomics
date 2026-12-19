@@ -258,7 +258,8 @@ enum ModelCommand {
         reply: oneshot::Sender<StorageResult<ModelCatalogData>>,
     },
     Resolve {
-        spec: String,
+        provider: String,
+        model: String,
         reply: oneshot::Sender<std::result::Result<Model, String>>,
     },
     SetActiveModel {
@@ -441,8 +442,21 @@ impl ModelHandle {
     /// human-readable reason for the HTTP layer. The returned model has
     /// the ChatGPT token-rotation callback attached when applicable.
     pub async fn resolve(&self, spec: &str) -> std::result::Result<Model, String> {
+        let (provider, model) = spec
+            .rsplit_once(':')
+            .ok_or_else(|| format!("Model `{spec}` is unavailable"))?;
+        self.resolve_named(provider, model).await
+    }
+
+    /// Resolve provider and model names without interpreting model-name colons.
+    pub async fn resolve_named(
+        &self,
+        provider: &str,
+        model: &str,
+    ) -> std::result::Result<Model, String> {
         self.call(|reply| ModelCommand::Resolve {
-            spec: spec.to_string(),
+            provider: provider.to_string(),
+            model: model.to_string(),
             reply,
         })
         .await
@@ -773,8 +787,12 @@ impl ModelWorker {
             ModelCommand::Catalog { reply } => {
                 let _ = reply.send(self.catalog().await);
             }
-            ModelCommand::Resolve { spec, reply } => {
-                let _ = reply.send(self.resolve(&spec).await);
+            ModelCommand::Resolve {
+                provider,
+                model,
+                reply,
+            } => {
+                let _ = reply.send(self.resolve_parts(&provider, &model).await);
             }
             ModelCommand::SetActiveModel { spec, reply } => {
                 let _ = reply.send(self.set_active_model(&spec).await);

@@ -73,6 +73,16 @@ export type WikiOpenOptions = {
   title?: string;
 };
 
+let cellOpener: ((id: string, title: string) => void) | undefined;
+
+export function registerWikiCellOpener(implementation: (id: string, title: string) => void): void {
+  cellOpener = implementation;
+}
+
+export function openWikiCell(id: string, title: string): void {
+  cellOpener?.(id, title);
+}
+
 type WikiOpener = (entryId: string, options: WikiOpenOptions) => void;
 
 let opener: WikiOpener | null = null;

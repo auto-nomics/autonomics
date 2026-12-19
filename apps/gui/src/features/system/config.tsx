@@ -1139,7 +1139,8 @@ export function ConfigView({
               </SettingsRow>
               <SettingsRow id="selection-harness" highlighted={highlightedId === "selection-harness"}
                 title={t("context:assistant.harnessSettings")} description={t("context:assistant.harnessHint")}>
-                <SelectionHarnessSettings />
+                <SelectionHarnessSettings models={catalog.models.filter(model => catalog.providers.some(provider =>
+                  provider.name === model.provider_name && provider.id >= 0 && provider.provider_type.toLowerCase() !== "acp"))} />
               </SettingsRow>
               <SettingsRow id="selection-shortcuts" highlighted={highlightedId === "selection-shortcuts"}
                 title={t("context:assistant.shortcuts")} description={t("context:assistant.shortcutHint")}>

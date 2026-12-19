@@ -256,6 +256,25 @@ export type PermissionOption = {
   kind: string;
 };
 
+export type QuestionValue = string | string[] | boolean | number;
+
+export type QuestionField = {
+  key: string;
+  label: string;
+  description?: string | null;
+  kind: "string" | "array" | "boolean" | "number" | "integer";
+  choices: { value: string; label: string; description?: string | null }[];
+  secret?: boolean;
+  default?: QuestionValue | null;
+  required: boolean;
+  min_length?: number | null;
+  max_length?: number | null;
+  minimum?: number | null;
+  maximum?: number | null;
+  min_items?: number | null;
+  max_items?: number | null;
+};
+
 export type PendingPermission = {
   request_id: string;
   session_id: string;
@@ -266,11 +285,13 @@ export type PendingPermission = {
   locations: ToolCallLocation[];
   raw_input?: unknown;
   options: PermissionOption[];
+  question?: { fields: QuestionField[] };
   created_at: number;
 };
 
 export type PermissionDecision =
   | { outcome: "selected"; option_id: string }
+  | { outcome: "answered"; content: Record<string, QuestionValue> }
   | { outcome: "cancelled" };
 
 export type UsageInfo = {
@@ -384,6 +405,7 @@ export type SessionDetail = SessionSummary & {
   modes?: SessionModesState | null;
   models?: SessionModelsState | null;
   available_commands: AvailableCommand[];
+  prompt_suggestion?: string | null;
   plan: PlanEntry[];
   usage?: UsageInfo | null;
   pending_permissions: PendingPermission[];
@@ -498,6 +520,8 @@ export type AcpGatewayEvent =
   | { kind: "commands_updated"; session_id: string; commands: AvailableCommand[] }
   | { kind: "usage_updated"; session_id: string; usage: UsageInfo }
   | { kind: "permission_requested"; session_id: string; permission: PendingPermission }
+  | { kind: "prompt_suggestion_updated"; session_id: string; suggestion: string | null }
+  | { kind: "question_resolved"; session_id: string; request_id: string }
   | { kind: "permission_resolved"; session_id: string; request_id: string; decision: PermissionDecision; auto_approved: boolean }
   | { kind: "stderr_line"; session_id: string; line: string }
   | { kind: "turn_finished"; session_id: string; turn_id: string; stop_reason: string; error?: string | null }

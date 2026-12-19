@@ -55,6 +55,14 @@
     "selection": "选中文本"
   },
   "assistant": {
+    "rewriteBackend": "改写方式",
+    "rewriteViaAcp": "受限 ACP",
+    "rewriteViaText": "纯文本模型",
+    "rewriteTextModel": "纯文本改写模型",
+    "chooseTextModel": "请在设置中选择纯文本模型",
+    "rewriteTextHint": "直接调用已配置的模型。模型仅接收文本，且无法使用工具。",
+    "textRewriteNoImages": "纯文本改写仅接收文本。请移除图片后重试。",
+    "generatingTextRewrite": "正在生成改写建议",
     "rewriteReadTools": "改写时允许只读工具",
     "rewriteReadToolsHint": "允许读取和搜索本地文件。应用 Diff 仍需确认。",
     "askModel": "提问模型",

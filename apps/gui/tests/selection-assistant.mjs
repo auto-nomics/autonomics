@@ -9,6 +9,7 @@ const port = process.env.SELECTION_ASSISTANT_TEST_PORT ?? "1487";
 const origin = "http://127.0.0.1:" + port;
 const history = new Map();
 const requests = [];
+const directRequests = [];
 const createdSessions = [];
 const discoverySessions = [];
 const removedDiscoverySessions = [];
@@ -103,7 +104,23 @@ const mock = createServer(async (req, res) => {
     return;
   }
   if (path === "/api/v1/state") return json({ last_seq: 0, agents: [], contexts: {}, display_settings: {} });
-  if (path === "/api/v1/model-config") return json({ models: [], providers: [], groups: [], active_model: null });
+  if (path === "/api/v1/model-config") return json({
+    models: [{ model_name: "rewrite:v1", provider_name: "fixture" }],
+    providers: [{ id: 1, name: "fixture", provider_type: "anthropic" }],
+    groups: [], active_model: null,
+  });
+  if (path === "/api/v1/selection/rewrite" && req.method === "POST") {
+    let data = "";
+    for await (const part of req) data += part;
+    const body = JSON.parse(data);
+    directRequests.push(body);
+    if (body.text.startsWith("Cancel")) {
+      const timer = setTimeout(() => json({ replacement: "Late text" }), 3000);
+      res.on("close", () => clearTimeout(timer));
+      return;
+    }
+    return json({ replacement: "Direct replacement." });
+  }
   if (path === "/api/v1/embedding-config") return json({ enabled: false });
   if (path === "/api/v1/acp/presets") return json([]);
   if (path === "/api/v1/acp/harnesses") return json([harness, { id: "pi", name: "Pi", preset: "pi", enabled: true }]);
@@ -608,6 +625,40 @@ try {
   await manuscriptLines.getByText("Evidence and discovery.", { exact: true }).waitFor();
   assert.equal(diskWrites, 0, "inline edits preserve the manuscript's explicit save flow");
   await click("Discard");
+
+  await focus(opened.settings);
+  await pick("Rewrite backend", "Direct text model");
+  await pick("Text rewrite model", "fixture · rewrite:v1");
+  await page.getByRole("button", { name: "Manuscripts", exact: true }).click();
+  const selectManuscriptLine = async () => {
+    await manuscriptLines.getByText("Evidence and discovery.", { exact: true }).click();
+    await page.keyboard.press("Home");
+    await page.keyboard.press("Shift+End");
+    await click("Rewrite", toolbar);
+  };
+  const acpCount = createdSessions.length;
+  await selectManuscriptLine();
+  await instruction.fill("Cancel this direct rewrite.");
+  await click("Send");
+  await popup.getByText("Generating replacement", { exact: true }).waitFor();
+  await click("Stop this request");
+  await popup.getByText("This request was stopped.").waitFor();
+  assert.equal(await popup.getByRole("button", { name: "Apply to selection" }).count(), 0);
+  await click("Discard");
+
+  await selectManuscriptLine();
+  await instruction.fill("Rewrite with the configured text model.");
+  await click("Send");
+  await diff.waitFor();
+  assert.match(await diff.textContent(), /Direct replacement\./);
+  assert.equal(createdSessions.length, acpCount);
+  assert.equal(directRequests.at(-1).provider, "fixture");
+  assert.equal(directRequests.at(-1).model, "rewrite:v1");
+  assert.match(directRequests.at(-1).text, /Evidence and discovery/);
+  await manuscriptLines.getByText("Evidence and discovery.", { exact: true }).waitFor();
+  await click("Apply to selection");
+  await manuscriptLines.getByText("Direct replacement.", { exact: true }).waitFor();
+  assert.equal(diskWrites, 0);
 
   await page.evaluate(async () => {
     const { openEditor } = await import("/src/app/workbench/workbench-store.ts");

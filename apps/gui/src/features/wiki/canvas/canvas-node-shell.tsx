@@ -6,10 +6,13 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { Check, Expand, Minimize2, Pencil, StickyNote, X } from "lucide-react";
+import { Check, Expand, ExternalLink, Minimize2, Pencil, StickyNote, X } from "lucide-react";
+import i18n from "@/i18n";
+import { openWikiCell } from "../wiki-state";
 import type { WikiCell } from "../wiki-api";
 import { cellKind, groupOf } from "../cell-kinds";
 import { cellSummary, KindIcon } from "../cell-renderers";
+import { isTransientId } from "./canvas-cell-id";
 import { CanvasCellBoundary } from "./canvas-cell-boundary";
 import type { ConcreteSide } from "./edge-geometry";
 import { colorToCss, type Rect } from "./types";
@@ -464,7 +467,22 @@ export function CanvasNodeShell({
           ) : (
             <>
               <KindIcon kind={cell.kind} className="size-3 shrink-0" />
-              <span className="truncate">{kindLabel}</span>
+              <span className="truncate">{cell.title || kindLabel}</span>
+              {!isTransientId(cell.id) && (
+                <button
+                  type="button"
+                  className="wiki-canvas-node-expand-btn"
+                  title={i18n.t("wiki:cellLibrary.open")}
+                  aria-label={i18n.t("wiki:cellLibrary.open")}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    openWikiCell(cell.id, summary);
+                  }}
+                >
+                  <ExternalLink className="size-3" />
+                </button>
+              )}
               {onToggleMaximize && (
                 <button
                   type="button"

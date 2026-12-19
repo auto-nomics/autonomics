@@ -55,6 +55,14 @@
     "selection": "Selected text"
   },
   "assistant": {
+    "rewriteBackend": "Rewrite backend",
+    "rewriteViaAcp": "Restricted ACP",
+    "rewriteViaText": "Direct text model",
+    "rewriteTextModel": "Text rewrite model",
+    "chooseTextModel": "Choose a text model in Settings",
+    "rewriteTextHint": "Uses a configured provider directly. The model receives text and has no tools.",
+    "textRewriteNoImages": "Direct text rewriting accepts text only. Remove the images and try again.",
+    "generatingTextRewrite": "Generating replacement",
     "rewriteReadTools": "Allow read-only tools in rewrites",
     "rewriteReadToolsHint": "Allows reading and searching local files. Diff changes still require confirmation.",
     "askModel": "Question model",

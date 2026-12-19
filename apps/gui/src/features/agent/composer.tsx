@@ -118,6 +118,10 @@ export type AgentComposerProps = {
   contextUsage?: ContextUsageSummary | null;
   contextAttachments?: ReactNode;
   draft: string;
+  promptSuggestion?: string | null;
+  pendingQuestions?: ReactNode;
+  /** Use the primary action for sending a draft during an active turn. */
+  replaceCancelWithSend?: boolean;
   /** In-flight POST marker (`"send"` covers the window before the first
    *  lifecycle event arrives). */
   busy: string | null;
@@ -598,6 +602,17 @@ export function AgentComposer(props: AgentComposerProps) {
     }
   };
 
+  const promptSuggestion =
+    !turnActive && !draft && !hasContent && !activation && !pasting &&
+    !slashOpen && !wikiOpen && !fileOpen && !modelPickerOpen && !effortPickerOpen &&
+    !props.sendDisabled && !props.pendingQuestions
+      ? props.promptSuggestion : null;
+  const acceptPromptSuggestion = () => {
+    if (!promptSuggestion) return;
+    props.onDraftChange(promptSuggestion);
+    editorRef.current?.focus();
+  };
+
   const handleMenuKeyDown = (event: KeyboardEvent): boolean => {
     if (fileOpen) {
       const count = filePaths.length;
@@ -665,7 +680,15 @@ export function AgentComposer(props: AgentComposerProps) {
       }
       return false;
     }
-    if (!wikiOpen) return false;
+    if (!wikiOpen) {
+      if (promptSuggestion && event.key === "Tab" && !event.shiftKey &&
+          !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing) {
+        event.preventDefault();
+        acceptPromptSuggestion();
+        return true;
+      }
+      return false;
+    }
     if (event.key === "ArrowDown") {
       event.preventDefault();
       if (wikiItems.length > 0) setWikiActiveIndex((i) => (i + 1) % wikiItems.length);
@@ -813,6 +836,7 @@ export function AgentComposer(props: AgentComposerProps) {
           {effortPickerBody}
         </div>
       )}
+      {props.pendingQuestions}
       {/* Slash command & skill autocomplete popover triggered by `/` (or Codex `$`). */}
       {slashOpen && (
         <div
@@ -997,7 +1021,7 @@ export function AgentComposer(props: AgentComposerProps) {
             ref={editorRef}
             value={visibleDraft}
             ariaLabel={props.inputLabel ?? t("composer.placeholder")}
-            placeholder={props.placeholder ?? t("composer.inputPlaceholder", { prompt: t("composer.placeholder") })}
+            placeholder={promptSuggestion ?? props.placeholder ?? t("composer.inputPlaceholder", { prompt: t("composer.placeholder") })}
             slashCommands={allSlashCommands}
             onChange={(nextValue) => {
               props.onDraftChange(nextValue + serializeContext(attachedDraft?.resources ?? []));
@@ -1007,6 +1031,19 @@ export function AgentComposer(props: AgentComposerProps) {
             onSubmitShortcut={submitComposer}
             onMenuKeyDown={handleMenuKeyDown}
           />
+          {promptSuggestion && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="mb-0.5 shrink-0 text-xs text-muted-foreground"
+              aria-label={t("composer.acceptSuggestion")}
+              title={t("composer.acceptSuggestion")}
+              onClick={acceptPromptSuggestion}
+            >
+              {isMobile ? t("composer.acceptSuggestion") : "Tab"}
+            </Button>
+          )}
           {primaryAction ? (
             <Button
               type="button"
@@ -1023,7 +1060,7 @@ export function AgentComposer(props: AgentComposerProps) {
                 ? <LoaderCircle className="animate-spin motion-reduce:animate-none" />
                 : activation ? <Power /> : <Square className="size-3.5 fill-current" />}
             </Button>
-          ) : turnActive ? (
+          ) : turnActive && !(props.replaceCancelWithSend && hasContent) ? (
             /* 回合进行中:保留终止键(外圈虚线环旋转,颜色跟随生命周期状态);
              * 用户输入了新内容时同时展示发送键,便于鼠标/移动端直接入队。 */
             <div className="mb-0.5 flex shrink-0 items-center gap-1.5">
@@ -1066,7 +1103,7 @@ export function AgentComposer(props: AgentComposerProps) {
               type="submit"
               size="icon"
               className="mb-0.5 shrink-0 rounded-full"
-              disabled={props.sendDisabled || !hasContent || pasting}
+              disabled={props.sendDisabled || !hasContent || pasting || busy === "send"}
               aria-label={t("composer.send")}
               title={t("composer.sendTitle")}
             >

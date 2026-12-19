@@ -152,6 +152,16 @@ const queryTerms = (expression) => {
   if (expression.op === "term" || expression.op === "phrase") return [expression.value.toLowerCase()];
   return expression.clauses.flatMap(queryTerms);
 };
+const sharedCell = {
+  id: "cell-shared",
+  title: "Shared electrophoresis notes",
+  kind: "md",
+  position: 0,
+  body: "Independent cell preview.",
+  markdown: "Independent cell preview.",
+};
+const cellReferences = [];
+
 const bibSearchRequests = [];
 
 try {
@@ -214,7 +224,34 @@ try {
         json: { messages: [{ id: "m1", role: "assistant", content: [{ type: "text", text: "Ready" }] }] },
       });
     }
+    if (path === "/wiki/cells") {
+      const term = (url.searchParams.get("q") ?? "").toLowerCase();
+      const matches = sharedCell.title.toLowerCase().includes(term) || sharedCell.body.toLowerCase().includes(term);
+      return route.fulfill({ json: matches ? [{ ...sharedCell, preview: sharedCell.body }] : [] });
+    }
+    if (path === `/wiki/cells/${sharedCell.id}`) {
+      if (route.request().method() === "PATCH") sharedCell.title = route.request().postDataJSON().title;
+      if (route.request().method() === "PUT") {
+        const edit = route.request().postDataJSON();
+        assert.equal(edit.kind, "md");
+        assert.equal(edit.expected_body, "Independent cell preview.");
+        sharedCell.body = edit.body;
+        sharedCell.markdown = edit.body;
+      }
+      const references = WIKI_ENTRIES.filter((entry) => cellReferences.includes(entry.id))
+        .map((entry) => ({ entry_id: entry.id, title: entry.title, stored: false, recycled: false }));
+      return route.fulfill({ json: { ...sharedCell, references } });
+    }
+    if (path.endsWith(`/cell-references/${sharedCell.id}`)) {
+      cellReferences.push(path.split("/")[3]);
+      assert.equal(route.request().method(), "PUT");
+      return route.fulfill({ status: 204 });
+    }
     if (path === "/wiki/entries") {
+      const title = url.searchParams.get("title");
+      if (title !== null) {
+        return route.fulfill({ json: { entries: WIKI_ENTRIES.filter((entry) => entry.title === title) } });
+      }
       const tagsParam = url.searchParams.get("tags") ?? "";
       const tags = tagsParam
         .split(",")
@@ -307,6 +344,9 @@ try {
         },
       });
     }
+    if (path === "/acp/sessions/sess-1/mcp") {
+      return route.fulfill({ json: { servers: [] } });
+    }
     if (path === "/acp/sessions/sess-1") {
       return route.fulfill({
         json: {
@@ -343,6 +383,7 @@ try {
       "/acp/sessions": ACP_SESSIONS,
       "/acp/workspaces": ACP_WORKSPACES,
       "/acp/harnesses": ACP_HARNESSES,
+      "/acp/runners": [],
       "/model-config": { providers: [], models: [], groups: [], active_model: null },
       "/embedding-config": {
         enabled: true,
@@ -650,6 +691,38 @@ try {
   // 9. Ctrl+1 quick-jumps to the first open tab.
   await page.keyboard.press("Control+1");
   await dialog.waitFor({ state: "detached" });
+
+  // Search by cell body, open the cell, then rename it and reference it from two entries.
+  await page.keyboard.press("Control+k");
+  await dialog.waitFor();
+  await input.fill("Independent cell preview");
+  await dialog.getByRole("option", { name: /Shared electrophoresis notes/ }).click();
+  await dialog.waitFor({ state: "detached" });
+  await page.getByRole("tab", { name: /Shared electrophoresis notes/ }).waitFor();
+  await page.getByText("Independent cell preview.", { exact: true }).waitFor();
+
+  await page.getByRole("textbox", { name: "卡片标题" }).fill("Shared method notes");
+  await page.getByRole("button", { name: "保存标题" }).click();
+  await page.getByRole("tab", { name: /Shared method notes/ }).waitFor();
+
+  for (const entry of WIKI_ENTRIES.slice(0, 2)) {
+    await page.getByRole("textbox", { name: "词条完整标题" }).fill(entry.title);
+    await page.getByRole("button", { name: "添加引用" }).click();
+    await page.getByText(`已将卡片添加到「${entry.title}」`).waitFor();
+  }
+  assert.deepEqual(cellReferences, ["wiki-1", "wiki-2"]);
+  const references = page.getByRole("heading", { name: "引用此卡片的词条" }).locator("..");
+  for (const entry of WIKI_ENTRIES.slice(0, 2)) {
+    await references.getByRole("button", { name: entry.title, exact: true }).waitFor();
+  }
+  await page.getByRole("button", { name: "编辑正文", exact: true }).click();
+  await page.getByRole("textbox", { name: "正文", exact: true }).fill("Edited standalone cell.");
+  await page.getByRole("button", { name: "保存正文", exact: true }).click();
+  await page.getByText("Edited standalone cell.", { exact: true }).waitFor();
+  await references.getByRole("button", { name: WIKI_ENTRIES[0].title, exact: true }).click();
+  await page.getByRole("tab", { name: new RegExp(WIKI_ENTRIES[0].title) }).waitFor();
+
+  console.log("PASS: standalone wiki cell search, editing and references verified");
 
   // 9b. ':' opens the ACP scope, searching sessions, workspaces, and harnesses.
   await page.keyboard.press("Control+k");

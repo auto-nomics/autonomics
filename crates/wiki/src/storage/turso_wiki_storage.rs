@@ -77,12 +77,16 @@ CREATE TABLE IF NOT EXISTS entry_citations (
 CREATE INDEX IF NOT EXISTS idx_entry_citations_citekey ON entry_citations(citekey);
 
 -- 词条正文由 cell 组成;cell 是正文的事实来源,entries.content 只是投影。
-CREATE TABLE IF NOT EXISTS wiki_cells (
-    id        TEXT PRIMARY KEY NOT NULL,
+CREATE TABLE IF NOT EXISTS wiki_cell_records (
+    id      TEXT PRIMARY KEY NOT NULL,
+    title   TEXT NOT NULL DEFAULT '',
+    kind    TEXT NOT NULL,
+    content TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS wiki_entry_cells (
+    id        TEXT NOT NULL,
     entry_id  TEXT NOT NULL,
     position  INTEGER NOT NULL,
-    kind      TEXT NOT NULL,
-    content   TEXT NOT NULL,
     stored    INTEGER NOT NULL DEFAULT 0,
     x         REAL,
     y         REAL,
@@ -90,9 +94,10 @@ CREATE TABLE IF NOT EXISTS wiki_cells (
     height    REAL,
     color     TEXT NOT NULL DEFAULT '',
     z_index   INTEGER NOT NULL DEFAULT 0,
-    collapsed INTEGER NOT NULL DEFAULT 0
+    collapsed INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (entry_id, id)
 );
-CREATE INDEX IF NOT EXISTS idx_wiki_cells_entry ON wiki_cells(entry_id, position);
+CREATE INDEX IF NOT EXISTS idx_wiki_entry_cells_id ON wiki_entry_cells(id);
 
 -- 画布边:连接同一词条内的两个可见 cell,可附带关系批注(label)。
 CREATE TABLE IF NOT EXISTS wiki_edges (
@@ -491,30 +496,41 @@ impl WikiEntryStorage for TursoWikiStorage {
         .await
     }
 
-    async fn restore_entry(&self, id: uuid::Uuid) -> Result<()> {
-        let id = id.to_string();
+    async fn restore_entry(&self, uuid: uuid::Uuid) -> Result<()> {
+        let id = uuid.to_string();
         let conn = self.locked().await;
-        let mut rows = conn
-            .query(
-                "SELECT deleted_at FROM entries WHERE id = ?1",
-                turso::params![id.clone()],
-            )
-            .await?;
-        match rows.next().await? {
-            None => Err(Error::NotFound(id)),
-            Some(row) => {
-                if row.get_value(0)? == Value::Null {
-                    Ok(()) // 未删除,幂等 no-op
-                } else {
-                    conn.execute(
-                        "UPDATE entries SET deleted_at = NULL WHERE id = ?1",
-                        turso::params![id],
+        run_in_txn(&conn, |conn| {
+            Box::pin(async move {
+                let mut rows = conn
+                    .query(
+                        "SELECT deleted_at FROM entries WHERE id = ?1",
+                        turso::params![id.as_str()],
                     )
                     .await?;
-                    Ok(())
+                let row = rows
+                    .next()
+                    .await?
+                    .ok_or_else(|| Error::NotFound(id.clone()))?;
+                let deleted = row.get_value(0)? != Value::Null;
+                drop(rows);
+                if deleted {
+                    conn.execute(
+                        "UPDATE entries SET deleted_at = NULL WHERE id = ?1",
+                        turso::params![id.as_str()],
+                    )
+                    .await?;
+                    let cells = load_cells(conn, &id).await?;
+                    if !cells.is_empty() {
+                        let entry = load_entry(conn, uuid).await?;
+                        if crate::cells::project(&cells) != entry.content {
+                            refresh_cell_projection(conn, &id).await?;
+                        }
+                    }
                 }
-            }
-        }
+                Ok(())
+            })
+        })
+        .await
     }
 
     async fn purge_entry(&self, id: uuid::Uuid) -> Result<()> {
@@ -565,7 +581,7 @@ impl WikiEntryStorage for TursoWikiStorage {
                 )
                 .await?;
                 conn.execute(
-                    "DELETE FROM wiki_cells WHERE entry_id = ?1",
+                    "DELETE FROM wiki_entry_cells WHERE entry_id = ?1",
                     turso::params![id.clone()],
                 )
                 .await?;
@@ -847,6 +863,148 @@ impl WikiEntryStorage for TursoWikiStorage {
         .await
     }
 
+    async fn search_cells(
+        &self,
+        query: &str,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<crate::cells::Cell>> {
+        let conn = self.locked().await;
+        let mut rows = conn
+            .query(
+                "SELECT id, title, kind, content FROM wiki_cell_records
+             WHERE instr(lower(title), lower(?1)) > 0 OR instr(lower(content), lower(?1)) > 0
+                OR instr(lower(kind), lower(?1)) > 0 OR id = ?1
+             ORDER BY CASE WHEN instr(lower(title), lower(?1)) > 0 THEN 0 ELSE 1 END, title, id
+             LIMIT ?2 OFFSET ?3",
+                turso::params![
+                    query.trim(),
+                    limit.clamp(1, 200) as i64,
+                    i64::try_from(offset).unwrap_or(i64::MAX)
+                ],
+            )
+            .await?;
+        let mut cells = Vec::new();
+        while let Some(row) = rows.next().await? {
+            cells.push(read_cell_record(&row)?);
+        }
+        Ok(cells)
+    }
+
+    async fn get_cell(&self, id: &str) -> Result<crate::cells::Cell> {
+        let conn = self.locked().await;
+        load_cell_record(&conn, id).await
+    }
+
+    async fn cell_references(&self, id: &str) -> Result<Vec<crate::cells::CellReference>> {
+        let conn = self.locked().await;
+        load_cell_references(&conn, id).await
+    }
+
+    async fn edit_cell_body(
+        &self,
+        id: &str,
+        edit: crate::cells::CellBodyEdit,
+    ) -> Result<crate::cells::Cell> {
+        let conn = self.locked().await;
+        let id = id.to_owned();
+        run_in_txn(&conn, |conn| {
+            Box::pin(async move {
+                let mut cell = load_cell_record(conn, &id).await?;
+                if cell.kind != edit.kind
+                    || crate::cells::CellBody::parse(&cell.kind, &cell.content)?.as_json()
+                        != edit.expected_body
+                {
+                    return Err(Error::Stale);
+                }
+                let content = crate::cells::encode_json(&cell.kind, &edit.body)
+                    .ok_or_else(|| Error::InvalidCellBody(cell.kind.clone()))?
+                    .map_err(|error| Error::InvalidCellBody(error.to_string()))?;
+                if cell.content == content {
+                    return Ok(cell);
+                }
+                cell.content = content;
+                let references = load_cell_references(conn, &id).await?;
+                if cell.kind == "plan" {
+                    for reference in &references {
+                        let mut cells = load_cells(conn, &reference.entry_id).await?;
+                        if let Some(placement) =
+                            cells.iter_mut().find(|placement| placement.id == id)
+                        {
+                            placement.content.clone_from(&cell.content);
+                            protect_cell_anchors(conn, &reference.entry_id, &cells).await?;
+                        }
+                    }
+                }
+                conn.execute(
+                    "UPDATE wiki_cell_records SET content = ?2 WHERE id = ?1",
+                    turso::params![id.as_str(), cell.content.as_str()],
+                )
+                .await?;
+                for reference in references.iter().filter(|reference| !reference.recycled) {
+                    refresh_cell_projection(conn, &reference.entry_id).await?;
+                }
+                Ok(cell)
+            })
+        })
+        .await
+    }
+
+    async fn rename_cell(&self, id: &str, title: &str) -> Result<crate::cells::Cell> {
+        let conn = self.locked().await;
+        let id = id.to_owned();
+        let title = title.trim().to_owned();
+        run_in_txn(&conn, |conn| {
+            Box::pin(async move {
+                let affected = conn
+                    .execute(
+                        "UPDATE wiki_cell_records SET title = ?2 WHERE id = ?1 AND title <> ?2",
+                        turso::params![id.as_str(), title.as_str()],
+                    )
+                    .await?;
+                if affected > 0 {
+                    conn.execute(
+                        "UPDATE entries SET mtime = max(mtime + 1, ?2)
+                     WHERE id IN (SELECT entry_id FROM wiki_entry_cells WHERE id = ?1)
+                       AND deleted_at IS NULL",
+                        turso::params![id.as_str(), unix_now()],
+                    )
+                    .await?;
+                }
+                load_cell_record(conn, &id).await
+            })
+        })
+        .await
+    }
+
+    async fn reference_cell(&self, entry_id: uuid::Uuid, id: &str) -> Result<()> {
+        let conn = self.locked().await;
+        let id = id.to_owned();
+        run_in_txn(&conn, |conn| {
+            Box::pin(async move {
+                let entry = load_entry(conn, entry_id).await?;
+                let mut cell = load_cell_record(conn, &id).await?;
+                let mut cells = load_cells(conn, &entry.id).await?;
+                if cells.iter().any(|cell| cell.id == id) {
+                    return Ok(());
+                }
+                if cells.is_empty() && !entry.content.trim().is_empty() {
+                    let attachments = load_attachments(conn, &entry.id).await?;
+                    cells = crate::cells::materialize(&crate::cells::from_body(
+                        &entry.id,
+                        &entry.content,
+                        &attachments,
+                    ))?;
+                }
+                cell.position = cells.last().map_or(0, |last| last.position + 1);
+                cells.push(cell);
+                replace_cells(conn, &entry.id, &cells).await?;
+                refresh_cell_projection(conn, &entry.id).await
+            })
+        })
+        .await
+    }
+
     async fn list_cells(&self, id: uuid::Uuid) -> Result<Vec<crate::cells::Cell>> {
         let conn = self.locked().await;
         load_cells(&conn, &id.to_string()).await
@@ -957,7 +1115,7 @@ impl WikiEntryStorage for TursoWikiStorage {
                     let mut rows = conn
                         .query(
                             "SELECT x, y, width, height, color, z_index, collapsed
-                             FROM wiki_cells WHERE id = ?1 AND entry_id = ?2",
+                             FROM wiki_entry_cells WHERE id = ?1 AND entry_id = ?2",
                             turso::params![layout.id.as_str(), entry_id.as_str()],
                         )
                         .await?;
@@ -990,7 +1148,7 @@ impl WikiEntryStorage for TursoWikiStorage {
                     let next_collapsed = layout.collapsed.unwrap_or(cur_collapsed);
 
                     conn.execute(
-                        "UPDATE wiki_cells
+                        "UPDATE wiki_entry_cells
                          SET x = ?1, y = ?2, width = ?3, height = ?4, color = ?5, z_index = ?6, collapsed = ?7
                          WHERE id = ?8 AND entry_id = ?9",
                         turso::params![
@@ -1079,8 +1237,8 @@ impl WikiEntryStorage for TursoWikiStorage {
         let mut rows = conn
             .query(
                 "SELECT c.content
-                 FROM wiki_cells c
-                 JOIN entries e ON e.id = c.entry_id
+                 FROM wiki_cell_records c JOIN wiki_entry_cells p ON p.id = c.id
+                 JOIN entries e ON e.id = p.entry_id
                  WHERE c.kind = ?1 AND e.deleted_at IS NULL",
                 turso::params![AgentCell::NAME],
             )
@@ -1116,9 +1274,9 @@ impl WikiEntryStorage for TursoWikiStorage {
             Box::pin(async move {
                 let mut rows = conn
                     .query(
-                        "SELECT c.id, c.entry_id, c.content
-                         FROM wiki_cells c
-                         JOIN entries e ON e.id = c.entry_id
+                        "SELECT c.id, p.entry_id, c.content
+                         FROM wiki_cell_records c JOIN wiki_entry_cells p ON p.id = c.id
+                         JOIN entries e ON e.id = p.entry_id
                          WHERE c.kind = ?1 AND e.deleted_at IS NULL",
                         turso::params![AgentCell::NAME],
                     )
@@ -1162,7 +1320,7 @@ impl WikiEntryStorage for TursoWikiStorage {
                 for (entry_id, updates) in per_entry {
                     for (cell_id, encoded) in updates {
                         conn.execute(
-                            "UPDATE wiki_cells SET content = ?2 WHERE id = ?1",
+                            "UPDATE wiki_cell_records SET content = ?2 WHERE id = ?1",
                             turso::params![cell_id, encoded],
                         )
                         .await?;
@@ -1203,8 +1361,8 @@ impl WikiEntryStorage for TursoWikiStorage {
         let mut rows = conn
             .query(
                 "SELECT c.content
-                 FROM wiki_cells c
-                 JOIN entries e ON e.id = c.entry_id
+                 FROM wiki_cell_records c JOIN wiki_entry_cells p ON p.id = c.id
+                 JOIN entries e ON e.id = p.entry_id
                  WHERE c.kind = ?1 AND e.deleted_at IS NULL",
                 turso::params![AcpCell::NAME],
             )
@@ -1238,9 +1396,9 @@ impl WikiEntryStorage for TursoWikiStorage {
             Box::pin(async move {
                 let mut rows = conn
                     .query(
-                        "SELECT c.id, c.entry_id, c.content
-                         FROM wiki_cells c
-                         JOIN entries e ON e.id = c.entry_id
+                        "SELECT c.id, p.entry_id, c.content
+                         FROM wiki_cell_records c JOIN wiki_entry_cells p ON p.id = c.id
+                         JOIN entries e ON e.id = p.entry_id
                          WHERE c.kind = ?1 AND e.deleted_at IS NULL",
                         turso::params![AcpCell::NAME],
                     )
@@ -1294,7 +1452,7 @@ impl WikiEntryStorage for TursoWikiStorage {
                 for (entry_id, updates) in per_entry {
                     for (cell_id, encoded) in updates {
                         conn.execute(
-                            "UPDATE wiki_cells SET content = ?2 WHERE id = ?1",
+                            "UPDATE wiki_cell_records SET content = ?2 WHERE id = ?1",
                             turso::params![cell_id, encoded],
                         )
                         .await?;
@@ -1674,6 +1832,24 @@ async fn init_schema_on(conn: &Connection) -> Result<()> {
         conn.execute_batch("ALTER TABLE entries ADD COLUMN deleted_at INTEGER;")
             .await?;
     }
+    migrate_cell_records(conn).await?;
+    crate::artifacts::migrate_schema(conn).await?;
+    migrate_attachment_cells(conn).await?;
+    migrate_wiki_uri_links(conn).await
+}
+
+async fn migrate_cell_records(conn: &Connection) -> Result<()> {
+    let mut rows = conn
+        .query(
+            "SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'wiki_cells'",
+            (),
+        )
+        .await?;
+    let exists = rows.next().await?.is_some();
+    drop(rows);
+    if !exists {
+        return Ok(());
+    }
     for (col, ddl) in [
         (
             "stored",
@@ -1709,9 +1885,17 @@ async fn init_schema_on(conn: &Connection) -> Result<()> {
             conn.execute_batch(ddl).await?;
         }
     }
-    crate::artifacts::migrate_schema(conn).await?;
-    migrate_attachment_cells(conn).await?;
-    migrate_wiki_uri_links(conn).await
+    run_in_txn(conn, |conn| Box::pin(async move {
+        conn.execute(
+            "INSERT INTO wiki_cell_records (id, kind, content) SELECT id, kind, content FROM wiki_cells", (),
+        ).await?;
+        conn.execute(
+            "INSERT INTO wiki_entry_cells (id, entry_id, position, stored, x, y, width, height, color, z_index, collapsed)
+             SELECT id, entry_id, position, stored, x, y, width, height, color, z_index, collapsed FROM wiki_cells", (),
+        ).await?;
+        conn.execute("DROP TABLE wiki_cells", ()).await?;
+        Ok(())
+    })).await
 }
 
 impl TursoWikiStorage {
@@ -2302,12 +2486,62 @@ async fn rewrite_cell_links(
     Ok(changed)
 }
 
+fn read_cell_record(row: &turso::Row) -> Result<crate::cells::Cell> {
+    Ok(crate::cells::Cell {
+        id: text_col(row, 0)?,
+        title: text_col(row, 1)?,
+        kind: text_col(row, 2)?,
+        content: text_col(row, 3)?,
+        position: 0,
+        stored: false,
+        layout: Default::default(),
+    })
+}
+
+async fn load_cell_references(
+    conn: &Connection,
+    id: &str,
+) -> Result<Vec<crate::cells::CellReference>> {
+    let mut rows = conn
+        .query(
+            "SELECT e.id, e.title, p.stored, e.deleted_at IS NOT NULL
+         FROM wiki_entry_cells p JOIN entries e ON e.id = p.entry_id
+         WHERE p.id = ?1 ORDER BY e.deleted_at IS NOT NULL, e.title, e.id",
+            turso::params![id],
+        )
+        .await?;
+    let mut references = Vec::new();
+    while let Some(row) = rows.next().await? {
+        references.push(crate::cells::CellReference {
+            entry_id: text_col(&row, 0)?,
+            title: text_col(&row, 1)?,
+            stored: int_col(&row, 2)? != 0,
+            recycled: int_col(&row, 3)? != 0,
+        });
+    }
+    Ok(references)
+}
+
+async fn load_cell_record(conn: &Connection, id: &str) -> Result<crate::cells::Cell> {
+    let mut rows = conn
+        .query(
+            "SELECT id, title, kind, content FROM wiki_cell_records WHERE id = ?1",
+            turso::params![id],
+        )
+        .await?;
+    let row = rows
+        .next()
+        .await?
+        .ok_or_else(|| Error::NotFound(id.to_owned()))?;
+    read_cell_record(&row)
+}
+
 async fn load_cells(conn: &Connection, id: &str) -> Result<Vec<crate::cells::Cell>> {
     let mut rows = conn
         .query(
-            "SELECT id, position, kind, content, stored, x, y, width, height, color, z_index, collapsed
-             FROM wiki_cells WHERE entry_id = ?1
-             ORDER BY position, rowid",
+            "SELECT c.id, p.position, c.kind, c.content, p.stored, p.x, p.y, p.width, p.height, p.color, p.z_index, p.collapsed, c.title
+             FROM wiki_entry_cells p JOIN wiki_cell_records c ON c.id = p.id WHERE p.entry_id = ?1
+             ORDER BY p.position, p.rowid",
             turso::params![id],
         )
         .await?;
@@ -2316,6 +2550,7 @@ async fn load_cells(conn: &Connection, id: &str) -> Result<Vec<crate::cells::Cel
         cells.push(crate::cells::Cell {
             id: text_col(&row, 0)?,
             position: int_col(&row, 1)?,
+            title: text_col(&row, 12)?,
             kind: text_col(&row, 2)?,
             content: text_col(&row, 3)?,
             stored: int_col(&row, 4)? != 0,
@@ -2584,20 +2819,38 @@ async fn split_embedded_cells_in_txn(
 
 async fn replace_cells(conn: &Connection, id: &str, cells: &[crate::cells::Cell]) -> Result<()> {
     conn.execute(
-        "DELETE FROM wiki_cells WHERE entry_id = ?1",
+        "DELETE FROM wiki_entry_cells WHERE entry_id = ?1",
         turso::params![id],
     )
     .await?;
+    let mut affected_entries = HashSet::new();
     for cell in cells {
+        let changed = conn
+            .execute(
+                "INSERT INTO wiki_cell_records (id, kind, content) VALUES (?1, ?2, ?3)
+             ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, content = excluded.content
+             WHERE kind <> excluded.kind OR content <> excluded.content",
+                turso::params![cell.id.as_str(), cell.kind.as_str(), cell.content.as_str()],
+            )
+            .await?;
+        if changed != 0 {
+            let mut rows = conn
+                .query(
+                    "SELECT entry_id FROM wiki_entry_cells WHERE id = ?1 AND entry_id <> ?2",
+                    turso::params![cell.id.as_str(), id],
+                )
+                .await?;
+            while let Some(row) = rows.next().await? {
+                affected_entries.insert(text_col(&row, 0)?);
+            }
+        }
         conn.execute(
-            "INSERT INTO wiki_cells (id, entry_id, position, kind, content, stored, x, y, width, height, color, z_index, collapsed)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            "INSERT INTO wiki_entry_cells (id, entry_id, position, stored, x, y, width, height, color, z_index, collapsed)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             turso::params![
                 cell.id.as_str(),
                 id,
                 cell.position,
-                cell.kind.as_str(),
-                cell.content.as_str(),
                 i64::from(cell.stored),
                 cell.layout.x,
                 cell.layout.y,
@@ -2610,7 +2863,23 @@ async fn replace_cells(conn: &Connection, id: &str, cells: &[crate::cells::Cell]
         )
         .await?;
     }
+    for entry in affected_entries {
+        refresh_cell_projection(conn, &entry).await?;
+    }
     Ok(())
+}
+
+async fn refresh_cell_projection(conn: &Connection, id: &str) -> Result<()> {
+    let uuid = uuid::Uuid::parse_str(id).map_err(|_| Error::NotFound(id.to_owned()))?;
+    let mut entry = match load_entry(conn, uuid).await {
+        Ok(entry) => entry,
+        Err(Error::NotFound(_)) => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    entry.content = crate::cells::project(&load_cells(conn, id).await?);
+    entry.mtime = unix_now().max(entry.mtime.saturating_add(1));
+    update_entry_row(conn, &entry).await?;
+    write_derived(conn, &entry).await
 }
 
 /// The attachments an entry owns.
@@ -2708,7 +2977,7 @@ async fn migrate_attachment_cells(conn: &Connection) -> Result<()> {
             "SELECT DISTINCT a.entry_id FROM attachments a
              JOIN entries e ON e.id = a.entry_id
              WHERE e.deleted_at IS NULL
-               AND NOT EXISTS (SELECT 1 FROM wiki_cells c WHERE c.entry_id = a.entry_id)
+               AND NOT EXISTS (SELECT 1 FROM wiki_entry_cells c WHERE c.entry_id = a.entry_id)
              ORDER BY a.entry_id",
             (),
         )
@@ -2736,12 +3005,12 @@ async fn migrate_attachment_cells(conn: &Connection) -> Result<()> {
 async fn split_embedded_attachments(conn: &Connection) -> Result<()> {
     let mut rows = conn
         .query(
-            "SELECT c.entry_id, c.id FROM wiki_cells c
-             JOIN entries e ON e.id = c.entry_id
-             WHERE e.deleted_at IS NULL AND c.kind = 'md' AND c.stored = 0
+            "SELECT p.entry_id, c.id FROM wiki_cell_records c JOIN wiki_entry_cells p ON p.id = c.id
+             JOIN entries e ON e.id = p.entry_id
+             WHERE e.deleted_at IS NULL AND c.kind = 'md' AND p.stored = 0
                AND (c.content LIKE '%```wiki-demo%' OR c.content LIKE '%```wiki-excalidraw%'
                  OR c.content LIKE '%](wiki-attach://%')
-             ORDER BY c.entry_id, c.position",
+             ORDER BY p.entry_id, p.position",
             (),
         )
         .await?;
@@ -2849,7 +3118,7 @@ async fn migrate_attachment_cells_of<'a>(conn: &'a Connection, id: &'a str) -> R
         Box::pin(async move {
             let mut rows = conn
                 .query(
-                    "SELECT 1 FROM wiki_cells WHERE entry_id = ?1 LIMIT 1",
+                    "SELECT 1 FROM wiki_entry_cells WHERE entry_id = ?1 LIMIT 1",
                     turso::params![id],
                 )
                 .await?;
@@ -3274,18 +3543,37 @@ async fn ensure_attachment_unused(
     }
     // A cell that owns the attachment keeps it in use, stored or shown.
     let mut rows = conn
-        .query(
-            "SELECT content FROM wiki_cells WHERE entry_id = ?1",
-            turso::params![owner],
-        )
+        .query("SELECT id, content FROM wiki_cell_records", ())
         .await?;
+    let mut owned_cells = Vec::new();
     while let Some(row) = rows.next().await? {
-        if crate::attachments::references(&text_col(&row, 0)?, owner, owner, attachment) {
+        if crate::attachments::references(&text_col(&row, 1)?, owner, owner, attachment) {
+            if excluding.is_some() {
+                let cell_id = text_col(&row, 0)?;
+                let mut placements = conn
+                    .query(
+                        "SELECT 1 FROM wiki_entry_cells WHERE id = ?1 AND entry_id <> ?2",
+                        turso::params![cell_id.as_str(), owner],
+                    )
+                    .await?;
+                if placements.next().await?.is_none() {
+                    owned_cells.push(cell_id);
+                    continue;
+                }
+            }
             return Err(Error::AttachmentInUse(format!(
                 "词条「{}」({owner}) 的 cell",
                 entry_title(conn, owner).await?
             )));
         }
+    }
+    drop(rows);
+    for id in owned_cells {
+        conn.execute(
+            "DELETE FROM wiki_cell_records WHERE id = ?1",
+            turso::params![id],
+        )
+        .await?;
     }
     let mut rows = conn
         .query("SELECT entry_id, version, snapshot FROM entry_versions", ())

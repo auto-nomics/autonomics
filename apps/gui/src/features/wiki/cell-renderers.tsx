@@ -88,6 +88,7 @@ export function previewOf(markdown: string, fallback = "空卡片"): string {
 }
 
 export function cellSummary(cell: WikiCell): string {
+  if (cell.title) return cell.title;
   const owned = attachmentOf(cell);
   if (owned) return owned.filename;
   if (cell.kind === "image") return "空图片";
@@ -126,7 +127,7 @@ export function MarkdownBlock({
   onOpenEntry,
   onMissingLink,
 }: {
-  entry: WikiEntry;
+  entry?: WikiEntry;
   content: string;
   cacheKey: string;
   onOpenEntry: (id: string, newTab: boolean) => void;
@@ -238,7 +239,7 @@ export function MarkdownBlock({
 
   useEffect(() => {
     const container = containerRef.current;
-    if (!container) return;
+    if (!container || !entry) return;
     return attachSelectionSend(container, entry, basket);
   }, [html, entry, basket]);
 

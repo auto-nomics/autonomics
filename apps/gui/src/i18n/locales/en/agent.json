@@ -162,6 +162,7 @@
     "collapseAll": "Collapse all providers"
   },
   "composer": {
+    "acceptSuggestion": "Use suggestion",
     "workspaceFiles": "Workspace files",
     "workspaceFilesLoading": "Searching workspace files…",
     "workspaceFilesError": "Could not search workspace files",

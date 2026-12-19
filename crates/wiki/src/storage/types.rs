@@ -219,6 +219,39 @@ pub trait WikiEntryStorage: Send + Sync {
 
     /// 词条的 cell,按顺序。尚无 cell 的词条返回空,其正文仍是整篇
     /// `content`;不支持 cell 的存储返回 [`Error::Unknown`]。
+    async fn search_cells(
+        &self,
+        _query: &str,
+        _limit: usize,
+        _offset: usize,
+    ) -> Result<Vec<crate::cells::Cell>> {
+        Ok(Vec::new())
+    }
+
+    async fn get_cell(&self, id: &str) -> Result<crate::cells::Cell> {
+        Err(Error::NotFound(id.to_owned()))
+    }
+
+    async fn cell_references(&self, _id: &str) -> Result<Vec<crate::cells::CellReference>> {
+        Ok(Vec::new())
+    }
+
+    async fn edit_cell_body(
+        &self,
+        id: &str,
+        _edit: crate::cells::CellBodyEdit,
+    ) -> Result<crate::cells::Cell> {
+        Err(Error::NotFound(id.to_owned()))
+    }
+
+    async fn rename_cell(&self, id: &str, _title: &str) -> Result<crate::cells::Cell> {
+        Err(Error::NotFound(id.to_owned()))
+    }
+
+    async fn reference_cell(&self, _entry: uuid::Uuid, id: &str) -> Result<()> {
+        Err(Error::NotFound(id.to_owned()))
+    }
+
     async fn list_cells(&self, id: uuid::Uuid) -> Result<Vec<crate::cells::Cell>> {
         let _ = id;
         Err(Error::Unknown("this storage has no cells".into()))

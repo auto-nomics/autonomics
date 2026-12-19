@@ -1,6 +1,6 @@
 // End-to-end Playwright test verifying ACP message queueing while a turn is active:
-//   1. While an ACP turn is running/streaming, typing a follow-up reveals the Send button
-//      alongside the Cancel button and allows submitting via click or Ctrl+Enter.
+//   1. While an ACP turn is running/streaming, typing a follow-up switches the
+//      primary action from Cancel to Send. Click and Ctrl+Enter both submit.
 //   2. Submitted prompts show in `QueuedMessages` ("发送中…" -> "已排队 · 等待 Agent 接收")
 //      above the composer, matching built-in agent behavior.
 //   3. As each turn completes and `queue_updated` + `user_prompt` SSE frames arrive,
@@ -206,20 +206,23 @@ try {
   await sessionPane.getByText('Working on turn 1...').waitFor({ state: 'visible' });
 
   // Empty draft while running: cancel button visible, send button hidden.
-  await sessionPane.getByRole('button', { name: '终止', exact: true }).waitFor({ state: 'visible' });
+  const cancelBtn = sessionPane.getByRole('button', { name: '终止', exact: true });
+  await cancelBtn.waitFor({ state: 'visible' });
   assert.equal(await sessionPane.getByRole('button', { name: '发送', exact: true }).count(), 0);
 
-  // Typing a follow-up reveals the Send button alongside Cancel; hold the POST
+  // Typing a follow-up switches the primary action to Send. Hold the POST
   // so we verify the optimistic "发送中…" state before server acknowledgement.
   releasePrompt = 'hold';
   await composer.fill('Follow-up one');
   const sendBtn = sessionPane.getByRole('button', { name: '发送', exact: true });
   await sendBtn.waitFor({ state: 'visible' });
-  await sessionPane.getByRole('button', { name: '终止', exact: true }).waitFor({ state: 'visible' });
+  assert.equal(await cancelBtn.count(), 0);
 
   const queue = sessionPane.getByRole('region', { name: '待处理消息' });
   await sendBtn.click();
   assert.equal(await composer.getAttribute('data-composer-value'), '', 'draft clears immediately on queue submit');
+  await cancelBtn.waitFor({ state: 'visible' });
+  assert.equal(await sendBtn.count(), 0);
   await queue.getByText('Follow-up one', { exact: true }).waitFor({ state: 'visible' });
   await queue.getByText('发送中…').waitFor({ state: 'visible' });
 

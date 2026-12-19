@@ -44,6 +44,7 @@ import {
   useWikiRevision,
   type EntrySummary,
 } from "@/features/wiki";
+import { WikiCellTab, registerWikiCellOpener } from "@/features/wiki";
 import { registerWikiOpener, resolveTitleCached } from "@/features/wiki/wiki-state";
 import { findWikiDocument } from "@/features/wiki/wiki-document";
 import { getEntryDemoDiagnostics } from "@/features/wiki/demo-diagnostics";
@@ -602,6 +603,25 @@ export function registerWorkbenchEditorKinds(): void {
     icon: () => BookOpen,
     body: WikiWorkspaceBody,
     mount: "keep-alive",
+  });
+  registerWikiCellOpener((cellId, title) => {
+    const editorId = openEditor({ kind: "wiki-cell", params: { cellId }, state: { title } });
+    if (title) patchEditorState(editorId, { title });
+  });
+  registerEditorKind({
+    kind: "wiki-cell",
+    mount: "keep-alive",
+    title: (editor) => (editor.state as { title?: string } | null)?.title || i18n.t("wiki:cellLibrary.untitled"),
+    icon: () => FileText,
+    body: ({ editor }) => (
+      <WikiCellTab
+        key={String(editor.params.cellId)}
+        id={String(editor.params.cellId)}
+        onTitle={(title) => {
+          if ((editor.state as { title?: string } | null)?.title !== title) patchEditorState(editor.id, { title });
+        }}
+      />
+    ),
   });
   registerEditorKind({
     kind: "wiki-entry",

@@ -353,12 +353,15 @@ export function ensureAcpLoaded(): void {
   }
 }
 
+const suggestionRevisions = new Map<string, number>();
+const questionRevisions = new Map<string, number>();
+
 function mergeSessionDetail(
   existing: SessionDetail | undefined,
   fetched: SessionDetail,
-  sseAdvanced: boolean,
+  revisionAtStart: number,
 ): SessionDetail {
-  if (!existing || !sseAdvanced) return fetched;
+  if (!existing || state.revision === revisionAtStart) return fetched;
   const eventsBySeq = new Map<number, SessionDetail["events"][number]>();
   for (const ev of fetched.events) eventsBySeq.set(ev.seq, ev);
   for (const ev of existing.events) {
@@ -387,6 +390,15 @@ function mergeSessionDetail(
           queued_prompts: existing.queued_prompts,
         }
       : {}),
+    ...((suggestionRevisions.get(fetched.id) ?? 0) > revisionAtStart
+      ? { prompt_suggestion: existing.prompt_suggestion }
+      : {}),
+    ...((questionRevisions.get(fetched.id) ?? 0) > revisionAtStart
+      ? {
+          pending_permissions: existing.pending_permissions,
+          pending_permissions_count: existing.pending_permissions_count,
+        }
+      : {}),
     config_options: keepExistingOptions ? existing.config_options : fetched.config_options,
     models: keepExistingModels ? existing.models : fetched.models,
     modes: keepExistingModes ? existing.modes : fetched.modes,
@@ -401,12 +413,15 @@ export async function loadAcpSessionDetail(sessionId: string): Promise<SessionDe
   emit({ detailLoading: { ...state.detailLoading, [sessionId]: true } });
   const revisionAtStart = state.revision;
   try {
-    const fetched = await fetchAcpSession(sessionId);
-    const detail = mergeSessionDetail(
-      state.details[sessionId],
-      fetched,
-      state.revision !== revisionAtStart,
-    );
+    let fetched = await fetchAcpSession(sessionId);
+    let revision = revisionAtStart;
+    // A first fetch may overlap a live input event before there is a cached detail to update.
+    while (!state.details[sessionId] &&
+      Math.max(suggestionRevisions.get(sessionId) ?? 0, questionRevisions.get(sessionId) ?? 0) > revision) {
+      revision = state.revision;
+      fetched = await fetchAcpSession(sessionId);
+    }
+    const detail = mergeSessionDetail(state.details[sessionId], fetched, revision);
     const nextSessions = upsertSummary(state.sessions, extractSummary(detail));
     const currentLocal = state.localErrors[sessionId];
     let nextLocalErrors = state.localErrors;
@@ -624,8 +639,18 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
       const summary = event.session;
       const sessions = upsertSummary(state.sessions, summary);
       const existing = state.details[summary.id];
+      if (!summary.live && existing?.prompt_suggestion) {
+        suggestionRevisions.set(summary.id, state.revision + 1);
+      }
       const details = existing
-        ? { ...state.details, [summary.id]: { ...existing, ...summary } }
+        ? {
+            ...state.details,
+            [summary.id]: {
+              ...existing,
+              ...summary,
+              prompt_suggestion: summary.live ? existing.prompt_suggestion : null,
+            },
+          }
         : state.details;
       const streaming = isTerminalSessionStatus(summary.status)
         ? withoutStreaming(state.streaming, summary.id)
@@ -634,6 +659,8 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
       return;
     }
     case "session_deleted": {
+      suggestionRevisions.delete(event.session_id);
+      questionRevisions.delete(event.session_id);
       const sessions = state.sessions.filter((s) => s.id !== event.session_id);
       const { [event.session_id]: _removed, ...restDetails } = state.details;
       const { [event.session_id]: _removedStream, ...restStreaming } = state.streaming;
@@ -843,6 +870,21 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
       });
       return;
     }
+    case "prompt_suggestion_updated": {
+      suggestionRevisions.set(event.session_id, state.revision + 1);
+      const existing = state.details[event.session_id];
+      if (!existing) {
+        emit({});
+        return;
+      }
+      emit({
+        details: {
+          ...state.details,
+          [event.session_id]: { ...existing, prompt_suggestion: event.suggestion },
+        },
+      });
+      return;
+    }
     case "usage_updated": {
       const existing = state.details[event.session_id];
       if (!existing) return;
@@ -855,8 +897,12 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
       return;
     }
     case "permission_requested": {
+      questionRevisions.set(event.session_id, state.revision + 1);
       const existing = state.details[event.session_id];
-      if (!existing) return;
+      if (!existing) {
+        emit({});
+        return;
+      }
       const already = existing.pending_permissions.some(
         (p) => p.request_id === event.permission.request_id,
       );
@@ -875,9 +921,14 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
       });
       return;
     }
+    case "question_resolved":
     case "permission_resolved": {
+      questionRevisions.set(event.session_id, state.revision + 1);
       const existing = state.details[event.session_id];
-      if (!existing) return;
+      if (!existing) {
+        emit({});
+        return;
+      }
       const pending_permissions = existing.pending_permissions.filter(
         (p) => p.request_id !== event.request_id,
       );

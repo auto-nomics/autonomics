@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { RefreshCw } from "lucide-react";
+import type { ModelRow } from "@/types";
 import { useTranslation } from "react-i18next";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { discoverAcpModels, ensureAcpLoaded, useAcpState, type HarnessConfig, type SelectionIntent } from "@/features/acp";
 
-const MODES = ["ask", "rewrite"] as const;
 const READ_TOOLS_KEY = "autonomics.selection-harness.rewrite.read-tools";
+const REWRITE_BACKEND_KEY = "autonomics.selection-rewrite.backend";
+const REWRITE_MODEL_KEY = "autonomics.selection-rewrite.text-model";
 const CHANGE_EVENT = "autonomics:selection-harness";
 
 function harnessKey(intent: SelectionIntent) {
@@ -39,6 +41,21 @@ function setPreference(key: string, value: string | null) {
 
 export function useRewriteReadTools() {
   return usePreference(READ_TOOLS_KEY) === "1";
+}
+
+export function useTextRewrite() {
+  const enabled = usePreference(REWRITE_BACKEND_KEY) === "text";
+  const value = usePreference(REWRITE_MODEL_KEY);
+  let model: { provider: string; model: string } | undefined;
+  try {
+    const pair: unknown = JSON.parse(value);
+    if (Array.isArray(pair) && typeof pair[0] === "string" && typeof pair[1] === "string" && pair[0] && pair[1]) {
+      model = { provider: pair[0], model: pair[1] };
+    }
+  } catch {
+    // Missing or stale local preference: prompt for a model.
+  }
+  return { enabled, model, value };
 }
 
 function useEligibleHarnesses(intent: SelectionIntent) {
@@ -134,19 +151,53 @@ function HarnessSetting({ intent }: { intent: SelectionIntent }) {
   </div>;
 }
 
-export function SelectionHarnessSettings() {
+export function SelectionHarnessSettings({ models }: { models: readonly ModelRow[] }) {
   const { t } = useTranslation("context");
   const readTools = useRewriteReadTools();
+  const textRewrite = useTextRewrite();
   useEffect(() => ensureAcpLoaded(), []);
+  const options = models.map(item => ({
+    value: JSON.stringify([item.provider_name, item.model_name]),
+    label: item.provider_name + " · " + item.model_name,
+  }));
+  const configured = options.find(item => item.value === textRewrite.value);
   return <div className="space-y-3">
-    {MODES.map(intent => <HarnessSetting key={intent} intent={intent} />)}
-    <div className="flex items-center justify-end gap-2 text-xs">
-      <div className="space-y-1">
-        <div>{t("assistant.rewriteReadTools")}</div>
-        <p className="text-muted-foreground">{t("assistant.rewriteReadToolsHint")}</p>
-      </div>
-      <Switch aria-label={t("assistant.rewriteReadTools")} checked={readTools}
-        onCheckedChange={checked => setPreference(READ_TOOLS_KEY, checked ? "1" : null)} />
+    <HarnessSetting intent="ask" />
+    <div className="flex flex-wrap items-center justify-end gap-2 pr-8 text-xs">
+      <span>{t("assistant.rewriteBackend")}</span>
+      <Select value={textRewrite.enabled ? "text" : "acp"}
+        onValueChange={value => setPreference(REWRITE_BACKEND_KEY, value === "text" ? value : null)}>
+        <SelectTrigger aria-label={t("assistant.rewriteBackend")} className="w-44 text-xs"><SelectValue /></SelectTrigger>
+        <SelectContent align="end" alignItemWithTrigger={false}>
+          <SelectItem value="acp">{t("assistant.rewriteViaAcp")}</SelectItem>
+          <SelectItem value="text">{t("assistant.rewriteViaText")}</SelectItem>
+        </SelectContent>
+      </Select>
     </div>
+    {textRewrite.enabled ? <div className="space-y-1 pr-8">
+      <div className="flex flex-wrap items-center justify-end gap-2 text-xs">
+        <span>{t("assistant.rewriteTextModel")}</span>
+        <Select value={configured?.value ?? ""} onValueChange={value => setPreference(REWRITE_MODEL_KEY, value)}>
+          <SelectTrigger aria-label={t("assistant.rewriteTextModel")} className="w-44 text-xs">
+            <SelectValue>{() => configured?.label ?? t("assistant.chooseTextModel")}</SelectValue>
+          </SelectTrigger>
+          <SelectContent align="end" alignItemWithTrigger={false}>
+            <SelectItem value="">{t("assistant.chooseTextModel")}</SelectItem>
+            {options.map(item => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      </div>
+      <p className="text-right text-xs text-muted-foreground">{t("assistant.rewriteTextHint")}</p>
+    </div> : <>
+      <HarnessSetting intent="rewrite" />
+      <div className="flex items-center justify-end gap-2 text-xs">
+        <div className="space-y-1">
+          <div>{t("assistant.rewriteReadTools")}</div>
+          <p className="text-muted-foreground">{t("assistant.rewriteReadToolsHint")}</p>
+        </div>
+        <Switch aria-label={t("assistant.rewriteReadTools")} checked={readTools}
+          onCheckedChange={checked => setPreference(READ_TOOLS_KEY, checked ? "1" : null)} />
+      </div>
+    </>}
   </div>;
 }

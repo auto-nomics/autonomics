@@ -532,6 +532,50 @@ pub struct PermissionOption {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct QuestionChoice {
+    pub value: String,
+    pub label: String,
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub enum QuestionFieldKind {
+    String,
+    Boolean,
+    Number,
+    Integer,
+    Array,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct QuestionField {
+    pub key: String,
+    pub label: String,
+    pub description: Option<String>,
+    pub kind: QuestionFieldKind,
+    pub choices: Vec<QuestionChoice>,
+    pub required: bool,
+    pub secret: bool,
+    pub default: Option<Value>,
+    pub min_length: Option<u64>,
+    pub max_length: Option<u64>,
+    pub minimum: Option<f64>,
+    pub maximum: Option<f64>,
+    pub min_items: Option<u64>,
+    pub max_items: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct AgentQuestion {
+    pub fields: Vec<QuestionField>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct PendingPermission {
     pub request_id: String,
     pub session_id: String,
@@ -548,6 +592,8 @@ pub struct PendingPermission {
     pub raw_input: Option<Value>,
     #[serde(default)]
     pub options: Vec<PermissionOption>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<AgentQuestion>,
     pub created_at: i64,
 }
 
@@ -557,6 +603,7 @@ pub struct PendingPermission {
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub enum PermissionDecision {
     Selected { option_id: String },
+    Answered { content: Value },
     Cancelled,
 }
 
@@ -778,6 +825,8 @@ pub struct SessionDetail {
     pub models: Option<SessionModelsState>,
     #[serde(default)]
     pub available_commands: Vec<AvailableCommand>,
+    #[serde(default)]
+    pub prompt_suggestion: Option<String>,
     #[serde(default)]
     pub plan: Vec<PlanEntry>,
     #[serde(default)]
@@ -1007,6 +1056,10 @@ pub enum AcpGatewayEvent {
         session_id: String,
         commands: Vec<AvailableCommand>,
     },
+    PromptSuggestionUpdated {
+        session_id: String,
+        suggestion: Option<String>,
+    },
     UsageUpdated {
         session_id: String,
         usage: UsageInfo,
@@ -1028,6 +1081,10 @@ pub enum AcpGatewayEvent {
     PermissionRequested {
         session_id: String,
         permission: PendingPermission,
+    },
+    QuestionResolved {
+        session_id: String,
+        request_id: String,
     },
     PermissionResolved {
         session_id: String,

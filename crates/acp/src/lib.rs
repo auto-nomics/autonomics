@@ -19,6 +19,7 @@ pub mod manager;
 pub mod mcp;
 pub mod presets;
 pub mod protocol;
+mod question;
 pub mod registry;
 pub mod runners;
 pub mod skills;

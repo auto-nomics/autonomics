@@ -27,6 +27,7 @@ import {
 import { AcpAgentIcon, resolveHarnessIconProps } from "./acp-agent-icon";
 import { AcpHandOffMenu, type HandOffPoint } from "./acp-hand-off-menu";
 import { acpEffortSource, acpModelSource, reportAcpSessionError } from "./acp-inspector";
+import { AcpQuestionCard } from "./acp-question-card";
 import { AcpPermissionGate } from "./acp-permission-gate";
 import { acpAgentStatus, acpMessages } from "./acp-transcript";
 import {
@@ -467,6 +468,11 @@ export function AcpSessionBody({
       }
       : undefined;
 
+  const permissions = detail.pending_permissions.filter((request) => !request.question);
+  const questions = detail.pending_permissions
+    .filter((request) => request.question)
+    .sort((a, b) => a.created_at - b.created_at || a.request_id.localeCompare(b.request_id))
+    .map((request) => <AcpQuestionCard key={request.request_id} request={request} />);
   const composer = showComposer ? (
     <AgentComposer
       hasAssignedContext={Boolean(basket?.resources.length)}
@@ -474,6 +480,9 @@ export function AcpSessionBody({
       activeAgent={detail.id}
       searchWorkspaceFiles={workspaceId ? searchWorkspaceFiles : undefined}
       draft={draft}
+      promptSuggestion={detail.live && detail.status === "idle" && !queuedMessages.length ? detail.prompt_suggestion : null}
+      pendingQuestions={questions.length ? questions : undefined}
+      replaceCancelWithSend
       busy={null}
       streamingActive={Boolean(stream?.text || stream?.thought)}
       status={status}
@@ -597,7 +606,11 @@ export function AcpSessionBody({
         <span className="hidden sm:inline">·</span>
         <span className="hidden truncate sm:inline">{currentModelName ?? t("agent:header.noModel")}</span>
         <span className="hidden sm:inline">·</span>
-        <span className="hidden shrink-0 sm:inline">{t(`status.${detail.status}`)}</span>
+        <span className="hidden shrink-0 sm:inline">
+          {detail.status === "waiting_permission" && questions.length && !permissions.length
+            ? t("question.waiting")
+            : t(`status.${detail.status}`)}
+        </span>
         {headerActions && <div className="ml-auto flex shrink-0 items-center gap-1">{headerActions}</div>}
       </div>
 
@@ -660,13 +673,14 @@ export function AcpSessionBody({
         }
         trailing={
           <>
-            {detail.pending_permissions.map((permission, index) => (
+            {!showComposer && questions}
+            {permissions.map((permission, index) => (
               <AcpPermissionGate
                 key={permission.request_id}
                 permission={permission}
                 sessionId={detail.id}
                 queueIndex={index}
-                queueTotal={detail.pending_permissions.length}
+                queueTotal={permissions.length}
                 onResolved={() => void loadAcpSessionDetail(detail.id)}
               />
             ))}

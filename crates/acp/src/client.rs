@@ -24,6 +24,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::codec::{FramedRead, LinesCodec};
+use tokio_util::sync::CancellationToken;
 
 use crate::error::{AcpError, Result};
 use crate::protocol::{build_initialize_params, parse_initialize_result};
@@ -48,6 +49,7 @@ pub struct InboundNotification {
 #[derive(Debug, Clone)]
 pub struct InboundRequest {
     pub rpc_id: Value,
+    pub cancellation: Option<CancellationToken>,
     pub method: String,
     pub params: Value,
 }
@@ -58,6 +60,7 @@ pub struct AcpRpcHandle {
     writer_tx: mpsc::UnboundedSender<Vec<u8>>,
     pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value>>>>>,
     next_id: Arc<AtomicU64>,
+    inbound_questions: Arc<Mutex<HashMap<Value, CancellationToken>>>,
     stderr: Arc<Mutex<VecDeque<String>>>,
 }
 
@@ -116,6 +119,10 @@ impl AcpRpcHandle {
 
     /// Send a successful JSON-RPC response to an inbound agent request.
     pub fn respond_ok(&self, rpc_id: Value, result: Value) -> Result<()> {
+        self.inbound_questions
+            .lock()
+            .expect("ACP inbound questions lock poisoned")
+            .remove(&rpc_id);
         self.send_json(&json!({
             "jsonrpc": "2.0",
             "id": rpc_id,
@@ -125,6 +132,10 @@ impl AcpRpcHandle {
 
     /// Send a JSON-RPC error response to an inbound agent request.
     pub fn respond_error(&self, rpc_id: Value, code: i64, message: &str) -> Result<()> {
+        self.inbound_questions
+            .lock()
+            .expect("ACP inbound questions lock poisoned")
+            .remove(&rpc_id);
         self.send_json(&json!({
             "jsonrpc": "2.0",
             "id": rpc_id,
@@ -287,6 +298,8 @@ impl AcpProcess {
         }
 
         // Stdout JSON-RPC reader task
+        let inbound_questions = Arc::new(Mutex::new(HashMap::<Value, CancellationToken>::new()));
+        let questions_reader = Arc::clone(&inbound_questions);
         let pending_reader = Arc::clone(&pending);
         let stderr_reader = Arc::clone(&stderr_buf);
         io_tasks.push(tokio::spawn(async move {
@@ -315,11 +328,29 @@ impl AcpProcess {
                 if let Some(method) = message.get("method").and_then(Value::as_str) {
                     let params = message.get("params").cloned().unwrap_or(Value::Null);
                     if let Some(rpc_id) = message.get("id").cloned() {
+                        let cancellation =
+                            crate::question::QuestionProtocol::detect(method, &params).map(|_| {
+                                let token = CancellationToken::new();
+                                questions_reader
+                                    .lock()
+                                    .expect("ACP inbound questions lock poisoned")
+                                    .insert(rpc_id.clone(), token.clone());
+                                token
+                            });
                         let _ = req_tx.send(InboundRequest {
                             rpc_id,
+                            cancellation,
                             method: method.to_string(),
                             params,
                         });
+                    } else if method == "$/cancel_request" {
+                        if let Some(token) = questions_reader
+                            .lock()
+                            .expect("ACP inbound questions lock poisoned")
+                            .remove(&params["requestId"])
+                        {
+                            token.cancel();
+                        }
                     } else {
                         let _ = notif_tx.send(InboundNotification {
                             method: method.to_string(),
@@ -342,6 +373,14 @@ impl AcpProcess {
                         let _ = tx.send(outcome);
                     }
                 }
+            }
+
+            for (_, token) in questions_reader
+                .lock()
+                .expect("ACP inbound questions lock poisoned")
+                .drain()
+            {
+                token.cancel();
             }
 
             // Fail any outstanding waiters when stdout closes.
@@ -375,6 +414,7 @@ impl AcpProcess {
         let rpc = AcpRpcHandle {
             writer_tx,
             pending,
+            inbound_questions,
             next_id: Arc::new(AtomicU64::new(0)),
             stderr: stderr_buf,
         };

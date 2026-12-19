@@ -187,6 +187,15 @@ pub fn router(handle: Arc<WikiHandle>) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/artifacts", get(list_artifacts).post(create_artifact))
+        .route("/cells", get(search_cells))
+        .route(
+            "/cells/{id}",
+            get(get_cell).patch(rename_cell).put(edit_cell_body),
+        )
+        .route(
+            "/entries/{entry}/cell-references/{cell}",
+            put(reference_cell),
+        )
         .route("/entries/{id}/cells", get(get_cells).put(put_cells))
         .route("/entries/{id}/canvas", patch(patch_canvas))
         .route("/entries", get(list_entries).post(create_entry))
@@ -944,6 +953,7 @@ fn cell_json(cell: &wiki::cells::Cell) -> Result<Value, ApiErr> {
         .map_err(|cause| internal(format!("cell {}: {cause}", cell.id)))?;
     Ok(json!({
         "id": cell.id,
+        "title": cell.title,
         "position": cell.position,
         "kind": body.kind(),
         "body": body.as_json(),
@@ -967,6 +977,142 @@ fn cells_json(
         "cells": out,
         "edges": edges,
     })))
+}
+
+#[derive(Deserialize, utoipa::IntoParams)]
+pub(crate) struct CellSearchQuery {
+    #[serde(default)]
+    q: String,
+    limit: Option<usize>,
+    offset: Option<usize>,
+}
+
+#[utoipa::path(method(get), path = "/api/v1/wiki/cells", tag = "wiki-cells",
+    operation_id = "wiki_search_cells",
+    summary = "Search or browse standalone cells",
+    params(CellSearchQuery),
+    responses((status = 200, description = "Page of matching cells", body = [crate::wiki_openapi::CellHit]))
+)]
+async fn search_cells(
+    State(handle): State<Arc<WikiHandle>>,
+    Query(query): Query<CellSearchQuery>,
+) -> ApiResult {
+    let cells = handle
+        .search_cells(
+            query.q,
+            query.limit.unwrap_or(30),
+            query.offset.unwrap_or(0),
+        )
+        .await
+        .map_err(api_err)?;
+    Ok(Json(json!(
+        cells
+            .into_iter()
+            .map(|cell| {
+                let text = wiki::cells::cell_text(&cell.kind, &cell.content);
+                let preview: String = text
+                    .lines()
+                    .find(|line| !line.trim().is_empty())
+                    .unwrap_or_default()
+                    .chars()
+                    .take(160)
+                    .collect();
+                json!({ "id": cell.id, "kind": cell.kind, "title": cell.title, "preview": preview })
+            })
+            .collect::<Vec<_>>()
+    )))
+}
+
+async fn standalone_cell_json(handle: &WikiHandle, cell: wiki::cells::Cell) -> ApiResult {
+    let mut value = cell_json(&cell)?;
+    value["references"] = json!(
+        handle
+            .cell_references(cell.id.clone())
+            .await
+            .map_err(api_err)?
+    );
+    value["markdown"] = json!(wiki::cells::cell_text(&cell.kind, &cell.content));
+    Ok(Json(value))
+}
+
+#[utoipa::path(method(get), path = "/api/v1/wiki/cells/{id}", tag = "wiki-cells",
+    operation_id = "wiki_get_cell",
+    summary = "Read a standalone cell",
+    params(("id" = String, Path, description = "Cell ID")),
+    responses((status = 200, description = "Standalone cell", body = crate::wiki_openapi::StandaloneCell),
+        (status = 404, description = "Cell not found", body = ApiError))
+)]
+async fn get_cell(State(handle): State<Arc<WikiHandle>>, Path(id): Path<String>) -> ApiResult {
+    standalone_cell_json(&handle, handle.get_cell(id).await.map_err(api_err)?).await
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub(crate) struct RenameCellBody {
+    title: String,
+}
+
+#[utoipa::path(method(patch), path = "/api/v1/wiki/cells/{id}", tag = "wiki-cells",
+    operation_id = "wiki_rename_cell",
+    summary = "Update the shared cell title",
+    params(("id" = String, Path, description = "Cell ID")),
+    request_body = RenameCellBody,
+    responses((status = 200, description = "Renamed cell", body = crate::wiki_openapi::StandaloneCell),
+        (status = 404, description = "Cell not found", body = ApiError))
+)]
+async fn rename_cell(
+    State(handle): State<Arc<WikiHandle>>,
+    Path(id): Path<String>,
+    Json(body): Json<RenameCellBody>,
+) -> ApiResult {
+    standalone_cell_json(
+        &handle,
+        handle.rename_cell(id, body.title).await.map_err(api_err)?,
+    )
+    .await
+}
+
+#[utoipa::path(method(put), path = "/api/v1/wiki/cells/{id}", tag = "wiki-cells",
+    operation_id = "wiki_edit_cell_body",
+    summary = "Edit the shared cell body and refresh its referencing entries",
+    params(("id" = String, Path, description = "Cell ID")),
+    request_body = wiki::cells::CellBodyEdit,
+    responses((status = 200, description = "Updated cell", body = crate::wiki_openapi::StandaloneCell),
+        (status = 400, description = "Invalid cell body", body = ApiError),
+        (status = 404, description = "Cell not found", body = ApiError),
+        (status = 409, description = "Body changed or a plan step is in use", body = ApiError))
+)]
+async fn edit_cell_body(
+    State(handle): State<Arc<WikiHandle>>,
+    Path(id): Path<String>,
+    Json(edit): Json<wiki::cells::CellBodyEdit>,
+) -> ApiResult {
+    let cell = handle.edit_cell_body(id, edit).await.map_err(|cause| {
+        use wiki::error::Error::Storage;
+        use wiki::storage::error::Error::{CellAnchorInUse, InvalidCellBody, Stale};
+        match cause {
+            Storage(Stale) => error(StatusCode::CONFLICT, "The cell body changed elsewhere."),
+            Storage(InvalidCellBody(_)) => error(StatusCode::BAD_REQUEST, cause.to_string()),
+            Storage(CellAnchorInUse { .. }) => error(StatusCode::CONFLICT, cause.to_string()),
+            other => api_err(other),
+        }
+    })?;
+    standalone_cell_json(&handle, cell).await
+}
+
+#[utoipa::path(method(put), path = "/api/v1/wiki/entries/{entry}/cell-references/{cell}", tag = "wiki-cells",
+    operation_id = "wiki_reference_cell",
+    summary = "Append a reference to an existing cell",
+    params(("entry" = String, Path, description = "Entry ID"), ("cell" = String, Path, description = "Cell ID")),
+    responses((status = 204, description = "Cell is referenced by the entry"),
+        (status = 404, description = "Cell or entry not found", body = ApiError))
+)]
+async fn reference_cell(
+    State(handle): State<Arc<WikiHandle>>,
+    Path((entry, cell)): Path<(String, String)>,
+) -> Result<StatusCode, ApiErr> {
+    let entry = parse_uuid(&entry, "entry")?;
+    handle.reference_cell(entry, cell).await.map_err(api_err)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// A cell as the client sends it: an existing cell keeps its `id`, a new one
@@ -998,6 +1144,7 @@ async fn get_cells(State(handle): State<Arc<WikiHandle>>, Path(id): Path<String>
     let edges = handle.list_edges(id).await.map_err(api_err)?;
     if cells.is_empty() && !entry.content.trim().is_empty() {
         cells.push(wiki::cells::Cell {
+            title: String::new(),
             id: String::new(),
             position: 0,
             kind: "md".into(),

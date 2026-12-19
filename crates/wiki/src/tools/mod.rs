@@ -344,6 +344,7 @@ fn cell_summary_json(cell: &crate::cells::Cell) -> Result<serde_json::Value, Too
     Ok(json!({
         "id": (!cell.id.is_empty()).then_some(&cell.id),
         "position": cell.position,
+        "title": cell.title,
         "kind": body.kind(),
         "preview": cell_preview(&body),
         "stored": cell.stored,
@@ -356,6 +357,7 @@ fn cell_json(cell: &crate::cells::Cell) -> Result<serde_json::Value, ToolError> 
     Ok(json!({
         "id": (!cell.id.is_empty()).then_some(&cell.id),
         "position": cell.position,
+        "title": cell.title,
         "kind": body.kind(),
         "body": body.as_json(),
         "stored": cell.stored,

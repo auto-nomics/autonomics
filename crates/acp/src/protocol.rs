@@ -65,6 +65,7 @@ pub enum ParsedSessionUpdate {
     /// kept for [`crate::dialect`] to classify with the harness known.
     AvailableCommandsUpdate(Vec<Value>),
     UsageUpdate(UsageInfo),
+    PromptSuggestionsUpdate(Option<String>),
     CompactionUpdate(CompactionUpdate),
     CompactionSummaryChunk(String),
     SessionInfoUpdate {
@@ -86,6 +87,44 @@ pub fn build_initialize_params() -> Value {
             "title": "Autonomics ARE",
             "version": env!("CARGO_PKG_VERSION"),
         }
+    })
+}
+
+pub fn build_interactive_initialize_params() -> Value {
+    let mut params = build_initialize_params();
+    params["clientCapabilities"] = json!({
+        "elicitation": { "form": {} },
+        "session": { "promptSuggestions": {} },
+    });
+    params
+}
+
+/// Select the first text-only draft from either the ACP update or its legacy metadata form.
+pub fn parse_prompt_suggestions(suggestions: &Value) -> Option<String> {
+    suggestions.as_array()?.iter().find_map(|suggestion| {
+        let text = if let Some(blocks) = suggestion.get("prompt").and_then(Value::as_array) {
+            blocks
+                .iter()
+                .map(|block| {
+                    if block["type"] == "text" {
+                        block["text"].as_str()
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Option<Vec<_>>>()?
+                .join("\n")
+        } else {
+            suggestion.get("text")?.as_str()?.to_owned()
+        };
+        let text = text.trim();
+        if text.is_empty()
+            || text.encode_utf16().count() > 1000
+            || (text.starts_with(['{', '[']) && serde_json::from_str::<Value>(text).is_ok())
+        {
+            return None;
+        }
+        Some(text.to_owned())
     })
 }
 
@@ -567,6 +606,9 @@ pub fn parse_session_update(update: &Value) -> ParsedSessionUpdate {
                 .to_string();
             ParsedSessionUpdate::CurrentModeUpdate(mode)
         }
+        "prompt_suggestions_update" => ParsedSessionUpdate::PromptSuggestionsUpdate(
+            parse_prompt_suggestions(&update["suggestions"]),
+        ),
         "available_commands_update" => {
             let commands = update
                 .get("availableCommands")
@@ -740,6 +782,7 @@ pub fn parse_permission_request(
         .unwrap_or_default();
 
     PendingPermission {
+        question: None,
         request_id,
         session_id,
         turn_id: None,
@@ -761,7 +804,7 @@ pub fn format_permission_result(decision: &PermissionDecision) -> Value {
                 "optionId": option_id
             }
         }),
-        PermissionDecision::Cancelled => json!({
+        PermissionDecision::Answered { .. } | PermissionDecision::Cancelled => json!({
             "outcome": {
                 "outcome": "cancelled"
             }
@@ -923,6 +966,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn prompt_suggestion_selects_text_and_empty_list_clears() {
+        assert_eq!(
+            parse_prompt_suggestions(&json!([
+                { "text": " {\"suggestion\":null} " },
+                { "prompt": [{ "type": "image", "data": "base64" }] },
+                { "prompt": [{ "type": "text", "text": " Run tests " }] },
+            ])),
+            Some("Run tests".into()),
+        );
+        assert_eq!(
+            parse_prompt_suggestions(&json!([{ "text": "Review changes" }])),
+            Some("Review changes".into())
+        );
+        assert_eq!(parse_prompt_suggestions(&json!([])), None);
+    }
+
+    #[test]
     fn parses_real_claude_and_antigravity_initialize_payloads() {
         let agy_payload = json!({
             "protocolVersion": 1,
@@ -1011,6 +1071,7 @@ mod tests {
         ];
         let edit_inside = PendingPermission {
             turn_id: None,
+            question: None,
             request_id: "r1".into(),
             session_id: "s1".into(),
             tool_call_id: None,
@@ -1057,6 +1118,7 @@ mod tests {
         }];
         let edit = |paths: &[&str]| PendingPermission {
             turn_id: None,
+            question: None,
             request_id: "r".into(),
             session_id: "s".into(),
             tool_call_id: None,
@@ -1173,6 +1235,7 @@ mod tests {
         let raw = raw.canonicalize().unwrap().display().to_string();
         let edit = |path: &str| PendingPermission {
             turn_id: None,
+            question: None,
             request_id: "r".into(),
             session_id: "s".into(),
             tool_call_id: None,

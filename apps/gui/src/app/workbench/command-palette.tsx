@@ -19,7 +19,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useTranslation } from "react-i18next";
 import { FileText, Loader2, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Command, CommandInput, CommandList } from "@/components/ui/command";
+import { Command, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import {
   Dialog,
   DialogContent,
@@ -30,7 +30,7 @@ import {
 import { gatewayRequest } from "@/gateway";
 import type { StoredAgent } from "@/types";
 import { getEntry, listEntries, searchEntries } from "@/features/wiki/wiki-api";
-import { createWikiEntry } from "@/features/wiki";
+import { createWikiEntry, openWikiCell, searchWikiCells, type WikiCellHit } from "@/features/wiki";
 import {
   ensureAcpLoaded,
   ensureAcpWorkspacesLoaded,
@@ -174,6 +174,9 @@ function CommandPaletteContent({
   const [wikiResults, setWikiResults] = useState<EntrySummary[] | null>(null);
   const [wikiLoading, setWikiLoading] = useState(false);
   const wikiRunIdRef = useRef(0);
+  const [cellPage, setCellPage] = useState<{ key: string; offset: number }>();
+  const [cellSearch, setCellSearch] = useState<{ key: string; results: WikiCellHit[]; more: boolean }>();
+  const [cellsLoading, setCellsLoading] = useState(false);
 
   // Agent async state: persisted identities matched server-side by `q`.
   const [agentResults, setAgentResults] = useState<StoredAgent[] | null>(null);
@@ -231,6 +234,53 @@ function CommandPaletteContent({
 
   const hasTextQuery = parsedQuery.text.length > 0;
   const hasTagFilter = effectiveTags.length > 0;
+  const cellSearchKey = !hasTagFilter && (scope === "wiki" || (scope === "all" && hasTextQuery))
+    ? `${scope}:${parsedQuery.text}` : "";
+  const cellOffset = cellPage?.key === cellSearchKey ? cellPage.offset : 0;
+  const cellResults = useMemo(
+    () => cellSearch?.key === cellSearchKey ? cellSearch.results : [],
+    [cellSearch, cellSearchKey],
+  );
+  const moreCells = cellSearch?.key === cellSearchKey && cellSearch.more;
+
+  useEffect(() => {
+    setCellPage((page) => page?.key === cellSearchKey ? page : undefined);
+  }, [cellSearchKey]);
+
+  useEffect(() => {
+    if (!cellSearchKey) {
+      setCellsLoading(false);
+      setCellSearch(undefined);
+      return;
+    }
+    let current = true;
+    const limit = scope === "wiki" ? 30 : 8;
+    setCellsLoading(true);
+    const timer = window.setTimeout(() => {
+      void searchWikiCells(parsedQuery.text, limit + 1, cellOffset)
+        .then((results) => {
+          if (!current || !Array.isArray(results)) return;
+          const page = results.slice(0, limit);
+          setCellSearch((previous) => ({
+            key: cellSearchKey,
+            results: [
+              ...(cellOffset > 0 && previous?.key === cellSearchKey ? previous.results : []),
+              ...page,
+            ],
+            more: results.length > limit,
+          }));
+        })
+        .catch(() => {
+          if (current && cellOffset === 0) setCellSearch(undefined);
+        })
+        .finally(() => { if (current) setCellsLoading(false); });
+    }, cellOffset ? 0 : WIKI_DEBOUNCE_MS);
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, [scope, parsedQuery.text, cellSearchKey, cellOffset]);
+
   const isQueryEmpty = !hasTextQuery && !hasTagFilter;
 
   // Load recent wiki entries once per open so the Knowledge Base section and
@@ -799,6 +849,8 @@ function CommandPaletteContent({
     if (createEntryTitle !== null) ids.push(CREATE_ENTRY_ID);
     for (const item of visibleWiki) ids.push(item.id);
     if (hiddenWikiCount > 0) ids.push("more:wiki");
+    for (const cell of cellResults) ids.push(`wiki-cell:${cell.id}`);
+    if (moreCells && !cellsLoading) ids.push("more:cells");
     for (const item of visibleLiterature) ids.push(item.id);
     if (hiddenLiteratureCount > 0) ids.push("more:literature");
     return ids;
@@ -814,6 +866,9 @@ function CommandPaletteContent({
     createEntryTitle,
     visibleWiki,
     hiddenWikiCount,
+    cellResults,
+    moreCells,
+    cellsLoading,
     visibleLiterature,
     hiddenLiteratureCount,
   ]);
@@ -922,9 +977,10 @@ function CommandPaletteContent({
     agentItems.length +
     acpItems.length +
     wikiItems.length +
+    cellResults.length +
     literatureItems.length +
     (createEntryTitle !== null ? 1 : 0);
-  const isSearching = wikiLoading || agentsLoading || literatureLoading;
+  const isSearching = wikiLoading || cellsLoading || agentsLoading || literatureLoading;
   const showWikiSkeleton =
     (((scope === "wiki" || (scope === "all" && hasTagFilter)) &&
       (wikiLoading || (!recentLoaded && isQueryEmpty)) &&
@@ -937,6 +993,7 @@ function CommandPaletteContent({
     visibleAgents.length > 0 ||
     visibleAcp.length > 0 ||
     visibleWiki.length > 0 ||
+    cellResults.length > 0 ||
     visibleLiterature.length > 0 ||
     createEntryTitle !== null;
 
@@ -1270,6 +1327,34 @@ function CommandPaletteContent({
                     ) : null}
                   </>
                 ) : null}
+
+                {cellResults.length > 0 && (
+                  <>
+                    <PaletteSectionHeader label={t("wiki:cellLibrary.results")} count={cellResults.length} />
+                    {cellResults.map((cell) => {
+                      const title = cell.title || cell.preview || t("wiki:cellLibrary.untitled");
+                      return (
+                        <CommandItem
+                          key={cell.id}
+                          value={`wiki-cell:${cell.id}`}
+                          shape="palette-row"
+                          onSelect={() => runAndClose(() => openWikiCell(cell.id, title))}
+                        >
+                          <FileText className="size-3.5 shrink-0 text-muted-foreground" />
+                          <span className="min-w-0 flex-1 truncate text-sm">{title}</span>
+                          <span className="shrink-0 text-xs text-muted-foreground">{cell.kind}</span>
+                        </CommandItem>
+                      );
+                    })}
+                    {moreCells && !cellsLoading && (
+                      <PaletteSeeMoreRow
+                        value="more:cells"
+                        label={t("wiki:cellLibrary.more")}
+                        onSelect={() => setCellPage({ key: cellSearchKey, offset: cellResults.length })}
+                      />
+                    )}
+                  </>
+                )}
 
                 {visibleLiterature.length > 0 ? (
                   <>

@@ -138,6 +138,7 @@ export type CanvasPatch = {
 
 /** One cell of an entry. `body` is the cell's structured body for its kind. */
 export type WikiCell = {
+  title?: string;
   id: string;
   position: number;
   kind: string;
@@ -152,6 +153,32 @@ export type WikiCells = { id: string; mtime: number; cells: WikiCell[]; edges?: 
 /** The cells and canvas edges of an entry. An entry without cells reports one Markdown cell. */
 export async function getCells(entryId: string): Promise<WikiCells> {
   return gatewayRequest("GET", `/wiki/entries/${entryId}/cells`);
+}
+
+export type WikiCellReference = { entry_id: string; title: string; stored: boolean; recycled: boolean };
+export type StandaloneWikiCell = WikiCell & { markdown: string; references: WikiCellReference[] };
+export type WikiCellHit = { id: string; title: string; kind: string; preview: string };
+
+export function searchWikiCells(query: string, limit = 20, offset = 0): Promise<WikiCellHit[]> {
+  return get(`/wiki/cells?q=${encodeURIComponent(query)}&limit=${limit}&offset=${offset}`);
+}
+
+export function getWikiCell(id: string): Promise<StandaloneWikiCell> {
+  return get(`/wiki/cells/${encodeURIComponent(id)}`);
+}
+
+export function renameWikiCell(id: string, title: string): Promise<StandaloneWikiCell> {
+  return gatewayRequest("PATCH", `/wiki/cells/${encodeURIComponent(id)}`, { title });
+}
+
+export function editWikiCellBody(
+  id: string, kind: string, expectedBody: unknown, body: unknown,
+): Promise<StandaloneWikiCell> {
+  return gatewayRequest("PUT", `/wiki/cells/${encodeURIComponent(id)}`, { kind, expected_body: expectedBody, body });
+}
+
+export async function referenceWikiCell(entry: string, cell: string): Promise<void> {
+  await gatewayRequest("PUT", `/wiki/entries/${encodeURIComponent(entry)}/cell-references/${encodeURIComponent(cell)}`);
 }
 
 export type PutCellInput = {

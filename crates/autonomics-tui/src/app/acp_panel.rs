@@ -369,6 +369,10 @@ impl App {
                 session_id,
                 request_id,
                 ..
+            }
+            | acp::AcpGatewayEvent::QuestionResolved {
+                session_id,
+                request_id,
             } => {
                 if let Some(detail) = &mut panel.active_detail {
                     if detail.summary.id == session_id {

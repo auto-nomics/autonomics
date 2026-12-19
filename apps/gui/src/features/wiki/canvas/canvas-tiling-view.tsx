@@ -12,6 +12,7 @@ import {
   Check,
   Columns2,
   Expand,
+  ExternalLink,
   FlipHorizontal2,
   GripVertical,
   LayoutGrid,
@@ -24,6 +25,9 @@ import {
   Workflow,
   X,
 } from "lucide-react";
+import i18n from "@/i18n";
+import { openWikiCell } from "../wiki-state";
+import { isTransientId } from "./canvas-cell-id";
 import { INSERTABLE, cellKind } from "../cell-kinds";
 import { cellSummary, KindIcon } from "../cell-renderers";
 import type { WikiCell } from "../wiki-api";
@@ -466,6 +470,17 @@ export function CanvasTilingView({
             <span className="min-w-0 truncate text-xs font-medium text-foreground">{summary}</span>
           </div>
           <div className="wiki-tiling-pane-actions">
+            {!isTransientId(cell.id) && (
+              <button
+                type="button"
+                className="wiki-tiling-pane-btn"
+                title={i18n.t("wiki:cellLibrary.open")}
+                aria-label={i18n.t("wiki:cellLibrary.open")}
+                onClick={() => openWikiCell(cell.id, summary)}
+              >
+                <ExternalLink className="size-3.5" />
+              </button>
+            )}
             {editActions && (
               <div className="mr-1 inline-flex items-center gap-1" data-canvas-edit-actions="">
                 <button

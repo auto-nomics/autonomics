@@ -217,6 +217,7 @@ async fn a_whole_body_edit_keeps_plan_cells_and_metadata_edits_keep_everything()
 #[test]
 fn stored_cells_stay_out_of_the_body_and_survive_whole_body_edits() {
     let cells = vec![wiki::cells::Cell {
+        title: String::new(),
         id: "m".into(),
         position: 0,
         kind: "md".into(),
@@ -830,5 +831,152 @@ async fn acp_cell_hydrates_on_save_and_syncs_transcript_without_bumping_mtime() 
     assert_eq!(
         wiki.list_versions(entry_id).await.unwrap().len(),
         versions_before
+    );
+}
+
+#[tokio::test]
+async fn shared_cells_keep_identity_and_refresh_every_entry_projection() {
+    let storage = TursoWikiStorage::open_in_memory().await.unwrap();
+    let first = uuid::Uuid::new_v4();
+    let second = uuid::Uuid::new_v4();
+    let first_entry = entry(first, "Original", "");
+    storage.create_entry(first_entry.clone()).await.unwrap();
+    storage
+        .create_entry(entry(second, "Reference", "Existing body"))
+        .await
+        .unwrap();
+    let mut input = cell("md", "Original cell body");
+    input.layout.x = Some(42.0);
+    storage
+        .set_cells(first_entry, &[input.clone()])
+        .await
+        .unwrap();
+    let id = storage.list_cells(first).await.unwrap()[0].id.clone();
+
+    storage.rename_cell(&id, "Shared title").await.unwrap();
+    assert_eq!(
+        storage.search_cells("shared title", 10, 0).await.unwrap()[0].id,
+        id
+    );
+    storage.reference_cell(second, &id).await.unwrap();
+    storage.reference_cell(second, &id).await.unwrap();
+    let second_cells = storage.list_cells(second).await.unwrap();
+    assert_eq!(second_cells.len(), 2);
+    assert_eq!(second_cells[1].id, id);
+    assert_eq!(second_cells[1].title, "Shared title");
+    assert_eq!(second_cells[1].layout.x, None);
+    let second_before = storage.get_entry(second).await.unwrap();
+    assert_eq!(second_before.content, "Existing body\n\nOriginal cell body");
+
+    input.id = Some(id.clone());
+    input.content = "Updated shared body".into();
+    storage
+        .set_cells(storage.get_entry(first).await.unwrap(), &[input])
+        .await
+        .unwrap();
+    let second_after = storage.get_entry(second).await.unwrap();
+    assert_eq!(second_after.content, "Existing body\n\nUpdated shared body");
+    assert!(second_after.mtime > second_before.mtime);
+
+    let references = storage.cell_references(&id).await.unwrap();
+    assert_eq!(
+        references
+            .iter()
+            .map(|reference| reference.title.as_str())
+            .collect::<Vec<_>>(),
+        ["Original", "Reference"]
+    );
+    storage.delete_entry(second).await.unwrap();
+    assert!(storage.cell_references(&id).await.unwrap()[1].recycled);
+
+    let edit = || wiki::cells::CellBodyEdit {
+        kind: "md".into(),
+        expected_body: serde_json::json!("Updated shared body"),
+        body: serde_json::json!("Body edited in its own tab"),
+    };
+    let saved = storage.edit_cell_body(&id, edit()).await.unwrap();
+    assert_eq!(saved.content, "Body edited in its own tab");
+    assert_eq!(
+        storage.get_entry(first).await.unwrap().content,
+        saved.content
+    );
+    assert_eq!(
+        storage.list_cells(first).await.unwrap()[0].layout.x,
+        Some(42.0)
+    );
+    assert!(matches!(
+        storage.edit_cell_body(&id, edit()).await,
+        Err(wiki::storage::error::Error::Stale),
+    ));
+    storage.restore_entry(second).await.unwrap();
+    assert_eq!(
+        storage.get_entry(second).await.unwrap().content,
+        "Existing body\n\nBody edited in its own tab"
+    );
+
+    storage
+        .set_cells(storage.get_entry(first).await.unwrap(), &[])
+        .await
+        .unwrap();
+    assert_eq!(storage.list_cells(second).await.unwrap()[1].id, id);
+    storage
+        .set_cells(storage.get_entry(second).await.unwrap(), &[])
+        .await
+        .unwrap();
+    assert_eq!(storage.get_cell(&id).await.unwrap().title, "Shared title");
+}
+
+#[tokio::test]
+async fn legacy_cell_rows_migrate_with_ids_and_placement_intact() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("legacy-wiki.db");
+    let id = uuid::Uuid::new_v4();
+    {
+        let db = turso::Builder::new_local(path.to_str().unwrap())
+            .experimental_multiprocess_wal(true)
+            .build()
+            .await
+            .unwrap();
+        let conn = db.connect().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE wiki_cells (
+                id TEXT PRIMARY KEY, entry_id TEXT NOT NULL, position INTEGER NOT NULL,
+                kind TEXT NOT NULL, content TEXT NOT NULL, stored INTEGER NOT NULL,
+                x REAL, y REAL
+            );",
+        )
+        .await
+        .unwrap();
+        conn.execute(
+            "INSERT INTO wiki_cells VALUES ('legacy-cell', ?1, 3, 'md', 'Legacy body', 1, 24.0, 36.0)",
+            turso::params![id.to_string()],
+        )
+        .await
+        .unwrap();
+    }
+
+    let storage = reopen(&path).await;
+    let cells = storage.list_cells(id).await.unwrap();
+    assert_eq!(cells.len(), 1);
+    assert_eq!(cells[0].id, "legacy-cell");
+    assert_eq!(cells[0].position, 3);
+    assert!(cells[0].stored);
+    assert_eq!(cells[0].layout.x, Some(24.0));
+    assert_eq!(cells[0].layout.y, Some(36.0));
+    assert_eq!(
+        storage.get_cell("legacy-cell").await.unwrap().content,
+        "Legacy body"
+    );
+
+    storage
+        .rename_cell("legacy-cell", "Retained title")
+        .await
+        .unwrap();
+    drop(storage);
+    let storage = reopen(&path).await;
+    assert_eq!(storage.list_cells(id).await.unwrap().len(), 1);
+    assert_eq!(
+        storage.get_cell("legacy-cell").await.unwrap().title,
+        "Retained title"
     );
 }

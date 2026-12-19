@@ -70,6 +70,7 @@ const sessionDetail = {
 };
 
 let pushFrame = null;
+let answer = null;
 const buffered = [];
 const sendFrame = (frame) => {
   if (pushFrame) pushFrame(frame);
@@ -110,6 +111,17 @@ const mock = http.createServer((req, res) => {
   if (path === '/api/v1/acp/sessions') return json([sessionSummary]);
   if (path === '/api/v1/acp/sessions/sess-stream') return json(sessionDetail);
   if (path === '/api/v1/acp/sessions/sess-stream/mcp') return json({ servers: [], running: true, restart_recommended: false });
+  if (path === '/api/v1/acp/sessions/sess-stream/permissions/ask-1' && req.method === 'POST') {
+    let body = '';
+    req.on('data', (chunk) => { body += chunk; });
+    req.on('end', () => {
+      answer = JSON.parse(body);
+      sendFrame({ id: 16, event: 'acp', data: { kind: 'question_resolved', session_id: 'sess-stream', request_id: 'ask-1' } });
+      res.writeHead(204);
+      res.end();
+    });
+    return;
+  }
   if (path === '/api/v1/events') {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
     pushFrame = (frame) => res.write(`id: ${frame.id}\nevent: ${frame.event}\ndata: ${JSON.stringify(frame.data)}\n\n`);
@@ -284,6 +296,47 @@ try {
     0,
     'session_updated(idle) must clear streaming and remove the cancel button',
   );
+
+  // The harness suggestion fills the editor via Tab, without submitting a prompt.
+  sendFrame({
+    id: 13, event: 'acp',
+    data: { kind: 'prompt_suggestion_updated', session_id: 'sess-stream', suggestion: 'Summarize the checks' },
+  });
+  assert.equal(await composer.textContent(), 'Follow-up while idle');
+  await composer.fill('');
+  await sessionView.getByRole('button', { name: 'Use suggestion' }).waitFor();
+  await composer.press('Tab');
+  assert.equal(await composer.textContent(), 'Summarize the checks');
+
+  // The next active turn can ask a typed question beside the draft.
+  sendFrame({
+    id: 14, event: 'acp',
+    data: { kind: 'session_updated', session: { ...sessionSummary, status: 'waiting_permission' } },
+  });
+  sendFrame({
+    id: 15, event: 'acp',
+    data: {
+      kind: 'permission_requested', session_id: 'sess-stream',
+      permission: {
+        request_id: 'ask-1', session_id: 'sess-stream', turn_id: 't3', title: 'Which checks should I run?',
+        locations: [], options: [], kind: 'question', created_at: 1700000003,
+        question: { fields: [
+          { key: 'checks', label: 'Checks', kind: 'array', choices: [{ value: 'unit', label: 'Unit tests' }], required: true, min_items: 1 },
+          { key: 'notes', label: 'Notes', kind: 'string', choices: [], required: false },
+        ] },
+      },
+    },
+  });
+  const question = sessionView.getByRole('region', { name: 'Agent question' });
+  const reply = question.getByRole('button', { name: 'Reply' });
+  await reply.waitFor();
+  assert.equal(await reply.isDisabled(), true);
+  await question.getByRole('checkbox', { name: 'Unit tests' }).check();
+  await question.getByRole('textbox', { name: 'Notes' }).fill('Keep the draft');
+  await reply.click();
+  await question.waitFor({ state: 'detached' });
+  assert.deepEqual(answer, { outcome: 'answered', content: { checks: ['unit'], notes: 'Keep the draft' } });
+  assert.equal(await sessionView.locator('[data-composer-input]').textContent(), 'Summarize the checks');
 
   assert.equal(errors.length, 0, `unexpected page errors: ${errors.join('; ')}`);
   console.log('PASS: acp-streaming.mjs');

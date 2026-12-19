@@ -41,3 +41,6 @@ export {
   refreshWikiLinksEffect,
   wikiLinkPreviewExtension,
 } from "./markdown-editor/wikilink-preview";
+export { WikiCellTab } from "./wiki-cell-tab";
+export { searchWikiCells, type WikiCellHit } from "./wiki-api";
+export { openWikiCell, registerWikiCellOpener } from "./wiki-state";

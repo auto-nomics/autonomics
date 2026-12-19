@@ -278,6 +278,7 @@ impl ToolFunction for WikiCreateTool {
                 .iter()
                 .enumerate()
                 .map(|(position, c)| Cell {
+                    title: String::new(),
                     id: c.id.clone().unwrap_or_default(),
                     position: position as i64,
                     kind: c.kind.clone(),
