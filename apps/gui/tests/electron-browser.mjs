@@ -74,7 +74,7 @@ const fixture = await serve((request, response) => {
 let app;
 try {
   app = await _electron.launch({
-    args: ["electron/main.cjs"],
+    args: [`--user-data-dir=${join(stateDir, "profile")}`, "electron/main.cjs"],
     chromiumSandbox: true,
     env: {
       ...process.env,
@@ -107,13 +107,23 @@ try {
     assert.ok(manifest[source]?.isDynamicEntry, `${source} has an on-demand entry`);
     assert.ok(!initialResources.includes(`/${manifest[source].file}`), `${source} stays out of startup`);
   }
-  await shell.keyboard.press(process.platform === "darwin" ? "Meta+Shift+p" : "Control+Shift+p");
-  await shell.getByPlaceholder("Run a command…").fill("Open Browser");
-  await shell.getByText("Open Browser", { exact: true }).click();
-  const address = shell.getByRole("textbox", { name: "Address" });
-  await address.fill(fixture.origin);
-  await address.press("Enter");
+  await shell.evaluate(origin => {
+    for (const [label, path, target] of [
+      ["Open fixture in new tab", "/second", "_blank"],
+      ["Open fixture in same tab", "/", "_self"],
+    ]) {
+      const link = document.createElement("a");
+      link.textContent = label;
+      link.href = origin + path;
+      link.target = target;
+      document.body.prepend(link);
+    }
+  }, fixture.origin);
+  await shell.getByRole("link", { name: "Open fixture in new tab" }).click();
+  await shell.getByLabel("Second fixture").waitFor();
+  await shell.getByRole("link", { name: "Open fixture in same tab" }).click();
   await shell.getByLabel("First fixture").waitFor();
+  assert.equal(new URL(shell.url()).origin, gateway.origin);
   await app.evaluate(async ({ BrowserWindow }) => {
     const contents = BrowserWindow.getAllWindows()[0].contentView.children.at(-1).webContents;
     await contents.executeJavaScript(`(() => {

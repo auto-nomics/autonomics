@@ -160,6 +160,14 @@ const sharedCell = {
   body: "Independent cell preview.",
   markdown: "Independent cell preview.",
 };
+const structuredCells = [
+  { id: "cell-plan", title: "Standalone plan editor", kind: "plan", position: 0, markdown: "",
+    body: { steps: [{ title: "First step", targets: [] }], notes: "" } },
+  { id: "cell-quiz", title: "Standalone quiz editor", kind: "quiz", position: 0, markdown: "",
+    body: { _id: "quiz-1", type: "A1", question: "Original question", options: [{ oid: "A", text: "An option" }], answer: "A" } },
+  { id: "cell-image", title: "Standalone image editor", kind: "image", position: 0, markdown: "",
+    body: { entry_id: "", attachment_id: "", filename: "" } },
+];
 const cellReferences = [];
 
 const bibSearchRequests = [];
@@ -227,7 +235,8 @@ try {
     if (path === "/wiki/cells") {
       const term = (url.searchParams.get("q") ?? "").toLowerCase();
       const matches = sharedCell.title.toLowerCase().includes(term) || sharedCell.body.toLowerCase().includes(term);
-      return route.fulfill({ json: matches ? [{ ...sharedCell, preview: sharedCell.body }] : [] });
+      const structured = structuredCells.filter((cell) => cell.title.toLowerCase().includes(term));
+      return route.fulfill({ json: [...(matches ? [{ ...sharedCell, preview: sharedCell.body }] : []), ...structured] });
     }
     if (path === `/wiki/cells/${sharedCell.id}`) {
       if (route.request().method() === "PATCH") sharedCell.title = route.request().postDataJSON().title;
@@ -242,6 +251,17 @@ try {
         .map((entry) => ({ entry_id: entry.id, title: entry.title, stored: false, recycled: false }));
       return route.fulfill({ json: { ...sharedCell, references } });
     }
+    const structuredCell = structuredCells.find((cell) => path === `/wiki/cells/${cell.id}`);
+    if (structuredCell) {
+      if (route.request().method() === "PUT") {
+        const edit = route.request().postDataJSON();
+        assert.equal(edit.kind, structuredCell.kind);
+        assert.deepEqual(edit.expected_body, structuredCell.body);
+        structuredCell.body = edit.body;
+      }
+      return route.fulfill({ json: { ...structuredCell, references: [] } });
+    }
+    if (path === "/wiki/artifacts") return route.fulfill({ json: { artifacts: [] } });
     if (path.endsWith(`/cell-references/${sharedCell.id}`)) {
       cellReferences.push(path.split("/")[3]);
       assert.equal(route.request().method(), "PUT");
@@ -297,6 +317,9 @@ try {
     }
     if (path.startsWith("/wiki/entries/") && path.endsWith("/mentions")) {
       return route.fulfill({ json: { unlinked_mentions: [] } });
+    }
+    if (path === "/wiki/entries/wiki-1/attachments" && route.request().method() === "POST") {
+      return route.fulfill({ json: { attachment_id: "image-1", filename: "figure.png" } });
     }
     if (path.startsWith("/wiki/entries/") && path.endsWith("/attachments")) {
       return route.fulfill({ json: { attachments: [] } });
@@ -721,6 +744,43 @@ try {
   await page.getByText("Edited standalone cell.", { exact: true }).waitFor();
   await references.getByRole("button", { name: WIKI_ENTRIES[0].title, exact: true }).click();
   await page.getByRole("tab", { name: new RegExp(WIKI_ENTRIES[0].title) }).waitFor();
+
+  for (const [cell, field, value] of [
+    [structuredCells[0], "步骤 1", "Updated first step"],
+    [structuredCells[1], "题干", "Updated question"],
+  ]) {
+    await page.keyboard.press("Control+k");
+    await dialog.waitFor();
+    await input.fill(cell.title);
+    await dialog.getByRole("option", { name: new RegExp(cell.title) }).click();
+    await dialog.waitFor({ state: "detached" });
+    await page.getByRole("button", { name: "编辑正文", exact: true }).click();
+    await page.getByRole("textbox", { name: field, exact: true }).fill(value);
+    assert.equal(await page.getByRole("textbox", { name: "题目 JSON" }).count(), 0);
+    await page.getByRole("button", { name: "保存 cell", exact: true }).click();
+    await page.getByText(value, { exact: true }).waitFor();
+  }
+  assert.equal(structuredCells[0].body.steps[0].title, "Updated first step");
+  assert.equal(structuredCells[1].body.question, "Updated question");
+
+  const imageCell = structuredCells[2];
+  await page.keyboard.press("Control+k");
+  await dialog.waitFor();
+  await input.fill(imageCell.title);
+  await dialog.getByRole("option", { name: new RegExp(imageCell.title) }).click();
+  await dialog.waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "编辑正文", exact: true }).click();
+  await page.getByRole("textbox", { name: "用于保存附件的词条完整标题" }).fill(WIKI_ENTRIES[0].title);
+  await page.getByRole("button", { name: "继续编辑", exact: true }).click();
+  await page.getByLabel("上传图片").setInputFiles({
+    name: "figure.png",
+    mimeType: "image/png",
+    buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jX1sAAAAASUVORK5CYII=", "base64"),
+  });
+  await page.getByRole("textbox", { name: "图片名称" }).waitFor();
+  await page.getByRole("button", { name: "保存 cell", exact: true }).click();
+  await page.getByRole("button", { name: "编辑正文", exact: true }).waitFor();
+  assert.deepEqual(imageCell.body, { entry_id: "wiki-1", attachment_id: "image-1", filename: "figure.png" });
 
   console.log("PASS: standalone wiki cell search, editing and references verified");
 

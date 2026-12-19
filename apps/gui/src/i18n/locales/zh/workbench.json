@@ -149,6 +149,7 @@
     "closeWikiEntry": "关闭知识词条"
   },
   "views": {
+    "browser": "内置浏览器",
     "bibliography": "文献与证据",
     "wiki": "知识库",
     "agents": "Agent",

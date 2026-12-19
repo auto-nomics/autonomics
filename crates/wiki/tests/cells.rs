@@ -832,6 +832,33 @@ async fn acp_cell_hydrates_on_save_and_syncs_transcript_without_bumping_mtime() 
         wiki.list_versions(entry_id).await.unwrap().len(),
         versions_before
     );
+
+    let saved_cell = wiki.list_cells(entry_id).await.unwrap().remove(1);
+    let current_body = wiki::cells::CellBody::parse(&saved_cell.kind, &saved_cell.content)
+        .unwrap()
+        .as_json();
+    {
+        let mut body = source.0.lock().unwrap();
+        body.session_id = "acp-s2".into();
+        body.transcript = "独立编辑后的新会话记录".into();
+    }
+    wiki.edit_cell_body(
+        saved_cell.id,
+        wiki::cells::CellBodyEdit {
+            kind: "acp".into(),
+            expected_body: current_body,
+            body: serde_json::json!({ "session_id": "acp-s2" }),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(
+        wiki.get_entry(entry_id)
+            .await
+            .unwrap()
+            .content
+            .contains("独立编辑后的新会话记录")
+    );
 }
 
 #[tokio::test]
@@ -889,28 +916,29 @@ async fn shared_cells_keep_identity_and_refresh_every_entry_projection() {
     storage.delete_entry(second).await.unwrap();
     assert!(storage.cell_references(&id).await.unwrap()[1].recycled);
 
+    let storage = std::sync::Arc::new(storage);
+    let wiki = wiki::service::start(storage.clone());
     let edit = || wiki::cells::CellBodyEdit {
         kind: "md".into(),
         expected_body: serde_json::json!("Updated shared body"),
         body: serde_json::json!("Body edited in its own tab"),
     };
-    let saved = storage.edit_cell_body(&id, edit()).await.unwrap();
+    let saved = wiki.edit_cell_body(id.clone(), edit()).await.unwrap();
     assert_eq!(saved.content, "Body edited in its own tab");
+    assert_eq!(wiki.get_entry(first).await.unwrap().content, saved.content);
     assert_eq!(
-        storage.get_entry(first).await.unwrap().content,
-        saved.content
-    );
-    assert_eq!(
-        storage.list_cells(first).await.unwrap()[0].layout.x,
+        wiki.list_cells(first).await.unwrap()[0].layout.x,
         Some(42.0)
     );
     assert!(matches!(
-        storage.edit_cell_body(&id, edit()).await,
-        Err(wiki::storage::error::Error::Stale),
+        wiki.edit_cell_body(id.clone(), edit()).await,
+        Err(wiki::error::Error::Storage(
+            wiki::storage::error::Error::Stale
+        )),
     ));
-    storage.restore_entry(second).await.unwrap();
+    wiki.restore_entry(second).await.unwrap();
     assert_eq!(
-        storage.get_entry(second).await.unwrap().content,
+        wiki.get_entry(second).await.unwrap().content,
         "Existing body\n\nBody edited in its own tab"
     );
 
@@ -923,7 +951,7 @@ async fn shared_cells_keep_identity_and_refresh_every_entry_projection() {
         .set_cells(storage.get_entry(second).await.unwrap(), &[])
         .await
         .unwrap();
-    assert_eq!(storage.get_cell(&id).await.unwrap().title, "Shared title");
+    assert_eq!(wiki.get_cell(id).await.unwrap().title, "Shared title");
 }
 
 #[tokio::test]

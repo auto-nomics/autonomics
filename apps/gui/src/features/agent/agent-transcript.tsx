@@ -13,7 +13,6 @@ import {
   GitBranch,
   LoaderCircle,
   Terminal,
-  Wrench,
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -49,7 +48,7 @@ import { ToolPayloadPreview, ToolPayloadView, parseMaybeJson } from "./agent-jso
 import { CompactionRow } from "./compaction-row";
 import { buildRailItems, useRailItems, MESSAGE_ATTR, type RailItems } from "./rail/rail-items";
 import { TranscriptRail } from "./rail/message-rail";
-import { WorkContainer, isAgentWorkingStatus, parseToolCall, parseToolResult } from "./work-container";
+import { WorkContainer, getToolCallIcon, isAgentWorkingStatus, parseToolCall, parseToolResult } from "./work-container";
 
 /** Sliding-window transcript rendering: only the tail of the message list
  *  stays mounted; earlier messages load on demand (button or scroll-to-top). */
@@ -349,11 +348,12 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, dis
     if (message.kind === "tool_call") {
       const { name, input, inputJson } = parseToolCall(message.text);
       const title = message.label ?? name;
+      const Icon = getToolCallIcon(name);
       if (!input) {
         return (
           <TraceLine status={isStreaming ? "running" : undefined}>
             <TraceIcon>
-              <Wrench className="size-3.5" />
+              <Icon className="size-3.5" />
             </TraceIcon>
             <TraceTitle>{title}</TraceTitle>
           </TraceLine>
@@ -365,7 +365,7 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, dis
           <TraceCollapsibleTrigger>
             <TraceLine status={isStreaming ? "running" : undefined}>
               <TraceIcon>
-                <Wrench className="size-3.5" />
+                <Icon className="size-3.5" />
               </TraceIcon>
               <TraceTitle>{title}</TraceTitle>
               <TraceDescription className="min-w-0 shrink max-w-[min(32rem,55vw)] truncate text-xs">
@@ -380,6 +380,7 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, dis
       );
     }
     if (message.kind === "tool_result") {
+      if (display.hide_tool_results) return null;
       const { ok, content } = parseToolResult(message.text);
       const resultJson = parseMaybeJson(content);
       if (!content) {

@@ -78,6 +78,7 @@ fn pending_question(
         raw_input: None,
         options: Vec::new(),
         question: Some(AgentQuestion { fields }),
+        question_source: None,
         created_at,
     }
 }

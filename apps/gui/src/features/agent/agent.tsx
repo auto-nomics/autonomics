@@ -34,6 +34,7 @@ export type DisplaySettings = {
   collapse_thinking: boolean;
   collapse_tool_calls: boolean;
   collapse_tool_results: boolean;
+  hide_tool_results?: boolean;
 };
 
 export function preview(text: string) {

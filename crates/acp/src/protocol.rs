@@ -94,6 +94,8 @@ pub fn build_interactive_initialize_params() -> Value {
     let mut params = build_initialize_params();
     params["clientCapabilities"] = json!({
         "elicitation": { "form": {} },
+        "subagents": {},
+        "_meta": { "opencode/child-session-updates": true },
         "session": { "promptSuggestions": {} },
     });
     params
@@ -126,6 +128,15 @@ pub fn parse_prompt_suggestions(suggestions: &Value) -> Option<String> {
         }
         Some(text.to_owned())
     })
+}
+
+pub(crate) fn session_prompt_suggestion(update: &Value) -> Option<Option<String>> {
+    let suggestions = match update["sessionUpdate"].as_str()? {
+        "prompt_suggestions_update" => &update["suggestions"],
+        "session_info_update" => update.pointer("/_meta/promptSuggestions/suggestions")?,
+        _ => return None,
+    };
+    Some(parse_prompt_suggestions(suggestions))
 }
 
 pub fn build_http_mcp_server(url: &str, bearer_token: &str) -> Value {
@@ -783,6 +794,7 @@ pub fn parse_permission_request(
 
     PendingPermission {
         question: None,
+        question_source: None,
         request_id,
         session_id,
         turn_id: None,
@@ -1072,6 +1084,7 @@ mod tests {
         let edit_inside = PendingPermission {
             turn_id: None,
             question: None,
+            question_source: None,
             request_id: "r1".into(),
             session_id: "s1".into(),
             tool_call_id: None,
@@ -1119,6 +1132,7 @@ mod tests {
         let edit = |paths: &[&str]| PendingPermission {
             turn_id: None,
             question: None,
+            question_source: None,
             request_id: "r".into(),
             session_id: "s".into(),
             tool_call_id: None,
@@ -1236,6 +1250,7 @@ mod tests {
         let edit = |path: &str| PendingPermission {
             turn_id: None,
             question: None,
+            question_source: None,
             request_id: "r".into(),
             session_id: "s".into(),
             tool_call_id: None,

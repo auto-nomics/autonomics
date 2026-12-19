@@ -166,6 +166,9 @@ app.whenReady().then(async () => {
     height: 850,
     webPreferences: { session: shellSession, preload: path.join(__dirname, "preload.cjs"), sandbox: true, contextIsolation: true },
   });
+  if (process.platform === "linux" || process.platform === "win32") {
+    window.removeMenu();
+  }
   const view = new WebContentsView({
     webPreferences: { session: guest, sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
@@ -177,6 +180,12 @@ app.whenReady().then(async () => {
   const fromWorkbench = (event) => event.sender === shellContents && event.senderFrame === shellContents.mainFrame
     && URL.parse(event.senderFrame.url)?.origin === workbench.origin;
 
+  async function openWorkbenchLink(address) {
+    if (!allowedPage(address) || URL.parse(shellContents.getURL())?.origin !== workbench.origin) return;
+    shellContents.send("browser:open");
+    await page.loadURL(address);
+  }
+
   shellContents.setWindowOpenHandler(({ url }) => {
     const target = URL.parse(url);
     if (target?.origin === "https://auth.openai.com"
@@ -185,12 +194,18 @@ app.whenReady().then(async () => {
       void shell.openExternal(target.href).catch(() => {
         console.error("Could not open the system browser for ChatGPT sign-in.");
       });
+    } else {
+      void openWorkbenchLink(url).catch(console.error);
     }
     return { action: "deny" };
   });
   for (const name of ["will-frame-navigate", "will-redirect"]) {
     shellContents.on(name, (event) => {
-      if (URL.parse(event.url)?.origin !== workbench.origin) event.preventDefault();
+      if (URL.parse(event.url)?.origin === workbench.origin) return;
+      event.preventDefault();
+      if (name === "will-frame-navigate" && event.isMainFrame) {
+        void openWorkbenchLink(event.url).catch(console.error);
+      }
     });
   }
   shellContents.on("did-start-navigation", (event) => {
@@ -305,7 +320,12 @@ app.whenReady().then(async () => {
     if (!url || !["http:", "https:", "mailto:"].includes(url.protocol)) {
       throw new Error("Unsupported external link");
     }
-    await shell.openExternal(url.href);
+    if (url.protocol === "mailto:") {
+      await shell.openExternal(url.href);
+    } else {
+      if (!allowedPage(url.href)) throw new Error("Unsupported browser address");
+      await openWorkbenchLink(url.href);
+    }
   });
 
   ipcMain.handle("desktop:save-file", async (event, filename, bytes) => {

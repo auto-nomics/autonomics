@@ -236,6 +236,8 @@
     "collapseThinkingHint": "Start model reasoning blocks collapsed in conversation transcripts.",
     "collapseToolCalls": "Collapse tool calls",
     "collapseToolCallsHint": "Start tool call parameters collapsed in conversation transcripts.",
+    "showToolResults": "Show tool call results",
+    "showToolResultsHint": "Show tool output rows in conversation transcripts.",
     "collapseToolResults": "Collapse tool results",
     "collapseToolResultsHint": "Start tool output payloads collapsed in conversation transcripts.",
     "embeddingModel": "Embedding Model",

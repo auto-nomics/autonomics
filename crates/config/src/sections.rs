@@ -353,6 +353,7 @@ pub struct RuntimeDisplayConfig {
     pub collapse_thinking: bool,
     pub collapse_tool_calls: bool,
     pub collapse_tool_results: bool,
+    pub hide_tool_results: bool,
     pub chat_only: bool,
 }
 
@@ -364,6 +365,7 @@ impl Section for RuntimeDisplayConfig {
             field("collapse_thinking", None, Kind::Bool),
             field("collapse_tool_calls", None, Kind::Bool),
             field("collapse_tool_results", None, Kind::Bool),
+            field("hide_tool_results", None, Kind::Bool),
             field("chat_only", None, Kind::Bool),
         ],
     };

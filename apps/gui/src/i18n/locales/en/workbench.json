@@ -149,6 +149,7 @@
     "closeWikiEntry": "Close wiki entry"
   },
   "views": {
+    "browser": "Browser",
     "bibliography": "Bibliography",
     "wiki": "Knowledge base",
     "agents": "Agent",

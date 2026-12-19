@@ -1,7 +1,5 @@
 import { LEGACY_ID_PREFIX, isTransientId } from "./canvas-cell-id";
 import {
-  lazy,
-  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -11,25 +9,9 @@ import {
 } from "react";
 import { toast } from "sonner";
 import { setCellDraft } from "../cell-draft";
-import {
-  acpOf,
-  agentOf,
-  attachmentOf,
-  cellKind,
-  quizOf,
-  type Quiz,
-} from "../cell-kinds";
-import {
-  ImageCellEditor,
-  ImageCellView,
-  KindIcon,
-  MarkdownBlock,
-  PlanCellContent,
-} from "../cell-renderers";
-import { AgentCell } from "../agent-cell";
-import { AcpCell } from "../acp-cell";
-import { QuizCellEditor, QuizView } from "../quiz-cell";
-import { DemoAttachment, DemoCellEditor } from "../demo-attachment";
+import { cellKind, type Quiz } from "../cell-kinds";
+import { KindIcon, MarkdownBlock } from "../cell-renderers";
+import { StructuredWikiCell } from "../structured-wiki-cell";
 import { WikiMarkdownEditor } from "../markdown-editor";
 import {
   getCells,
@@ -97,9 +79,6 @@ import {
   type SnapGuide,
   type ViewportState,
 } from "./types";
-
-const ExcalidrawCellEditor = lazy(() => import("../excalidraw-cell").then(module => ({ default: module.ExcalidrawCellEditor })));
-const ExcalidrawCellView = lazy(() => import("../excalidraw-cell").then(module => ({ default: module.ExcalidrawCellView })));
 
 const VIEWPORT_STORAGE_PREFIX = "autonomics:wiki-canvas-vp:";
 const TILING_STORAGE_PREFIX = "autonomics:wiki-canvas-tiling:";
@@ -2600,164 +2579,22 @@ export function WikiCanvas({
 
   // Render body inside a CanvasNodeShell (or fullscreen overlay)
   const renderCellBody = (cell: WikiCell, editingHere: boolean, isFullscreen = false) => {
-    const owned = attachmentOf(cell);
-    const quiz = quizOf(cell);
-    const agent = agentOf(cell);
-    const acp = acpOf(cell);
-    const demoTitle = owned?.filename.replace(/\.tsx$/i, "") || "交互演示";
-
     if (cell.kind === "group") return null;
-
-    if (cell.kind === "plan") {
+    if (cell.kind !== "md" && cell.kind !== "note") {
       return (
-        <PlanCellContent
+        <StructuredWikiCell
           cell={cell}
-          editing={editingHere}
+          editingHere={editingHere}
           saving={saving}
-          onCancelEdit={closeEdit}
-          save={(body) => updateCellBody(cell.id, body)}
+          attachmentEntryId={entry.id}
+          isFullscreen={isFullscreen}
+          onSave={(body) => updateCellBody(cell.id, body)}
+          onSaveQuizzes={(quizzes) => saveQuizzes(cell.id, quizzes)}
+          onCancel={closeEdit}
+          onStartEdit={() => startEditCell(cell.id)}
           onOpenEntry={onOpenEntry}
           onMissingLink={onMissingLink}
         />
-      );
-    }
-    if (cell.kind === "agent") {
-      return (
-        <AgentCell
-          body={agent}
-          editing={editingHere}
-          saving={saving}
-          fullscreen={isFullscreen}
-          onStartEdit={() => startEditCell(cell.id)}
-          onCancelEdit={closeEdit}
-          onBind={(next) => updateCellBody(cell.id, next)}
-        />
-      );
-    }
-    if (cell.kind === "acp") {
-      return (
-        <AcpCell
-          body={acp}
-          editing={editingHere}
-          saving={saving}
-          fullscreen={isFullscreen}
-          onStartEdit={() => startEditCell(cell.id)}
-          onCancelEdit={closeEdit}
-          onBind={(next) => updateCellBody(cell.id, next)}
-        />
-      );
-    }
-    if (cell.kind === "quiz") {
-      if (editingHere) {
-        return (
-          <QuizCellEditor
-            key={cell.id}
-            initialQuiz={quiz}
-            saving={saving}
-            onCancel={closeEdit}
-            onSave={(quizzes) => saveQuizzes(cell.id, quizzes)}
-          />
-        );
-      }
-      return quiz ? (
-        <QuizView key={cell.id} quiz={quiz} />
-      ) : (
-        <p className="m-0 text-sm text-muted-foreground">空题目卡片，双击粘贴或编辑 MedQuiz JSON</p>
-      );
-    }
-    if (cell.kind === "image") {
-      if (editingHere) {
-        return (
-          <ImageCellEditor
-            key={cell.id}
-            entryId={entry.id}
-            initialBody={owned}
-            saving={saving}
-            onCancel={closeEdit}
-            onSave={async (body) => {
-              const ok = await updateCellBody(cell.id, body);
-              if (ok) closeEdit();
-              return ok;
-            }}
-          />
-        );
-      }
-      return owned ? (
-        <ImageCellView body={owned} />
-      ) : (
-        <p className="m-0 text-sm text-muted-foreground">空图片卡片，双击选择、拖拽或粘贴图片</p>
-      );
-    }
-    if (cell.kind === "demo") {
-      if (editingHere) {
-        return (
-          <DemoCellEditor
-            key={cell.id}
-            entryId={entry.id}
-            attachmentId={owned?.attachment_id}
-            initialFilename={owned?.filename}
-            saving={saving}
-            onCancel={closeEdit}
-            onSave={async (result) => {
-              const attachmentId = result.attachment.attachment_id ?? result.attachment.id ?? "";
-              const ok = await updateCellBody(cell.id, {
-                entry_id: entry.id,
-                attachment_id: attachmentId,
-                filename: result.attachment.filename,
-              });
-              if (ok) closeEdit();
-              return ok;
-            }}
-          />
-        );
-      }
-      return owned ? (
-        <DemoAttachment
-          key={`${owned.entry_id}/${owned.attachment_id}`}
-          reference={{ entryId: owned.entry_id, attachmentId: owned.attachment_id }}
-          title={demoTitle}
-          onEdit={() => startEditCell(cell.id)}
-        />
-      ) : (
-        <p className="m-0 text-sm text-muted-foreground">空演示卡片，双击编写 TSX 演示源码</p>
-      );
-    }
-
-    if (cell.kind === "excalidraw") {
-      if (editingHere) {
-        return (
-          <Suspense>
-            <ExcalidrawCellEditor
-              key={cell.id}
-              entryId={entry.id}
-              attachmentId={owned?.attachment_id}
-              initialFilename={owned?.filename}
-              saving={saving}
-              onCancel={closeEdit}
-              onSave={async (result) => {
-                const attachmentId = result.attachment.attachment_id ?? result.attachment.id ?? "";
-                const ok = await updateCellBody(cell.id, {
-                  entry_id: entry.id,
-                  attachment_id: attachmentId,
-                  filename: result.attachment.filename,
-                });
-                if (ok) closeEdit();
-                return ok;
-              }}
-            />
-          </Suspense>
-        );
-      }
-      return owned ? (
-        <Suspense>
-          <ExcalidrawCellView
-            key={`${owned.entry_id}/${owned.attachment_id}`}
-            body={owned}
-            onEdit={() => startEditCell(cell.id)}
-          />
-        </Suspense>
-      ) : (
-        <p className="m-0 text-sm text-muted-foreground" data-wiki-excalidraw-empty="">空绘图卡片，双击开始绘制</p>
       );
     }
 

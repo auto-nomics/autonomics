@@ -253,12 +253,17 @@ fn emit_turn_progress(ctx: &ToolContext, session_id: &str, item: acp::TurnProgre
             );
         }
         acp::TurnProgress::PermissionRequested { permission } => {
+            let action = if permission.question.is_some() {
+                "an answer"
+            } else {
+                "user approval"
+            };
             ctx.emit(
                 ProgressRecord::new("permission_gate")
                     .label(permission.title)
                     .status("waiting")
                     .message(format!(
-                        "Waiting for user approval in ACP session {session_id} (request_id={})",
+                        "Waiting for {action} in ACP session {session_id} (request_id={})",
                         permission.request_id
                     )),
             );
@@ -272,7 +277,7 @@ fn emit_turn_progress(ctx: &ToolContext, session_id: &str, item: acp::TurnProgre
                 ProgressRecord::new("permission_gate")
                     .status("running")
                     .message(format!(
-                        "Permission {request_id} resolved ({outcome}, auto_approved={auto_approved})"
+                        "Input request {request_id} resolved ({outcome}, auto_approved={auto_approved})"
                     )),
             );
         }

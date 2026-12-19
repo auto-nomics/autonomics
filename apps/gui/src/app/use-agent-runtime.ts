@@ -1082,13 +1082,13 @@ export function useAgentRuntime() {
     }
   };
 
-  const toggleDisplay = async (key: keyof DisplaySettings) => {
-    const next = !display[key];
+  const saveDisplay = async (key: keyof DisplaySettings, next: boolean) => {
+    const previous = display[key];
     setDisplay((current) => ({ ...current, [key]: next }));
     try {
       await gatewayRequest("PUT", "/settings", { key, value: next ? "1" : "0" });
     } catch (cause) {
-      setDisplay((current) => ({ ...current, [key]: !next }));
+      setDisplay((current) => ({ ...current, [key]: previous }));
       void appAlert({ title: i18n.t("common:alert.operationFailed"), description: String(cause), destructive: true });
     }
   };
@@ -1132,7 +1132,8 @@ export function useAgentRuntime() {
     plans,
     usage,
     display,
-    toggleDisplay,
+    saveDisplay,
+    toggleDisplay: (key: keyof DisplaySettings) => saveDisplay(key, !display[key]),
     refreshHistory: () => void loadHistory(activeAgent),
     ensureAgentHistory,
     ensureAgentContext,

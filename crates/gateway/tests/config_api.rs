@@ -51,6 +51,7 @@ async fn settings_only_accept_the_display_toggles() {
     // `chat_only` is a display setting and is reported with the others.
     assert_eq!(body["settings"]["chat_only"], "0");
     assert_eq!(body["settings"]["collapse_thinking"], "0");
+    assert_eq!(body["settings"]["hide_tool_results"], "0");
 
     let (status, _) = call(
         &http,
@@ -72,6 +73,28 @@ async fn settings_only_accept_the_display_toggles() {
     )
     .await;
     assert_eq!(body["settings"]["chat_only"], "1");
+
+    let (status, body) = call(
+        &http,
+        &base,
+        &daemon.token,
+        reqwest::Method::PUT,
+        "/settings",
+        Some(json!({"key": "hide_tool_results", "value": "1"})),
+    )
+    .await;
+    assert_eq!(status, 204, "{body}");
+    let (status, body) = call(
+        &http,
+        &base,
+        &daemon.token,
+        reqwest::Method::GET,
+        "/state",
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(body["display_settings"]["hide_tool_results"], true);
 
     // Internal keys have their own endpoints and are refused here.
     for key in ["active_model", "embedding_config", "anything_else"] {
@@ -109,6 +132,8 @@ async fn settings_only_accept_the_display_toggles() {
     .await;
     assert_eq!(section["values"]["chat_only"], true);
     assert_eq!(section["sources"]["chat_only"]["source"], "db");
+    assert_eq!(section["values"]["hide_tool_results"], true);
+    assert_eq!(section["sources"]["hide_tool_results"]["source"], "db");
 
     daemon.stop().await;
 }

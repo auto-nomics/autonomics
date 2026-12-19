@@ -176,11 +176,15 @@ const MonacoSettingsForm = lazy(() => import("@/components/editor/monaco-setting
 
 export function ConfigView({
   activeAgent,
+  display,
+  saveDisplay,
   initialTab = "models",
   requestedTab,
   requestedTabNonce,
 }: {
   activeAgent: string;
+  display: DisplaySettings;
+  saveDisplay: (key: keyof DisplaySettings, value: boolean) => Promise<void>;
   initialTab?: string;
   requestedTab?: string;
   requestedTabNonce?: number;
@@ -202,11 +206,6 @@ export function ConfigView({
     active_model: null,
   });
   const [groupDraft, setGroupDraft] = useState<GroupDraft | null>(null);
-  const [display, setDisplay] = useState<DisplaySettings>({
-    collapse_thinking: false,
-    collapse_tool_calls: false,
-    collapse_tool_results: false,
-  });
   const [runtime, setRuntime] = useState<AgentRuntimeOverrides>({});
   const [effective, setEffective] = useState<AgentRuntimeConfigView["effective"] | null>(null);
   const [embedding, setEmbedding] = useState<EmbeddingConfig>({
@@ -257,13 +256,11 @@ export function ConfigView({
     setLoading(true);
     setError(null);
     try {
-      const [catalogResponse, stateResponse, embeddingResponse] = await Promise.all([
+      const [catalogResponse, embeddingResponse] = await Promise.all([
         gatewayRequest("GET", "/model-config"),
-        gatewayRequest("GET", "/state"),
         gatewayRequest("GET", "/embedding-config"),
       ]);
       setCatalog(catalogResponse);
-      setDisplay(stateResponse.display_settings);
       setEmbedding(embeddingResponse);
       if (agent) {
         const runtimeResponse = (await gatewayRequest(
@@ -452,17 +449,6 @@ export function ConfigView({
     }
   };
 
-  const saveDisplay = async (key: keyof DisplaySettings, value: boolean) => {
-    const previous = display[key];
-    setDisplay((current) => ({ ...current, [key]: value }));
-    try {
-      await gatewayRequest("PUT", "/settings", { key, value: value ? "1" : "0" });
-    } catch (cause) {
-      setDisplay((current) => ({ ...current, [key]: previous }));
-      toast.error(String(cause));
-    }
-  };
-
   const saveEmbedding = async () => {
     setEmbeddingSaving(true);
     try {
@@ -601,6 +587,16 @@ export function ConfigView({
         description: t("config.collapseToolResultsHint"),
         keywords: "display collapse tool results output transcript 折叠 工具结果",
         targetId: "collapse-tool-results",
+      },
+      {
+        id: "appearance.showToolResults",
+        tab: "appearance",
+        tabLabel: t("config.tabs.appearance"),
+        sectionLabel: t("config.display"),
+        title: t("config.showToolResults"),
+        description: t("config.showToolResultsHint"),
+        keywords: "display show hide tool calls results output transcript 显示 隐藏 工具调用结果",
+        targetId: "show-tool-results",
       },
       {
         id: "monaco.editor",
@@ -1247,6 +1243,19 @@ export function ConfigView({
                   aria-label={t("config.collapseToolResults")}
                   checked={display.collapse_tool_results}
                   onCheckedChange={(checked) => void saveDisplay("collapse_tool_results", Boolean(checked))}
+                />
+              </SettingsRow>
+              <SettingsRow
+                id="show-tool-results"
+                highlighted={highlightedId === "show-tool-results"}
+                inlineOnMobile
+                title={t("config.showToolResults")}
+                description={t("config.showToolResultsHint")}
+              >
+                <Switch
+                  aria-label={t("config.showToolResults")}
+                  checked={!display.hide_tool_results}
+                  onCheckedChange={(checked) => void saveDisplay("hide_tool_results", !checked)}
                 />
               </SettingsRow>
             </SettingsCard>

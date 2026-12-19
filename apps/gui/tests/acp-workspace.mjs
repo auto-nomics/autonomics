@@ -358,7 +358,15 @@ try {
             },
             created_at: now,
           },
-          { seq: 3, session_id: 'sess-1', turn_id: 't1', kind: 'assistant_message', payload: { text: 'Prepared `analysis.R` for execution.' }, created_at: now },
+          {
+            seq: 3,
+            session_id: 'sess-1',
+            turn_id: 't1',
+            kind: 'tool_call',
+            payload: { toolCallId: 'tc-2', title: 'Read analysis.R', kind: 'read', status: 'completed' },
+            created_at: now,
+          },
+          { seq: 4, session_id: 'sess-1', turn_id: 't1', kind: 'assistant_message', payload: { text: 'Prepared `analysis.R` for execution.' }, created_at: now },
         ],
       };
       calls.push({ method, path, body });
@@ -525,6 +533,33 @@ try {
   // Consecutive tool steps fold into the shared work container (collapsed by default).
   await sessionView.locator('[data-slot="work-trigger"]').first().click();
   await sessionView.getByText('alpha <- 0.01').waitFor();
+  await sessionView.locator('[data-slot="trace-line"]', { hasText: 'Edit analysis.R' })
+    .locator('svg.lucide-file-pen').waitFor({ state: 'visible' });
+  await sessionView.locator('[data-slot="trace-line"]', { hasText: 'Read analysis.R' })
+    .locator('svg.lucide-eye').waitFor({ state: 'visible' });
+
+  const sessionTab = editorTabs.getByRole('tab', {
+    name: await editorTabs.locator('[role="tab"][aria-selected="true"]').getAttribute('aria-label'),
+    exact: true,
+  });
+  const settingsTab = editorTabs.getByRole('tab', { name: 'Settings', exact: true });
+  const settings = page.locator('[data-settings-shell]');
+  for (const hide of [true, false]) {
+    await settingsTab.click();
+    await settings.getByRole('tab', { name: 'Appearance', exact: true }).click();
+    const visibility = settings.getByRole('switch', { name: 'Show tool call results' });
+    assert.equal(await visibility.getAttribute('aria-checked'), String(hide));
+    const saved = page.waitForResponse(response =>
+      response.url().endsWith('/api/v1/settings') && response.request().method() === 'PUT',
+    );
+    await visibility.click();
+    assert.deepEqual((await saved).request().postDataJSON(), { key: 'hide_tool_results', value: hide ? '1' : '0' });
+    await sessionTab.click();
+    const work = sessionView.locator('[data-slot="work-trigger"]').first();
+    if (await work.getAttribute('aria-expanded') === 'false') await work.click();
+    await sessionView.getByText('Edit analysis.R', { exact: true }).waitFor({ state: 'visible' });
+    await sessionView.getByText('alpha <- 0.01').waitFor({ state: hide ? 'detached' : 'visible' });
+  }
 
   // Open the session's own collapsible navigation sidebar; the settings
   // inspector moved to the right sidebar, docked by default on wide panes.

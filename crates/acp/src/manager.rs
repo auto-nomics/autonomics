@@ -209,8 +209,17 @@ enum PumpCommand {
 }
 
 enum InputCancellation {
-    Question(crate::question::QuestionProtocol, CancellationToken),
+    Question(
+        crate::question::QuestionProtocol,
+        CancellationToken,
+        Option<CancellationToken>,
+    ),
     Remote(CancellationToken, CancellationToken),
+}
+
+struct ChildInputSession {
+    name: String,
+    cancel: CancellationToken,
 }
 
 struct PendingPermissionEntry {
@@ -320,6 +329,8 @@ struct LiveSessionState {
     models: Option<SessionModelsState>,
     available_commands: Vec<AvailableCommand>,
     prompt_suggestion: Option<String>,
+    prompt_suggestion_child: Option<String>,
+    child_input_sessions: HashMap<String, ChildInputSession>,
     plan: Vec<PlanEntry>,
     usage: Option<UsageInfo>,
     pending_permissions: HashMap<String, PendingPermissionEntry>,
@@ -2636,7 +2647,7 @@ impl AcpManager {
                     biased;
                     res = &mut call_fut => res,
                     _ = cancel.cancelled() => {
-                        self.cancel_pending_permissions(&live).await;
+                        self.cancel_turn_permissions(&live, &turn_id).await;
                         let _ = live.process.rpc.notify(
                             "session/cancel",
                             json!({ "sessionId": live.external_session_id }),
@@ -2663,7 +2674,7 @@ impl AcpManager {
             {
                 let _ = tokio::time::timeout(Duration::from_secs(3), ack_rx).await;
             }
-            self.cancel_pending_permissions(&live).await;
+            self.cancel_turn_permissions(&live, &turn_id).await;
 
             let (stop_reason, error_msg, next_status, drop_live) = match rpc_result {
                 _ if cancel_timed_out => (
@@ -2965,14 +2976,16 @@ impl AcpManager {
         let Some(live) = self.live.read().await.get(session_id).cloned() else {
             return Ok(());
         };
-        let cancel = {
+        let turn_id = {
             let st = live.state.lock().await;
-            st.active_turn.as_ref().map(|t| t.cancel.clone())
+            st.active_turn.as_ref().map(|turn| {
+                turn.cancel.cancel();
+                turn.turn_id.clone()
+            })
         };
-        if let Some(token) = cancel {
-            token.cancel();
+        if let Some(turn_id) = turn_id {
+            self.cancel_turn_permissions(&live, &turn_id).await;
         }
-        self.cancel_pending_permissions(&live).await;
         Ok(())
     }
 
@@ -4733,6 +4746,8 @@ impl AcpManager {
                 plan: vec![],
                 usage: None,
                 prompt_suggestion: None,
+                prompt_suggestion_child: None,
+                child_input_sessions: HashMap::new(),
                 pending_permissions: HashMap::new(),
                 active_turn: None,
                 compaction: None,
@@ -4929,6 +4944,16 @@ impl AcpManager {
         state: &mut LiveSessionState,
         suggestion: Option<String>,
     ) {
+        state.prompt_suggestion_child = None;
+        self.publish_prompt_suggestion(live, state, suggestion);
+    }
+
+    fn publish_prompt_suggestion(
+        &self,
+        live: &LiveSession,
+        state: &mut LiveSessionState,
+        suggestion: Option<String>,
+    ) {
         if state.prompt_suggestion != suggestion {
             state.prompt_suggestion = suggestion.clone();
             self.emit(AcpGatewayEvent::PromptSuggestionUpdated {
@@ -4938,12 +4963,140 @@ impl AcpManager {
         }
     }
 
+    /// A child belongs to this process's root only after an association report.
+    /// Its interactive requests can outlive the foreground turn that spawned it.
+    async fn handle_child_input_update(
+        &self,
+        live: &LiveSession,
+        method: &str,
+        params: &Value,
+        replay: bool,
+    ) -> bool {
+        let standard = method == "session/update";
+        let dialect = matches!(
+            method.trim_start_matches('_'),
+            "antigravity/session/child_update" | "opencode/session/child_update"
+        );
+        if !standard && !dialect {
+            return false;
+        }
+        let update = &params["update"];
+        let kind = update["sessionUpdate"].as_str().unwrap_or_default();
+        let parent = params["sessionId"].as_str().unwrap_or_default();
+        let association = matches!(
+            kind,
+            "subagent_spawned" | "subagent_state_update" | "subagent_update"
+        );
+        if !dialect && !association && (parent.is_empty() || parent == live.external_session_id) {
+            return false;
+        }
+        if live.selection_only
+            || replay
+            || params.pointer("/_meta/isReplay") == Some(&Value::Bool(true))
+        {
+            return true;
+        }
+        let mut st = live.state.lock().await;
+        let child_id = if dialect {
+            if params["rootSessionId"].as_str() != Some(live.external_session_id.as_str()) {
+                return true;
+            }
+            params["childSessionId"].as_str()
+        } else if association {
+            update["subagentSessionId"]
+                .as_str()
+                .or_else(|| update["sessionId"].as_str())
+        } else {
+            Some(parent)
+        };
+        let Some(child_id) =
+            child_id.filter(|id| !id.is_empty() && *id != live.external_session_id)
+        else {
+            return true;
+        };
+        let parent_scope = if dialect {
+            params["parentSessionId"]
+                .as_str()
+                .unwrap_or(&live.external_session_id)
+        } else {
+            parent
+        };
+        let register = if dialect {
+            params["type"] == "status"
+        } else {
+            matches!(kind, "subagent_spawned" | "subagent_update")
+        };
+        let state = if dialect {
+            params["state"]
+                .as_str()
+                .or_else(|| params["status"].as_str())
+        } else if association {
+            update["state"]
+                .as_str()
+                .or_else(|| update.pointer("/state/state").and_then(Value::as_str))
+        } else {
+            None
+        };
+        let terminal = matches!(
+            state,
+            Some("completed" | "failed" | "stopped" | "interrupted" | "cancelled" | "aborted")
+        ) || (state == Some("idle")
+            && update
+                .pointer("/state/stopReason")
+                .and_then(Value::as_str)
+                .is_some());
+        if terminal {
+            if (dialect
+                || parent_scope == live.external_session_id
+                || st.child_input_sessions.contains_key(parent_scope))
+                && let Some(child) = st.child_input_sessions.remove(child_id)
+            {
+                child.cancel.cancel();
+                st.child_input_sessions
+                    .retain(|_, child| !child.cancel.is_cancelled());
+            }
+            return true;
+        }
+        if register && !st.child_input_sessions.contains_key(child_id) {
+            let cancel = if parent_scope == live.external_session_id {
+                CancellationToken::new()
+            } else if let Some(parent) = st.child_input_sessions.get(parent_scope) {
+                parent.cancel.child_token()
+            } else {
+                return true;
+            };
+            let name = update["name"]
+                .as_str()
+                .or_else(|| update["title"].as_str())
+                .or_else(|| params["label"].as_str())
+                .or_else(|| params["title"].as_str())
+                .unwrap_or(child_id)
+                .to_owned();
+            st.child_input_sessions
+                .insert(child_id.to_owned(), ChildInputSession { name, cancel });
+        }
+        if st.child_input_sessions.contains_key(child_id)
+            && let Some(suggestion) = crate::protocol::session_prompt_suggestion(update)
+            && (suggestion.is_some() || st.prompt_suggestion_child.as_deref() == Some(child_id))
+        {
+            st.prompt_suggestion_child = suggestion.as_ref().map(|_| child_id.to_owned());
+            self.publish_prompt_suggestion(live, &mut st, suggestion);
+        }
+        true
+    }
+
     async fn handle_notification(
         &self,
         live: &Arc<LiveSession>,
         notif: InboundNotification,
         suppress_replay: bool,
     ) {
+        if self
+            .handle_child_input_update(live, &notif.method, &notif.params, suppress_replay)
+            .await
+        {
+            return;
+        }
         if notif.method != "session/update" {
             return;
         }
@@ -5240,7 +5393,9 @@ impl AcpManager {
             ParsedSessionUpdate::PromptSuggestionsUpdate(suggestion) => {
                 if !suppress_replay && !live.selection_only {
                     let mut st = live.state.lock().await;
-                    self.set_prompt_suggestion(live, &mut st, suggestion);
+                    if suggestion.is_some() || st.prompt_suggestion_child.is_none() {
+                        self.set_prompt_suggestion(live, &mut st, suggestion);
+                    }
                 }
             }
             ParsedSessionUpdate::SessionInfoUpdate { title, meta } => {
@@ -5252,7 +5407,9 @@ impl AcpManager {
                 {
                     let suggestion = crate::protocol::parse_prompt_suggestions(suggestions);
                     let mut st = live.state.lock().await;
-                    self.set_prompt_suggestion(live, &mut st, suggestion);
+                    if suggestion.is_some() || st.prompt_suggestion_child.is_none() {
+                        self.set_prompt_suggestion(live, &mut st, suggestion);
+                    }
                 }
                 if let Some(title) = title {
                     let _ = self
@@ -5392,28 +5549,67 @@ impl AcpManager {
         protocol: crate::question::QuestionProtocol,
     ) {
         let rpc = &live.process.rpc;
-        let session_id = req.params["sessionId"].as_str();
-        // Cursor's extension can omit sessionId. The ACP child serves this one session.
-        if session_id != Some(live.external_session_id.as_str())
-            && !(session_id.is_none()
-                && matches!(protocol, crate::question::QuestionProtocol::Cursor))
-        {
-            let _ = rpc.respond_error(req.rpc_id, -32602, "Invalid ACP question session");
-            return;
-        }
-        let turn = {
-            let st = live.state.lock().await;
-            st.active_turn
-                .as_ref()
-                .map(|turn| (turn.turn_id.clone(), turn.cancel.clone()))
-        };
-        let Some((turn_id, turn_cancel)) = turn else {
+        if req.params.pointer("/_meta/isReplay") == Some(&Value::Bool(true)) {
             let _ = rpc.respond_ok(req.rpc_id, protocol.cancel_reply(true));
             return;
+        }
+        let session_id = req.params["sessionId"].as_str();
+        let (turn, child_scope) = {
+            let st = live.state.lock().await;
+            let root = session_id == Some(live.external_session_id.as_str())
+                || (session_id.is_none()
+                    && matches!(protocol, crate::question::QuestionProtocol::Cursor));
+            let tool_call_id = req.params["toolCallId"].as_str().or_else(|| {
+                req.params
+                    .pointer("/toolCall/toolCallId")
+                    .and_then(Value::as_str)
+            });
+            let scoped_tool = if root && live.harness_preset.as_deref() == Some("antigravity") {
+                tool_call_id
+                    .and_then(|id| id.split_once(':'))
+                    .map(|(id, _)| id)
+                    .filter(|id| {
+                        *id != live.external_session_id && uuid::Uuid::parse_str(id).is_ok()
+                    })
+            } else {
+                None
+            };
+            let child_id = if root { scoped_tool } else { session_id };
+            let child = child_id.and_then(|id| st.child_input_sessions.get(id));
+            if !root && child.is_none() {
+                let _ = rpc.respond_error(req.rpc_id, -32602, "Invalid ACP question session");
+                return;
+            }
+            let child_scope = child_id.map(|id| match child {
+                Some(child) => (child.name.clone(), Some(child.cancel.clone())),
+                None => (id.to_owned(), None),
+            });
+            let asynchronous = req
+                .params
+                .pointer("/_meta/codex/delivery")
+                .and_then(Value::as_str)
+                == Some("async");
+            let turn = st
+                .active_turn
+                .as_ref()
+                .filter(|_| {
+                    live.selection_only
+                        || (req.prompt_in_flight && child_scope.is_none() && !asynchronous)
+                })
+                .map(|turn| {
+                    (
+                        turn.turn_id.clone(),
+                        turn.cancel.clone(),
+                        turn.progress_tx.clone(),
+                    )
+                });
+            (turn, child_scope)
         };
         if live.selection_only {
             let _ = rpc.respond_ok(req.rpc_id, protocol.cancel_reply(true));
-            turn_cancel.cancel();
+            if let Some((_, cancel, _)) = turn {
+                cancel.cancel();
+            }
             return;
         }
         let Some(mut question) = protocol.parse(
@@ -5426,21 +5622,40 @@ impl AcpManager {
             return;
         };
         let cancellation = req.cancellation.unwrap_or_default();
-        question.turn_id = Some(turn_id.clone());
-        self.flush_text_buffers(&live, Some(&turn_id)).await;
+        let (turn_id, turn_cancel, progress) = match turn {
+            Some((id, cancel, progress)) => (Some(id), Some(cancel), progress),
+            None => (None, None, None),
+        };
+        let (source, child_cancel) = child_scope.unzip();
+        let child_cancel = child_cancel.flatten();
+        question.question_source = source;
+        question.turn_id = turn_id.clone();
+        if let Some(id) = turn_id.as_deref() {
+            self.flush_text_buffers(&live, Some(id)).await;
+        }
         let manager = Arc::clone(self);
         tokio::spawn(async move {
             let decision = manager
                 .wait_for_permission(
                     &live,
                     question.clone(),
-                    Some(turn_id),
-                    Some(turn_cancel.clone()),
-                    None,
-                    Some(InputCancellation::Question(protocol, cancellation.clone())),
+                    turn_id,
+                    turn_cancel.clone(),
+                    progress,
+                    Some(InputCancellation::Question(
+                        protocol,
+                        cancellation.clone(),
+                        child_cancel.clone(),
+                    )),
                 )
                 .await;
-            let withdrawn = cancellation.is_cancelled() || turn_cancel.is_cancelled();
+            let withdrawn = cancellation.is_cancelled()
+                || turn_cancel
+                    .as_ref()
+                    .is_some_and(CancellationToken::is_cancelled)
+                || child_cancel
+                    .as_ref()
+                    .is_some_and(CancellationToken::is_cancelled);
             let reply = if withdrawn {
                 protocol.cancel_reply(true)
             } else {
@@ -5487,6 +5702,7 @@ impl AcpManager {
             locations: vec![],
             raw_input: Some(input),
             question: None,
+            question_source: None,
             options: vec![
                 crate::types::PermissionOption {
                     option_id: "allow-once".into(),
@@ -5548,15 +5764,16 @@ impl AcpManager {
         input_cancellation: Option<InputCancellation>,
     ) -> PermissionDecision {
         let request_id = permission.request_id.clone();
-        let require_active = input_cancellation.is_some();
+        let require_active = matches!(&input_cancellation, Some(InputCancellation::Remote(..)));
         let question_protocol = match &input_cancellation {
-            Some(InputCancellation::Question(protocol, _)) => Some(*protocol),
+            Some(InputCancellation::Question(protocol, ..)) => Some(*protocol),
             _ => None,
         };
+        let foreground = question_protocol.is_none() || turn_id.is_some();
         let (tx, rx) = oneshot::channel::<PermissionDecision>();
         {
             let mut st = live.state.lock().await;
-            if matches!(&input_cancellation, Some(InputCancellation::Question(_, cancel)) if cancel.is_cancelled())
+            if matches!(&input_cancellation, Some(InputCancellation::Question(_, cancel, child)) if cancel.is_cancelled() || child.as_ref().is_some_and(CancellationToken::is_cancelled))
             {
                 return PermissionDecision::Cancelled;
             }
@@ -5579,12 +5796,16 @@ impl AcpManager {
                     tx,
                 },
             );
-            st.status = SessionStatus::WaitingPermission;
+            if foreground {
+                st.status = SessionStatus::WaitingPermission;
+            }
         }
-        let _ = self
-            .storage
-            .update_session_status(&live.session_id, SessionStatus::WaitingPermission, None)
-            .await;
+        if foreground {
+            let _ = self
+                .storage
+                .update_session_status(&live.session_id, SessionStatus::WaitingPermission, None)
+                .await;
+        }
         if question_protocol.is_none()
             && let Ok(ev) = self
                 .storage
@@ -5616,7 +5837,18 @@ impl AcpManager {
             biased;
             _ = async {
                 match input_cancellation {
-                    Some(InputCancellation::Question(_, cancel)) => cancel.cancelled().await,
+                    Some(InputCancellation::Question(_, cancel, child)) => {
+                        tokio::select! {
+                            _ = cancel.cancelled() => {}
+                            _ = async {
+                                if let Some(child) = child {
+                                    child.cancelled().await;
+                                } else {
+                                    std::future::pending::<()>().await;
+                                }
+                            } => {}
+                        }
+                    }
                     Some(InputCancellation::Remote(abandoned, revoked)) => {
                         tokio::select! {
                             _ = abandoned.cancelled() => {}
@@ -5647,7 +5879,11 @@ impl AcpManager {
         let next_status = {
             let mut st = live.state.lock().await;
             st.pending_permissions.remove(&request_id);
-            if st.pending_permissions.is_empty()
+            if foreground
+                && !st
+                    .pending_permissions
+                    .values()
+                    .any(|entry| entry.question_protocol.is_none() || entry.info.turn_id.is_some())
                 && st.status == SessionStatus::WaitingPermission
                 && st
                     .active_turn
@@ -5987,6 +6223,16 @@ impl AcpManager {
                 session_id: session_id.to_string(),
                 usage: updated_usage,
             });
+        }
+    }
+
+    async fn cancel_turn_permissions(&self, live: &LiveSession, turn_id: &str) {
+        let mut state = live.state.lock().await;
+        for (_, entry) in state
+            .pending_permissions
+            .extract_if(|_, entry| entry.info.turn_id.as_deref() == Some(turn_id))
+        {
+            let _ = entry.tx.send(PermissionDecision::Cancelled);
         }
     }
 
@@ -7693,6 +7939,217 @@ done
         let detail = manager.get_session(&sid).await.unwrap();
         assert!(detail.prompt_suggestion.is_none());
         assert!(detail.pending_permissions.is_empty());
+        manager.stop_session(&sid).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn child_and_async_questions_survive_the_foreground_turn() {
+        let script = r#"
+            read -r line
+            case "$line" in *'"subagents":{}'* ) ;; *) exit 1 ;; esac
+            printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}'
+            read -r line
+            printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"ext-root"}}'
+            read -r line
+            printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-root","update":{"sessionUpdate":"subagent_spawned","subagentSessionId":"child-1","name":"Test runner"}}}'
+            printf '%s\n' '{"jsonrpc":"2.0","id":"async-ask","method":"elicitation/create","params":{"sessionId":"ext-root","mode":"form","message":"Background question","_meta":{"codex":{"delivery":"async"}},"requestedSchema":{"type":"object","properties":{"answer":{"type":"string"}}}}}'
+            printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+            printf '%s\n' '{"jsonrpc":"2.0","id":"child-ask","method":"elicitation/create","params":{"sessionId":"child-1","mode":"form","message":"Child question","requestedSchema":{"type":"object","properties":{"answer":{"type":"string"}}}}}'
+            printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"child-1","update":{"sessionUpdate":"prompt_suggestions_update","suggestions":[{"prompt":[{"type":"text","text":"Review test results"}]}]}}}'
+            printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-root","update":{"sessionUpdate":"prompt_suggestions_update","suggestions":[]}}}'
+            read -r line
+            case "$line" in *'"method":"session/prompt"'* ) ;; *) exit 1 ;; esac
+            printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-root","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Foreground started"}}}}'
+            read -r line
+            case "$line" in *'"method":"session/cancel"'* ) ;; *) exit 1 ;; esac
+            printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"cancelled"}}'
+            read -r answer
+            printf '%s' "$answer" > "$ACP_TEST_CAPTURE"
+            printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-root","update":{"sessionUpdate":"subagent_state_update","subagentSessionId":"child-1","state":"completed"}}}'
+            read -r answer
+            case "$answer" in *'"id":"child-ask"'*'"action":"cancel"'* ) ;; *) exit 1 ;; esac
+            printf '%s\n' '{"jsonrpc":"2.0","id":"foreign","method":"elicitation/create","params":{"sessionId":"unrelated","mode":"form","message":"Foreign question"}}'
+            read -r answer
+            case "$answer" in *'"code":-32602'* ) ;; *) exit 1 ;; esac
+            printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-root","update":{"sessionUpdate":"prompt_suggestions_update","suggestions":[{"prompt":[{"type":"text","text":"Continue checks"}]}]}}}'
+            read -r line
+            printf '%s\n' '{"jsonrpc":"2.0","id":5,"result":{"stopReason":"end_turn"}}'
+            printf '%s\n' '{"jsonrpc":"2.0","id":"late-ask","method":"elicitation/create","params":{"sessionId":"ext-root","mode":"form","message":"After result","requestedSchema":{"type":"object","properties":{"answer":{"type":"string"}}}}}'
+            read -r answer
+            printf '%s' "$answer" > "$ACP_TEST_CAPTURE"
+            printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-root","update":{"sessionUpdate":"prompt_suggestions_update","suggestions":[{"prompt":[{"type":"text","text":"Late answer received"}]}]}}}'
+            while read -r line; do :; done
+        "#;
+        let (dir, manager, sid) = capturing_manager(script.into()).await;
+        let mut events = manager.subscribe();
+        let tracked = manager
+            .send_prompt_tracked(&sid, "Start background work".into())
+            .await
+            .unwrap();
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), tracked.outcome)
+                .await
+                .unwrap()
+                .unwrap()
+                .stop_reason,
+            "end_turn"
+        );
+        let (background, child) = tokio::time::timeout(Duration::from_secs(5), async {
+            let mut background = None;
+            let mut child = None;
+            let mut suggested = false;
+            loop {
+                match events.recv().await.unwrap() {
+                    AcpGatewayEvent::PermissionRequested { permission, .. } => {
+                        assert!(permission.turn_id.is_none());
+                        if permission.question_source.as_deref() == Some("Test runner") {
+                            child = Some(permission.request_id);
+                        } else {
+                            background = Some(permission.request_id);
+                        }
+                    }
+                    AcpGatewayEvent::PromptSuggestionUpdated { suggestion, .. } => {
+                        suggested = suggestion.as_deref() == Some("Review test results");
+                    }
+                    _ => {}
+                }
+                if let (Some(background), Some(child), true) = (&background, &child, suggested) {
+                    break (background.clone(), child.clone());
+                }
+            }
+        })
+        .await
+        .unwrap();
+        let detail = manager.get_session(&sid).await.unwrap();
+        assert_eq!(detail.summary.status, SessionStatus::Idle);
+        assert_eq!(detail.pending_permissions.len(), 2);
+        assert_eq!(
+            detail.prompt_suggestion.as_deref(),
+            Some("Review test results")
+        );
+        let tracked = manager
+            .send_prompt_tracked(&sid, "An unrelated turn".into())
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let AcpGatewayEvent::MessageChunk { text, .. } = events.recv().await.unwrap()
+                    && text == "Foreground started"
+                {
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        manager.cancel_turn(&sid).await.unwrap();
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), tracked.outcome)
+                .await
+                .unwrap()
+                .unwrap()
+                .stop_reason,
+            "cancelled",
+        );
+        assert_eq!(
+            manager
+                .get_session(&sid)
+                .await
+                .unwrap()
+                .pending_permissions
+                .len(),
+            2
+        );
+        manager
+            .respond_permission(
+                &sid,
+                &background,
+                PermissionDecision::Answered {
+                    content: json!({"answer":"Continue"}),
+                },
+            )
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let mut closed = false;
+            let mut checked = false;
+            while !closed || !checked {
+                match events.recv().await.unwrap() {
+                    AcpGatewayEvent::QuestionResolved { request_id, .. } if request_id == child => {
+                        closed = true
+                    }
+                    AcpGatewayEvent::PromptSuggestionUpdated { suggestion, .. }
+                        if suggestion.as_deref() == Some("Continue checks") =>
+                    {
+                        checked = true
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            read_capture(dir.path()),
+            json!({
+                "jsonrpc":"2.0", "id":"async-ask", "result":{"action":"accept","content":{"answer":"Continue"}},
+            })
+        );
+        let tracked = manager
+            .send_prompt_tracked(&sid, "Check the process".into())
+            .await
+            .unwrap();
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), tracked.outcome)
+                .await
+                .unwrap()
+                .unwrap()
+                .stop_reason,
+            "end_turn"
+        );
+        let late = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let AcpGatewayEvent::PermissionRequested { permission, .. } =
+                    events.recv().await.unwrap()
+                {
+                    assert_eq!(permission.title, "After result");
+                    assert!(permission.turn_id.is_none());
+                    break permission.request_id;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        manager
+            .respond_permission(&sid, &late, PermissionDecision::Cancelled)
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let AcpGatewayEvent::PromptSuggestionUpdated { suggestion, .. } =
+                    events.recv().await.unwrap()
+                    && suggestion.as_deref() == Some("Late answer received")
+                {
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            read_capture(dir.path()),
+            json!({
+                "jsonrpc":"2.0", "id":"late-ask", "result":{"action":"decline"},
+            })
+        );
+        assert!(
+            manager
+                .get_session(&sid)
+                .await
+                .unwrap()
+                .pending_permissions
+                .is_empty()
+        );
         manager.stop_session(&sid).await.unwrap();
     }
 

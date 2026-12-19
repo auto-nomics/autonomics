@@ -35,6 +35,7 @@ declare global {
       command(action: Action, address?: string | null): Promise<BrowserState>;
       subscribe(listener: (state: BrowserState) => void): () => void;
       selection(): Promise<PageSelection | null>;
+      onOpen(listener: () => void): () => void;
       onSelectionOpened(listener: (selection: PageSelection) => void): () => void;
     };
   }

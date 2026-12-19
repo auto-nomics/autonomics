@@ -115,6 +115,8 @@ function ConfigEditorBody({ editor, initialTab }: { editor?: EditorContext["edit
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <ConfigView
         activeAgent={runtime.activeAgent}
+        display={runtime.display}
+        saveDisplay={runtime.saveDisplay}
         initialTab={initialTab}
         requestedTab={state?.tab}
         requestedTabNonce={state?.tabNonce}

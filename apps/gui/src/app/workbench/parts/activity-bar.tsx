@@ -11,6 +11,7 @@ import {
   Compass,
   Database,
   FileText,
+  Globe,
   Library,
   LogOut,
   Monitor,
@@ -194,6 +195,16 @@ export function ActivityBar(props: {
           active={datalakeActive}
           onClick={() => openEditor({ kind: "datalake" })}
         />
+        {window.autonomicsBrowser && (
+          <RailButton
+            mobile={props.mobile}
+            label={t("views.browser")}
+            title={t("views.browser")}
+            icon={Globe}
+            active={activeEditor?.kind === "browser"}
+            onClick={() => openEditor({ kind: "browser" })}
+          />
+        )}
       </div>
       <div
         className={props.mobile ? "min-w-2 flex-1" : "min-h-2 w-full flex-1"}

@@ -35,7 +35,7 @@ export type Quiz = {
   analysis?: { point?: string | null; discuss?: string | null; ai_analysis?: string | null; link?: string[] };
   question?: string;
   options?: QuizOption[];
-  answer?: string & string[];
+  answer?: string | string[];
   mainQuestion?: string;
   subQuizs?: { subQuizId: number; question: string; options: QuizOption[]; answer: string }[];
   questions?: { questionId: number; questionText: string; answer: string }[];

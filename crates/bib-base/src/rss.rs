@@ -716,7 +716,7 @@ pub fn parse_feed(body: &str) -> Result<Vec<ParsedItem>> {
                             field = Some((depth, key.to_owned(), String::new()));
                         } else if key == "author" {
                             // Atom author text is captured from its name child.
-                            if !stack.last().is_some_and(|parent| parent == "entry") {
+                            if stack.last().is_none_or(|parent| parent != "entry") {
                                 field = Some((depth, key.to_owned(), String::new()));
                             }
                         }

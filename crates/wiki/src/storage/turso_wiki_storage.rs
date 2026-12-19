@@ -904,22 +904,21 @@ impl WikiEntryStorage for TursoWikiStorage {
     async fn edit_cell_body(
         &self,
         id: &str,
-        edit: crate::cells::CellBodyEdit,
+        kind: String,
+        expected_body: serde_json::Value,
+        content: String,
     ) -> Result<crate::cells::Cell> {
         let conn = self.locked().await;
         let id = id.to_owned();
         run_in_txn(&conn, |conn| {
             Box::pin(async move {
                 let mut cell = load_cell_record(conn, &id).await?;
-                if cell.kind != edit.kind
+                if cell.kind != kind
                     || crate::cells::CellBody::parse(&cell.kind, &cell.content)?.as_json()
-                        != edit.expected_body
+                        != expected_body
                 {
                     return Err(Error::Stale);
                 }
-                let content = crate::cells::encode_json(&cell.kind, &edit.body)
-                    .ok_or_else(|| Error::InvalidCellBody(cell.kind.clone()))?
-                    .map_err(|error| Error::InvalidCellBody(error.to_string()))?;
                 if cell.content == content {
                     return Ok(cell);
                 }

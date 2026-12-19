@@ -1,5 +1,7 @@
 {
   "question": {
+    "background": "Background task",
+    "subagent": "Subagent {{name}}",
     "waiting": "Waiting for your answer",
     "label": "Agent question",
     "reply": "Reply",

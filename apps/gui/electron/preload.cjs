@@ -4,6 +4,11 @@ contextBridge.exposeInMainWorld("autonomicsBrowser", {
   setBounds: (bounds) => ipcRenderer.send("browser:bounds", bounds),
   command: (action, address) => ipcRenderer.invoke("browser:command", action, address),
   selection: () => ipcRenderer.invoke("browser:selection"),
+  onOpen: (listener) => {
+    const receive = () => listener();
+    ipcRenderer.on("browser:open", receive);
+    return () => ipcRenderer.removeListener("browser:open", receive);
+  },
   onSelectionOpened: (listener) => {
     const receive = (_event, selection) => listener(selection);
     ipcRenderer.on("browser:selection-opened", receive);

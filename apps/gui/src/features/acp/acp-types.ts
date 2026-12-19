@@ -286,6 +286,7 @@ export type PendingPermission = {
   raw_input?: unknown;
   options: PermissionOption[];
   question?: { fields: QuestionField[] };
+  question_source?: string;
   created_at: number;
 };
 

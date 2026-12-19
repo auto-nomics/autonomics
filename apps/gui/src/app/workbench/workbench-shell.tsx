@@ -202,6 +202,25 @@ export function WorkbenchShell({ runtime }: { runtime: AgentRuntime }) {
   const isDesktop = useMediaQuery("(min-width: 768px)");
   const mobile = !isDesktop;
   const sheets = useMobileSheets();
+  useEffect(() => {
+    const browser = window.autonomicsBrowser;
+    if (!browser) return;
+    const unsubscribe = browser.onOpen(() => openEditor({ kind: "browser" }));
+    function openWebLink(event: MouseEvent) {
+      if (event.defaultPrevented || event.button !== 0 || !(event.target instanceof Element)) return;
+      const link = event.target.closest<HTMLAnchorElement>("a[href]");
+      if (!link || link.hasAttribute("download")) return;
+      if ((link.protocol !== "http:" && link.protocol !== "https:") ||
+          link.origin === window.location.origin) return;
+      event.preventDefault();
+      window.open(link.href, "_blank", "noopener,noreferrer");
+    }
+    document.addEventListener("click", openWebLink);
+    return () => {
+      document.removeEventListener("click", openWebLink);
+      unsubscribe();
+    };
+  }, []);
   // Entering the phone layout starts with the content: a panel left open on
   // desktop must not greet a phone user as a modal sheet.
   useEffect(() => {

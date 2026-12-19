@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button";
 import { GatewayHttpError } from "@/gateway";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
+import { attachmentOf } from "./cell-kinds";
+import { StructuredWikiCell } from "./structured-wiki-cell";
 import { cellSummary, MarkdownBlock } from "./cell-renderers";
 import {
   editWikiCellBody,
@@ -25,8 +27,11 @@ export function WikiCellTab({ id, onTitle }: { id: string; onTitle: (title: stri
   const [entryTitle, setEntryTitle] = useState("");
   const [failure, setFailure] = useState("");
   const [pending, setPending] = useState(false);
-  const [draft, setDraft] = useState<{ kind: string; body: unknown; text: string }>();
+  const [draft, setDraft] = useState<StandaloneWikiCell>();
+  const [text, setText] = useState("");
   const [bodyError, setBodyError] = useState("");
+  const [attachmentEntry, setAttachmentEntry] = useState("");
+  const [attachmentEntryTitle, setAttachmentEntryTitle] = useState("");
 
   useEffect(() => {
     let current = true;
@@ -45,30 +50,46 @@ export function WikiCellTab({ id, onTitle }: { id: string; onTitle: (title: stri
     if (displayTitle) onTitle(displayTitle);
   }, [displayTitle, onTitle]);
 
+  const cancelEdit = useCallback(() => {
+    setDraft(undefined);
+    setBodyError("");
+    setAttachmentEntry("");
+    setAttachmentEntryTitle("");
+  }, []);
+
   if (failure && !cell) return <p role="alert" className="p-4 text-destructive">{failure}</p>;
   if (!cell) return <p className="p-4 text-muted-foreground">{t("cellLibrary.loading")}</p>;
 
-  async function saveBody(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!draft || pending) return;
-    let body: unknown = draft.text;
-    if (draft.kind !== "md" && draft.kind !== "note") {
-      try {
-        body = JSON.parse(draft.text);
-      } catch {
-        setBodyError(t("cellLibrary.invalidJson"));
-        return;
-      }
-    }
+  const editorCell = draft ?? cell;
+  const structured = editorCell.kind !== "md" && editorCell.kind !== "note";
+  const attachmentEntryId = attachmentOf(editorCell)?.entry_id
+    || attachmentEntry || cell.references?.find((reference) => !reference.recycled)?.entry_id || "";
+  const needsAttachmentEntry = draft && !attachmentEntryId
+    && ["image", "demo", "excalidraw"].includes(draft.kind);
+  const openEntry = (entryId: string, newTab: boolean) => openWikiEntry(entryId, { forceNew: newTab });
+  const missingLink = (target: string) => toast.error(t("cellLibrary.missingLink", { target }));
+
+  function startEdit() {
+    if (!cell) return;
+    setBodyError("");
+    setDraft(cell);
+    setText(typeof cell.body === "string" ? cell.body : "");
+  }
+
+  async function saveBody(body: unknown): Promise<boolean> {
+    if (!draft || pending) return false;
     setPending(true);
     setBodyError("");
     try {
-      setCell(await editWikiCellBody(id, draft.kind, draft.body, body));
-      setDraft(undefined);
+      const saved = await editWikiCellBody(id, draft.kind, draft.body, body);
+      setCell(saved);
+      setDraft(saved.kind === "agent" || saved.kind === "acp" ? saved : undefined);
       bumpWikiRevision();
+      return true;
     } catch (error) {
       if (error instanceof GatewayHttpError && error.status === 409) bumpWikiRevision();
       setBodyError((error as Error).message);
+      return false;
     } finally {
       setPending(false);
     }
@@ -130,33 +151,67 @@ export function WikiCellTab({ id, onTitle }: { id: string; onTitle: (title: stri
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-medium">{t("cellLibrary.body")}</h2>
             {!draft && (
-              <Button type="button" size="sm" variant="outline" onClick={() => {
-                setBodyError("");
-                setDraft({
-                  kind: cell.kind,
-                  body: cell.body,
-                  text: cell.kind === "md" || cell.kind === "note"
-                    ? String(cell.body ?? "")
-                    : JSON.stringify(cell.body ?? null, null, 2),
-                });
-              }}>{t("cellLibrary.editBody")}</Button>
+              <Button type="button" size="sm" variant="outline" onClick={startEdit}>
+                {t("cellLibrary.editBody")}
+              </Button>
             )}
           </div>
-          {draft ? (
-            <form className="space-y-2" onSubmit={saveBody}>
+          {needsAttachmentEntry ? (
+            <form className="space-y-2" onSubmit={async (event) => {
+              event.preventDefault();
+              if (pending || !attachmentEntryTitle.trim()) return;
+              setPending(true);
+              setBodyError("");
+              try {
+                const entry = await findEntryByTitle(attachmentEntryTitle.trim());
+                if (entry) setAttachmentEntry(entry.id);
+                else setBodyError(t("cellLibrary.entryMissing"));
+              } catch (error) {
+                setBodyError((error as Error).message);
+              } finally {
+                setPending(false);
+              }
+            }}>
+              <label className="block space-y-1 text-sm">
+                <span>{t("cellLibrary.attachmentOwner")}</span>
+                <Input value={attachmentEntryTitle} onChange={(event) => setAttachmentEntryTitle(event.target.value)} />
+              </label>
+              <div className="flex gap-2">
+                <Button type="submit" disabled={pending || !attachmentEntryTitle.trim()}>{t("cellLibrary.continueEdit")}</Button>
+                <Button type="button" variant="outline" disabled={pending} onClick={cancelEdit}>{t("cellLibrary.cancelEdit")}</Button>
+              </div>
+            </form>
+          ) : structured ? (
+            <StructuredWikiCell
+              cell={editorCell}
+              editingHere={Boolean(draft)}
+              saving={pending}
+              attachmentEntryId={attachmentEntryId}
+              singleQuiz
+              onSave={saveBody}
+              onSaveQuizzes={(quizzes) => saveBody(quizzes[0])}
+              onCancel={cancelEdit}
+              onStartEdit={startEdit}
+              onOpenEntry={openEntry}
+              onMissingLink={missingLink}
+            />
+          ) : draft ? (
+            <form className="space-y-2" onSubmit={(event) => {
+              event.preventDefault();
+              void saveBody(text);
+            }}>
               <Textarea
                 aria-label={t("cellLibrary.body")}
                 className="min-h-48 font-mono"
                 autoFocus
                 disabled={pending}
                 spellCheck={false}
-                value={draft.text}
-                onChange={(event) => setDraft({ ...draft, text: event.target.value })}
+                value={text}
+                onChange={(event) => setText(event.target.value)}
               />
-              {bodyError && <p role="alert" className="text-sm text-destructive">{bodyError}</p>}
               <div className="flex gap-2">
                 <Button type="submit" disabled={pending}>{t("cellLibrary.saveBody")}</Button>
-                <Button type="button" variant="outline" disabled={pending} onClick={() => setDraft(undefined)}>
+                <Button type="button" variant="outline" disabled={pending} onClick={cancelEdit}>
                   {t("cellLibrary.cancelEdit")}
                 </Button>
               </div>
@@ -165,10 +220,11 @@ export function WikiCellTab({ id, onTitle }: { id: string; onTitle: (title: stri
             <MarkdownBlock
               content={cell.markdown}
               cacheKey={`cell:${id}`}
-              onOpenEntry={(entryId, newTab) => openWikiEntry(entryId, { forceNew: newTab })}
-              onMissingLink={(target) => toast.error(t("cellLibrary.missingLink", { target }))}
+              onOpenEntry={openEntry}
+              onMissingLink={missingLink}
             />
           ) : <p className="text-sm text-muted-foreground">{t("cellLibrary.emptyBody")}</p>}
+          {bodyError && <p role="alert" className="text-sm text-destructive">{bodyError}</p>}
         </section>
         <section className="space-y-2 border-t pt-4">
           <h2 className="text-sm font-medium">{t("cellLibrary.referencingEntries")}</h2>

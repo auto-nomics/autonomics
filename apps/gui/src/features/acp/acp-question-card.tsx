@@ -62,6 +62,13 @@ export function AcpQuestionCard({ request }: { request: PendingPermission }) {
 
   return (
     <section aria-label={t("question.label")} className="m-2 space-y-3 rounded-lg border bg-background px-3 py-2 text-sm">
+      {!request.turn_id && (
+        <p className="break-words text-xs text-muted-foreground">
+          {request.question_source
+            ? t("question.subagent", { name: request.question_source })
+            : t("question.background")}
+        </p>
+      )}
       <p className="whitespace-pre-wrap break-words font-medium">{request.title || t("question.label")}</p>
       <fieldset disabled={pending} className="max-h-[40vh] space-y-3 overflow-y-auto">
         {fields.map((field, index) => {

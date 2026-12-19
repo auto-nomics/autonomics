@@ -239,7 +239,9 @@ pub trait WikiEntryStorage: Send + Sync {
     async fn edit_cell_body(
         &self,
         id: &str,
-        _edit: crate::cells::CellBodyEdit,
+        _kind: String,
+        _expected_body: serde_json::Value,
+        _content: String,
     ) -> Result<crate::cells::Cell> {
         Err(Error::NotFound(id.to_owned()))
     }

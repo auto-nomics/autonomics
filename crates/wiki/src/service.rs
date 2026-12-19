@@ -567,6 +567,39 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
         }
     }
 
+    async fn edit_standalone_cell(&self, id: &str, edit: CellBodyEdit) -> Result<Cell> {
+        use crate::storage::error::Error::InvalidCellBody;
+
+        let content = crate::cells::encode_json(&edit.kind, &edit.body)
+            .ok_or_else(|| InvalidCellBody(edit.kind.clone()))?
+            .map_err(|error| InvalidCellBody(error.to_string()))?;
+        let mut cells = [CellInput {
+            id: Some(id.to_owned()),
+            kind: edit.kind.clone(),
+            content,
+            stored: false,
+            layout: Default::default(),
+        }];
+        let owner = if matches!(edit.kind.as_str(), "agent" | "acp") {
+            self.store
+                .cell_references(id)
+                .await?
+                .into_iter()
+                .find(|reference| !reference.recycled)
+                .and_then(|reference| uuid::Uuid::parse_str(&reference.entry_id).ok())
+        } else {
+            None
+        };
+        self.hydrate_agent_cells(owner, &mut cells).await;
+        self.hydrate_acp_cells(owner, &mut cells).await;
+        self.hydrate_excalidraw_cells(None, &mut cells).await;
+        let [cell] = cells;
+        Ok(self
+            .store
+            .edit_cell_body(id, edit.kind, edit.expected_body, cell.content)
+            .await?)
+    }
+
     /// 发布已提交的变更。订阅者掉队(`send` 报错)只影响该订阅方,
     /// 不回压写入方。
     fn notify(&self, change: WikiChange) {
@@ -755,11 +788,7 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
                     let _ = reply.send(self.store.cell_references(&id).await.map_err(Error::from));
                 }
                 WikiCommand::EditCellBody { id, edit, reply } => {
-                    let result = self
-                        .store
-                        .edit_cell_body(&id, edit)
-                        .await
-                        .map_err(Error::from);
+                    let result = self.edit_standalone_cell(&id, edit).await;
                     if result.is_ok() {
                         let ids = self
                             .store

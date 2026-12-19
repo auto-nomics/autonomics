@@ -244,6 +244,7 @@ export type StateSnapshot = {
     collapse_thinking: boolean;
     collapse_tool_calls: boolean;
     collapse_tool_results: boolean;
+    hide_tool_results?: boolean;
   };
   model_catalog: {
     providers: ProviderRow[];

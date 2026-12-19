@@ -1,6 +1,23 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, ChevronRight, LoaderCircle, Wrench } from "lucide-react";
+import {
+  Bot,
+  Brain,
+  Check,
+  ChevronRight,
+  CodeXml,
+  Eye,
+  FilePen,
+  FolderInput,
+  FolderOpen,
+  Globe,
+  ListChecks,
+  LoaderCircle,
+  Search,
+  SquareTerminal,
+  Trash2,
+  Wrench,
+} from "lucide-react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
 import type { ChatItem } from "@/types";
@@ -61,6 +78,7 @@ function classifyTool(name: string): ToolCategory {
     lower === "run_bash" ||
     lower === "shell" ||
     lower === "exec" ||
+    lower === "exec_command" ||
     lower === "run_command" ||
     lower === "execute_command" ||
     lower === "terminal"
@@ -79,6 +97,8 @@ function classifyTool(name: string): ToolCategory {
   }
   if (
     lower === "edit_file" ||
+    lower === "edit" ||
+    lower === "write" ||
     lower === "write_file" ||
     lower === "apply_patch" ||
     lower === "patch" ||
@@ -123,6 +143,37 @@ function classifyTool(name: string): ToolCategory {
     return "plan";
   }
   return "other";
+}
+
+const TOOL_ICONS = {
+  command: SquareTerminal,
+  read: Eye,
+  edit: FilePen,
+  search: Search,
+  list: FolderOpen,
+  browser: Globe,
+  agent: Bot,
+  plan: ListChecks,
+  other: Wrench,
+} satisfies Record<ToolCategory, typeof Wrench>;
+
+export function getToolCallIcon(name: string) {
+  switch (name.toLowerCase()) {
+    case "execute":
+      return CodeXml;
+    case "fetch":
+    case "web_fetch":
+    case "webfetch":
+      return Globe;
+    case "delete_file":
+      return Trash2;
+    case "move_file":
+      return FolderInput;
+    case "think":
+      return Brain;
+    default:
+      return TOOL_ICONS[classifyTool(name)];
+  }
 }
 
 const LOWERCASE_CONTINUATION_LANGS = new Set(["en", "es", "fr", "pt", "ru", "tr"]);

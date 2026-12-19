@@ -19,11 +19,12 @@ pub const KEY_FILE: &str = "config.key";
 /// Marker written once every stored provider key has been sealed.
 pub(crate) const PROVIDERS_ENCRYPTED_META: &str = "providers_encrypted_v1";
 
-/// The four display keys that used to live in the `settings` KV table.
-pub const DISPLAY_KEYS: [&str; 4] = [
+/// Display keys stored in the `runtime.display` section.
+pub const DISPLAY_KEYS: [&str; 5] = [
     "collapse_thinking",
     "collapse_tool_calls",
     "collapse_tool_results",
+    "hide_tool_results",
     "chat_only",
 ];
 
@@ -263,7 +264,7 @@ impl ConfigStore {
         })
     }
 
-    /// Move the four display keys from the legacy `settings` table into
+    /// Move existing display values from the legacy `settings` table into
     /// `runtime.display`, without overwriting a value already there.
     pub fn migrate_legacy_display_settings(&self) -> Result<usize> {
         self.with_conn_cfg(|handle| async move {

@@ -1,5 +1,7 @@
 {
   "question": {
+    "background": "后台任务",
+    "subagent": "子代理 {{name}}",
     "waiting": "等待你的回答",
     "label": "Agent 提问",
     "reply": "提交回答",

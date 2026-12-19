@@ -50,15 +50,21 @@ pub struct InboundNotification {
 pub struct InboundRequest {
     pub rpc_id: Value,
     pub cancellation: Option<CancellationToken>,
+    pub prompt_in_flight: bool,
     pub method: String,
     pub params: Value,
+}
+
+struct PendingRpc {
+    reply: oneshot::Sender<Result<Value>>,
+    is_prompt: bool,
 }
 
 /// Cloneable handle to the JSON-RPC wire of a running ACP harness process.
 #[derive(Clone)]
 pub struct AcpRpcHandle {
     writer_tx: mpsc::UnboundedSender<Vec<u8>>,
-    pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value>>>>>,
+    pending: Arc<Mutex<HashMap<u64, PendingRpc>>>,
     next_id: Arc<AtomicU64>,
     inbound_questions: Arc<Mutex<HashMap<Value, CancellationToken>>>,
     stderr: Arc<Mutex<VecDeque<String>>>,
@@ -76,7 +82,13 @@ impl AcpRpcHandle {
         let (tx, rx) = oneshot::channel();
         {
             let mut pending = self.pending.lock().expect("acp pending lock poisoned");
-            pending.insert(id, tx);
+            pending.insert(
+                id,
+                PendingRpc {
+                    reply: tx,
+                    is_prompt: method == "session/prompt",
+                },
+            );
         }
         let frame = json!({
             "jsonrpc": "2.0",
@@ -249,8 +261,7 @@ impl AcpProcess {
         let (writer_tx, mut writer_rx) = mpsc::unbounded_channel::<Vec<u8>>();
         let (notif_tx, notif_rx) = mpsc::unbounded_channel::<InboundNotification>();
         let (req_tx, req_rx) = mpsc::unbounded_channel::<InboundRequest>();
-        let pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value>>>>> =
-            Arc::new(Mutex::new(HashMap::new()));
+        let pending: Arc<Mutex<HashMap<u64, PendingRpc>>> = Arc::new(Mutex::new(HashMap::new()));
         let stderr_buf: Arc<Mutex<VecDeque<String>>> =
             Arc::new(Mutex::new(VecDeque::with_capacity(MAX_STDERR_LINES)));
 
@@ -337,9 +348,18 @@ impl AcpProcess {
                                     .insert(rpc_id.clone(), token.clone());
                                 token
                             });
+                        // Capture the prompt boundary on the wire. The manager may still be
+                        // flushing the foreground turn when this question reaches its pump.
+                        let prompt_in_flight = cancellation.is_some()
+                            && pending_reader
+                                .lock()
+                                .expect("acp pending lock poisoned")
+                                .values()
+                                .any(|pending| pending.is_prompt && !pending.reply.is_closed());
                         let _ = req_tx.send(InboundRequest {
                             rpc_id,
                             cancellation,
+                            prompt_in_flight,
                             method: method.to_string(),
                             params,
                         });
@@ -362,7 +382,7 @@ impl AcpProcess {
                         .lock()
                         .expect("acp pending lock poisoned")
                         .remove(&id);
-                    if let Some(tx) = waiter {
+                    if let Some(waiter) = waiter {
                         let outcome = if let Some(error) = message.get("error") {
                             Err(AcpError::Protocol(format_rpc_error(error)))
                         } else if let Some(result) = message.get("result") {
@@ -370,7 +390,7 @@ impl AcpProcess {
                         } else {
                             Err(AcpError::Protocol("ACP response missing `result`".into()))
                         };
-                        let _ = tx.send(outcome);
+                        let _ = waiter.reply.send(outcome);
                     }
                 }
             }
@@ -404,7 +424,7 @@ impl AcpProcess {
                 .lock()
                 .expect("acp pending lock poisoned")
                 .drain()
-                .map(|(_, tx)| tx)
+                .map(|(_, waiter)| waiter.reply)
                 .collect();
             for tx in drained {
                 let _ = tx.send(Err(AcpError::Process(msg.clone())));

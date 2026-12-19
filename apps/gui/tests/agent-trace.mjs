@@ -164,6 +164,11 @@ try {
   await assert.doesNotReject(() => zhTrigger.getByText('工作过程').waitFor({ state: 'visible' }));
   await assert.doesNotReject(() => zhTrigger.getByText(/运行了 2 条命令、编辑了 1 个文件、运行了 1 个 agent/).waitFor({ state: 'visible' }));
   assert.equal(await zhTrigger.locator('[data-work-failed]').count(), 0, 'no failure badge when all tools succeed');
+  await zhTrigger.click();
+  for (const [name, icon] of [['run_bash', 'square-terminal'], ['edit_file', 'file-pen'], ['spawn_agent', 'bot']]) {
+    await zhWork.locator('[data-slot="trace-line"]', { hasText: name })
+      .locator(`svg.lucide-${icon}`).first().waitFor({ state: 'visible' });
+  }
   await zhPage.close();
 
   // Verify optimized expanded tool payload rendering: full-width code block,

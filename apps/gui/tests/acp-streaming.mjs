@@ -308,17 +308,17 @@ try {
   await composer.press('Tab');
   assert.equal(await composer.textContent(), 'Summarize the checks');
 
-  // The next active turn can ask a typed question beside the draft.
+  // A subagent can ask a typed question beside the draft while the root is idle.
   sendFrame({
     id: 14, event: 'acp',
-    data: { kind: 'session_updated', session: { ...sessionSummary, status: 'waiting_permission' } },
+    data: { kind: 'session_updated', session: { ...sessionSummary, status: 'idle' } },
   });
   sendFrame({
     id: 15, event: 'acp',
     data: {
       kind: 'permission_requested', session_id: 'sess-stream',
       permission: {
-        request_id: 'ask-1', session_id: 'sess-stream', turn_id: 't3', title: 'Which checks should I run?',
+        request_id: 'ask-1', session_id: 'sess-stream', question_source: 'Test runner', title: 'Which checks should I run?',
         locations: [], options: [], kind: 'question', created_at: 1700000003,
         question: { fields: [
           { key: 'checks', label: 'Checks', kind: 'array', choices: [{ value: 'unit', label: 'Unit tests' }], required: true, min_items: 1 },
@@ -330,6 +330,7 @@ try {
   const question = sessionView.getByRole('region', { name: 'Agent question' });
   const reply = question.getByRole('button', { name: 'Reply' });
   await reply.waitFor();
+  await question.getByText("Subagent Test runner", { exact: true }).waitFor();
   assert.equal(await reply.isDisabled(), true);
   await question.getByRole('checkbox', { name: 'Unit tests' }).check();
   await question.getByRole('textbox', { name: 'Notes' }).fill('Keep the draft');

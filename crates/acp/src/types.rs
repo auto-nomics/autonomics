@@ -594,6 +594,8 @@ pub struct PendingPermission {
     pub options: Vec<PermissionOption>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question: Option<AgentQuestion>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question_source: Option<String>,
     pub created_at: i64,
 }
 

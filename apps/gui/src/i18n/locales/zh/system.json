@@ -236,6 +236,8 @@
     "collapseThinkingHint": "在对话记录中默认收起模型的思考推理块。",
     "collapseToolCalls": "折叠工具调用",
     "collapseToolCallsHint": "在对话记录中默认收起工具调用参数。",
+    "showToolResults": "显示工具调用结果",
+    "showToolResultsHint": "在对话记录中显示工具返回结果。",
     "collapseToolResults": "折叠工具结果",
     "collapseToolResultsHint": "在对话记录中默认收起工具返回结果。",
     "embeddingModel": "嵌入模型",
