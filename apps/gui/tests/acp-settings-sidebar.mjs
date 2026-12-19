@@ -554,13 +554,15 @@ try {
     for (let n = 0; n < 200 && !calls.some(match); n++) await page.waitForTimeout(50);
     assert.ok(calls.some(match), 'expected gateway call was never made');
   };
-  await settingsSidebar.getByLabel('Model', { exact: true }).selectOption('opus');
+  await settingsSidebar.getByRole('combobox', { name: 'Model', exact: true }).click();
+  await page.getByRole('option', { name: /opus/i }).click();
   await waitForCall((c) => c.path === '/acp/sessions/s1/config' && c.body?.config_id === 'model');
   assert.deepEqual(
     calls.find((c) => c.path === '/acp/sessions/s1/config' && c.body?.config_id === 'model')?.body,
     { config_id: 'model', value: 'opus' },
   );
-  await settingsSidebar.getByLabel('Permission policy', { exact: true }).selectOption('auto_allow_all');
+  await settingsSidebar.getByRole('combobox', { name: 'Permission policy', exact: true }).click();
+  await page.getByRole('option', { name: 'Auto-allow all', exact: true }).click();
   await waitForCall((c) => c.method === 'PATCH' && c.body?.permission_mode);
   assert.deepEqual(
     calls.find((c) => c.method === 'PATCH' && c.path === '/acp/sessions/s1')?.body,

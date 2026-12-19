@@ -56,7 +56,7 @@
     "full": "全宽"
   },
   "context": {
-    "add": "加入当前会话"
+    "add": "加入中转站"
   },
   "metadata": {
     "itemType": "条目类型",
@@ -171,7 +171,7 @@
     "highlightSaved": "高亮已保存",
     "noteSaved": "笔记已保存",
     "selectTextToReference": "请先选择要引用的文本",
-    "referenceAdded": "已加入当前会话引用",
+    "referenceAdded": "已加入中转站引用",
     "noteSaveFailed": "笔记保存失败：{{error}}"
   },
   "composer": {
@@ -191,7 +191,7 @@
     "commentPlaceholder": "添加评论",
     "tagsAria": "添加批注标签",
     "tagsPlaceholder": "添加标签…",
-    "sendToAgent": "发送到 Agent",
+    "sendToAgent": "加入中转站",
     "highlightColor": "高亮颜色",
     "colorName": "颜色：{{color}}",
     "copyHighlighted": "复制高亮文本",

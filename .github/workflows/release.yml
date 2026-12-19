@@ -79,6 +79,7 @@ jobs:
           tar -C desktop-bundles -czf "dist/autonomics-desktop-$TARGET.tar.gz" .
         env:
           TARGET: ${{ matrix.target }}
+          AUTONOMICS_BACKEND_BINARY: ${{ github.workspace }}/target/${{ matrix.target }}/release/autonomics
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: autonomics-${{ matrix.target }}

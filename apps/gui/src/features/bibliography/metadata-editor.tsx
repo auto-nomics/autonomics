@@ -5,6 +5,7 @@ import { gatewayRequest } from "@/gateway";
 import type { BibArticle } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SearchDialog } from "./search-dialog";
 
 const textFields = ["title", "journal", "volume", "issue", "pages", "language", "issn", "essn"] as const;
@@ -107,10 +108,11 @@ export function MetadataEditor({ article, revision, create = false, onClose, onS
       {error && <div role="alert" className="mb-3 rounded border border-destructive/40 p-2 text-sm text-destructive">{error}{conflict && <div className="mt-2"><p>{t("metadataEditor.conflictNotice")}</p><Button size="xs" variant="outline" disabled={busy} onClick={() => void reload()}>{t("metadataEditor.loadLatest")}</Button></div>}</div>}
       <fieldset disabled={busy} className="space-y-4">
         <label className="block space-y-1"><span className="text-xs font-medium">{t("metadataEditor.itemType")}</span>
-          <select aria-label={t("metadataEditor.itemType")} className="block w-full rounded border bg-background p-2" value={draft.pub_types?.[0] ?? "Journal Article"}
-            onChange={event => change({ pub_types: [event.target.value, ...(draft.pub_types ?? []).slice(1)] })}>
-            {Array.from(new Set(["Journal Article", "Book", "Book Section", "Thesis", "Report", "Patent", "Web Page", "Conference Paper", "Dataset", ...(draft.pub_types ?? [])])).map(type => <option key={type}>{type}</option>)}
-          </select>
+          <Select items={Array.from(new Set(["Journal Article", "Book", "Book Section", "Thesis", "Report", "Patent", "Web Page", "Conference Paper", "Dataset", ...(draft.pub_types ?? [])])).map(type => ({ value: type, label: type }))} value={draft.pub_types?.[0] ?? "Journal Article"}
+            onValueChange={next => next && change({ pub_types: [next, ...(draft.pub_types ?? []).slice(1)] })}>
+            <SelectTrigger aria-label={t("metadataEditor.itemType")} className="block w-full"><SelectValue /></SelectTrigger>
+            <SelectContent>{Array.from(new Set(["Journal Article", "Book", "Book Section", "Thesis", "Report", "Patent", "Web Page", "Conference Paper", "Dataset", ...(draft.pub_types ?? [])])).map(type => <SelectItem key={type} value={type}>{type}</SelectItem>)}</SelectContent>
+          </Select>
         </label>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {textFields.map(field => <label key={field} className={field === "title" ? "space-y-1 sm:col-span-2" : "space-y-1"}>
@@ -142,10 +144,11 @@ export function MetadataEditor({ article, revision, create = false, onClose, onS
         </fieldset>
         <fieldset className="space-y-2"><legend className="text-xs font-medium">{t("metadataEditor.identifiersLegend")}</legend>
           {(draft.identifiers ?? []).map((identifier, index) => <div key={index} className="flex items-center gap-2">
-            <select aria-label={t("metadataEditor.identifierTypeAria", { index: index + 1 })} className="rounded border bg-background p-2" value={identifier.kind}
-              onChange={event => change({ identifiers: draft.identifiers!.map((value, i) => i === index ? { ...value, kind: event.target.value } : value) })}>
-              {Array.from(new Set([...identifierKinds, identifier.kind])).map(kind => <option key={kind} value={kind}>{kind.toUpperCase()}</option>)}
-            </select>
+            <Select items={Array.from(new Set([...identifierKinds, identifier.kind])).map(kind => ({ value: kind, label: kind.toUpperCase() }))} value={identifier.kind}
+              onValueChange={next => next && change({ identifiers: draft.identifiers!.map((value, i) => i === index ? { ...value, kind: next } : value) })}>
+              <SelectTrigger aria-label={t("metadataEditor.identifierTypeAria", { index: index + 1 })}><SelectValue /></SelectTrigger>
+              <SelectContent>{Array.from(new Set([...identifierKinds, identifier.kind])).map(kind => <SelectItem key={kind} value={kind}>{kind.toUpperCase()}</SelectItem>)}</SelectContent>
+            </Select>
             <Input aria-label={t("metadataEditor.identifierValueAria", { index: index + 1 })} value={identifier.value}
               onChange={event => change({ identifiers: draft.identifiers!.map((value, i) => i === index ? { ...value, value: event.target.value } : value) })} />
             <Button type="button" size="icon-sm" variant="ghost" aria-label={t("metadataEditor.removeIdentifierAria", { index: index + 1 })} onClick={() => change({ identifiers: draft.identifiers!.filter((_, i) => i !== index) })}><Trash2 /></Button>

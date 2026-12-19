@@ -1,7 +1,7 @@
 //! RSS/Atom feed subscriptions: durable feeds, fetched items and a host-owned
 //! scheduler. Items land in a local inbox and enter the library only through
 //! an explicit user import.
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokio::sync::Mutex;
@@ -353,9 +353,14 @@ impl RssStore {
         let conn = self.conn.lock().await;
         for item in items {
             conn.execute(
-                "INSERT OR IGNORE INTO rssItems\
+                "INSERT INTO rssItems\
                  (id,feedId,guid,title,link,summary,authors,publishedMs,firstSeenMs,read)\
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,0)",
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,0) \
+                 ON CONFLICT(feedId,guid) DO UPDATE SET title=excluded.title, \
+                 link=COALESCE(excluded.link,rssItems.link), \
+                 summary=COALESCE(excluded.summary,rssItems.summary), \
+                 authors=CASE WHEN excluded.authors='[]' THEN rssItems.authors ELSE excluded.authors END, \
+                 publishedMs=COALESCE(excluded.publishedMs,rssItems.publishedMs)",
                 params![
                     uuid::Uuid::new_v4().to_string(),
                     feed.id.as_str(),
@@ -643,150 +648,125 @@ pub async fn fetch_feed(
     }))
 }
 
-/// Minimal streaming parser for RSS 2.0 `<item>` and Atom `<entry>` elements.
-/// quick-xml is already a workspace dependency.
+/// Parse RSS items (including RSS 1.0/RDF) and Atom entries.
 pub fn parse_feed(body: &str) -> Result<Vec<ParsedItem>> {
     use quick_xml::Reader;
     use quick_xml::events::Event;
+
     let mut reader = Reader::from_str(body);
+    reader.config_mut().expand_empty_elements = true;
     let mut items = Vec::new();
-    let mut stack: Vec<String> = Vec::new();
-    let mut in_item = false;
-    let mut field: Option<String> = None;
-    let mut text = String::new();
-    let mut current = Some(ItemBuilder::default());
-    let mut buf = Vec::new();
+    let mut stack = Vec::new();
+    let mut current = None::<(usize, ItemBuilder)>;
+    let mut field = None::<(usize, String, String)>;
     loop {
-        match reader.read_event_into(&mut buf) {
+        match reader.read_event() {
             Ok(Event::Start(event)) => {
-                let name = String::from_utf8_lossy(event.name().as_ref()).into_owned();
-                if !in_item && (name == "item" || name == "entry") {
-                    in_item = true;
-                    current = Some(ItemBuilder::default());
-                    stack.push(name);
-                } else if in_item {
-                    let lower = name.to_lowercase();
-                    field = match lower.as_str() {
-                        "title" | "link" | "guid" | "id" | "description" | "summary"
-                        | "content" | "author" | "pubdate" | "published" | "updated"
-                        | "dc:creator" => Some(lower.clone()),
-                        _ => {
-                            if lower == "name" && stack.last().is_some_and(|p| p == "author") {
-                                Some(lower.clone())
-                            } else {
-                                None
-                            }
+                // Empty elements are immediately followed by a synthetic End.
+                let name = String::from_utf8_lossy(event.name().as_ref()).to_ascii_lowercase();
+                let local = name.rsplit(':').next().unwrap_or(&name);
+                let depth = stack.len();
+                if current.is_none() && matches!(local, "item" | "entry") {
+                    current = Some((depth, ItemBuilder::default()));
+                } else if let Some((item_depth, item)) = current.as_mut() {
+                    if let Some((_, _, text)) = field.as_mut() {
+                        if is_block_tag(local) {
+                            text.push(' ');
                         }
-                    };
-                    // Atom links carry the URL in an href attribute.
-                    if lower == "link" && field.is_some() {
-                        for attr in event.attributes().flatten() {
-                            if attr.key.as_ref() == b"href"
-                                && current.as_ref().is_some_and(|c| c.link.is_none())
-                                && !stack.last().is_some_and(|p| p == "author" || p == "feed")
-                                && stack.last().is_some_and(|p| p == "entry")
-                            {
-                                if let Some(c) = current.as_mut() {
-                                    c.link =
-                                        Some(String::from_utf8_lossy(&attr.value).into_owned());
+                    } else if depth == *item_depth + 1 {
+                        if local == "link" && stack.last().is_some_and(|parent| parent == "entry") {
+                            let mut href = None;
+                            let mut alternate = true;
+                            for attr in event.attributes().flatten() {
+                                match attr.key.as_ref() {
+                                    b"href" => {
+                                        href = attr
+                                            .decode_and_unescape_value(reader.decoder())
+                                            .ok()
+                                            .map(|value| value.into_owned());
+                                    }
+                                    b"rel" => alternate = attr.value.as_ref() == b"alternate",
+                                    _ => {}
                                 }
                             }
+                            if alternate && let Some(href) = href.filter(|href| !href.is_empty()) {
+                                item.link.get_or_insert(href);
+                            }
                         }
+                        let key = match (name.as_str(), local) {
+                            ("content:encoded", _) => "content",
+                            (_, "date") => "published",
+                            (_, local) => local,
+                        };
+                        if matches!(
+                            key,
+                            "title"
+                                | "link"
+                                | "guid"
+                                | "id"
+                                | "abstract"
+                                | "description"
+                                | "summary"
+                                | "content"
+                                | "creator"
+                                | "pubdate"
+                                | "published"
+                                | "updated"
+                        ) {
+                            field = Some((depth, key.to_owned(), String::new()));
+                        } else if key == "author" {
+                            // Atom author text is captured from its name child.
+                            if !stack.last().is_some_and(|parent| parent == "entry") {
+                                field = Some((depth, key.to_owned(), String::new()));
+                            }
+                        }
+                    } else if depth == *item_depth + 2
+                        && local == "name"
+                        && stack.last().is_some_and(|parent| parent == "author")
+                    {
+                        field = Some((depth, "author".to_owned(), String::new()));
                     }
-                    text.clear();
-                    stack.push(name);
                 }
+                stack.push(local.to_owned());
             }
             Ok(Event::Text(event)) => {
-                if in_item && field.is_some() {
-                    text.push_str(&event.decode().unwrap_or_default());
-                }
-            }
-            Ok(Event::GeneralRef(event)) => {
-                // Re-append the raw entity so a single unescape at field end
-                // resolves it (`&amp;` → `&`, `&#8212;` → `—`).
-                if in_item && field.is_some() {
-                    text.push('&');
-                    text.push_str(&String::from_utf8_lossy(event.as_ref()));
-                    text.push(';');
+                if let Some((_, _, text)) = field.as_mut() {
+                    text.push_str(&event.decode().map_err(|e| RssError::Parse(e.to_string()))?);
                 }
             }
             Ok(Event::CData(event)) => {
-                if in_item && field.is_some() {
-                    text.push_str(&String::from_utf8_lossy(event.as_ref()));
+                if let Some((_, _, text)) = field.as_mut() {
+                    text.push_str(&event.decode().map_err(|e| RssError::Parse(e.to_string()))?);
+                }
+            }
+            Ok(Event::GeneralRef(event)) => {
+                if let Some((_, _, text)) = field.as_mut() {
+                    let entity = event.decode().map_err(|e| RssError::Parse(e.to_string()))?;
+                    let reference = format!("&{entity};");
+                    // An HTML entity may occur in otherwise XML feed text.
+                    match quick_xml::escape::unescape(&reference) {
+                        Ok(value) => text.push_str(&value),
+                        Err(_) => text.push_str(&reference),
+                    }
                 }
             }
             Ok(Event::End(_)) => {
-                if in_item {
-                    if let Some(field) = field.take() {
-                        let value = quick_xml::escape::unescape(text.trim())
-                            .unwrap_or_default()
-                            .into_owned();
-                        if !value.is_empty() {
-                            match field.as_str() {
-                                "title" => {
-                                    if let Some(c) = current.as_mut() {
-                                        c.title.get_or_insert(value);
-                                    }
-                                }
-                                "link" => {
-                                    if let Some(c) = current.as_mut() {
-                                        c.link.get_or_insert(value);
-                                    }
-                                }
-                                "guid" | "id" => {
-                                    if let Some(c) = current.as_mut() {
-                                        c.guid.get_or_insert(value);
-                                    }
-                                }
-                                "description" | "summary" | "content" => {
-                                    if let Some(c) = current.as_mut() {
-                                        c.summary.get_or_insert(strip_html(&value));
-                                    }
-                                }
-                                "author" | "dc:creator" | "name" => {
-                                    if let Some(c) = current.as_mut() {
-                                        c.authors.push(split_author(&value));
-                                    }
-                                }
-                                "pubdate" | "published" | "updated" => {
-                                    if let Some(c) = current.as_mut() {
-                                        c.published_ms.get_or_insert(parse_time(&value));
-                                    }
-                                }
-                                _ => {}
-                            }
-                        }
+                let local = stack.pop().unwrap_or_default();
+                let depth = stack.len();
+                if let Some((item_depth, item)) = current.as_mut() {
+                    if field.as_ref().is_some_and(|(start, _, _)| *start == depth) {
+                        let (_, key, text) = field.take().unwrap();
+                        item.set_field(&key, &text);
+                    } else if let Some((_, _, text)) = field.as_mut()
+                        && is_block_tag(&local)
+                    {
+                        text.push(' ');
                     }
-                }
-                if let Some(name) = stack.pop() {
-                    if name == "item" || name == "entry" {
-                        in_item = false;
-                        if let Some(builder) = current.take() {
-                            if let Some(item) = builder.build() {
-                                items.push(item);
-                            }
-                        }
-                    }
-                }
-                text.clear();
-            }
-            Ok(Event::Empty(event)) => {
-                // Self-closing elements — most importantly Atom
-                // `<link href="…"/>`.
-                let name = String::from_utf8_lossy(event.name().as_ref()).into_owned();
-                if in_item
-                    && name.to_lowercase() == "link"
-                    && stack.last().is_some_and(|p| p == "entry")
-                {
-                    for attr in event.attributes().flatten() {
-                        if attr.key.as_ref() == b"href"
-                            && current.as_ref().is_some_and(|c| c.link.is_none())
-                        {
-                            if let Some(c) = current.as_mut() {
-                                c.link = Some(String::from_utf8_lossy(&attr.value).into_owned());
-                            }
-                        }
+                    if depth == *item_depth
+                        && let Some((_, builder)) = current.take()
+                        && let Some(item) = builder.build()
+                    {
+                        items.push(item);
                     }
                 }
             }
@@ -794,7 +774,6 @@ pub fn parse_feed(body: &str) -> Result<Vec<ParsedItem>> {
             Ok(_) => {}
             Err(error) => return Err(RssError::Parse(error.to_string())),
         }
-        buf.clear();
     }
     Ok(items)
 }
@@ -802,54 +781,118 @@ pub fn parse_feed(body: &str) -> Result<Vec<ParsedItem>> {
 #[derive(Default)]
 struct ItemBuilder {
     title: Option<String>,
+    original_title: Option<String>,
     link: Option<String>,
     guid: Option<String>,
-    summary: Option<String>,
+    summary: Option<(u8, String)>,
     authors: Vec<String>,
     published_ms: Option<i64>,
 }
 impl ItemBuilder {
+    fn set_field(&mut self, field: &str, text: &str) {
+        let value = text.trim();
+        if value.is_empty() {
+            return;
+        }
+        match field {
+            "link" => {
+                self.link.get_or_insert_with(|| value.to_owned());
+            }
+            "id" | "guid" => {
+                self.guid.get_or_insert_with(|| value.to_owned());
+            }
+            "title" => {
+                let title = plain_feed_text(value);
+                if !title.is_empty() {
+                    self.title.get_or_insert(title);
+                    self.original_title.get_or_insert_with(|| value.to_owned());
+                }
+            }
+            "author" | "creator" => self.authors.push(plain_feed_text(value)),
+            "pubdate" | "published" | "updated" => {
+                if let Some(timestamp) = parse_time(value)
+                    && (field != "updated" || self.published_ms.is_none())
+                {
+                    self.published_ms = Some(timestamp);
+                }
+            }
+            "abstract" | "summary" | "content" | "description" => {
+                let priority = match field {
+                    "abstract" => 4,
+                    "summary" => 3,
+                    "content" => 2,
+                    _ => 1,
+                };
+                if self
+                    .summary
+                    .as_ref()
+                    .is_none_or(|(rank, _)| *rank < priority)
+                {
+                    let summary = plain_feed_text(value);
+                    if !summary.is_empty() {
+                        self.summary = Some((priority, summary));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn build(self) -> Option<ParsedItem> {
         let title = self.title?;
         Some(ParsedItem {
             guid: self
                 .guid
                 .or_else(|| self.link.clone())
+                .or(self.original_title)
                 .unwrap_or_else(|| title.clone()),
             title,
             link: self.link,
-            summary: self.summary,
+            summary: self.summary.map(|(_, text)| text),
             authors: self.authors,
             published_ms: self.published_ms,
         })
     }
 }
 
-fn strip_html(value: &str) -> String {
-    // Good enough for summaries: drop tags and collapse whitespace.
-    let mut out = String::with_capacity(value.len());
-    let mut in_tag = false;
-    for ch in value.chars() {
-        match ch {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            c if !in_tag => out.push(c),
-            _ => {}
+fn is_block_tag(tag: &str) -> bool {
+    matches!(
+        tag,
+        "br" | "p" | "div" | "li" | "section" | "title" | "h1" | "h2" | "h3"
+    )
+}
+
+fn plain_feed_text(value: &str) -> String {
+    static TAGS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"(?is)<!--.*?-->|</?([a-z][\w:.-]*)(?:\s[^<>]*?)?\s*/?>"#).unwrap()
+    });
+    let text = TAGS.replace_all(value, |tag: &regex::Captures<'_>| {
+        if tag
+            .get(1)
+            .is_some_and(|name| is_block_tag(&name.as_str().to_ascii_lowercase()))
+        {
+            " "
+        } else {
+            ""
         }
-    }
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
+    });
+    html_escape::decode_html_entities(&text)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
-/// RSS/Atom author strings arrive as "Family, Given" or "Given Family".
-fn split_author(value: &str) -> String {
-    value.trim().to_owned()
-}
-
-fn parse_time(value: &str) -> i64 {
+fn parse_time(value: &str) -> Option<i64> {
     DateTime::parse_from_rfc2822(value)
         .or_else(|_| DateTime::parse_from_rfc3339(value))
+        .ok()
         .map(|t| t.timestamp_millis())
-        .unwrap_or(0)
+        .or_else(|| {
+            NaiveDate::parse_from_str(value, "%Y-%m-%d")
+                .ok()?
+                .and_hms_opt(0, 0, 0)
+                .map(|date| date.and_utc().timestamp_millis())
+        })
 }
 
 // ---------------------------------------------------------------------------
@@ -858,12 +901,28 @@ fn parse_time(value: &str) -> i64 {
 
 /// Fetch one feed now and persist new items.
 pub async fn check_feed(shared: &crate::shared::BibShared, feed_id: &str) -> Result<CheckOutcome> {
+    check_feed_with_cache(shared, feed_id, true).await
+}
+
+/// Re-fetch the feed body on an explicit check to repair cached item metadata.
+pub async fn refresh_feed(
+    shared: &crate::shared::BibShared,
+    feed_id: &str,
+) -> Result<CheckOutcome> {
+    check_feed_with_cache(shared, feed_id, false).await
+}
+
+async fn check_feed_with_cache(
+    shared: &crate::shared::BibShared,
+    feed_id: &str,
+    use_validators: bool,
+) -> Result<CheckOutcome> {
     let mut feed = shared.rss.get_feed(feed_id).await?;
     let fetched = match fetch_feed(
         &shared.http,
         &feed.spec.url,
-        feed.etag.as_deref(),
-        feed.last_modified.as_deref(),
+        feed.etag.as_deref().filter(|_| use_validators),
+        feed.last_modified.as_deref().filter(|_| use_validators),
     )
     .await
     {
@@ -893,13 +952,12 @@ pub async fn check_feed(shared: &crate::shared::BibShared, feed_id: &str) -> Res
     };
     feed.etag = fetched.etag;
     feed.last_modified = fetched.last_modified;
-    let known = shared.rss.known_guids(&feed.id).await?;
-    let fresh: Vec<ParsedItem> = fetched
+    let mut known = shared.rss.known_guids(&feed.id).await?;
+    let new_items = fetched
         .items
-        .into_iter()
-        .filter(|item| !known.contains(&item.guid))
-        .collect();
-    let new_items = fresh.len();
+        .iter()
+        .filter(|item| known.insert(item.guid.clone()))
+        .count();
     let outcome = CheckOutcome {
         feed_id: feed.id.clone(),
         status: "fetched",
@@ -907,7 +965,10 @@ pub async fn check_feed(shared: &crate::shared::BibShared, feed_id: &str) -> Res
         total_items: feed.item_count as usize + new_items,
         error: None,
     };
-    shared.rss.commit_check(&feed, &outcome, &fresh).await?;
+    shared
+        .rss
+        .commit_check(&feed, &outcome, &fetched.items)
+        .await?;
     Ok(outcome)
 }
 

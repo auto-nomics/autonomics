@@ -32,8 +32,14 @@ ACP session**. The harness uses the `desktop_browser` tool from the
 
 ## Package the desktop app
 
-Run `npm run desktop:package` to create a bundle for the host platform in
-`desktop-dist/`. The desktop app connects to a separately running gateway.
+Run `npm run desktop:package` to build and sync the GUI bundle, compile the
+release `autonomics` backend, embed it in the app resources, and create a bundle
+for the host platform in `desktop-dist/`. On launch the packaged app starts the
+bundled backend with `autonomics serve` (or reuses an already running gateway);
+the daemon keeps running after the window closes.
+
+Set `AUTONOMICS_BACKEND_BINARY=/path/to/autonomics` to package a prebuilt
+backend without rebuilding the GUI and Rust binary.
 
 ## Gateway-hosted web client
 

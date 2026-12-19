@@ -14,7 +14,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import type { Layout } from "react-resizable-panels";
 import { editorKind } from "../editor-registry";
 import { openPalette } from "../command-registry";
-import { clearEditorSelection, setEditorSelection, setEditorSelectionPreserved } from "../editor-selection";
+import { clearEditorSelection, renderedTextOffset, setEditorSelection, setEditorSelectionPreserved } from "@/features/context";
 import { clearEditorTitleOverride, createEditorTabApi, EditorTabProvider, resolveEditorTitle } from "../editor-tab-api";
 import {
   openEditor,
@@ -240,6 +240,10 @@ function EditorHost({ editor, groupId, active, registry }: { editor: EditorRef; 
       const el = node instanceof Element ? node : node?.parentElement ?? null;
       return Boolean(el?.closest('textarea, input, [contenteditable="true"], [data-agent-context-binding]'));
     };
+    const isModelSelectionTarget = (node: Node) => {
+      const el = node instanceof Element ? node : node.parentElement;
+      return Boolean(el?.closest("[data-editor-model-selection]"));
+    };
     let pointerInsideContent = false;
     const onGlobalPointerDown = (event: PointerEvent) => {
       const target = event.target as Node | null;
@@ -253,7 +257,7 @@ function EditorHost({ editor, groupId, active, registry }: { editor: EditorRef; 
       const sel = window.getSelection();
       if (!sel || sel.rangeCount === 0) {
         if (pointerInsideContent || (host.contains(document.activeElement) && !(editor.kind === "agent" && isEditableTarget(document.activeElement)))) {
-          clearEditorSelection(editor.id);
+          clearEditorSelection(editor.id, true);
         } else {
           setEditorSelectionPreserved(editor.id, true);
         }
@@ -261,24 +265,49 @@ function EditorHost({ editor, groupId, active, registry }: { editor: EditorRef; 
       }
       const range = sel.getRangeAt(0);
       const inside = host.contains(range.startContainer) && host.contains(range.endContainer);
+      if (inside && (isModelSelectionTarget(range.startContainer) || isModelSelectionTarget(range.endContainer))) return;
       if (!inside || (editor.kind === "agent" && (isEditableTarget(range.startContainer) || isEditableTarget(range.endContainer)))) {
         setEditorSelectionPreserved(editor.id, true);
         return;
       }
       if (sel.isCollapsed) {
         if (pointerInsideContent) {
-          clearEditorSelection(editor.id);
+          clearEditorSelection(editor.id, true);
         }
         return;
       }
       const text = sel.toString();
       if (!text.trim()) {
         if (pointerInsideContent) {
-          clearEditorSelection(editor.id);
+          clearEditorSelection(editor.id, true);
         }
         return;
       }
+      const element = (node: Node) => node instanceof Element ? node : node.parentElement;
+      const start = element(range.startContainer);
+      const end = element(range.endContainer);
+      const sourceRoot = start?.closest<HTMLElement>("[data-context-location]");
+      const root = sourceRoot?.contains(range.endContainer) ? sourceRoot : host;
+      const source = root.dataset.contextLocation ? JSON.parse(root.dataset.contextLocation) : {
+        uri: `workbench:${editor.id}`, editorKind: editor.kind,
+        ...Object.fromEntries(["path", "entryId", "articleId", "attachmentKey", "workspaceId", "sessionId"]
+          .filter(key => typeof editor.params[key] === "string").map(key => [key, editor.params[key]])),
+      };
+      const point = (el: Element | null) => ({
+        cellId: el?.closest<HTMLElement>("[data-cell-id]")?.dataset.cellId,
+        row: el?.closest<HTMLElement>("[data-context-row]")?.dataset.contextRow,
+        column: el?.closest<HTMLElement>("[data-context-column]")?.dataset.contextColumn,
+        gridRow: el?.closest("[aria-rowindex]")?.getAttribute("aria-rowindex") ?? undefined,
+        gridColumn: el?.closest("[aria-colindex]")?.getAttribute("aria-colindex") ?? undefined,
+      });
       setEditorSelection({
+        source: source.uri,
+        location: {
+          ...source,
+          renderedStart: renderedTextOffset(root, range.startContainer, range.startOffset),
+          renderedEnd: renderedTextOffset(root, range.endContainer, range.endOffset),
+          start: point(start), end: point(end),
+        },
         editorId: editor.id,
         editorKind: editor.kind,
         editorTitle: resolveEditorTitle(editor),

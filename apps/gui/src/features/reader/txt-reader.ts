@@ -332,6 +332,10 @@ class ZoteroStyleTxtReader {
         this.hideSelectionPopup();
         window.getSelection()?.removeAllRanges();
       },
+      this.workspace.onReference ? annotation => this.workspace.onReference?.({
+        text: annotation.content, annotationId: annotation.id,
+        description: annotation.comment, ...this.charSpan(annotation),
+      }) : undefined,
     );
     this.renderAppearancePopup();
 

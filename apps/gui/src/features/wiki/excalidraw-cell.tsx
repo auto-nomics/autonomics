@@ -5,7 +5,7 @@ import { Excalidraw } from "@excalidraw/excalidraw";
 import "@excalidraw/excalidraw/index.css";
 import { ChevronDown, Pencil, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useContextBasket } from "@/features/context/context-basket";
+import { useContextBasket } from "@/features/context";
 import { getResolvedTheme } from "@/lib/theme";
 import type { AttachmentBody } from "./cell-kinds";
 import {
@@ -98,6 +98,7 @@ export function ExcalidrawCellView({ body, onEdit }: { body: AttachmentBody; onE
       title: `${t("drawing.agentTitle")} · ${title}`,
       scope: "Wiki 绘图",
       source: `wiki-excalidraw://${body.entry_id}/${body.attachment_id}`,
+      location: { uri: `wiki:${body.entry_id}`, entryId: body.entry_id, attachmentId: body.attachment_id },
       content: [
         `Wiki 绘图：${title}`,
         `entry_id: ${body.entry_id}`,
@@ -108,7 +109,7 @@ export function ExcalidrawCellView({ body, onEdit }: { body: AttachmentBody; onE
         .filter(Boolean)
         .join("\n\n"),
     });
-    toast.success(t("drawing.sentToAgent"));
+    toast.success(t("context:tray.collected"));
   }
 
   if (error) return <p role="alert" className="m-0 text-sm text-destructive">{error}</p>;
@@ -131,7 +132,7 @@ export function ExcalidrawCellView({ body, onEdit }: { body: AttachmentBody; onE
             <Pencil />
           </Button>
         )}
-        <Button size="icon-xs" variant="ghost" aria-label={t("drawing.sendToAgent")} title={t("drawing.sendToAgent")} onClick={sendToAgent}>
+        <Button size="icon-xs" variant="ghost" aria-label={t("context:tray.add")} title={t("context:tray.add")} onClick={sendToAgent}>
           <Send />
         </Button>
       </div>

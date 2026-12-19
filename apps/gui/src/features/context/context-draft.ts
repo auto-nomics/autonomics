@@ -1,5 +1,5 @@
 import { parseContextMessage, resourceKey, serializeContext, type ContextResource } from "./context-model";
-function combineResources(first: ContextResource[], second: ContextResource[]) {
+export function combineResources(first: ContextResource[], second: ContextResource[]) {
   const resources = new Map(first.map(resource => [resourceKey(resource), resource]));
   for (const resource of second) resources.set(resourceKey(resource), resource);
   return [...resources.values()];
@@ -57,6 +57,7 @@ export function matchesAcknowledgedMessage(queued: string, acknowledged: string)
       && item.scope === actual.scope
       && item.source === actual.source
       && (item.revision ?? undefined) === (actual.revision ?? undefined)
+      && item.description === actual.description
       && (actual.content === item.content || actual.content === normalizedContent);
   });
 }

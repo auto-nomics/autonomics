@@ -3,7 +3,8 @@ const path = require("node:path");
 const os = require("node:os");
 const net = require("node:net");
 const fs = require("node:fs/promises");
-const { readFileSync } = require("node:fs");
+const { existsSync, readFileSync } = require("node:fs");
+const { spawn } = require("node:child_process");
 const { startAgentBrowser } = require("./agent-browser.cjs");
 
 const stateDir = process.env.AUTONOMICS_STATE_DIR || path.join(os.homedir(), ".autonomics");
@@ -14,14 +15,76 @@ function publishedAddress() {
     return "";
   }
 }
-const gateway = new URL(`http://${process.env.AUTONOMICS_HTTP_API_ADDR || publishedAddress() || "127.0.0.1:8765"}`);
-if (gateway.hostname === "0.0.0.0") gateway.hostname = "127.0.0.1";
-if (gateway.hostname === "[::]") gateway.hostname = "[::1]";
 const useVite = !app.isPackaged && process.argv.includes("--vite");
-const workbench = useVite
-  ? new URL(`http://127.0.0.1:${process.env.AUTONOMICS_ELECTRON_DEV_PORT ?? "1420"}`)
-  : gateway;
+let gateway;
+let workbench;
 let agentBrowser;
+
+function resolveGatewayUrl() {
+  const url = new URL(`http://${process.env.AUTONOMICS_HTTP_API_ADDR || publishedAddress() || "127.0.0.1:8765"}`);
+  if (url.hostname === "0.0.0.0") url.hostname = "127.0.0.1";
+  if (url.hostname === "[::]") url.hostname = "[::1]";
+  return url;
+}
+
+function bundledBackendPath() {
+  const name = process.platform === "win32" ? "autonomics.exe" : "autonomics";
+  if (process.env.AUTONOMICS_BACKEND_BINARY) return path.resolve(process.env.AUTONOMICS_BACKEND_BINARY);
+  return app.isPackaged ? path.join(process.resourcesPath, name) : "";
+}
+
+function runBackend(executable, args, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(executable, args, {
+      env: { ...process.env, AUTONOMICS_STATE_DIR: stateDir },
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+    const capture = (current, chunk) => (current + chunk).slice(-64 * 1024);
+    const timer = setTimeout(() => {
+      settled = true;
+      child.kill();
+      reject(new Error(`${path.basename(executable)} ${args.join(" ")} timed out after ${Math.round(timeoutMs / 1000)}s`));
+    }, timeoutMs);
+    child.stdout.on("data", (chunk) => { stdout = capture(stdout, chunk); });
+    child.stderr.on("data", (chunk) => { stderr = capture(stderr, chunk); });
+    child.on("error", (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.on("close", (code, signal) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ code, signal, stdout, stderr });
+    });
+  });
+}
+
+async function ensureBundledBackend() {
+  if (useVite || process.env.AUTONOMICS_HTTP_API_ADDR || process.env.AUTONOMICS_HTTP_API_TOKEN) return;
+  const executable = bundledBackendPath();
+  if (!executable) return;
+  if (!existsSync(executable)) {
+    if (app.isPackaged) throw new Error(`Bundled Autonomics backend not found at ${executable}.`);
+    return;
+  }
+  // Reuse a resident daemon started by an earlier launch.
+  const status = await runBackend(executable, ["serve", "status"], 20_000);
+  if (status.code === 0) return;
+  // `autonomics serve` spawns the detached daemon and exits once it is ready.
+  const started = await runBackend(executable, ["serve"], 120_000);
+  if (started.code !== 0) {
+    const detail = (started.stderr || started.stdout || "").trim().split("\n").slice(-15).join("\n");
+    const reason = started.code === null ? `signal ${started.signal}` : `exit ${started.code}`;
+    throw new Error(`Autonomics backend failed to start (${reason}).${detail ? `\n${detail}` : ""}`);
+  }
+}
 
 async function gatewayToken() {
   return (
@@ -61,6 +124,12 @@ app.on("second-instance", () => {
 });
 
 app.whenReady().then(async () => {
+  await ensureBundledBackend();
+  gateway = resolveGatewayUrl();
+  workbench = useVite
+    ? new URL(`http://127.0.0.1:${process.env.AUTONOMICS_ELECTRON_DEV_PORT ?? "1420"}`)
+    : gateway;
+
   const guest = session.fromPartition("autonomics-browser");
   guest.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   guest.setPermissionCheckHandler(() => false);
@@ -194,6 +263,15 @@ app.whenReady().then(async () => {
     return state();
   });
 
+  ipcMain.handle("desktop:open-external-link", async (event, address) => {
+    if (!fromWorkbench(event)) throw new Error("Untrusted external link request");
+    const url = typeof address === "string" ? URL.parse(address) : null;
+    if (!url || !["http:", "https:", "mailto:"].includes(url.protocol)) {
+      throw new Error("Unsupported external link");
+    }
+    await shell.openExternal(url.href);
+  });
+
   ipcMain.handle("desktop:save-file", async (event, filename, bytes) => {
     if (!fromWorkbench(event) || typeof filename !== "string" || !(bytes instanceof Uint8Array)) {
       throw new Error("Invalid desktop save request");
@@ -273,7 +351,8 @@ app.whenReady().then(async () => {
   });
   await window.loadURL(workbench.href);
 }).catch((error) => {
-  console.error("Unable to start the Autonomics desktop. Start the gateway with autonomics serve.", error.message);
+  console.error("Unable to start the Autonomics desktop.", error);
+  if (app.isPackaged) dialog.showErrorBox("Unable to start Autonomics", error.message);
   app.exit(1);
 });
 

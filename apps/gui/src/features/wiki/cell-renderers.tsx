@@ -21,7 +21,7 @@ import {
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
-import { useContextBasket } from "@/features/context/context-basket";
+import { useContextBasket } from "@/features/context";
 import { leafName } from "@/features/agent";
 import { extractWikiTargets, useWikiMarkdown } from "./markdown";
 import { WikiVisualBlocks } from "./demo-blocks";

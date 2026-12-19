@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { createResponseParser, type ResponsePart } from "./intelligent-response-parser";
+import { AgentMarkdownBody } from "./agent-markdown";
 import { WikiDemoBlock } from "@/features/wiki/demo-attachment";
 
 export function IntelligentResponse({ text, streaming, fallback }: { text: string; streaming: boolean; fallback: ReactNode }) {
@@ -23,7 +24,7 @@ export function IntelligentResponse({ text, streaming, fallback }: { text: strin
   const parts = snapshot && text.startsWith(snapshot.source) ? snapshot.parts : null;
   if (!parts) return fallback;
   return <div className="min-w-0 space-y-3">{parts.map((part, index) => {
-    if (part.kind === "markdown") return <div key={index} className={`md${streaming ? " md-streaming" : ""}`} dangerouslySetInnerHTML={{ __html: part.content }} />;
+    if (part.kind === "markdown") return <AgentMarkdownBody key={index} html={part.content} className={`md${streaming ? " md-streaming" : ""}`} />;
     if (part.kind === "wiki-demo") return <WikiDemoBlock key={index} source={part.content} />;
     if (part.kind === "wiki-demo-pending") {
       return <p key={index} role="status" className="rounded-md border p-3 text-sm text-muted-foreground">{t("wiki:demo.loading")}</p>;

@@ -22,7 +22,7 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { openWikiEntry } from "@/features/wiki";
 import { cn } from "@/lib/utils";
@@ -97,6 +97,7 @@ export function DatalakeDetail({
   }) => Promise<void>;
 }) {
   const { t } = useTranslation("datalake");
+  const versionItems = detail.versions.map((ver) => ({ value: String(ver.version), label: `v${ver.version} · ${formatBytes(ver.total_bytes)}` }));
   const [activeTab, setActiveTab] = useState("files");
   const [addingTag, setAddingTag] = useState(false);
   const [newTag, setNewTag] = useState("");
@@ -162,18 +163,20 @@ export function DatalakeDetail({
 
           <div className="flex shrink-0 items-center gap-2">
             {detail.versions.length > 1 ? (
-              <NativeSelect
-                size="sm"
-                aria-label={t("detail.versions.history")}
+              <Select
+                items={versionItems}
                 value={activeVersion ? String(activeVersion.version) : ""}
-                onChange={(e) => onSelectVersion(Number(e.target.value))}
+                onValueChange={(value) => onSelectVersion(Number(value))}
               >
-                {detail.versions.map((ver) => (
-                  <NativeSelectOption key={ver.id} value={String(ver.version)}>
-                    v{ver.version} · {formatBytes(ver.total_bytes)}
-                  </NativeSelectOption>
-                ))}
-              </NativeSelect>
+                <SelectTrigger size="sm" aria-label={t("detail.versions.history")}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {versionItems.map((ver) => (
+                    <SelectItem key={ver.value} value={ver.value}>{ver.label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             ) : activeVersion ? (
               <Badge variant="secondary" className="h-7 px-2 font-mono text-xs font-normal">
                 v{activeVersion.version} · {formatBytes(activeVersion.total_bytes)}

@@ -122,6 +122,15 @@ CREATE TABLE IF NOT EXISTS acp_events (
     PRIMARY KEY (session_id, seq)
 );
 
+CREATE TABLE IF NOT EXISTS acp_prompt_images (
+    session_id TEXT NOT NULL,
+    event_seq INTEGER NOT NULL,
+    attachment_index INTEGER NOT NULL,
+    mime_type TEXT NOT NULL,
+    data BLOB NOT NULL,
+    PRIMARY KEY (session_id, event_seq, attachment_index)
+);
+
 -- The host's MCP server list. Saved header values and sign-ins never live
 -- here: `credential_id` names a sealed entry in the vault.
 CREATE TABLE IF NOT EXISTS acp_mcp_servers (
@@ -687,6 +696,8 @@ impl AcpStorage {
                     .as_deref(),
             ),
         ];
+        conn.execute("BEGIN", ()).await.map_err(storage_err)?;
+        let result: Result<()> = async {
         conn.execute(
             "INSERT INTO acp_sessions (
                 id, harness_id, harness_name, title, cwd, additional_dirs_json,
@@ -720,7 +731,17 @@ impl AcpStorage {
             .await
             .map_err(storage_err)?;
         }
+        if let Some(source) = &row.forked_from_session_id {
+            conn.execute(
+                "INSERT INTO acp_prompt_images
+                 SELECT ?1, event_seq, attachment_index, mime_type, data FROM acp_prompt_images
+                 WHERE session_id = ?2 AND event_seq <= ?3",
+                (row.id.as_str(), source.as_str(), row.forked_from_event_seq.unwrap_or(0)),
+            ).await.map_err(storage_err)?;
+        }
         Ok(())
+        }.await;
+        finish_transaction(&conn, result).await
     }
 
     /// Atomically consume a portable fork's one-time context handoff flag.
@@ -998,6 +1019,9 @@ impl AcpStorage {
         let conn = self.conn.lock().await;
         conn.execute("BEGIN", ()).await.map_err(storage_err)?;
         let res: Result<u64> = async {
+            conn.execute("DELETE FROM acp_prompt_images WHERE session_id = ?1", [id])
+                .await
+                .map_err(storage_err)?;
             conn.execute("DELETE FROM acp_events WHERE session_id = ?1", [id])
                 .await
                 .map_err(storage_err)?;
@@ -1513,6 +1537,18 @@ impl AcpStorage {
         kind: &str,
         payload: &Value,
     ) -> Result<StoredSessionEvent> {
+        self.append_event_with_images(session_id, turn_id, kind, payload, &[])
+            .await
+    }
+
+    pub(crate) async fn append_event_with_images(
+        &self,
+        session_id: &str,
+        turn_id: Option<&str>,
+        kind: &str,
+        payload: &Value,
+        images: &[(i64, String, Vec<u8>)],
+    ) -> Result<StoredSessionEvent> {
         let now = now_ms();
         let payload_json = serde_json::to_string(payload).map_err(storage_err)?;
         let conn = self.conn.lock().await;
@@ -1528,20 +1564,46 @@ impl AcpStorage {
             None => 1,
         };
         drop(rows);
-        conn.execute(
-            "INSERT INTO acp_events (session_id, seq, turn_id, kind, payload_json, created_at)
+        if !images.is_empty() {
+            conn.execute("BEGIN", ()).await.map_err(storage_err)?;
+        }
+        let result: Result<()> = async {
+            conn.execute(
+                "INSERT INTO acp_events (session_id, seq, turn_id, kind, payload_json, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            (
-                session_id,
-                next_seq,
-                turn_id,
-                kind,
-                payload_json.as_str(),
-                now,
-            ),
-        )
-        .await
-        .map_err(storage_err)?;
+                (
+                    session_id,
+                    next_seq,
+                    turn_id,
+                    kind,
+                    payload_json.as_str(),
+                    now,
+                ),
+            )
+            .await
+            .map_err(storage_err)?;
+            for (index, mime, bytes) in images {
+                conn.execute(
+                    "INSERT INTO acp_prompt_images VALUES (?1, ?2, ?3, ?4, ?5)",
+                    (
+                        session_id,
+                        next_seq,
+                        *index,
+                        mime.as_str(),
+                        SqlValue::Blob(bytes.clone()),
+                    ),
+                )
+                .await
+                .map_err(storage_err)?;
+            }
+            Ok(())
+        }
+        .await;
+        if images.is_empty() {
+            result?;
+        } else {
+            finish_transaction(&conn, result).await?;
+        }
         let _ = conn
             .execute(
                 "UPDATE acp_sessions SET updated_at = ?1 WHERE id = ?2",
@@ -1556,6 +1618,31 @@ impl AcpStorage {
             payload: payload.clone(),
             created_at: now,
         })
+    }
+
+    pub(crate) async fn prompt_image(
+        &self,
+        session_id: &str,
+        seq: i64,
+        index: i64,
+    ) -> Result<Option<(String, Vec<u8>)>> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT mime_type, data FROM acp_prompt_images
+             WHERE session_id = ?1 AND event_seq = ?2 AND attachment_index = ?3",
+                (session_id, seq, index),
+            )
+            .await
+            .map_err(storage_err)?;
+        let Some(row) = rows.next().await.map_err(storage_err)? else {
+            return Ok(None);
+        };
+        let mime = col_text(&row, 0)?;
+        match row.get_value(1).map_err(storage_err)? {
+            SqlValue::Blob(bytes) => Ok(Some((mime, bytes))),
+            _ => Err(AcpError::Storage("Invalid prompt image".into())),
+        }
     }
 
     pub async fn list_events(&self, session_id: &str) -> Result<Vec<StoredSessionEvent>> {
@@ -1834,6 +1921,21 @@ fn decode_mcp_server(row: &turso::Row) -> Result<HostMcpRecord> {
         created_at: col_i64(row, 12)?,
         updated_at: col_i64(row, 13)?,
     })
+}
+
+async fn finish_transaction(conn: &Connection, result: Result<()>) -> Result<()> {
+    let result = match result {
+        Ok(()) => conn
+            .execute("COMMIT", ())
+            .await
+            .map(|_| ())
+            .map_err(storage_err),
+        Err(err) => Err(err),
+    };
+    if result.is_err() {
+        let _ = conn.execute("ROLLBACK", ()).await;
+    }
+    result
 }
 
 fn col_text(row: &turso::Row, idx: usize) -> Result<String> {

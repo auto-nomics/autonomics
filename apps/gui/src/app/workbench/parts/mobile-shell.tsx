@@ -64,6 +64,7 @@ import {
   type EditorRef,
   type GroupId,
 } from "../workbench-store";
+import { ContextTrayPopover } from "./context-tray-popover";
 import { BottomPanel } from "./bottom-panel";
 
 /** Which bottom-nav destination the active editor belongs to. */
@@ -163,6 +164,7 @@ export function MobileAppBar(props: { onOpenTabs: () => void }) {
         >
           <Search className="size-5" />
         </button>
+        <ContextTrayPopover mobile />
         <button
           type="button"
           data-mobile-tab-count=""

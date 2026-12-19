@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, RotateCw } from "lucide-react";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 type BrowserState = {
   url: string;
@@ -30,6 +31,10 @@ export function BrowserPane({ activeAgent, sessions }: {
 }) {
   const [recipient, setRecipient] = useState("");
   const target = sessions.some(({ id }) => recipient === `acp:${id}`) ? recipient : activeAgent;
+  const recipientItems = [
+    { value: "", label: activeAgent || "Autonomics Agent" },
+    ...sessions.map(({ id, label }) => ({ value: `acp:${id}`, label: `${label} (ACP)` })),
+  ];
   const bridge = window.autonomicsBrowser;
   const viewport = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<BrowserState>();
@@ -115,11 +120,15 @@ export function BrowserPane({ activeAgent, sessions }: {
         ) : (
           <>
             {sessions.length > 0 && (
-              <select aria-label="Share recipient" value={target === activeAgent ? "" : target}
-                onChange={(event) => setRecipient(event.target.value)} className="rounded border px-2 py-1">
-                <option value="">{activeAgent || "Autonomics Agent"}</option>
-                {sessions.map(({ id, label }) => <option key={id} value={`acp:${id}`}>{label} (ACP)</option>)}
-              </select>
+              <Select items={recipientItems} value={target === activeAgent ? "" : target}
+                onValueChange={(value) => setRecipient(value ?? "")}>
+                <SelectTrigger aria-label="Share recipient" size="sm" className="text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {recipientItems.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}
+                </SelectContent>
+              </Select>
             )}
             <button type="button" className="rounded border px-2 py-1 disabled:opacity-40" disabled={!url || !target}
               onClick={() => run("share", target)}>{target === activeAgent ? `Share with ${activeAgent || "Agent"}` : "Share with ACP session"}</button>

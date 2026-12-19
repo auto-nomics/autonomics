@@ -33,7 +33,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
@@ -388,6 +388,16 @@ function HarnessInlineForm({
   saveLabel: string;
 }) {
   const { t } = useTranslation("acp");
+  const mcpAccessItems = [
+    { value: "read_only", label: t("mcpAccess.read_only") },
+    { value: "curate", label: t("mcpAccess.curate") },
+    { value: "full", label: t("mcpAccess.full") },
+  ];
+  const permissionModeItems = [
+    { value: "ask", label: t("permissions.ask") },
+    { value: "auto_allow_workspace", label: t("permissions.auto_allow_workspace") },
+    { value: "auto_allow_all", label: t("permissions.auto_allow_all") },
+  ];
   const [copiedInstall, setCopiedInstall] = useState(false);
   const [envOpen, setEnvOpen] = useState(
     () => draft.envRows.length > 0 || draft.envRemoveText.trim().length > 0,
@@ -434,29 +444,32 @@ function HarnessInlineForm({
 
         <div className="flex items-center gap-2">
           <PermissionModeIcon mode={draft.permissionMode} />
-          <NativeSelect
-            aria-label={t("harnesses.permissionMode")}
-            size="sm"
+          <Select
+            items={permissionModeItems}
             value={draft.permissionMode}
-            onChange={(e) =>
+            onValueChange={(value) =>
               onChange({
                 ...draft,
-                permissionMode: e.target.value as PermissionMode,
+                permissionMode: value as PermissionMode,
               })
             }
-            className={cn(
-              draft.permissionMode === "auto_allow_all" &&
-                "[&>select]:text-amber-600 dark:[&>select]:text-amber-400",
-            )}
           >
-            <NativeSelectOption value="ask">{t("permissions.ask")}</NativeSelectOption>
-            <NativeSelectOption value="auto_allow_workspace">
-              {t("permissions.auto_allow_workspace")}
-            </NativeSelectOption>
-            <NativeSelectOption value="auto_allow_all">
-              {t("permissions.auto_allow_all")}
-            </NativeSelectOption>
-          </NativeSelect>
+            <SelectTrigger
+              aria-label={t("harnesses.permissionMode")}
+              size="sm"
+              className={cn(
+                draft.permissionMode === "auto_allow_all" &&
+                  "text-amber-600 dark:text-amber-400",
+              )}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {permissionModeItems.map((mode) => (
+                <SelectItem key={mode.value} value={mode.value}>{mode.label}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
       </div>
 
@@ -566,23 +579,26 @@ function HarnessInlineForm({
                 {t("mcpAccess.harnessHint")}
               </p>
             </div>
-            <NativeSelect
-              size="sm"
+            <Select
+              items={mcpAccessItems}
               value={draft.mcpAccess}
-              onChange={(e) =>
-                onChange({ ...draft, mcpAccess: e.target.value as McpAccessMode })
+              onValueChange={(value) =>
+                onChange({ ...draft, mcpAccess: value as McpAccessMode })
               }
             >
-              <NativeSelectOption value="read_only">
-                {t("mcpAccess.read_only")}
-              </NativeSelectOption>
-              <NativeSelectOption value="curate">
-                {t("mcpAccess.curate")}
-              </NativeSelectOption>
-              <NativeSelectOption value="full">
-                {t("mcpAccess.full")}
-              </NativeSelectOption>
-            </NativeSelect>
+              <SelectTrigger size="sm">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {[
+                { value: "read_only", label: t("mcpAccess.read_only") },
+                { value: "curate", label: t("mcpAccess.curate") },
+                { value: "full", label: t("mcpAccess.full") },
+              ].map((access) => (
+                <SelectItem key={access.value} value={access.value}>{access.label}</SelectItem>
+              ))}
+              </SelectContent>
+            </Select>
           </div>
         )}
       </div>

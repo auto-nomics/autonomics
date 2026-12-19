@@ -1,6 +1,6 @@
 import { applyWikiChange, bumpWikiRevision } from "@/features/wiki/wiki-state";
 import { applyAcpEvent, bumpAcpRevision, refreshAcpOverview } from "@/features/acp";
-import { matchesAcknowledgedMessage, mergeDraftContext, parseContextMessage, restoreFailedContextDraft } from "@/features/context";
+import { matchesAcknowledgedMessage, mergeDraftContext, parseContextMessage, restoreFailedContextDraft, serializeContext } from "@/features/context";
 import i18n from "@/i18n";
 import { appAlert } from "@/app/app-alert-dialog";
 // Agent runtime store: gateway connection, login, the per-agent event
@@ -156,6 +156,19 @@ function convertMessage(message: any): ChatItem[] {
       output.push(item);
     }
   }
+  if (textRole === "user") {
+    const attached = parseContextMessage(text);
+    const images = (message.content ?? []).filter((block: any) => block.type === "image" && block.source?.type === "base64");
+    if (attached && images.length) {
+      let index = 0;
+      text = attached.text + serializeContext(attached.resources.map(resource => {
+        if (resource.kind !== "image" || resource.content !== "[图片已作为图像附件发送]") return resource;
+        const source = images[index++]?.source;
+        return source && /^image\/(png|jpeg|webp|gif)$/.test(source.media_type)
+          ? { ...resource, content: `data:${source.media_type};base64,${source.data}` } : resource;
+      }));
+    }
+  }
   pushText();
   for (const item of output) item.fromHistory = true;
   return output;
@@ -218,6 +231,7 @@ export function useAgentRuntime() {
   });
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const draftsRef = useRef(drafts);
+  const pendingImageMessages = useRef(new Map<string, string[]>());
   draftsRef.current = drafts;
   const [sendingPaths, setSendingPaths] = useState<Record<string, boolean>>({});
   const sendingRef = useRef(new Set<string>());
@@ -630,7 +644,11 @@ export function useAgentRuntime() {
           const index = queue.findIndex(item => matchesAcknowledgedMessage(item.text, event.UserMessageAcknowledged));
           return index < 0 ? current : { ...current, [agent]: queue.filter((_, position) => position !== index) };
         });
-        appendMessage(agent, makeItem("user", event.UserMessageAcknowledged));
+        const pendingImages = pendingImageMessages.current.get(agent);
+        const imageIndex = pendingImages?.findIndex(item => matchesAcknowledgedMessage(item, event.UserMessageAcknowledged)) ?? -1;
+        const imageMessage = imageIndex >= 0 ? pendingImages?.splice(imageIndex, 1)[0] : undefined;
+        if (!pendingImages?.length) pendingImageMessages.current.delete(agent);
+        appendMessage(agent, makeItem("user", imageMessage ?? event.UserMessageAcknowledged));
       } else if (event.MessageInjected !== undefined) {
         const injected = event.MessageInjected;
         appendMessage(agent, makeItem("system", injected.text, undefined, normalizeOrigin(injected.origin)));
@@ -888,9 +906,16 @@ export function useAgentRuntime() {
   const sendMessageTo = async (path: string, context = "") => {
     const text = draftsRef.current[path] ?? "";
     const prepared = parseContextMessage(text);
-    if ((!((prepared?.text ?? text).trim()) && !prepared?.resources.some(item => item.kind === "image")) || !path || sendingRef.current.has(path)) return false;
-    sendingRef.current.add(path);
+    if ((!((prepared?.text ?? text).trim()) && !prepared?.resources.length && !parseContextMessage(context)?.resources.length) || !path || sendingRef.current.has(path)) return false;
     const payload = mergeDraftContext(text, context);
+    if (new TextEncoder().encode(JSON.stringify({ text: payload })).length > 2 * 1024 * 1024) {
+      appendMessage(path, makeItem("error", i18n.t("agent:image.totalTooLarge")));
+      return false;
+    }
+    sendingRef.current.add(path);
+    if (parseContextMessage(payload)?.resources.some(item => item.kind === "image")) {
+      pendingImageMessages.current.set(path, [...(pendingImageMessages.current.get(path) ?? []), payload]);
+    }
     const pending = { id: makeItem("user", text).id, text: payload, status: "sending" as const };
     setQueuedMessages(current => ({ ...current, [path]: [...(current[path] ?? []), pending] }));
     setSendingPaths(current => ({ ...current, [path]: true }));
@@ -900,6 +925,10 @@ export function useAgentRuntime() {
       setQueuedMessages(current => ({ ...current, [path]: (current[path] ?? []).map(item => item.id === pending.id ? { ...item, status: "queued" } : item) }));
       return true;
     } catch (cause) {
+      const images = pendingImageMessages.current.get(path);
+      const index = images?.lastIndexOf(payload) ?? -1;
+      if (index >= 0) images?.splice(index, 1);
+      if (!images?.length) pendingImageMessages.current.delete(path);
       setQueuedMessages(current => ({ ...current, [path]: (current[path] ?? []).filter(item => item.id !== pending.id) }));
       setDrafts(current => ({ ...current, [path]: restoreFailedContextDraft(current[path] ?? "", text) }));
       appendMessage(path, makeItem("error", String(cause)));

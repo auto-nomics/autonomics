@@ -1,5 +1,6 @@
 {
   "kind": {
+    "file": "File",
     "article": "Article",
     "evidence": "Evidence",
     "knowledge": "Knowledge",
@@ -29,5 +30,28 @@
     "needContext": "Select an agent context first",
     "addToSession": "Add to current session",
     "updateReference": "Update session reference"
+  },
+  "tray": {
+    "close": "Close",
+    "zoomImage": "Zoom image",
+    "fitImage": "Fit image",
+    "update": "Update tray item",
+    "drag": "Drag to an Agent chat or tab",
+    "release": "Release to add to draft",
+    "preview": "Preview",
+    "saveImage": "Save image",
+    "loadingImage": "Loading image…",
+    "imageUnavailable": "Image unavailable",
+    "collected": "Added to context tray",
+    "title": "Context",
+    "add": "Add to context tray",
+    "hint": "Select text in an editor or add an item to the context tray.",
+    "deselect": "Deselect all",
+    "selectAll": "Select all",
+    "clear": "Clear tray",
+    "empty": "No collected context",
+    "keep": "Keep selection",
+    "remove": "Remove",
+    "selection": "Selected text"
   }
 }

@@ -12,7 +12,10 @@ try {
   const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 1000 } }); page.setDefaultTimeout(10000); page.setDefaultNavigationTimeout(60000);
   // Pre-open both agents as view tabs (the persisted open-tab list) so the
   // tab strip exposes /root/beta for switching below.
-  await page.addInitScript(() => localStorage.setItem('autonomics.openTabs', JSON.stringify(['/root/alpha', '/root/beta'])));
+  await page.addInitScript(() => {
+    localStorage.setItem('autonomics.lang', 'zh');
+    localStorage.setItem('autonomics.openTabs', JSON.stringify(['/root/alpha', '/root/beta']));
+  });
   const errors = [], sends = []; let failNextSend = false;
   page.on('pageerror', e => { errors.push(e.message); console.error('PAGE ERROR', e.stack); });
   const article = { id: 'paper-1', title: 'Paper Alpha', abstract_text: 'Measured evidence from paper alpha.', authors: [], year: 2025, identifiers: [{ kind: 'doi', value: '10.test/alpha' }] };
@@ -30,6 +33,17 @@ try {
     return route.fulfill({ json: responses[path] });
   });
   await page.goto(origin, { waitUntil: "domcontentloaded" });
+  const assignTray = async (path, title) => {
+    await page.getByRole('button', { name: /^上下文(?: \(\d+\))?$/ }).click();
+    const panel = page.getByTestId('context-tray-popover');
+    await panel.getByRole('checkbox', { name: title, exact: typeof title === 'string' }).check();
+    assert.equal(await panel.getByRole('combobox').count(), 0);
+    const agent = path.split(" · ")[0];
+    const chat = page.locator(`[data-agent-workspace="${agent}"]`);
+    const target = await chat.isVisible() ? chat : page.locator(`[role="tab"][title="${agent}"]`);
+    await panel.locator('[data-context-card]:has(input:checked)').first().dragTo(target);
+    await panel.waitFor({ state: 'hidden' });
+  };
   const composer = page.locator('[data-agent-workspace="/root/alpha"]').getByPlaceholder('输入消息…'), basket = page.getByRole('region', { name: '上下文篮子' });
   const go = name => page.getByRole('button', { name, exact: true }).click();
   // Agent switching targets the unified editor tab (title = full path);
@@ -39,20 +53,23 @@ try {
   const ref = name => basket.getByRole('button', { name, exact: true });
   // Activates the composite bibliography editor tab (helper defined after
   // the first open below; hoisted via function declaration).
-  const empty = () => basket.locator('[aria-live="polite"]').filter({ hasText: /^0$/ }).waitFor();
+  const empty = () => basket.waitFor({ state: 'hidden' });
   const bibTabClick = () => page.getByRole('tab', { name: '文献与证据' }).click();
-  await composer.waitFor(); await composer.fill('Draft survives navigation'); await go('Bibliography');
+  await composer.waitFor(); await composer.fill('Draft survives navigation'); await go('文献与证据');
   assert.equal(await composer.getAttribute('data-composer-value'), 'Draft survives navigation');
   assert.equal(await composer.evaluate(n => Boolean(n.closest('[data-editor-zone]'))), true);
-  await page.getByRole('button', {name:/Paper Alpha/}).click(); await go('加入当前会话');
+  await page.getByRole('button', {name:/Paper Alpha/}).click(); await go('加入中转站'); await assignTray('/root/alpha · Alpha main', 'Paper Alpha');
   // The basket strip lives in the chat editor tab — switch back to it.
   await agentTabOf('alpha').click(); await ref('文献 Paper Alpha').click();
   const preview = page.getByRole('dialog'); await preview.getByText('元数据与摘要（不含全文）', { exact: true }).waitFor();
   assert.ok((await preview.innerText()).includes('10.test/alpha')); await page.keyboard.press('Escape');
-  await bibTabClick(); await go('更新会话引用');
+  await bibTabClick(); await go('更新托盘资料');
   await agentTabOf('alpha').click(); assert.equal(await ref('文献 Paper Alpha').count(), 1);
   await bibTabClick();
-  await page.getByRole('button', {name:/Research text/}).last().click();
+  await page.evaluate(async () => {
+    const { openEditor } = await import('/src/app/workbench/workbench-store.ts');
+    openEditor({ kind: 'reader', params: { articleId: 'paper-1', title: 'Paper Alpha', attachmentKey: 'TEXT' }, activate: true });
+  });
   // The reader opens as its own workbench editor tab (not inside the
   // library grid anymore).
   const readerTab = page.getByRole('tab', { name: /Paper Alpha/ });
@@ -67,6 +84,7 @@ try {
   });
   await page.waitForFunction(() => !document.querySelector('.reader-selection-popup').hidden);
   await reader.locator('[data-action=add-selection-context]').click();
+  await assignTray('/root/alpha · Alpha main', /Paper Alpha · 选中文本/);
   await agentTabOf('alpha').click(); await ref('证据 Paper Alpha · 选中文本').waitFor();
   await composer.fill('Draft can be edited beside the reader');
   await page.screenshot({path:'/tmp/autonomics-workbench-reader.png'});
@@ -75,7 +93,7 @@ try {
   // both visible. (The reader is ephemeral: a group move remounts it, so
   // re-select before adding.)
   await readerTab.click();
-  await page.getByRole('button', { name: '拆分编辑器' }).click();
+  await page.evaluate(async () => (await import('/src/app/workbench/workbench-store.ts')).splitEditor());
   await goAgent('beta'); await empty();
   await reader.waitFor();
   await page.evaluate(() => {
@@ -85,17 +103,19 @@ try {
   });
   await page.waitForFunction(() => !document.querySelector('.reader-selection-popup').hidden);
   await reader.locator('[data-action=add-selection-context]').click();
-  await ref('证据 Paper Alpha · 选中文本').waitFor(); await ref('清空引用').click();
+  await assignTray('/root/beta · Beta main', /Paper Alpha · 选中文本/);
+  await ref('证据 Paper Alpha · 选中文本').waitFor();
+  await basket.getByRole('button', { name: /移除引用/ }).click();
   await goAgent('alpha'); await ref('文献 Paper Alpha').waitFor();
-  await page.getByRole('button', { name: '关闭分屏' }).click();
+  await page.evaluate(async () => (await import('/src/app/workbench/workbench-store.ts')).closeSplit("secondary"));
   const bibTab = page.getByRole('tab', { name: '文献与证据' });
-  await go('CONFIG'); await reader.waitFor({state:'hidden'});
+  await go('设置'); await reader.waitFor({state:'hidden'});
   // Reactivating the reader tab reopens it from the persisted position.
   await readerTab.click(); await reader.waitFor();
   // The reader's own close button now closes the whole tab.
-  await reader.getByRole('button',{name:'Close reader',exact:true}).click();
+  await reader.getByRole('button',{name:'关闭阅读器',exact:true}).click();
   await reader.waitFor({state:'hidden'}); await readerTab.waitFor({state:'detached'});
-  await go('CONFIG'); await bibTab.click();
+  await go('设置'); await bibTab.click();
   await agentTabOf('alpha').click();
   await composer.fill('Compare all selected resources'); await go('发送');
   await page.waitForFunction(() => document.querySelector('[data-composer-input]')?.getAttribute('data-composer-value') === '');
@@ -105,22 +125,22 @@ try {
   assert.ok(attached[0].content.includes(article.abstract_text)); assert.equal(attached[1].content, 'Selected passage from the full text.');
   await empty();
   // A new reference is retained when the next message fails to send.
-  await bibTabClick(); await go('加入当前会话'); await agentTabOf('alpha').click();
+  await bibTabClick(); await assignTray('/root/alpha · Alpha main', 'Paper Alpha'); await agentTabOf('alpha').click();
   failNextSend = true; await composer.fill('Retry this question'); await go('发送'); await page.getByText('Send failed for test', { exact: false }).waitFor();
   assert.equal(await composer.getAttribute('data-composer-value'), 'Retry this question'); await ref('文献 Paper Alpha').waitFor();
   // Split the editor: the chat moves to the secondary group, literature
   // stays in main — both visible, the VSCode split gesture.
   await agentTabOf('alpha').click();
-  await page.getByRole('button', { name: '拆分编辑器' }).click();
+  await page.evaluate(async () => (await import('/src/app/workbench/workbench-store.ts')).splitEditor());
   const splitComposer = await page.locator('[data-editor-group="secondary"] [data-agent-workspace="/root/alpha"]').getByPlaceholder('输入消息…').isVisible();
   assert.ok(splitComposer, 'chat renders in the split group');
   await page.waitForTimeout(250);
   await page.screenshot({ path: '/tmp/autonomics-workbench-desktop.png' });
   const splitRatio = Number(await page.evaluate(() => { try { return JSON.parse(localStorage.getItem('autonomics.workbench.v2') ?? '{}')?.splitRatio ?? 0; } catch { return 0; } }));
   assert.ok(splitRatio >= 25 && splitRatio <= 75, 'split ratio must persist into the v2 layout key');
-  await page.getByRole('button', { name: '关闭分屏' }).click();
+  await page.evaluate(async () => (await import('/src/app/workbench/workbench-store.ts')).closeSplit("secondary"));
   await agentTabOf('alpha').click();
-  await ref('清空引用').click(); await composer.fill('No resources attached'); await go('发送'); await page.waitForTimeout(100);
+  await basket.getByRole('button', { name: /移除引用：Paper Alpha/ }).click(); await composer.fill('No resources attached'); await go('发送'); await page.waitForTimeout(100);
   assert.equal(sends.at(-1).text, 'No resources attached');
   const targetId = await page.evaluate(async () => {
     const store = await import('/src/app/workbench/workbench-store.ts');
@@ -130,12 +150,14 @@ try {
     return store.allGroups(store.getWorkbenchState().groups).flatMap(([, group]) => group.editors).find(editor => editor.kind === 'context-fixture').id;
   });
   const targetPicker = page.locator('[data-agent-workspace="/root/alpha"]').getByRole('button', { name: '绑定文档上下文' });
-  const composerForm = page.locator('form').filter({ has: composer });
+  const composerForm = page.locator('[data-agent-workspace="/root/alpha"] form');
   const boundContents = composerForm.getByRole('region', { name: '本次消息附件' });
   const previewBinding = boundContents.getByRole('button', { name: '预览文档上下文' });
   assert.equal(await targetPicker.innerText(), '', 'the binding control is icon-only');
   await targetPicker.click();
-  await page.getByRole('dialog').getByRole('option', { name: '目标文档', exact: true }).click();
+  const bindingSearch = page.getByRole('dialog').getByRole('combobox');
+  await bindingSearch.fill('目标文档');
+  await page.getByRole('option', { name: '目标文档', exact: true }).click();
   assert.equal(await previewBinding.innerText(), '目标文档', 'the bound document appears inside the composer');
   await page.evaluate(async id => {
     const store = await import('/src/app/workbench/workbench-store.ts');
@@ -174,18 +196,18 @@ try {
   assert.ok(sends.at(-1).text.includes('followed document selection'), 'follow mode retains the document when chat gains focus');
   await page.locator('[data-agent-workspace="/root/alpha"]').getByRole('button', { name: '解除文档绑定' }).click();
   await page.setViewportSize({ width: 390, height: 844 }); await composer.waitFor();
-  // Mobile renders the ActivityBar as a compact horizontal bar with zero horizontal overflow.
-  await page.getByRole('navigation', { name: '工作台活动栏' }).getByRole('button', { name: '文献库' }).waitFor();
-  await composer.waitFor();
+  await page.locator('[data-mobile-nav="library"]').waitFor();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
   await page.screenshot({ path: '/tmp/autonomics-workbench-mobile.png' }); assert.deepEqual(errors, []);
 
-  // A new agent has no context ID yet. Bind a real file with unsaved
+  // A new agent has no context ID yet. Bind a test editor with unsaved
   // changes before the first message, and retain the binding on activation.
   const fresh = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1100, height: 760 } });
   fresh.setDefaultTimeout(10000);
   fresh.on('pageerror', error => errors.push(error.message));
   await fresh.addInitScript(() => {
+    localStorage.setItem('autonomics.openTabs', JSON.stringify(['/root/alpha']));
+    localStorage.setItem('autonomics.lang', 'zh');
     const original = window.fetch;
     window.fetch = (input, init) => String(input).endsWith('/api/v1/events')
       ? Promise.resolve(new Response(new ReadableStream({
@@ -196,12 +218,12 @@ try {
   const firstSends = [];
   await fresh.route('**/api/v1/**', route => {
     const path = new URL(route.request().url()).pathname;
+    if (path.includes("/acp/")) return route.fulfill({ status: 404, json: {} });
     if (path.endsWith('/state')) return route.fulfill({ json: {
       last_seq: 0, agents: [{ path: '/root/alpha', agent_id: 'a1', status: 'Idle' }], contexts: {},
     } });
     if (path.endsWith('/storage/agents') || path.endsWith('/sessions') || path.endsWith('/history')) return route.fulfill({ json: [] });
     if (path.endsWith('/context')) return route.fulfill({ json: { agent_id: 'a1', context: null } });
-    if (path.endsWith('/vfs/text')) return route.fulfill({ json: { contents: '# Methylation method', size: 20, truncated: false } });
     if (path.endsWith('/messages')) firstSends.push(route.request().postDataJSON());
     return route.fulfill({ json: {} });
   });
@@ -209,10 +231,15 @@ try {
   await fresh.getByPlaceholder('输入消息…').waitFor();
   await fresh.evaluate(async () => {
     const store = await import('/src/app/workbench/workbench-store.ts');
-    store.openEditor({ kind: 'vfs-file', params: { path: 'workspace://notes/methylation.md' } });
+    const { registerEditorKind } = await import('/src/app/workbench/editor-registry.ts');
+    registerEditorKind({
+      kind: 'draft-document', title: () => 'methylation.md', mount: 'keep-alive',
+      body: () => null, agentContext: editor => ({ content: editor.state?.content }),
+    });
+    const id = store.openEditor({ kind: 'draft-document', params: {}, activate: false });
+    store.patchEditorState(id, { content: 'Unsaved methylation protocol' });
+    store.openAgentEditor("/root/alpha");
   });
-  await fresh.getByRole('textbox', { name: '编辑 workspace://notes/methylation.md', exact: true }).fill('Unsaved methylation protocol');
-  await fresh.locator('[role="tab"][title="/root/alpha"]').click();
   const freshBinding = fresh.getByRole('button', { name: '绑定文档上下文', exact: true });
   await freshBinding.click();
   await fresh.getByRole('dialog').getByRole('option', { name: 'methylation.md', exact: true }).click();

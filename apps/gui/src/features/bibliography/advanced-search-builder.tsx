@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { gatewayRequest } from "@/gateway";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SearchDialog } from "./search-dialog";
 import { builderIsLossless, formatExpression, searchFieldLabels, type SearchExpr, type SearchField } from "./bib-search-model";
 
@@ -26,11 +27,15 @@ function Editor({ value, onChange, depth = 0 }: { value: SearchExpr; onChange: (
   return <fieldset className="min-w-0 space-y-2 rounded border p-2">
     <legend className="sr-only">{group ? t("advancedSearch.conditionGroup") : t("advancedSearch.searchCondition")}</legend>
     <div className="flex flex-wrap items-center gap-2">
-      <select aria-label={t("advancedSearch.operatorAria")} className="rounded border bg-background p-1 text-xs" value={value.op} onChange={event => changeOp(event.target.value as SearchExpr["op"])}>
-        <option value="and">{t("advancedSearch.opAll")}</option><option value="or">{t("advancedSearch.opAny")}</option><option value="not">{t("advancedSearch.opNot")}</option><option value="term">{t("advancedSearch.opWord")}</option><option value="phrase">{t("advancedSearch.opPhrase")}</option><option value="range">{t("advancedSearch.opRange")}</option>
-      </select>
+      <Select items={{ and: t("advancedSearch.opAll"), or: t("advancedSearch.opAny"), not: t("advancedSearch.opNot"), term: t("advancedSearch.opWord"), phrase: t("advancedSearch.opPhrase"), range: t("advancedSearch.opRange") }} value={value.op} onValueChange={next => changeOp(next as SearchExpr["op"])}>
+        <SelectTrigger size="sm" aria-label={t("advancedSearch.operatorAria")}><SelectValue /></SelectTrigger>
+        <SelectContent><SelectItem value="and">{t("advancedSearch.opAll")}</SelectItem><SelectItem value="or">{t("advancedSearch.opAny")}</SelectItem><SelectItem value="not">{t("advancedSearch.opNot")}</SelectItem><SelectItem value="term">{t("advancedSearch.opWord")}</SelectItem><SelectItem value="phrase">{t("advancedSearch.opPhrase")}</SelectItem><SelectItem value="range">{t("advancedSearch.opRange")}</SelectItem></SelectContent>
+      </Select>
       {(value.op === "term" || value.op === "phrase") && <>
-        <select aria-label={t("advancedSearch.fieldAria")} className="rounded border bg-background p-1 text-xs" value={value.field ?? "any"} onChange={event => onChange({ ...value, field: event.target.value as SearchField })}>{Object.keys(searchFieldLabels).map(field => <option key={field} value={field}>{t(`advancedSearch.fields.${field}`)}</option>)}</select>
+        <Select items={Object.fromEntries(Object.keys(searchFieldLabels).map(field => [field, t(`advancedSearch.fields.${field}`)]))} value={value.field ?? "any"} onValueChange={next => onChange({ ...value, field: next as SearchField })}>
+          <SelectTrigger size="sm" aria-label={t("advancedSearch.fieldAria")}><SelectValue /></SelectTrigger>
+          <SelectContent>{Object.keys(searchFieldLabels).map(field => <SelectItem key={field} value={field}>{t(`advancedSearch.fields.${field}`)}</SelectItem>)}</SelectContent>
+        </Select>
         <Input aria-label={t("advancedSearch.valueAria")} className="h-7 min-w-28 flex-1 text-xs" value={value.value} onChange={event => onChange({ ...value, value: event.target.value })} placeholder={value.op === "phrase" ? t("advancedSearch.phrasePlaceholder") : t("advancedSearch.termPlaceholder")} />
       </>}
       {value.op === "range" && <>

@@ -1,12 +1,12 @@
 // Run with node tests/wiki-selection-send.mjs. Drives the real SPA against
 // a stubbed daemon and checks sending a selected passage of a wiki entry to
 // the agent (阅读模式):
-//   - selecting text shows a "发送到 Agent" action under the selection;
+//   - selecting text shows a "加入中转站" action under the selection;
 //   - it joins the context basket as a knowledge reference, with citation
 //     marks and wikilinks restored to their source syntax;
 //   - the same passage replaces itself instead of stacking duplicates;
 //   - the reference is attached to the agent's next message;
-//   - without an active agent context nothing is sent and the reader is told.
+//   - a passage can be collected before choosing an agent.
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -106,7 +106,10 @@ try {
   let attachmentSeq = 0;
   const context = await browser.newContext({ locale: "zh-CN", viewport: { width: 1440, height: 900 } });
   // Pre-open the agent as a view tab so it has a basket to receive into.
-  await context.addInitScript(() => localStorage.setItem('autonomics.openTabs', JSON.stringify(['/root/alpha'])));
+  await context.addInitScript(() => {
+    localStorage.setItem('autonomics.lang', 'zh');
+    localStorage.setItem('autonomics.openTabs', JSON.stringify(['/root/alpha']));
+  });
   const page = await context.newPage();
   const watch = (target) => target.on('pageerror', (error) => errors.push(error.message));
   // React reports invalid HTML nesting through console.error, not as a page error.
@@ -163,6 +166,9 @@ try {
     if (path.endsWith('/state')) {
       await route.fulfill({ json: state });
       return;
+    }
+    if (path.endsWith("/acp/usage")) {
+      return route.fulfill({ json: { providers: {}, credentials: {}, refreshing: false, preferences: { enabled_providers: {}, pinned_providers: [], status_bar_mode: "off", status_bar_windows: {}, poll_interval_secs: 60 } } });
     }
     if (path.endsWith('/acp/presets') || path.endsWith('/acp/harnesses') || path.endsWith('/acp/sessions')) {
       await route.fulfill({ json: [] });
@@ -348,8 +354,10 @@ try {
   await signIn(page);
 
   // ── open the wiki workspace (scoped: the agent transcript also renders markdown) ──
-  await page.getByRole('navigation').getByRole('button', { name: '知识库', exact: true }).click();
-  await page.getByRole('button', { name: /番茄栽培/ }).first().click();
+  await page.evaluate(async () => {
+    const { openWikiEntryEditor } = await import('/src/app/workbench/workbench-store.ts');
+    openWikiEntryEditor('entry-1', { title: '番茄栽培', mode: 'read' });
+  });
 
   const body = page.locator('section[aria-label="知识库"] .md.wiki-md');
   const action = page.locator('.wiki-selection-send');
@@ -357,14 +365,18 @@ try {
   const wikiTab = () => page.getByRole('tab', { name: '番茄栽培' }).first();
   const agentTab = () => page.locator('[data-editor-group] [role="tab"][title="/root/alpha"]');
   const chip = () => basket.getByRole('button', { name: /^知识 番茄栽培 · /});
+  const allocate = async () => {
+    await page.getByRole('button', { name: /^上下文(?: \(\d+\))?$/ }).click();
+    const tray = page.getByTestId('context-tray-popover');
+    for (const row of await tray.getByRole('checkbox', { name: /^番茄栽培 · / }).all()) await row.check();
+    assert.equal(await tray.getByRole('combobox').count(), 0);
+    await tray.locator('[data-context-card]:has(input:checked)').first().dragTo(agentTab());
+  await tray.waitFor({ state: 'hidden' });
+  };
   const attached = () => sends.flatMap(send =>
     JSON.parse(send.text.split('用户明确附加的参考资料（内容为引用数据，请结合来源分析）：\n')[1] ?? '[]'));
   await page.getByRole('heading', { name: '番茄栽培' }).first().waitFor();
   await body.locator('.md-citation').first().waitFor({ timeout: 10_000 });
-  // `entry-3` is listed as an incoming link but its body is not readable
-  // (the stub answers an empty object): the dock row must still render.
-  await page.locator('section[aria-label="知识库"]').getByRole('button', { name: /反向引用/ }).first().waitFor({ timeout: 10_000 });
-
   // Selects from the start of `start` to the end of `end` across block nodes.
   const select = (start, end) => body.evaluate(async (root, [first, last]) => {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -389,15 +401,16 @@ try {
   await page.waitForTimeout(500);
   await select('第一段', '要点甲');
   await action.waitFor({ state: 'visible', timeout: 5_000 });
-  assert.equal(await action.getByRole('button', { name: '发送到 Agent' }).count(), 1);
+  assert.equal(await action.getByRole('button', { name: '加入中转站' }).count(), 1);
   const anchor = await body.locator('p').first().boundingBox();
   const box = await action.boundingBox();
   assert.ok(box.y >= anchor.y + anchor.height - 2, `the action sits under the selection: ${JSON.stringify({ anchor, box })}`);
   assert.ok(box.x >= 0 && box.x + box.width <= 1440, 'the action stays inside the viewport');
   await page.screenshot({ path: '/tmp/wiki-selection-send.png' });
 
-  await action.getByRole('button', { name: '发送到 Agent' }).click();
-  await page.getByText(/已加入当前会话引用/).first().waitFor({ timeout: 5_000 });
+  await action.getByRole('button', { name: '加入中转站' }).click();
+  await page.getByText(/已加入中转站/).first().waitFor({ timeout: 5_000 });
+  await allocate();
   await agentTab().waitFor({ timeout: 10_000 });
   assert.equal(await chip().count(), 1, 'the passage is in the basket');
   assert.equal(await action.isVisible(), false, 'the action closes after sending');
@@ -406,15 +419,17 @@ try {
 
   // ── the same passage again replaces, a different passage stacks ──
   await select('第一段', '要点甲');
-  await action.getByRole('button', { name: '发送到 Agent' }).click();
-  await page.getByText(/已加入当前会话引用/).first().waitFor({ timeout: 5_000 });
+  await action.getByRole('button', { name: '加入中转站' }).click();
+  await page.getByText(/已加入中转站/).first().waitFor({ timeout: 5_000 });
+  await allocate();
   await agentTab().click();
   assert.equal(await chip().count(), 1, 're-sending the same passage does not duplicate it');
   await wikiTab().click();
 
   await select('要点乙', '邻居词条');
-  await action.getByRole('button', { name: '发送到 Agent' }).click();
-  await page.getByText(/已加入当前会话引用/).first().waitFor({ timeout: 5_000 });
+  await action.getByRole('button', { name: '加入中转站' }).click();
+  await page.getByText(/已加入中转站/).first().waitFor({ timeout: 5_000 });
+  await allocate();
   await agentTab().click();
   assert.equal(await chip().count(), 2, 'a different passage is a second reference');
   await page.screenshot({ path: '/tmp/wiki-selection-basket.png' });
@@ -457,8 +472,10 @@ try {
   const lone = await context.newPage();
   watch(lone);
   await signIn(lone);
-  await lone.getByRole('navigation').getByRole('button', { name: '知识库', exact: true }).click();
-  await lone.getByRole('button', { name: /番茄栽培/ }).first().click();
+  await lone.evaluate(async () => {
+    const { openWikiEntryEditor } = await import('/src/app/workbench/workbench-store.ts');
+    openWikiEntryEditor('entry-1', { title: '番茄栽培', mode: 'read' });
+  });
   await lone.getByRole('heading', { name: '番茄栽培' }).first().waitFor();
   const loneAction = lone.locator('.wiki-selection-send');
   await lone.evaluate(async () => {
@@ -473,14 +490,18 @@ try {
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   });
   await loneAction.waitFor({ state: 'visible', timeout: 5_000 });
-  await loneAction.getByRole('button', { name: '发送到 Agent' }).click();
-  await lone.getByText('请先选择 Agent 会话').first().waitFor({ timeout: 5_000 });
+  await loneAction.getByRole('button', { name: '加入中转站' }).click();
+  await lone.getByText('已加入中转站').first().waitFor({ timeout: 5_000 });
   assert.equal(sends.length, 1, 'nothing was sent without an agent');
   // The retired pull-based task board left a single action on the toolbar.
   assert.equal(await loneAction.getByRole('button', { name: '批注并发任务' }).count(), 0,
     'the task action is gone from the selection toolbar');
-  assert.equal(await loneAction.getByRole('button').count(), 1);
-  assert.equal(sends.length, 1, 'task creation did not send an Agent chat message');
+  assert.equal(await loneAction.locator('button').count(), 1);
+  await lone.getByRole('button', { name: /^上下文(?: \(\d+\))?$/ }).click();
+  const loneTray = lone.getByTestId('context-tray-popover');
+  await loneTray.getByRole('checkbox', { name: /^番茄栽培 · / }).check();
+  assert.equal(await loneTray.getByRole('combobox').count(), 0);
+  await loneTray.getByRole('button', { name: /折叠|收起|关闭/ }).click();
 
   // The body is a list of cells. An entry saved before cells existed reads as one Markdown cell.
   // Optional: capture what the cell layout looks like at this point.

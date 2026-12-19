@@ -5,6 +5,7 @@ import { CSV_MAX_COLUMNS, CSV_RECORD_BYTES, type CsvIndex } from "./csv-byte-ind
 import { detectCsvDelimiter } from "./csv-delimiter-detection";
 import { parseCsv } from "./csv-parse";
 import { CsvPagedPreview } from "./csv-paged-preview";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 const { t } = i18next;
 const PAGED_BYTES = 1024 * 1024;
@@ -28,6 +29,10 @@ export function DelimitedFilePreview({
   const [error, setError] = useState<string>();
   const [attempt, setAttempt] = useState(0);
   const [choice, setChoice] = useState("auto");
+  const delimiterItems = [
+    { value: "auto", label: t("reader:attachmentViewer.delimiterAuto") },
+    ...([ [",", "delimiterComma"], [";", "delimiterSemicolon"], ["\t", "delimiterTab"], ["|", "delimiterPipe"] ] as const).map(([value, label]) => ({ value, label: t(`reader:attachmentViewer.${label}`) })),
+  ];
   const retry = () => setAttempt((value) => value + 1);
 
   useEffect(() => {
@@ -62,16 +67,16 @@ export function DelimitedFilePreview({
       })}</span>
       <label className="flex items-center gap-2">
         {t("reader:attachmentViewer.delimiter")}
-        <select
-          className="rounded border border-border bg-background px-2 py-0.5 text-foreground"
-          value={choice}
-          onChange={(event) => setChoice(event.target.value)}
-        >
-          <option value="auto">{t("reader:attachmentViewer.delimiterAuto")}</option>
-          {([ [",", "delimiterComma"], [";", "delimiterSemicolon"], ["\t", "delimiterTab"], ["|", "delimiterPipe"] ] as const).map(([value, label]) => (
-            <option key={value} value={value}>{t(`reader:attachmentViewer.${label}`)}</option>
-          ))}
-        </select>
+        <Select items={delimiterItems} value={choice} onValueChange={(value) => setChoice(value ?? "")}>
+          <SelectTrigger aria-label={t("reader:attachmentViewer.delimiter")} size="sm" className="text-xs">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {delimiterItems.map((item) => (
+              <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </label>
     </div>
   );

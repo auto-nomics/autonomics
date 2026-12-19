@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { useWorkbenchRuntime } from "@/app/workbench/runtime-context";
 import { AgentPlan, InspectorHeading, InspectorViewToggles } from "@/features/agent";
@@ -101,8 +102,9 @@ export function acpEffortSource(detail: SessionDetail) {
   };
 }
 
-const selectClass =
-  "h-9 md:h-7 w-full min-w-0 rounded-md border border-input bg-background px-2 text-xs";
+const selectClass = "h-9 md:h-7 w-full min-w-0 rounded-md px-2 text-xs";
+
+type SelectOption = { value: string; label: string };
 
 function SettingRow({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -113,19 +115,26 @@ function SettingRow({ label, children }: { label: string; children: ReactNode })
   );
 }
 
-function SelectSetting({ label, value, disabled, onChange, children }: {
+function SelectSetting({ label, value, disabled, onChange, options }: {
   label: string;
   value: string;
   disabled: boolean;
   onChange: (value: string) => void;
-  children: ReactNode;
+  options: SelectOption[];
 }) {
   return (
     <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
       <span className="shrink-0 text-muted-foreground sm:text-foreground">{label}</span>
-      <select aria-label={label} title={label} disabled={disabled} className={selectClass} value={value} onChange={(event) => onChange(event.target.value)}>
-        {children}
-      </select>
+      <Select items={options} value={value} disabled={disabled} onValueChange={(next) => onChange(next as string)}>
+        <SelectTrigger aria-label={label} title={label} className={selectClass}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {options.map((option) => (
+            <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
     </div>
   );
 }
@@ -321,11 +330,8 @@ export function AcpInspector(props: {
                   value={option.current_value}
                   disabled={busy || detail.status === "running" || detail.status === "starting"}
                   onChange={(value) => void run(() => setAcpConfigOption(detail.id, option.id, value))}
-                >
-                  {option.options.map((choice) => (
-                    <option key={choice.value} value={choice.value}>{choice.name}</option>
-                  ))}
-                </SelectSetting>
+                  options={option.options.map((choice) => ({ value: choice.value, label: choice.name }))}
+                />
               ))}
               {models?.kind === "legacy" && detail.models && detail.models.available_models.length > 0 && (
                 <SelectSetting
@@ -333,11 +339,8 @@ export function AcpInspector(props: {
                   value={detail.models.current_model_id}
                   disabled={busy || detail.status === "running" || detail.status === "starting"}
                   onChange={(value) => void run(() => setAcpModel(detail.id, value))}
-                >
-                  {detail.models.available_models.map((model) => (
-                    <option key={model.model_id} value={model.model_id}>{model.name}</option>
-                  ))}
-                </SelectSetting>
+                  options={detail.models.available_models.map((model) => ({ value: model.model_id, label: model.name }))}
+                />
               )}
               {!hasModeConfigOption && detail.modes && detail.modes.available_modes.length > 0 && (
                 <SelectSetting
@@ -345,22 +348,20 @@ export function AcpInspector(props: {
                   value={detail.modes.current_mode_id}
                   disabled={busy || detail.status === "running" || detail.status === "starting"}
                   onChange={(value) => void run(() => setAcpMode(detail.id, value))}
-                >
-                  {detail.modes.available_modes.map((mode) => (
-                    <option key={mode.id} value={mode.id}>{mode.name}</option>
-                  ))}
-                </SelectSetting>
+                  options={detail.modes.available_modes.map((mode) => ({ value: mode.id, label: mode.name }))}
+                />
               )}
               <SelectSetting
                 label={t("newSessionDialog.permissionMode")}
                 value={detail.permission_mode}
                 disabled={busy}
                 onChange={(value) => void run(() => updateAcpSession(detail.id, { permission_mode: value as PermissionMode }))}
-              >
-                <option value="ask">{t("permissions.ask")}</option>
-                <option value="auto_allow_workspace">{t("permissions.auto_allow_workspace")}</option>
-                <option value="auto_allow_all">{t("permissions.auto_allow_all")}</option>
-              </SelectSetting>
+              options={[
+                { value: "ask", label: t("permissions.ask") },
+                { value: "auto_allow_workspace", label: t("permissions.auto_allow_workspace") },
+                { value: "auto_allow_all", label: t("permissions.auto_allow_all") },
+              ]}
+            />
               <SettingRow label={t("newSessionDialog.attachMcp")}>
                 <Switch
                   size="sm"
@@ -380,11 +381,12 @@ export function AcpInspector(props: {
                       updateAcpSession(detail.id, { mcp_access: value as McpAccessMode }),
                     )
                   }
-                >
-                  <option value="read_only">{t("mcpAccess.read_only")}</option>
-                  <option value="curate">{t("mcpAccess.curate")}</option>
-                  <option value="full">{t("mcpAccess.full")}</option>
-                </SelectSetting>
+                options={[
+                  { value: "read_only", label: t("mcpAccess.read_only") },
+                  { value: "curate", label: t("mcpAccess.curate") },
+                  { value: "full", label: t("mcpAccess.full") },
+                ]}
+              />
               )}
             </CardContent>
           </Card>

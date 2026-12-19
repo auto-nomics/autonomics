@@ -178,7 +178,7 @@ async fn check_feed(
     Path(id): Path<String>,
 ) -> Result<Json<Value>> {
     scheduler(&shared).await?;
-    match rss::check_feed(&shared, &id).await {
+    match rss::refresh_feed(&shared, &id).await {
         Ok(outcome) => Ok(Json(json!({"outcome": outcome}))),
         Err(failure @ rss::RssError::NotFound) => Err(error(failure)),
         Err(failure) => Ok(Json(json!({"outcome": {

@@ -1000,6 +1000,7 @@ dependencies = [
  "europepmc",
  "eutils",
  "futures",
+ "html-escape",
  "jieba-rs",
  "local-fs",
  "manuscript-core",

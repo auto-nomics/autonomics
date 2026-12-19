@@ -42,7 +42,7 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import {
   createDatalakeLocation,
@@ -273,6 +273,7 @@ export function DatalakeView({
       ),
     [locations],
   );
+  const zoneItems = [{ value: "", label: t("toolbar.allZones") }, ...zones.map((zone) => ({ value: zone, label: zone }))];
 
   const namespaceOptions = useMemo(
     () =>
@@ -656,20 +657,16 @@ export function DatalakeView({
           </div>
 
           {zones.length > 0 && (
-            <NativeSelect
-              size="sm"
-              className="w-32 shrink-0"
-              aria-label={t("toolbar.allZones")}
-              value={zoneFilter}
-              onChange={(e) => setZoneFilter(e.target.value)}
-            >
-              <NativeSelectOption value="">{t("toolbar.allZones")}</NativeSelectOption>
-              {zones.map((zone) => (
-                <NativeSelectOption key={zone} value={zone}>
-                  {zone}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
+            <Select items={zoneItems} value={zoneFilter} onValueChange={(value) => setZoneFilter(value ?? "")}>
+              <SelectTrigger size="sm" className="w-32 shrink-0" aria-label={t("toolbar.allZones")}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {zoneItems.map((zone) => (
+                  <SelectItem key={zone.value} value={zone.value}>{zone.label}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           )}
 
           <Button

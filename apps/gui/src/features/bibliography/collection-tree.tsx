@@ -7,6 +7,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator,
 import { Button } from "@/components/ui/button";
 import { Dialog as ConfirmDialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 
 export type CollectionAction = { method: "POST" | "PATCH" | "DELETE"; path: string; body?: unknown };
@@ -222,7 +223,10 @@ export function CollectionTree({ collections, selected, total, onSelect, onActio
           : dialog.kind === "trash" ? t("collectionTree.dialogTrash")
           : t("collectionTree.dialogErase")}</h2>
         {(dialog.kind === "create" || dialog.kind === "rename") && <label className="block text-sm">{t("collectionTree.nameLabel")}<Input autoFocus value={name} onChange={e => setName(e.target.value)} required /></label>}
-        {(dialog.kind === "create" || dialog.kind === "move") && <label className="block text-sm">{t("collectionTree.parentLabel")}<select autoFocus={dialog.kind === "move"} className="mt-1 block w-full rounded border bg-background p-2" aria-label={t("collectionTree.parentLabel")} value={parent} onChange={e => setParent(e.target.value)}><option value="">{t("collectionTree.libraryRoot")}</option>{collections.filter(c => !c.deleted && (dialog.kind === "create" || !excluded.has(c.id))).map(c => <option key={c.id} value={c.id}>{collectionPath(collections, c.id)}</option>)}</select></label>}
+        {(dialog.kind === "create" || dialog.kind === "move") && <label className="block text-sm">{t("collectionTree.parentLabel")}<Select items={[{ value: "", label: t("collectionTree.libraryRoot") }, ...collections.filter(c => !c.deleted && (dialog.kind === "create" || !excluded.has(c.id))).map(c => ({ value: c.id, label: collectionPath(collections, c.id) }))]} value={parent} onValueChange={next => next !== null && setParent(next)}>
+            <SelectTrigger autoFocus={dialog.kind === "move"} className="mt-1 w-full" aria-label={t("collectionTree.parentLabel")}><SelectValue placeholder={t("collectionTree.libraryRoot")} /></SelectTrigger>
+            <SelectContent className="max-w-(--available-width)"><SelectItem value="">{t("collectionTree.libraryRoot")}</SelectItem>{collections.filter(c => !c.deleted && (dialog.kind === "create" || !excluded.has(c.id))).map(c => <SelectItem key={c.id} value={c.id} className="whitespace-normal break-words">{collectionPath(collections, c.id)}</SelectItem>)}</SelectContent>
+          </Select></label>}
         {(dialog.kind === "trash" || dialog.kind === "erase") && <p className="text-sm">{t("collectionTree.consequence", { name: pending?.name, count: Math.max(0, excluded.size - 1), action: dialog.kind === "erase" ? t("collectionTree.permanentlyDeleted") : t("collectionTree.movedToTrash") })}</p>}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <div className="flex justify-end gap-2"><Button type="button" variant="outline" disabled={busy} onClick={() => { modal.current?.close(); setDialog(null); }}>{t("collectionTree.cancel")}</Button><Button type="submit" disabled={busy || ((dialog.kind === "create" || dialog.kind === "rename") && !name.trim())}>{busy ? t("collectionTree.saving") : dialog.kind === "trash" ? t("collectionTree.moveToTrash") : dialog.kind === "erase" ? t("collectionTree.deletePermanently") : t("collectionTree.save")}</Button></div>

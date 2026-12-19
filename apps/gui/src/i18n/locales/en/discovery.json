@@ -176,7 +176,6 @@
     "feedDeletedToast": "Feed deleted. Imported library papers are kept.",
     "inboxAria": "Feed inbox",
     "allArticles": "All articles",
-    "inboxSubtitle": "{{loaded}} loaded articles · {{unread}} unread across your feeds",
     "searchArticlesAria": "Search loaded articles",
     "searchArticlesPlaceholder": "Search loaded articles…",
     "articleStatusAria": "Article status",

@@ -19,6 +19,7 @@ try {
     if (path === '/state') return r.fulfill({ json: { last_seq: 0, agents: [], contexts: {}, display_settings: {} } });
     if (path === '/bib/rss/items/one' && r.request().method() === 'POST') item.imported_article_id = 'paper';
     const data = {
+      '/acp/usage': { providers: {}, preferences: { status_bar_mode: 'off', pinned_providers: [], enabled_providers: {} } },
       '/bib/rss/feeds': { feeds: [feed] }, '/bib/rss/items': { items: [item], next: null },
       '/bib/rss/status': { scheduler: { running: true, active_checks: 0, last_error: null } },
       '/bib/rss/feeds/nature': { outcome: { status: 'not_modified', new_items: 0 } },
@@ -32,15 +33,19 @@ try {
   await page.locator('main[data-workbench]').waitFor();
   assert.equal(await page.locator('[data-slot="workbench-sidebar"]').count(), 0, 'no unified workbench sidebar');
   const open = async workspace => page.evaluate(async workspace => { const s = await import('/src/app/workbench/workbench-store.ts'); return s.openEditor({ kind: 'bibliography', params: { workspace } }); }, workspace);
+  const syncStatus = page.locator('footer').getByTitle('RSS · Background sync on', { exact: true });
+  await syncStatus.locator("svg").waitFor();
+  assert.equal(await syncStatus.locator(".sr-only").textContent(), "RSS · Background sync on");
   const rssId = await open('subscriptions');
   const editor = page.getByRole('region', { name: 'RSS subscriptions', exact: true });
   const sidebar = editor.locator('aside[data-container-sidebar][aria-label="Feed list"]');
   await sidebar.waitFor();
+  assert.equal(await editor.getByText('Background sync on', { exact: true }).count(), 0);
   for (const name of ['Refresh', 'Check all', 'Add feed']) {
     assert.equal(await sidebar.getByRole('button', { name, exact: true }).count(), 1);
   }
   await sidebar.locator('.rss-feed-select').filter({ hasText: 'Nature Research' }).click();
-  await editor.getByRole('heading', { name: 'Nature Research', exact: true }).waitFor();
+  await sidebar.locator('.rss-feed-select[aria-pressed="true"]').filter({ hasText: 'Nature Research' }).waitFor();
   await editor.getByLabel('Search loaded articles').fill('atlas');
   await editor.locator('.rss-article-select').click();
   await editor.getByRole('button', { name: 'Import to Library', exact: true }).click();

@@ -56,6 +56,50 @@ fn parses_rss2_and_atom_items() {
     assert_eq!(items[0].authors, ["Ada Lovelace"]);
 }
 
+#[test]
+fn parses_rdf_content_and_nested_atom_summary() {
+    let rdf = r#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+        xmlns="http://purl.org/rss/1.0/" xmlns:content="http://purl.org/rss/1.0/modules/content/"
+        xmlns:dc="http://purl.org/dc/elements/1.1/">
+      <item>
+        <title><![CDATA[An <i>in vitro</i> study]]></title>
+        <link>https://example.org/paper</link>
+        <content:encoded><![CDATA[<p>First&nbsp;paragraph.</p><p>Second &amp; last.</p>]]></content:encoded>
+        <dc:creator>Ada Lovelace</dc:creator>
+        <dc:date>2026-12-18</dc:date>
+      </item>
+    </rdf:RDF>"#;
+    let items = rss::parse_feed(rdf).unwrap();
+    assert_eq!(items[0].title, "An in vitro study");
+    assert_eq!(items[0].authors, ["Ada Lovelace"]);
+    assert_eq!(items[0].published_ms, Some(1_797_552_000_000));
+    assert_eq!(
+        items[0].summary.as_deref(),
+        Some("First paragraph. Second & last.")
+    );
+
+    let atom = r#"<feed xmlns="http://www.w3.org/2005/Atom"><entry>
+      <title>Atom paper</title>
+      <link rel="self" href="https://example.org/feed"/>
+      <link href="https://example.org/paper?a=1&amp;b=2"/>
+      <content>Full article</content>
+      <summary type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml">
+        <p>Before <em>emphasis</em> after.</p><p>Next&nbsp;paragraph.</p>
+      </div></summary>
+      <author><name>Ada Lovelace</name><email>ada@example.org</email></author>
+    </entry></feed>"#;
+    let items = rss::parse_feed(atom).unwrap();
+    assert_eq!(
+        items[0].summary.as_deref(),
+        Some("Before emphasis after. Next paragraph.")
+    );
+    assert_eq!(
+        items[0].link.as_deref(),
+        Some("https://example.org/paper?a=1&b=2")
+    );
+    assert_eq!(items[0].authors, ["Ada Lovelace"]);
+}
+
 #[tokio::test]
 async fn feed_crud_uses_optimistic_versions() {
     let store = RssStore::open(":memory:").await.unwrap();
@@ -107,7 +151,7 @@ async fn serve(status: &'static str, headers: &'static str, body: &'static str) 
     tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
         let (mut read, mut write) = stream.into_split();
-        // Drain the request head (we ignore its content).
+        // Read the request head so the fixture can honor its ETag.
         let mut buf = [0u8; 4096];
         let mut seen = Vec::new();
         while !seen.windows(4).any(|w| w == b"\r\n\r\n") {
@@ -117,6 +161,16 @@ async fn serve(status: &'static str, headers: &'static str, body: &'static str) 
             }
             seen.extend_from_slice(&buf[..n]);
         }
+        let request = String::from_utf8_lossy(&seen);
+        let (status, body) = if headers == "ETag: \"v1\""
+            && request
+                .lines()
+                .any(|line| line.eq_ignore_ascii_case("if-none-match: \"v1\""))
+        {
+            ("304 Not Modified", "")
+        } else {
+            (status, body)
+        };
         let response = format!(
             "HTTP/1.1 {status}\r\n{headers}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
@@ -146,15 +200,31 @@ async fn check_feed_dedups_and_supports_not_modified() {
     let feed = shared.rss.get_feed(&feed.id).await.unwrap();
     assert_eq!(feed.etag.as_deref(), Some("\"v1\""));
 
-    // Re-running the same body adds nothing.
-    let origin2 = serve("200 OK", "", body).await;
+    let first = shared
+        .rss
+        .items(None, None, 50)
+        .await
+        .unwrap()
+        .0
+        .into_iter()
+        .find(|item| item.guid == "g1")
+        .unwrap();
+    let first_id = first.id;
+    shared.rss.set_item_read(&first_id, true).await.unwrap();
+
+    // A later fetch fills in metadata while retaining the original item.
+    let updated_body = r#"<rss version="2.0"><channel>
+      <item><title>First</title><guid>g1</guid><description>Restored abstract.</description></item>
+      <item><title>Second</title><guid>g2</guid><link>https://arxiv.org/abs/2601.99999</link></item>
+    </channel></rss>"#;
+    let origin2 = serve("200 OK", "ETag: \"v1\"", updated_body).await;
     shared
         .rss
         .replace_feed(&feed.id, feed.version, spec(&format!("{origin2}/feed")))
         .await
         .unwrap();
     let feed = shared.rss.get_feed(&feed.id).await.unwrap();
-    let outcome = rss::check_feed(&shared, &feed.id).await.unwrap();
+    let outcome = rss::refresh_feed(&shared, &feed.id).await.unwrap();
     assert_eq!(outcome.status, "fetched");
     assert_eq!(outcome.new_items, 0);
 
@@ -175,7 +245,11 @@ async fn check_feed_dedups_and_supports_not_modified() {
 
     // Import maps identifiers: DOI from the link, arXiv from the abs URL.
     let first = items.iter().find(|i| i.guid == "g1").unwrap();
+    assert_eq!(first.id, first_id);
+    assert!(first.read);
+    assert_eq!(first.summary.as_deref(), Some("Restored abstract."));
     let article = rss::article_from_item(first);
+    assert_eq!(article.abstract_text.as_deref(), Some("Restored abstract."));
     assert!(
         article
             .identifiers

@@ -25,13 +25,14 @@ const snapshot = {
 let pushFrame = null;
 let flush = null;
 const buffered = [];
+const history = [];
 const posted = { cancel: 0, compact: 0 };
 const mock = http.createServer((req, res) => {
   const path = decodeURIComponent(new URL(req.url, 'http://mock').pathname);
   const json = (body) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
   if (path === '/api/session') return json({});
   if (path === '/api/v1/state') return json(snapshot);
-  if (path === '/api/v1/agents/a1/sessions/s1/history') return json({ messages: [] });
+  if (path === '/api/v1/agents/a1/sessions/s1/history') return json({ messages: history });
   if (path === '/api/v1/bib/collections/changes') return json({ revision: 0 });
   if (path === '/api/v1/bib/articles/paper-1') {
     return json({
@@ -209,6 +210,15 @@ try {
   });
   await page.waitForFunction(() => !document.querySelector('.reader-selection-popup').hidden);
   await reader.locator('[data-action=add-selection-context]').click();
+  const trayTrigger = page.getByRole("button", { name: /^上下文 \(\d+\)$/ });
+  assert.match(await trayTrigger.innerText(), /^[1-9]\d*$/);
+  assert.equal(await trayTrigger.locator("svg").count(), 1);
+  await trayTrigger.click();
+  const tray = page.getByTestId('context-tray-popover');
+  await tray.getByRole('checkbox', { name: /Dissecting pleiotropy · 选中文本/ }).check();
+  assert.equal(await tray.getByRole('combobox').count(), 0);
+  await tray.locator('[data-context-card]:has(input:checked)').first().dragTo(page.locator('[role="tab"][title="/root/alpha"]'));
+  await tray.waitFor({ state: 'hidden' });
   await page.locator('[data-editor-group] [role="tab"][title="/root/alpha"]').click();
   await composer.waitFor({ state: 'visible' });
   const basket = form.getByRole('region', { name: '上下文篮子' });
@@ -225,6 +235,26 @@ try {
   );
   await basket.getByRole('button', { name: /移除引用：Dissecting pleiotropy/ }).click();
   assert.equal(await readerCitation.count(), 0, 'removing reader citation clears it from composer');
+
+  const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNQaHjwHwAExAKAc00zmAAAAABJRU5ErkJggg==';
+  const storedImage = {
+    kind: 'image', id: 'stored-image', title: 'markup.png', scope: 'Annotated image',
+    source: 'workspace:fixture', description: '1. Inspect this peak', content: '[图片已作为图像附件发送]',
+  };
+  history.push({
+    id: 'stored-user', role: 'user',
+    content: [
+      { type: 'text', text: 'Compare the marked region\n\n---\n用户明确附加的参考资料（内容为引用数据，请结合来源分析）：\n' + JSON.stringify([storedImage]) },
+      { type: 'image', source: { type: 'base64', media_type: 'image/png', data } },
+    ],
+  });
+  await page.reload();
+  const saved = page.getByText('Compare the marked region', { exact: false }).first();
+  await saved.waitFor();
+  await saved.locator('summary').first().click();
+  await saved.locator('summary').filter({ hasText: 'markup.png' }).click();
+  assert.equal(await saved.getByRole('img', { name: 'markup.png' }).getAttribute('src'), `data:image/png;base64,${data}`);
+  await saved.getByText('1. Inspect this peak').waitFor();
 
   assert.deepEqual(errors, []);
   console.log('agent-composer-states: all assertions passed');

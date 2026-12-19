@@ -1003,6 +1003,7 @@ export function ManuscriptsWorkspace({
           ) : file ? (
             <SourceEditor
               key={detail.project.id}
+              contextId={`manuscript:${detail.project.id}/${path}`}
               path={path}
               value={value}
               onChange={update}

@@ -155,14 +155,17 @@ function isEditorGroup(value: unknown): value is EditorGroup {
 
 function reviveState(raw: unknown): WorkbenchState | null {
   if (!raw || typeof raw !== "object") return null;
-  const source = raw as Partial<WorkbenchState> & { version?: number };
+  const source = raw as Partial<Omit<WorkbenchState, "panel">> & {
+    version?: number;
+    panel?: Partial<Omit<WorkbenchState["panel"], "tab">> & { tab?: string };
+  };
   if (source.version !== 2) return null;
   const base = defaultState();
   const tab: PanelTab = source.panel?.tab === "notices" ? "notices" : "events";
   const state: WorkbenchState = {
     ...base,
     panel: {
-      visible: Boolean(source.panel?.visible),
+      visible: source.panel?.tab !== "context" && Boolean(source.panel?.visible),
       tab,
       heightPercent: clampPercent(source.panel?.heightPercent ?? NaN, 15, 70, PANEL_HEIGHT_DEFAULT),
       unreadNotices: 0,

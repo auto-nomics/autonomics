@@ -141,23 +141,12 @@
 .rss-feed-settings button {
   font-size: 10px
 }
-.rss-sync {
-  display: flex;
-  gap: 7px;
-  align-items: center;
-  margin: 28px 10px 0;
-  font-size: 10px;
-  color: var(--muted-foreground)
-}
-.rss-sync-dot,.rss-unread-dot {
+.rss-unread-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: var(--muted-foreground);
   flex-shrink: 0
-}
-.rss-sync-dot.is-running {
-  background: var(--primary)
 }
 
 .rss-timeline {
@@ -170,18 +159,10 @@
 .rss-timeline-header {
   padding: 12px
 }
-.rss-timeline-header h3 {
-  font-size: 16px;
-  letter-spacing: normal;
-  font-weight: 600;
-  margin-top: 5px;
-  overflow-wrap: anywhere
-}
 .rss-search {
   display: flex;
   align-items: center;
-  position: relative;
-  margin-top: 12px
+  position: relative
 }
 .rss-search>svg {
   position: absolute;
@@ -227,16 +208,6 @@
   gap: 4px;
   align-items: center
 }
-.rss-workspace select {
-  background: var(--background);
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  padding: 4px 6px;
-  max-width: 150px;
-  color: var(--foreground);
-  font-size: 11px
-}
-
 .rss-article-list {
   flex: 1;
   overflow: auto;
@@ -430,7 +401,9 @@
   margin: 18px auto
 }
 
-.rss-workspace button:focus-visible,.rss-workspace summary:focus-visible,.rss-workspace a:focus-visible,.rss-workspace select:focus-visible {
+.rss-workspace button:focus-visible,
+.rss-workspace summary:focus-visible,
+.rss-workspace a:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px
 }

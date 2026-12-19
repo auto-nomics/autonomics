@@ -4,7 +4,7 @@
 // grouping and work containers as internal agents.
 import i18next from "i18next";
 import { createElement, type ReactNode } from "react";
-import { parseContextMessage } from "@/features/context/context-model";
+import { parseContextMessage, serializeContext, type ContextResource } from "@/features/context";
 import type { ChatItem, CompactionView } from "@/types";
 import { AcpAgentIcon, resolveHarnessIconProps } from "./acp-agent-icon";
 import type {
@@ -344,14 +344,29 @@ export function acpMessages(
         const names = Array.isArray(payload.attachments)
           ? payload.attachments.filter((name): name is string => typeof name === "string")
           : [];
-        const attached = [...names, ...(parsed?.resources ?? []).map((item) => item.title)];
+        const resources = [...(parsed?.resources ?? [])];
+        const historyImagePaths: Record<string, string> = Object.create(null);
+        const listed = Array.isArray(payload.images) ? payload.images : [];
+        const images = resources.filter(item => item.kind === "image");
+        names.forEach((name, index) => {
+          if (!listed.includes(index)) {
+            if (!images[index]) resources.push({
+              kind: "evidence", id: `legacy:${index}`, title: name, source: "", scope: "", content: "",
+            });
+            return;
+          }
+          const image: ContextResource = images[index] ?? {
+            kind: "image", id: `image:${index}`, title: name, source: "", scope: "", content: "",
+          };
+          if (!images[index]) resources.push(image);
+          historyImagePaths[image.id] = `/acp/sessions/${encodeURIComponent(ev.session_id)}/events/${ev.seq}/images/${index}`;
+        });
         messages.push({
           ...base,
           id: ev.seq * 4,
           role: "user",
-          text: [parsed?.text ?? raw, ...attached.map((name) => `📎 ${name}`)]
-            .filter(Boolean)
-            .join("\n\n"),
+          text: (parsed?.text ?? raw) + serializeContext(resources),
+          historyImagePaths,
         });
         break;
       }

@@ -3,7 +3,7 @@
     "tab": "Monaco 编辑器",
     "applied": "设置已应用",
     "settings": "编辑器设置",
-    "description": "应用于此设备上的工作区文本标签页。配置项使用 Monaco 独立编辑器 API，主题也会应用到系统内其他 Monaco 编辑器。",
+    "description": "应用于此设备上的工作区文本标签页。主题也会应用到系统内其他 Monaco 编辑器。",
     "fontSize": "字号",
     "tabSize": "制表符宽度",
     "theme": "主题",
@@ -11,8 +11,11 @@
     "wordWrap": "自动换行",
     "lineNumbers": "行号",
     "minimap": "缩略图",
-    "json": "Monaco 选项（JSON）",
-    "availableOptions": "可用选项名称",
+    "fontFamily": "字体族",
+    "defaultFont": "编辑器默认字体",
+    "wordWrapColumn": "换行列",
+    "detectIndentation": "自动检测缩进",
+    "insertSpaces": "使用空格缩进",
     "reset": "恢复默认",
     "apply": "应用",
     "wrap": {
@@ -28,11 +31,6 @@
       "interval": "每 10 行显示"
     },
     "error": {
-      "json": "请输入有效的 JSON。对象不能包含保留键。",
-      "object": "请输入包含编辑器选项的 JSON 对象。",
-      "managed": "{{option}} 由工作区管理。请移除此项后再应用。",
-      "unsupported": "当前 Monaco 版本未将 {{option}} 提供为编辑器配置项。",
-      "value": "请检查 {{option}} 的值。",
       "storage": "无法在此浏览器中保存设置。"
     }
   },

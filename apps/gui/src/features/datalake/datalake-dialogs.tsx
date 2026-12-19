@@ -20,7 +20,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import type {
@@ -123,6 +123,7 @@ export function RegisterAssetDialog({
   onSubmit: (request: DatalakeRegisterRequest) => Promise<void>;
 }) {
   const { t } = useTranslation("datalake");
+  const locationItems = locations.map((loc) => ({ value: loc.id, label: `${loc.name}${loc.ssh_host ? ` (${loc.ssh_host})` : ""}` }));
   const [path, setPath] = useState("");
   const [title, setTitle] = useState("");
   const [titleTouched, setTitleTouched] = useState(false);
@@ -234,21 +235,20 @@ export function RegisterAssetDialog({
               <Label htmlFor="dl-reg-location" className="text-xs">
                 {t("dialogs.register.location")}
               </Label>
-              <NativeSelect
-                id="dl-reg-location"
-                size="sm"
-                className="w-full"
+              <Select
+                items={locationItems}
                 value={locationId}
                 disabled={busy}
-                onChange={(e) => setLocationId(e.target.value)}
-              >
-                {locations.map((loc) => (
-                  <NativeSelectOption key={loc.id} value={loc.id}>
-                    {loc.name}
-                    {loc.ssh_host ? ` (${loc.ssh_host})` : ""}
-                  </NativeSelectOption>
+                onValueChange={(value) => setLocationId(value ?? "")}>
+                <SelectTrigger id="dl-reg-location" size="sm" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+{locationItems.map((loc) => (
+                  <SelectItem key={loc.value} value={loc.value}>{loc.label}</SelectItem>
                 ))}
-              </NativeSelect>
+                </SelectContent>
+              </Select>
             </div>
           )}
 
@@ -444,6 +444,11 @@ export function AddLocationDialog({
   onSubmit: (input: Partial<DatalakeLocation>) => Promise<void>;
 }) {
   const { t } = useTranslation("datalake");
+  const kindItems = [
+    { value: "ssh_server", label: t("locationKind.ssh_server") },
+    { value: "hpc_cluster", label: t("locationKind.hpc_cluster") },
+    { value: "local", label: t("locationKind.local") },
+  ];
   const [name, setName] = useState("");
   const [kind, setKind] = useState<DatalakeLocation["kind"]>("ssh_server");
   const [sshHost, setSshHost] = useState("");
@@ -507,17 +512,20 @@ export function AddLocationDialog({
               <Label htmlFor="dl-loc-kind" className="text-xs">
                 {t("dialogs.location.kind")}
               </Label>
-              <NativeSelect
-                id="dl-loc-kind"
-                className="w-full"
+              <Select
+                items={kindItems}
                 value={kind}
                 disabled={busy}
-                onChange={(e) => setKind(e.target.value as DatalakeLocation["kind"])}
-              >
-                <NativeSelectOption value="ssh_server">{t("locationKind.ssh_server")}</NativeSelectOption>
-                <NativeSelectOption value="hpc_cluster">{t("locationKind.hpc_cluster")}</NativeSelectOption>
-                <NativeSelectOption value="local">{t("locationKind.local")}</NativeSelectOption>
-              </NativeSelect>
+                onValueChange={(value) => setKind(value as DatalakeLocation["kind"])}>
+                <SelectTrigger id="dl-loc-kind" size="default" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+              {kindItems.map((item) => (
+                <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>
+              ))}
+                </SelectContent>
+              </Select>
             </div>
           </div>
 
@@ -772,6 +780,11 @@ export function SyncReplicaDialog({
   }) => Promise<void>;
 }) {
   const { t } = useTranslation("datalake");
+  const locationItems = locations.map((loc) => ({ value: loc.id, label: loc.name }));
+  const modeItems = [
+    { value: "managed", label: t("storageMode.managed") },
+    { value: "linked", label: t("storageMode.linked") },
+  ];
   const [locationId, setLocationId] = useState(locations[0]?.id ?? "local");
   const [mode, setMode] = useState<"managed" | "linked">("managed");
   const [targetPath, setTargetPath] = useState("");
@@ -810,34 +823,39 @@ export function SyncReplicaDialog({
               <Label htmlFor="dl-sync-loc" className="text-xs">
                 {t("dialogs.sync.targetLocation")}
               </Label>
-              <NativeSelect
-                id="dl-sync-loc"
-                className="w-full"
+              <Select
+                items={locationItems}
                 value={locationId}
                 disabled={busy}
-                onChange={(e) => setLocationId(e.target.value)}
-              >
-                {locations.map((loc) => (
-                  <NativeSelectOption key={loc.id} value={loc.id}>
-                    {loc.name}
-                  </NativeSelectOption>
+                onValueChange={(value) => setLocationId(value ?? "")}>
+                <SelectTrigger id="dl-sync-loc" size="default" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+{locationItems.map((loc) => (
+                  <SelectItem key={loc.value} value={loc.value}>{loc.label}</SelectItem>
                 ))}
-              </NativeSelect>
+                </SelectContent>
+              </Select>
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="dl-sync-mode" className="text-xs">
                 {t("dialogs.sync.storageMode")}
               </Label>
-              <NativeSelect
-                id="dl-sync-mode"
-                className="w-full"
+              <Select
+                items={modeItems}
                 value={mode}
                 disabled={busy}
-                onChange={(e) => setMode(e.target.value as "managed" | "linked")}
-              >
-                <NativeSelectOption value="managed">{t("storageMode.managed")}</NativeSelectOption>
-                <NativeSelectOption value="linked">{t("storageMode.linked")}</NativeSelectOption>
-              </NativeSelect>
+                onValueChange={(value) => setMode(value as "managed" | "linked")}>
+                <SelectTrigger id="dl-sync-mode" size="default" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+              {modeItems.map((item) => (
+                <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>
+              ))}
+                </SelectContent>
+              </Select>
             </div>
           </div>
           <div className="space-y-1.5">

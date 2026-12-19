@@ -1,3 +1,4 @@
+import type { SourceRange } from "@/features/context";
 import { useEffect, useMemo, useRef } from "react";
 import * as monaco from "monaco-editor";
 import { useTheme } from "@/hooks/use-theme";
@@ -23,7 +24,7 @@ export function monacoLanguageForPath(path: string): string {
   return extensions.find(({ extension }) => name.endsWith(extension))?.id ?? "plaintext";
 }
 
-export function MonacoTextEditor({ path, initialText, position, ariaLabel, readOnly, onChange, onSave }: {
+export function MonacoTextEditor({ path, initialText, position, ariaLabel, readOnly, onChange, onSave, onSelectionChange }: {
   path: string;
   initialText: string;
   position?: monaco.IPosition;
@@ -31,10 +32,11 @@ export function MonacoTextEditor({ path, initialText, position, ariaLabel, readO
   readOnly: boolean;
   onChange: (text: string) => void;
   onSave: () => void;
+  onSelectionChange: (text: string, lines?: string, ranges?: readonly SourceRange[]) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
-  const callbacks = useRef({ onChange, onSave, ariaLabel, readOnly });
-  callbacks.current = { onChange, onSave, ariaLabel, readOnly };
+  const callbacks = useRef({ onChange, onSave, onSelectionChange, ariaLabel, readOnly });
+  callbacks.current = { onChange, onSave, onSelectionChange, ariaLabel, readOnly };
   const { resolved } = useTheme();
   const language = useMemo(() => monacoLanguageForPath(path), [path]);
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
@@ -78,6 +80,13 @@ export function MonacoTextEditor({ path, initialText, position, ariaLabel, readO
       }
       editor.setModel(model);
       if (state) editor.restoreViewState(state);
+      const selectionModel = model;
+      editor.onDidChangeCursorSelection(({ selection, secondarySelections }) => {
+        const ranges = [selection, ...secondarySelections].filter(range => !range.isEmpty());
+        const text = ranges.map(range => selectionModel.getValueInRange(range, monaco.editor.EndOfLinePreference.LF)).join("\n");
+        const lines = ranges.map(range => `L${range.startLineNumber}-L${range.endLineNumber}`).join(", ");
+        callbacks.current.onSelectionChange(text, lines || undefined, ranges);
+      });
       editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => callbacks.current.onSave());
       if (focus) editor.focus();
     };
@@ -89,6 +98,7 @@ export function MonacoTextEditor({ path, initialText, position, ariaLabel, readO
       editorRef.current?.dispose();
       editorRef.current = null;
       model?.dispose();
+      callbacks.current.onSelectionChange("");
     };
   }, [initialText, language, path]);
   useEffect(() => editorRef.current?.updateOptions({ ariaLabel, readOnly, domReadOnly: readOnly }), [ariaLabel, initialText, language, path, readOnly]);
@@ -102,5 +112,5 @@ export function MonacoTextEditor({ path, initialText, position, ariaLabel, readO
     editor.revealPositionInCenter(target);
   }, [initialText, language, path, position]);
 
-  return <div ref={host} className="min-h-0 flex-1" data-testid="monaco-text-editor" />;
+  return <div ref={host} className="min-h-0 flex-1" data-editor-model-selection="" data-testid="monaco-text-editor" />;
 }

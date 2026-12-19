@@ -1,4 +1,4 @@
-import { DraftContextAttachments, parseContextMessage, resourceKey, serializeContext } from "@/features/context";
+import { DraftContextAttachments, readContextImage, supportsContextImage, parseContextMessage, resourceKey, serializeContext, type ContextResource } from "@/features/context";
 import {
   applyWikiLinkCompletion,
   findActiveWikiLinkQuery,
@@ -165,6 +165,8 @@ export type AgentComposerProps = {
   /** Accept pasted images as context attachments. Off for backends whose
    *  prompt is plain text — the attachment markup would be sent verbatim. */
   imagePaste?: boolean;
+  hasAssignedContext?: boolean;
+  onPasteContext?: (resources: ContextResource[]) => void;
   /** Permission policy of the active backend (e.g. ACP `permission_mode`).
    *  Omit to hide the pill. */
   permission?: { value: string; label: string; title?: string };
@@ -196,7 +198,7 @@ export function AgentComposer(props: AgentComposerProps) {
   latestDraft.current = { draft, activeAgent };
   const [imageError, setImageError] = useState<string | null>(null);
   const [pasting, setPasting] = useState(false);
-  const hasContent = Boolean(visibleDraft.trim() || attachedDraft?.resources.some(item => item.kind === "image"));
+  const hasContent = Boolean(props.hasAssignedContext || visibleDraft.trim() || attachedDraft?.resources.some(item => item.kind === "image"));
 
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [effortPickerOpen, setEffortPickerOpen] = useState(false);
@@ -496,7 +498,7 @@ export function AgentComposer(props: AgentComposerProps) {
   const submitComposer = () => {
     if (pasting || busy === "send" || !hasContent) return;
     setFileQuery(null);
-    const hasImages = Boolean(attachedDraft?.resources.some((item) => item.kind === "image"));
+    const hasImages = Boolean(props.hasAssignedContext || attachedDraft?.resources.some((item) => item.kind === "image"));
     if (!hasImages) {
       const matched = matchSubmittedSlashCommand(visibleDraft, allSlashCommands);
       if (matched?.command.onRun) {
@@ -545,16 +547,11 @@ export function AgentComposer(props: AgentComposerProps) {
     try {
       const images = await Promise.all(
         files.map(async (file) => {
-          if (!["image/png", "image/jpeg", "image/webp", "image/gif"].includes(file.type)) {
+          if (!supportsContextImage(file.type)) {
             throw new Error(t("image.unsupported"));
           }
           if (file.size > 1300000) throw new Error(t("image.tooLarge"));
-          const content = await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(String(reader.result));
-            reader.onerror = () => reject(new Error(t("image.readFailed")));
-            reader.readAsDataURL(file);
-          });
+          const content = await readContextImage(file).catch(() => { throw new Error(t("image.readFailed")); });
           return {
             kind: "image" as const,
             id: crypto.randomUUID(),
@@ -570,7 +567,12 @@ export function AgentComposer(props: AgentComposerProps) {
       const resources = [...(current?.resources ?? []), ...images];
       const next = (current?.text ?? latestDraft.current.draft) + pastedText + serializeContext(resources);
       if (new TextEncoder().encode(next).length > 1800000) throw new Error(t("image.totalTooLarge"));
-      props.onDraftChange(next);
+      if (props.onPasteContext) {
+        props.onPasteContext(images);
+        if (pastedText) props.onDraftChange((current?.text ?? latestDraft.current.draft) + pastedText + serializeContext(current?.resources ?? []));
+      } else {
+        props.onDraftChange(next);
+      }
     } catch (cause) {
       setImageError(cause instanceof Error ? cause.message : String(cause));
     } finally {

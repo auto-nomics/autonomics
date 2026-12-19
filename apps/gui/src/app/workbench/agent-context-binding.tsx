@@ -1,31 +1,32 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FileText, Link2, MousePointer2, TextSelect, Unlink } from "lucide-react";
+import { FileText, Link2, MousePointer2, Unlink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { DraftAttachmentChip, type ContextResource } from "@/features/context";
+import { DraftAttachmentChip, useContextBasket, type ContextResource } from "@/features/context";
 import { editorKind } from "./editor-registry";
-import { clearEditorSelection, getEditorSelections, useEditorSelections, type EditorTextSelection } from "./editor-selection";
 import { allGroups, getWorkbenchState, useWorkbenchState } from "./workbench-store";
 
 /** The host owns one binding per agent, including before its first session.
  * Resolve the document again on send: document models may change independently
  * of the workbench layout and must never be captured in a stale render. */
-export function useAgentContextBinding() {
+export function useAgentContextBinding(scope: string) {
   const { t } = useTranslation("workbench");
   const workbench = useWorkbenchState();
-  const [mode, setMode] = useState("");
+  const basket = useContextBasket()?.forScope(scope, "");
+  const mode = basket?.documentTarget ?? "";
+  const setMode = (target: string) => basket?.setDocumentTarget(target);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
-  const [previewSelection, setPreviewSelection] = useState<EditorTextSelection | null>(null);
-  const trackedSelections = useEditorSelections();
   const candidates = allGroups(workbench.groups).flatMap(([, group]) => group.editors)
     .filter(editor => Boolean(editorKind(editor.kind)?.agentContext));
 
   useEffect(() => {
     if (mode && mode !== "$follow" && !candidates.some(editor => editor.id === mode)) setMode("");
   }, [mode, workbench.groups]);
+
+  useEffect(() => { setPreviewOpen(false); setPickerOpen(false); }, [scope]);
 
   const getResource = (): ContextResource | null => {
     const current = getWorkbenchState();
@@ -37,20 +38,10 @@ export function useAgentContextBinding() {
     return {
       kind: "editor", id: editor.id, title: kind.title(editor), source: editor.id,
       scope: typeof snapshot.scope === "string" ? snapshot.scope : "文档当前状态（每次发送时更新）",
+      location: { uri: snapshot.entryId ? `wiki:${snapshot.entryId}` : `workbench:${editor.id}`, entryId: snapshot.entryId, path: editor.params.path },
       revision: String(current.revision), content: JSON.stringify(snapshot, null, 2),
     };
   };
-  const getSelectionResources = (): ContextResource[] =>
-    getEditorSelections()
-      .filter((selection) => selection.text.trim().length > 0)
-      .map((selection) => ({
-        kind: "evidence",
-        id: `selection:${selection.editorId}:${selection.updatedAt}`,
-        title: t("reader.selectionTitle", { title: selection.editorTitle }),
-        source: selection.editorId,
-        scope: t("contextBinding.selectionScope"),
-        content: selection.text,
-      }));
   const resource = getResource();
   const label = mode === "$follow" ? t("contextBinding.followLabel", { title: resource?.title ?? t("contextBinding.noDoc") }) : resource?.title ?? "";
   const choose = (value: string) => { setMode(value); setPickerOpen(false); };
@@ -97,7 +88,7 @@ export function useAgentContextBinding() {
     </Dialog>
   </div>;
 
-  const attachments = mode || trackedSelections.length ? (
+  const attachments = mode ? (
     <div className="contents" data-agent-context-binding="">
       {mode && (
         <DraftAttachmentChip
@@ -111,35 +102,13 @@ export function useAgentContextBinding() {
           {label}
         </DraftAttachmentChip>
       )}
-      {trackedSelections.map(selection => (
-        <DraftAttachmentChip
-          key={selection.editorId}
-          icon={<TextSelect className="size-3 shrink-0" />}
-          previewLabel={t("contextBinding.selectionPreviewAria")}
-          previewTitle={t("contextBinding.selectionChipTitle", { title: selection.editorTitle, count: selection.text.length })}
-          removeLabel={t("contextBinding.clearSelectionAria")}
-          onPreview={() => setPreviewSelection(selection)}
-          onRemove={() => clearEditorSelection(selection.editorId)}
-        >
-          {t("contextBinding.selectionChip", { title: selection.editorTitle, count: selection.text.length })}
-        </DraftAttachmentChip>
-      ))}
       <Dialog open={previewOpen && Boolean(resource)} onOpenChange={setPreviewOpen}>
         <DialogContent className="max-h-[80dvh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader><DialogTitle>{resource?.title}</DialogTitle><DialogDescription>{resource?.scope}</DialogDescription></DialogHeader>
           <pre className="whitespace-pre-wrap break-words text-xs">{resource?.content}</pre>
         </DialogContent>
       </Dialog>
-      <Dialog open={Boolean(previewSelection)} onOpenChange={(open) => { if (!open) setPreviewSelection(null); }}>
-        <DialogContent className="max-h-[80dvh] overflow-y-auto sm:max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>{previewSelection ? t("reader.selectionTitle", { title: previewSelection.editorTitle }) : ""}</DialogTitle>
-            <DialogDescription>{t("contextBinding.selectionScope")}</DialogDescription>
-          </DialogHeader>
-          <pre className="whitespace-pre-wrap break-words text-xs">{previewSelection?.text}</pre>
-        </DialogContent>
-      </Dialog>
     </div>
   ) : null;
-  return { control, attachments, getResource, getSelectionResources };
+  return { control, attachments, getResource };
 }

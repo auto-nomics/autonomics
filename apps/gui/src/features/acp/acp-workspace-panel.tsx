@@ -18,6 +18,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { InspectorHeading } from "@/features/agent";
 import { cn } from "@/lib/utils";
 import type { AcpMountAccess, AcpWorkspace } from "./acp-types";
@@ -39,7 +40,7 @@ import {
   type AcpProducedOutput,
 } from "./acp-workspace-api";
 
-const selectClass = "h-7 w-full min-w-0 rounded-md border border-input bg-background px-1.5 text-[11px]";
+const selectClass = "h-7 w-full min-w-0 rounded-md px-1.5 text-[11px]";
 
 export function AcpWorkspacePanel(props: {
   workspace: AcpWorkspace;
@@ -72,6 +73,21 @@ export function AcpWorkspacePanel(props: {
   const [dataAssets, setDataAssets] = useState<DatalakeAssetSummary[]>([]);
   const [mountKind, setMountKind] = useState<"external" | "data_pool">("external");
   const [poolAssetId, setPoolAssetId] = useState("");
+  const mountAccessItems = [
+    { value: "read_only", label: t("workspace.access.read_only") },
+    { value: "read_write", label: t("workspace.access.read_write") },
+  ];
+  const targetLocationItems = [
+    { value: "", label: "Local machine only" },
+    ...locations.map((loc) => ({
+      value: loc.id,
+      label: `${loc.name}${loc.network_zone ? ` · ${loc.network_zone}` : ""}${loc.ssh_host ? ` (${loc.ssh_host})` : ""}`,
+    })),
+  ];
+  const dataAssetItems = [
+    { value: "", label: "Pick a data lake asset…" },
+    ...dataAssets.map((asset) => ({ value: asset.id, label: `${asset.title} (${asset.namespace}/${asset.slug})` })),
+  ];
   const [poolVersion, setPoolVersion] = useState("");
 
   useEffect(() => {
@@ -209,19 +225,20 @@ export function AcpWorkspacePanel(props: {
             <InspectorHeading><span className="inline-flex items-center gap-1"><Server className="size-3" />Remote target & data pool</span></InspectorHeading>
             <Card size="sm" className="gap-0 py-0">
               <CardContent className="space-y-1.5 p-2.5 text-xs">
-                <select
-                  aria-label="Target data-lake location"
-                  className={selectClass}
+                <Select
+                  items={targetLocationItems}
                   value={targetLocationId}
-                  onChange={(event) => setTargetLocationId(event.target.value)}
+                  onValueChange={(value) => setTargetLocationId(value ?? "")}
                 >
-                  <option value="">Local machine only</option>
-                  {locations.map((loc) => (
-                    <option key={loc.id} value={loc.id}>
-                      {loc.name}{loc.network_zone ? ` · ${loc.network_zone}` : ""}{loc.ssh_host ? ` (${loc.ssh_host})` : ""}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger aria-label="Target data-lake location" className={selectClass}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {targetLocationItems.map((item) => (
+                      <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
                 {targetLocationId && targetLocationId !== "local" && (
                   <Input
                     aria-label="Remote root path"
@@ -332,21 +349,35 @@ export function AcpWorkspacePanel(props: {
                         />
                       ) : (
                         <div className="space-y-1.5">
-                          <select className={selectClass} value={poolAssetId} onChange={(event) => setPoolAssetId(event.target.value)}>
-                            <option value="">Pick a data lake asset…</option>
-                            {dataAssets.map((asset) => (
-                              <option key={asset.id} value={asset.id}>{asset.title} ({asset.namespace}/{asset.slug})</option>
-                            ))}
-                          </select>
+                          <Select items={dataAssetItems} value={poolAssetId} onValueChange={(value) => setPoolAssetId(value ?? "")}>
+                            <SelectTrigger aria-label="Pick a data lake asset…" className={selectClass}>
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {dataAssetItems.map((asset) => (
+                                <SelectItem key={asset.value} value={asset.value}>{asset.label}</SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
                           <Input placeholder="version or tag (e.g. v1 / paper-v1; empty = latest)" value={poolVersion} onChange={(event) => setPoolVersion(event.target.value)} />
                         </div>
                       )}
                       <div className="flex gap-1.5">
                         <Input aria-label={t("workspace.mountAlias")} placeholder={t("workspace.mountAliasPlaceholder")} value={mountForm.alias} onChange={(event) => setMountForm({ ...mountForm, alias: event.target.value })} />
-                        <select aria-label={t("workspace.mountAccess")} className={cn(selectClass, "shrink-0")} value={mountForm.access} onChange={(event) => setMountForm({ ...mountForm, access: event.target.value as AcpMountAccess })}>
-                          <option value="read_only">{t("workspace.access.read_only")}</option>
-                          <option value="read_write">{t("workspace.access.read_write")}</option>
-                        </select>
+                        <Select
+                          items={mountAccessItems}
+                          value={mountForm.access}
+                          onValueChange={(value) => setMountForm({ ...mountForm, access: value as AcpMountAccess })}
+                        >
+                          <SelectTrigger aria-label={t("workspace.mountAccess")} className={cn(selectClass, "shrink-0")}>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {mountAccessItems.map((access) => (
+                              <SelectItem key={access.value} value={access.value}>{access.label}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
                       </div>
                       <Input aria-label={t("workspace.mountDescription")} placeholder={t("workspace.mountDescriptionPlaceholder")} value={mountForm.description} onChange={(event) => setMountForm({ ...mountForm, description: event.target.value })} />
                       <label className="flex items-center gap-1.5 text-[11px]">

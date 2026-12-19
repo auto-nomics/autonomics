@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld("autonomicsBrowser", {
 });
 
 contextBridge.exposeInMainWorld("autonomicsDesktop", {
+  openExternalLink: (address) => ipcRenderer.invoke("desktop:open-external-link", address),
   saveFile: (filename, bytes) => ipcRenderer.invoke("desktop:save-file", filename, bytes),
   openAcpWorkspaceFile: (workspaceId, path, action) =>
     ipcRenderer.invoke("desktop:open-acp-workspace-file", workspaceId, path, action),

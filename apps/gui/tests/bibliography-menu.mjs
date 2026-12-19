@@ -292,7 +292,7 @@ try {
   await page.getByRole('button', { name: 'New article', exact: true }).click();
   const newEditor = page.getByRole('dialog', { name: 'New article', exact: true });
   await newEditor.getByRole('textbox', { name: 'Title', exact: true }).fill('Manual book record');
-  await newEditor.getByLabel('Item type', { exact: true }).selectOption('Book');
+  await newEditor.getByRole('combobox',{name:'Item type',exact:true}).click();await page.getByRole('option',{name:'Book',exact:true}).click();
   await newEditor.getByLabel('Publisher', { exact: true }).fill('Research Press');
   await newEditor.getByLabel('Edition', { exact: true }).fill('2');
   await newEditor.getByRole('button', { name: 'Add author', exact: true }).click();

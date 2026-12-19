@@ -20,6 +20,7 @@ import { gatewayRequest } from "@/gateway";
 import { Button } from "@/components/ui/button";
 import { ContainerSidebarLayout, useContainerSidebar } from "@/components/ui/container-sidebar";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { BibCollection } from "@/types";
 import { SearchDialog } from "@/features/bibliography";
 
@@ -63,12 +64,6 @@ export interface CheckOutcome {
   total_items: number;
   error: string | null;
 }
-export interface SchedulerStatus {
-  running: boolean;
-  active_checks: number;
-  last_error: string | null;
-}
-
 const api = (suffix = "") => `/bib/rss${suffix}`;
 const path = (id: string) => `/${encodeURIComponent(id)}`;
 const feedPath = (id: string) => `/feeds${path(id)}`;
@@ -226,7 +221,6 @@ export function RssSubscriptions({
   const [feeds, setFeeds] = useState<Feed[]>([]);
   const [items, setItems] = useState<FeedItem[]>([]);
   const [next, setNext] = useState<number | null>(null);
-  const [scheduler, setScheduler] = useState<SchedulerStatus | null>(null);
   const [collections, setCollections] = useState<BibCollection[]>([]);
   const [collection, setCollection] = useState("");
   const [filterFeed, setFilterFeed] = useState("");
@@ -258,10 +252,9 @@ export function RssSubscriptions({
     const itemPath = filterRef.current
       ? `/items?feed=${encodeURIComponent(filterRef.current)}&limit=50`
       : "/items?limit=50";
-    const [feedData, firstPage, status] = await Promise.all([
+    const [feedData, firstPage] = await Promise.all([
       gatewayRequest("GET", api("/feeds"), undefined, { signal }),
       gatewayRequest("GET", api(itemPath), undefined, { signal }),
-      gatewayRequest("GET", api("/status"), undefined, { signal }),
     ]);
     const itemData = { ...firstPage, items: [...(firstPage.items ?? [])] };
     for (
@@ -285,7 +278,6 @@ export function RssSubscriptions({
     setFeeds((feedData.feeds as Feed[] | undefined) ?? []);
     setItems((itemData.items as FeedItem[] | undefined) ?? []);
     setNext(itemData.next ?? null);
-    setScheduler((status.scheduler as SchedulerStatus | undefined) ?? null);
   }
   useEffect(() => {
     if (!active) return;
@@ -598,25 +590,6 @@ export function RssSubscriptions({
           )}
         </article>
       ))}
-      <div className="rss-sync">
-        <span
-          className={`rss-sync-dot ${scheduler?.running ? "is-running" : ""}`}
-        />
-        <span>
-          {scheduler
-            ? scheduler.running
-              ? scheduler.active_checks
-                ? t("rss.checksActive", { count: scheduler.active_checks })
-                : t("rss.syncOn")
-              : t("rss.syncStopped")
-            : t("rss.connecting")}
-        </span>
-      </div>
-      {scheduler?.last_error && (
-        <p role="alert" className="text-xs text-destructive">
-          {t("rss.backgroundServiceError", { error: scheduler.last_error })}
-        </p>
-      )}
     </div>
   );
   return (
@@ -745,17 +718,6 @@ export function RssSubscriptions({
 
         <section aria-label={t("rss.inboxAria")} className="rss-timeline">
           <div className="rss-timeline-header">
-            <div>
-              <h3>
-                {filterFeed ? feedName(filterFeed) : t("rss.allArticles")}
-              </h3>
-              <p className="rss-subtitle">
-                {t("rss.inboxSubtitle", {
-                  loaded: visibleItems.length,
-                  unread: unreadCount,
-                })}
-              </p>
-            </div>
             <label className="rss-search">
               <Search size={15} />
               <Input
@@ -785,18 +747,17 @@ export function RssSubscriptions({
             </div>
             <label className="rss-source-filter">
               {t("rss.source")}
-              <select
-                aria-label={t("rss.sourceFilterAria")}
-                value={filterFeed}
-                onChange={(e) => selectFeed(e.target.value)}
-              >
-                <option value="">{t("rss.allFeeds")}</option>
-                {feeds.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.spec.name}
-                  </option>
-                ))}
-              </select>
+              <Select items={[{ value: "", label: t("rss.allFeeds") }, ...feeds.map(f => ({ value: f.id, label: f.spec.name }))]} value={filterFeed} onValueChange={next => next !== null && selectFeed(next)}>
+                <SelectTrigger size="sm" aria-label={t("rss.sourceFilterAria")} className="max-w-37.5 text-[11px]"><SelectValue placeholder={t("rss.allFeeds")} /></SelectTrigger>
+                <SelectContent className="max-w-(--available-width)">
+                  <SelectItem value="">{t("rss.allFeeds")}</SelectItem>
+                  {feeds.map((f) => (
+                    <SelectItem key={f.id} value={f.id}>
+                      {f.spec.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </label>
           </div>
           <div className="rss-article-list">
@@ -947,20 +908,19 @@ export function RssSubscriptions({
             <Library size={14} />
             <label>
               {t("rss.importDestination")}
-              <select
-                aria-label={t("rss.importDestinationAria")}
-                value={collection}
-                onChange={(e) => setCollection(e.target.value)}
-              >
-                <option value="">{t("rss.library")}</option>
-                {collections
-                  .filter((c) => !c.deleted)
-                  .map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-              </select>
+              <Select items={[{ value: "", label: t("rss.library") }, ...collections.filter(c => !c.deleted).map(c => ({ value: c.id, label: c.name }))]} value={collection} onValueChange={next => next !== null && setCollection(next)}>
+                <SelectTrigger size="sm" aria-label={t("rss.importDestinationAria")} className="max-w-37.5 text-[11px]"><SelectValue placeholder={t("rss.library")} /></SelectTrigger>
+                <SelectContent className="max-w-(--available-width)">
+                  <SelectItem value="">{t("rss.library")}</SelectItem>
+                  {collections
+                    .filter((c) => !c.deleted)
+                    .map((c) => (
+                      <SelectItem key={c.id} value={c.id}>
+                        {c.name}
+                      </SelectItem>
+                    ))}
+                </SelectContent>
+              </Select>
             </label>
           </footer>
         </section>
@@ -983,7 +943,10 @@ export function RssSubscriptions({
                   </a>
                 )}
               </div>
-              <div className="rss-reader-content">
+              <div className="rss-reader-content" data-context-location={JSON.stringify({
+                uri: `rss:${selected.feed_id}/${selected.id}`, feedId: selected.feed_id, itemId: selected.id,
+                guid: selected.guid, url: selected.link, articleId: selected.imported_article_id,
+              })}>
                 <p className="rss-eyebrow">{feedName(selected.feed_id)}</p>
                 <h3>{selected.title}</h3>
                 <p className="rss-subtitle">

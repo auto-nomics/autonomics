@@ -107,6 +107,16 @@ try {
 
     // Mobile uses the top app bar + bottom nav bar + tab switcher sheet instead of the desktop tab strip.
     await page.locator('[data-mobile-app-bar]').waitFor({ state: 'visible' });
+    const trayTrigger = page.locator('[data-mobile-app-bar]').getByRole('button', { name: /^(上下文|Context)$/ });
+    assert.equal(await trayTrigger.innerText(), "0");
+    assert.equal(await trayTrigger.locator("svg").count(), 1);
+    await trayTrigger.click();
+    const tray = page.getByTestId('context-tray-popover');
+    await tray.waitFor({ state: 'visible' });
+    assert.equal(await tray.getByRole("combobox").count(), 0);
+    assert.equal(await page.locator('[data-bottom-panel]').isVisible(), false);
+    await page.keyboard.press('Escape');
+    await tray.waitFor({ state: 'hidden' });
     await page.locator('[data-mobile-nav-bar]').waitFor({ state: 'visible' });
 
     // Agents switch through the mobile tab switcher sheet.

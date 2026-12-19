@@ -4,6 +4,7 @@ import { gatewayRequest } from "@/gateway";
 import type { BibCollection, BibDetail } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SearchDialog } from "./search-dialog";
 import { collectionPath } from "./collection-tree-model";
 
@@ -46,11 +47,12 @@ export function BatchOrganize({ ids, collections, onClose, onChanged }: {
   }>
     <p className="mb-3 text-sm">{t("batchOrganize.summary", { selected: ids.length, updated: done.length })}</p>
     <fieldset disabled={busy || started} className="space-y-3">
-      <label className="block">{t("batchOrganize.operation")}<select aria-label={t("batchOrganize.operationAria")} className="mt-1 block w-full rounded border bg-background p-2" value={operation} onChange={event => setOperation(event.target.value)}>
-        <option value="add-tags">{t("batchOrganize.opAddTags")}</option><option value="remove-tags">{t("batchOrganize.opRemoveTags")}</option><option value="add-collection">{t("batchOrganize.opAddCollection")}</option><option value="remove-collection">{t("batchOrganize.opRemoveCollection")}</option>
-      </select></label>
+      <label className="block">{t("batchOrganize.operation")}<Select items={{ "add-tags": t("batchOrganize.opAddTags"), "remove-tags": t("batchOrganize.opRemoveTags"), "add-collection": t("batchOrganize.opAddCollection"), "remove-collection": t("batchOrganize.opRemoveCollection") }} value={operation} onValueChange={next => next && setOperation(next)}>
+        <SelectTrigger aria-label={t("batchOrganize.operationAria")} className="mt-1 w-full"><SelectValue /></SelectTrigger>
+        <SelectContent><SelectItem value="add-tags">{t("batchOrganize.opAddTags")}</SelectItem><SelectItem value="remove-tags">{t("batchOrganize.opRemoveTags")}</SelectItem><SelectItem value="add-collection">{t("batchOrganize.opAddCollection")}</SelectItem><SelectItem value="remove-collection">{t("batchOrganize.opRemoveCollection")}</SelectItem></SelectContent>
+      </Select></label>
       {operation.endsWith("tags") ? <label className="block">{t("batchOrganize.tags")}<Input aria-label={t("batchOrganize.tagsAria")} value={tags} onChange={event => setTags(event.target.value)} /></label>
-        : <label className="block">{t("batchOrganize.collection")}<select aria-label={t("batchOrganize.collectionAria")} className="mt-1 block w-full rounded border bg-background p-2" value={collection} onChange={event => setCollection(event.target.value)}><option value="">{t("batchOrganize.selectCollection")}</option>{collections.filter(item => !item.deleted).map(item => <option key={item.id} value={item.id}>{collectionPath(collections, item.id)}</option>)}</select></label>}
+        : <label className="block">{t("batchOrganize.collection")}<Select items={[{ value: "", label: t("batchOrganize.selectCollection") }, ...collections.filter(item => !item.deleted).map(item => ({ value: item.id, label: collectionPath(collections, item.id) }))]} value={collection} onValueChange={next => next !== null && setCollection(next)}><SelectTrigger aria-label={t("batchOrganize.collectionAria")} className="mt-1 w-full"><SelectValue placeholder={t("batchOrganize.selectCollection")} /></SelectTrigger><SelectContent className="max-w-(--available-width)"><SelectItem value="">{t("batchOrganize.selectCollection")}</SelectItem>{collections.filter(item => !item.deleted).map(item => <SelectItem key={item.id} value={item.id} className="whitespace-normal break-words">{collectionPath(collections, item.id)}</SelectItem>)}</SelectContent></Select></label>}
     </fieldset>
     {failures.length > 0 && <div role="alert" className="mt-3 text-sm text-destructive"><p>{t("batchOrganize.failures", { count: failures.length })}</p><ul>{failures.map(item => <li key={item.id}>{item.id}: {item.error}</li>)}</ul></div>}
     {done.length === ids.length && <p role="status" className="mt-3 text-sm">{t("batchOrganize.allUpdated")}</p>}

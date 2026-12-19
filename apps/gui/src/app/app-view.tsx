@@ -4,9 +4,8 @@
 // lives in app/workbench/.
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ContextBasketProvider } from "@/features/context/context-basket";
+import { ContextBasketProvider } from "@/features/context";
 import { useAgentRuntime } from "@/app/use-agent-runtime";
-import { openAgentTab } from "@/app/workbench/static-commands";
 import { WorkbenchShell } from "@/app/workbench/workbench-shell";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -86,11 +85,8 @@ export function App() {
 
   return (
     <ContextBasketProvider
-      scope={runtime.activeAgent && runtime.activeContextId ? JSON.stringify([runtime.activeAgent, runtime.activeContextId]) : null}
-      contextLabel={runtime.activeAgent.split("/").pop() || t("app.boot.noAgent")}
-      // Adding a context resource opens the active agent's editor tab so
-      // the basket strip is visible where the chat lives.
-      onAdd={() => openAgentTab(runtime.activeAgent)}
+      scope="tray"
+      contextLabel={t("context:tray.title")}
     >
       <WorkbenchShell runtime={runtime} />
     </ContextBasketProvider>

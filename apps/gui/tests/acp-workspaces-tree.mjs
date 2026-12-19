@@ -58,7 +58,10 @@ try {
     errors.push(e.message);
     console.error('PAGE ERROR', e.stack);
   });
-  await page.addInitScript(() => localStorage.setItem('autonomics.lang', 'en'));
+  await page.addInitScript(() => {
+    localStorage.setItem('autonomics.lang', 'en');
+    localStorage.setItem('autonomics.monaco.options', JSON.stringify({ minimap: { side: 'left' }, renderWhitespace: 'all' }));
+  });
 
   const now = Date.now();
   const harness = {
@@ -106,6 +109,8 @@ try {
   let notes = "\uFEFFfirst\r\nsecond\r\n";
   const calls = [];
   const created = [];
+  let imagePrompt;
+  let historyReads = 0;
 
   await page.route(`${origin}/api/session`, (r) => r.fulfill({ json: {} }));
   await page.route('**/api/v1/**', async (route) => {
@@ -137,14 +142,26 @@ try {
       } });
     }
     if (path === '/acp/sessions' && method === 'GET') return route.fulfill({ json: sessions });
+    if (path === '/acp/sessions/s1/prompt' && method === 'POST') {
+      imagePrompt = req.postDataJSON();
+      return route.fulfill({ status: 202, json: { turn_id: 'image-turn', queued: false } });
+    }
+    if (path === '/acp/sessions/s1/events/2/images/0' && imagePrompt) {
+      historyReads++;
+      return route.fulfill({ contentType: 'image/png', body: Buffer.from(imagePrompt.attachments[0].data, 'base64') });
+    }
     if (path === '/acp/sessions/s1' && method === 'GET') {
       return route.fulfill({ json: {
         ...sessions[0], agent_info: { name: 'mock-acp', version: '1.0' },
         capabilities: { load_session: false, resume_session: false, close_session: true, fork_session: false, additional_directories: false, prompt_image: false, prompt_embedded_context: false, mcp_http: false, mcp_sse: false },
         modes: null, models: null, usage: null, pending_permissions: [], stderr: [], events: [
           { seq: 1, session_id: 's1', turn_id: 't1', kind: 'assistant_message', created_at: now, payload: {
-            text: '[Workspace notes](/data/workspaces/QC-report/notes.txt:2:3) · [File URL](file:///data/workspaces/QC-report/notes.txt#L2) · [Relative file](notes.txt:2) · [Outside](file:///data/workspaces/QC-report-other/notes.txt)',
+            text: '[Workspace notes](/data/workspaces/QC-report/notes.txt:2:3) · [File URL](file:///data/workspaces/QC-report/notes.txt#L2) · [Relative file](notes.txt:2) · [Outside](file:///data/workspaces/QC-report-other/notes.txt) · [Web reference](https://example.test/reference)',
           } },
+          ...(imagePrompt ? [{
+            seq: 2, session_id: 's1', turn_id: 'image-turn', kind: 'user_prompt', created_at: now,
+            payload: { text: imagePrompt.text, attachments: ['plot.png'], images: [0] },
+          }] : []),
         ],
       } });
     }
@@ -314,8 +331,17 @@ try {
   await fileMenu.waitFor({ state: 'hidden' });
   const sessionTab = page.getByRole('tab', { name: 'Alpha run', exact: true });
   const linkedFileTab = page.getByRole('tab', { name: 'notes.txt', exact: true });
+  const fileCard = page.getByRole('dialog', { name: 'File link' });
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
   for (const name of ['Workspace notes', 'File URL', 'Relative file']) {
     await session.getByRole('link', { name, exact: true }).click();
+    await fileCard.waitFor();
+    assert.equal(await sessionTab.getAttribute('aria-selected'), 'true', 'clicking the link only opens the card');
+    const address = '/data/workspaces/QC-report/notes.txt' + (name === 'Workspace notes' ? ':2:3' : ':2');
+    await fileCard.getByText(address, { exact: true }).waitFor();
+    await fileCard.getByRole('button', { name: 'Copy path' }).click();
+    await page.waitForFunction(async (expected) => await navigator.clipboard.readText() === expected, address);
+    await fileCard.getByRole('button', { name: 'Open file', exact: true }).click();
     await linkedFileTab.waitFor();
     const linkedEditor = page.getByTestId('monaco-text-editor').filter({ visible: true });
     await linkedEditor.locator('.line-numbers.active-line-number').getByText('2', { exact: true }).waitFor();
@@ -341,9 +367,9 @@ try {
     };
   });
   for (const name of ['Open with default app', 'Open containing folder']) {
-    await fileUrl.click({ button: 'right' });
-    await fileLinkMenu.getByRole('menuitem', { name }).click();
-    await fileLinkMenu.waitFor({ state: 'hidden' });
+    await fileUrl.click();
+    await fileCard.getByRole('button', { name }).click();
+    await fileCard.waitFor({ state: 'hidden' });
   }
   await page.waitForFunction(() => window.__acpFileActions.length === 2);
   assert.deepEqual(await page.evaluate(() => {
@@ -354,7 +380,49 @@ try {
     { workspaceId: 'ws-1', path: 'notes.txt', action: 'containing_folder' },
   ]);
   await session.getByRole('link', { name: 'Outside', exact: true }).click();
-  await page.getByText('This file link does not point to a file in the session workspace.').waitFor();
+  await fileCard.getByText('This file link does not point to a file in the session workspace.').waitFor();
+  assert.equal(await fileCard.getByRole('button', { name: 'Open file', exact: true }).count(), 0);
+  await page.keyboard.press('Escape');
+  await fileCard.waitFor({ state: 'hidden' });
+  const webLink = session.getByRole('link', { name: 'Web reference', exact: true });
+  await webLink.press('Enter');
+  const webCard = page.getByRole('dialog', { name: 'Link', exact: true });
+  await webCard.getByText('https://example.test/reference', { exact: true }).waitFor();
+  await webCard.getByRole('button', { name: 'Copy link' }).click();
+  await page.waitForFunction(async () => await navigator.clipboard.readText() === 'https://example.test/reference');
+  await page.context().route('https://example.test/reference', route => route.fulfill({ body: 'Reference' }));
+  const [reference] = await Promise.all([
+    page.context().waitForEvent('page'),
+    webCard.getByRole('link', { name: 'Open in browser' }).click(),
+  ]);
+  await reference.waitForURL('https://example.test/reference');
+  await reference.close();
+  await linkedFileTab.click();
+  const selectionEditor = page.getByTestId('monaco-text-editor').filter({ visible: true });
+  await selectionEditor.locator('.view-line').first().click();
+  await page.keyboard.press('Control+a');
+  const contextPanel = page.getByTestId('context-tray-popover');
+  const openTray = () => page.getByRole('button', { name: /^Context(?: \(\d+\))?$/ }).click();
+  await openTray();
+  await contextPanel.waitFor();
+  assert.equal(await page.locator('[data-bottom-panel]').isVisible(), false);
+  const selection = contextPanel.getByRole('checkbox', { name: 'notes.txt' });
+  await selection.check();
+  await contextPanel.getByRole('button', { name: 'Preview', exact: true }).click();
+  assert.equal(await page.getByRole('dialog').locator('pre').textContent(), 'first\nsecond');
+  await page.getByRole("dialog", { name: "notes.txt" }).getByRole("button", { name: "Close", exact: true }).click();
+  assert.equal(await contextPanel.getByRole('combobox').count(), 0);
+  await contextPanel.locator('[data-context-card]:has(input:checked)').first().dragTo(sessionTab);
+  await session.getByRole('button', { name: 'notes.txt', exact: true }).waitFor();
+  await linkedFileTab.click();
+  await selectionEditor.locator('.view-line').first().click();
+  await openTray();
+  await contextPanel.waitFor();
+  assert.equal(await selection.count(), 0);
+  await contextPanel.getByRole('button', { name: 'Close', exact: true }).click();
+  await sessionTab.click();
+  await session.getByRole('button', { name: 'notes.txt', exact: true }).waitFor();
+  await linkedFileTab.click();
   await linkedFileTab.getByRole('button', { name: /Close/ }).click();
   await page.getByRole('tab', { name: 'Alpha run', exact: true }).getByRole('button', { name: /Close/ }).click();
   await backToList();
@@ -423,6 +491,13 @@ try {
   assert.ok(movedToolbar.x >= viewport.x && movedToolbar.y >= viewport.y, 'dragging is bounded by the preview');
   await markup.getByRole('button', { name: 'Zoom in', exact: true }).click();
   assert.equal(await markup.locator('output').textContent(), '125%');
+  await canvas.hover();
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(0, -100);
+  await markup.locator('output').filter({ hasText: /^156%$/ }).waitFor();
+  await page.mouse.wheel(0, 100);
+  await markup.locator('output').filter({ hasText: /^125%$/ }).waitFor();
+  await page.keyboard.up('Control');
   await markup.getByRole('button', { name: 'Annotate', exact: true }).click();
   await canvas.click({ position: { x: 100, y: 85 } });
   await markup.getByRole('textbox', { name: 'Write a note' }).fill('Review this peak');
@@ -438,7 +513,16 @@ try {
   await page.mouse.move(bounds.x + 220, bounds.y + 160, { steps: 4 });
   await page.mouse.up();
   assert.equal(await toolbar.getByRole('combobox').count(), 0);
-  assert.equal(await toolbar.getByRole('button', { name: 'Add to agent draft' }).count(), 0);
+  await toolbar.getByRole('button', { name: 'Add to context tray' }).click();
+  await markup.getByText('Added to context tray', { exact: true }).waitFor();
+  await openTray();
+  const imageRow = contextPanel.getByRole('checkbox', { name: 'plot.png' }).locator('../..');
+  await imageRow.getByRole('button', { name: 'Preview', exact: true }).click();
+  const imagePreview = page.getByRole('dialog', { name: 'plot.png' });
+  assert.match(await imagePreview.getByRole('img').getAttribute('src'), /^data:image\/png;base64,/);
+  await imagePreview.getByText('1. Review this peak').waitFor();
+  await page.keyboard.press('Escape');
+  await contextPanel.getByRole('button', { name: /collapse|close/i }).click();
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
   await toolbar.getByRole('button', { name: 'Copy markup', exact: true }).click();
   await markup.getByText('Annotated image copied.', { exact: true }).waitFor();
@@ -482,19 +566,31 @@ try {
   assert.equal(notes, '\uFEFFfirst\r\nupdated\r\n');
   notes = 'Changed by the agent';
   await replaceText('my unsaved draft');
-  await notesView.getByRole('button', { name: 'Editor settings', exact: true }).click();
+  assert.equal(await notesView.getByRole('button', { name: 'Editor settings', exact: true }).count(), 0);
+  for (const name of ['Save', 'Add to context tray', 'Download']) {
+    const button = notesView.getByRole('button', { name, exact: true });
+    await button.locator('svg').waitFor();
+    assert.equal(await button.textContent(), '');
+  }
+  const openEditorSettings = async () => {
+    await page.locator('nav').first().getByRole('button', { name: 'Settings', exact: true }).click();
+    await monacoTab.click();
+  };
   const systemSettings = page.locator('[data-settings-shell]');
   const monacoTab = systemSettings.getByRole('tab', { name: 'Monaco Editor', exact: true });
   const settings = systemSettings.locator('[data-setting-id="monaco-editor"]');
+  await openEditorSettings();
   await settings.waitFor();
   assert.equal(await monacoTab.getAttribute('aria-selected'), 'true');
   assert.equal(await page.getByRole('dialog', { name: 'Editor settings' }).count(), 0);
-  const json = settings.getByRole('textbox', { name: 'Monaco options (JSON)' });
   const apply = settings.getByRole('button', { name: 'Apply', exact: true });
-  await json.fill('{"readOnly":false}');
-  await settings.getByRole('alert').getByText(/workspace manages readOnly/i).waitFor();
-  assert.equal(await apply.isDisabled(), true);
-  await json.fill('{"fontSize":19,"lineNumbers":"off","minimap":{"enabled":true},"tabSize":2,"detectIndentation":false,"theme":"vs-dark"}');
+  await settings.getByRole('spinbutton', { name: 'Font size' }).fill('19');
+  await settings.getByRole('spinbutton', { name: 'Tab width' }).fill('2');
+  await settings.getByRole('combobox', { name: 'Line numbers' }).click();
+  await page.getByRole('option', { name: 'Off', exact: true }).click();
+  await settings.getByRole('checkbox', { name: 'Minimap' }).check();
+  await settings.getByRole('combobox', { name: 'Theme' }).click();
+  await page.getByRole('option', { name: 'vs-dark', exact: true }).click();
   await apply.click();
   await settings.getByRole('status').getByText('Settings applied').waitFor();
   await notesTab.click();
@@ -504,8 +600,11 @@ try {
   await editor.locator('.minimap').waitFor();
   const storedOptions = await page.evaluate(() => JSON.parse(localStorage.getItem('autonomics.monaco.options')));
   assert.equal(storedOptions.tabSize, 2);
+  assert.equal(storedOptions.detectIndentation, false);
+  assert.deepEqual(storedOptions.minimap, { side: 'left', enabled: true });
+  assert.equal(storedOptions.renderWhitespace, 'all');
 
-  await notesView.getByRole('button', { name: 'Editor settings', exact: true }).click();
+  await openEditorSettings();
   const fontSize = systemSettings.getByRole('spinbutton', { name: 'Font size' });
   assert.equal(await fontSize.inputValue(), '19');
   await fontSize.fill('20');
@@ -547,7 +646,7 @@ try {
     'the Python keyword and identifier have different syntax colors',
   );
   assert.equal(await python.locator('.view-lines').evaluate((node) => getComputedStyle(node).fontSize), '20px');
-  await notesView.getByRole('button', { name: 'Editor settings', exact: true }).click();
+  await openEditorSettings();
   await settings.getByRole('button', { name: 'Reset to defaults', exact: true }).click();
   await apply.click();
   assert.equal(await monacoTab.getAttribute('aria-selected'), 'true');
@@ -723,6 +822,32 @@ try {
   // The folder's name becomes the workspace name unless one was typed.
   assert.equal(await localDialog.getByRole('textbox', { name: 'Name' }).inputValue(), 'papers');
   await localDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+  await openTray();
+  await contextPanel.getByRole('checkbox', { name: 'plot.png' }).check();
+  assert.equal(await contextPanel.getByRole('combobox').count(), 0);
+  await contextPanel.locator('[data-context-card]:has(input:checked)').first().dragTo(sessionTab);
+  await contextPanel.waitFor({ state: 'hidden' });
+  await session.locator('[data-composer-input]').fill('Review the marked image');
+  const posted = page.waitForResponse(response => response.url().endsWith('/acp/sessions/s1/prompt'));
+  await session.getByRole('button', { name: 'Send', exact: true }).click();
+  assert.equal((await posted).status(), 202);
+  assert.equal(imagePrompt.attachments.length, 1);
+  assert.equal(imagePrompt.attachments[0].mime_type, 'image/png');
+  assert.ok(imagePrompt.text.includes('1. Review this peak'));
+  assert.match(imagePrompt.text, /"workspacePath": "[^"]+\/plot\.png"/);
+  assert.ok(imagePrompt.text.includes('"marks": ['));
+  assert.ok(!imagePrompt.text.includes('data:image/'));
+  await page.reload();
+  if (!await session.isVisible()) await sessionTab.click();
+  await session.getByText('Review the marked image', { exact: false }).first().waitFor();
+  assert.equal(historyReads, 0);
+  await session.getByText('1 attached references', { exact: false }).or(session.locator('summary').filter({ hasText: /reference/i })).first().click();
+  await session.locator('summary').filter({ hasText: 'plot.png' }).click();
+  await session.getByRole('img', { name: 'plot.png' }).waitFor();
+  assert.equal(historyReads, 1);
+  await openTray();
+  await contextPanel.getByText('No collected context', { exact: true }).waitFor();
 
   assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
   console.log('PASS: acp-workspaces-tree.mjs');

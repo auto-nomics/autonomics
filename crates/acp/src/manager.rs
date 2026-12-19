@@ -207,6 +207,7 @@ struct QueuedTurn {
     blocks: Vec<Value>,
     /// Attachment names recorded on the queued turn's `user_prompt` event.
     attachment_names: Vec<String>,
+    images: Vec<(i64, String, Vec<u8>)>,
     /// Path references for attachments the harness must open itself; appended
     /// to the wire prompt only.
     note: Option<String>,
@@ -217,6 +218,7 @@ struct QueuedTurn {
 struct ResolvedAttachments {
     blocks: Vec<Value>,
     names: Vec<String>,
+    images: Vec<(i64, String, Vec<u8>)>,
     note: Option<String>,
 }
 
@@ -1235,6 +1237,7 @@ impl AcpManager {
         let linked_dir = self.state_dir.join("linked-skills").join(id);
         let _ = tokio::fs::remove_dir_all(&linked_dir).await;
         self.storage.delete_session(id).await?;
+        let _ = tokio::fs::remove_dir_all(self.state_dir.join("attachments").join(id)).await;
         self.emit(AcpGatewayEvent::SessionDeleted {
             session_id: id.to_string(),
         });
@@ -1253,6 +1256,15 @@ impl AcpManager {
     }
 
     // ── Live Session Control ─────────────────────────────────────────
+
+    pub async fn prompt_image(
+        &self,
+        session_id: &str,
+        seq: i64,
+        index: i64,
+    ) -> Result<Option<(String, Vec<u8>)>> {
+        self.storage.prompt_image(session_id, seq, index).await
+    }
 
     pub async fn send_prompt(self: &Arc<Self>, session_id: &str, text: String) -> Result<String> {
         let (turn_id, _) = self.send_prompt_enqueued(session_id, text).await?;
@@ -1325,6 +1337,16 @@ impl AcpManager {
                 )));
             }
             out.names.push(attachment.name.clone());
+            if matches!(
+                attachment.mime_type.as_str(),
+                "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+            ) {
+                out.images.push((
+                    (out.names.len() - 1) as i64,
+                    attachment.mime_type.clone(),
+                    bytes.clone(),
+                ));
+            }
             if live.capabilities.prompt_image && attachment.is_image() {
                 out.blocks.push(json!({
                     "type": "image",
@@ -1537,6 +1559,7 @@ impl AcpManager {
                     created_at: now_ms(),
                     blocks: resolved.blocks.clone(),
                     attachment_names: resolved.names.clone(),
+                    images: resolved.images.clone(),
                     note: resolved.note.clone(),
                 });
                 (Some(st.queued_prompts_snapshot()), None)
@@ -1619,11 +1642,12 @@ impl AcpManager {
 
         let prompt_event = match self
             .storage
-            .append_event(
+            .append_event_with_images(
                 session_id,
                 Some(&turn_id),
                 "user_prompt",
-                &json!({ "text": text, "attachments": resolved.names }),
+                &json!({ "text": text, "attachments": resolved.names, "images": resolved.images.iter().map(|(index, _, _)| *index).collect::<Vec<_>>() }),
+                &resolved.images,
             )
             .await
         {
@@ -1950,11 +1974,12 @@ impl AcpManager {
             if let Some((next_turn, next_cancel, next_compact_id)) = next_queued {
                 match self
                     .storage
-                    .append_event(
+                    .append_event_with_images(
                         &session_id,
                         Some(&next_turn.turn_id),
                         "user_prompt",
-                        &json!({ "text": next_turn.text, "attachments": next_turn.attachment_names }),
+                        &json!({ "text": next_turn.text, "attachments": next_turn.attachment_names, "images": next_turn.images.iter().map(|(index, _, _)| *index).collect::<Vec<_>>() }),
+                &next_turn.images,
                     )
                     .await
                 {
@@ -5891,7 +5916,33 @@ done
         let payload = &stored.payload;
         assert_eq!(payload["text"], "what is this");
         assert_eq!(payload["attachments"][0], "../shot one.png");
-        // Nothing on disk: the harness took the bytes inline.
+        let seq = stored.seq;
+        let expected = Some(("image/png".into(), b"hello".to_vec()));
+        assert_eq!(manager.prompt_image(&sid, seq, 0).await.unwrap(), expected);
+        assert!(
+            manager
+                .prompt_image("another-session", seq, 0)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let mut fork = manager.storage.get_session(&sid).await.unwrap().unwrap();
+        fork.id = uuid::Uuid::new_v4().to_string();
+        fork.forked_from_session_id = Some(sid.clone());
+        fork.forked_from_event_seq = Some(seq);
+        manager
+            .storage
+            .insert_session_with_events(&fork, std::slice::from_ref(stored))
+            .await
+            .unwrap();
+        let reopened = AcpStorage::open(&dir.path().join("acp.db")).await.unwrap();
+        assert_eq!(reopened.prompt_image(&sid, seq, 0).await.unwrap(), expected);
+        manager.delete_session(&sid).await.unwrap();
+        assert!(reopened.prompt_image(&sid, seq, 0).await.unwrap().is_none());
+        assert_eq!(
+            reopened.prompt_image(&fork.id, seq, 0).await.unwrap(),
+            expected
+        );
         assert!(!dir.path().join("attachments").exists());
     }
 

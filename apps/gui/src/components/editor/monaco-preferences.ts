@@ -1,7 +1,7 @@
 import * as monaco from "monaco-editor";
 import "./monaco-latex";
 
-type EditorOptions = monaco.editor.IStandaloneEditorConstructionOptions & {
+export type MonacoPreferences = monaco.editor.IStandaloneEditorConstructionOptions & {
   indentSize?: number | "tabSize";
 };
 
@@ -24,7 +24,7 @@ export const MONACO_DEFAULT_OPTIONS = {
   "semanticHighlighting.enabled": "configuredByTheme",
   stablePeek: false,
   maxTokenizationLineLength: 20000,
-} satisfies EditorOptions;
+} satisfies MonacoPreferences;
 
 const STORAGE_KEY = "autonomics.monaco.options";
 const managed = new Set(["model", "value", "readOnly", "domReadOnly", "ariaLabel",
@@ -32,15 +32,15 @@ const managed = new Set(["model", "value", "readOnly", "domReadOnly", "ariaLabel
 const modelOptions = ["tabSize", "indentSize", "insertSpaces", "detectIndentation", "trimAutoWhitespace", "largeFileOptimizations",
   "wordBasedSuggestions", "wordBasedSuggestionsOnlySameLanguage", "semanticHighlighting.enabled", "stablePeek",
   "maxTokenizationLineLength"];
-export const monacoOptionNames = Array.from(new Set([
+const monacoOptionNames = Array.from(new Set([
   ...Object.values(monaco.editor.EditorOptions).map(({ name }) => name),
   ...modelOptions, "theme", "autoDetectHighContrast", "language", "dimension", "accessibilityHelpUrl",
 ])).filter((name) => !name.startsWith("_") && !managed.has(name)).sort();
 const supported = new Set(monacoOptionNames);
 
-export type MonacoPreferencesError = { code: "json" | "object" | "managed" | "unsupported" | "value"; option?: string };
+type MonacoPreferencesError = { code: "json" | "object" | "managed" | "unsupported" | "value"; option?: string };
 
-export function parseMonacoPreferences(json: string): { options: EditorOptions } | { error: MonacoPreferencesError } {
+function parseMonacoPreferences(json: string): { options: MonacoPreferences } | { error: MonacoPreferencesError } {
   let data: unknown;
   try {
     data = JSON.parse(json, (key, value: unknown) => {
@@ -67,10 +67,10 @@ export function parseMonacoPreferences(json: string): { options: EditorOptions }
       (option === "accessibilityHelpUrl" && (typeof value !== "string" || !/^https?:\/\//i.test(value)))
     ) return { error: { code: "value", option } };
   }
-  return { options: data as EditorOptions };
+  return { options: data as MonacoPreferences };
 }
 
-function loadOptions(): EditorOptions {
+function loadOptions(): MonacoPreferences {
   try {
     const parsed = parseMonacoPreferences(localStorage.getItem(STORAGE_KEY) ?? "{}");
     if ("options" in parsed) return parsed.options;
@@ -81,7 +81,7 @@ function loadOptions(): EditorOptions {
 let options = loadOptions();
 const listeners = new Set<() => void>();
 
-export function getMonacoPreferences(): EditorOptions {
+export function getMonacoPreferences(): MonacoPreferences {
   return options;
 }
 
@@ -90,12 +90,12 @@ export function subscribeMonacoPreferences(listener: () => void): () => void {
   return () => { listeners.delete(listener); };
 }
 
-function updateOptions(next: EditorOptions): void {
+function updateOptions(next: MonacoPreferences): void {
   options = next;
   for (const listener of listeners) listener();
 }
 
-export function saveMonacoPreferences(next: EditorOptions): boolean {
+export function saveMonacoPreferences(next: MonacoPreferences): boolean {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
   } catch {

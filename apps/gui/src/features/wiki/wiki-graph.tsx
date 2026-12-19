@@ -5,6 +5,7 @@ import { gatewayRequest } from "@/gateway";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { openWikiEntry, useWikiRevision } from "./wiki-state";
 
 
@@ -273,9 +274,16 @@ export function WikiGraph({ entryId, title }: { entryId: string; title: string }
       <div className="border-b px-3 py-2.5 font-medium">{t("graph.filter")}</div>
       <div className="space-y-4 p-3">
         <div className="relative"><Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" /><Input aria-label={t("graph.searchEntriesAria")} placeholder={t("graph.searchPlaceholder")} className="h-8 pl-7 text-xs" value={query} onChange={event => setQuery(event.target.value)} /></div>
-        <label className="block text-muted-foreground">{t("graph.depth")} <span className="float-right text-foreground">{depth}</span>
-          <select aria-label={t("graph.depthAria")} value={depth} onChange={event => setDepth(Number(event.target.value))} className="mt-2 h-8 w-full rounded-md border bg-background px-2 text-foreground">{[1, 2, 3, 4, 5].map(level => <option key={level} value={level}>{t("graph.depthLevel", { level })}</option>)}</select>
-        </label>
+        <div className="text-muted-foreground">{t("graph.depth")} <span className="float-right text-foreground">{depth}</span>
+          <Select items={[1, 2, 3, 4, 5].map(level => ({ value: String(level), label: t("graph.depthLevel", { level }) }))} value={String(depth)} onValueChange={value => { if (value !== null) setDepth(Number(value)); }}>
+            <SelectTrigger aria-label={t("graph.depthAria")} className="mt-2 w-full text-xs">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {[1, 2, 3, 4, 5].map(level => <SelectItem key={level} value={String(level)}>{t("graph.depthLevel", { level })}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
         <label className="flex items-center justify-between gap-2 text-muted-foreground">{t("graph.inLinks")}<input type="checkbox" aria-label={t("graph.showInLinks")} checked={incomingEnabled} onChange={event => setIncomingEnabled(event.target.checked)} /></label>
         <label className="flex items-center justify-between gap-2 text-muted-foreground">{t("graph.outLinks")}<input type="checkbox" aria-label={t("graph.showOutLinks")} checked={outgoingEnabled} onChange={event => setOutgoingEnabled(event.target.checked)} /></label>
         <label className="flex items-center justify-between gap-2 text-muted-foreground">{t("graph.nodeLabels")}<input type="checkbox" aria-label={t("graph.nodeLabelsAria")} checked={showLabels} onChange={event => setShowLabels(event.target.checked)} /></label>

@@ -1,6 +1,5 @@
 import { ManuscriptsWorkspace } from "./manuscripts";
-import { AddToContext, useContextBasket } from "@/features/context/context-basket";
-import { articleContext } from "@/features/context/context-model";
+import { AddToContext, articleContext, useContextBasket } from "@/features/context";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
@@ -67,7 +66,6 @@ import {
 } from "@/components/ui/context-menu";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -994,7 +992,7 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
       onReference: contextBasket ? selection => {
         const basket = contextBasketRef.current;
         if (!basket?.available) { void appAlert({ title: t("main.selectAgentSessionFirst") }); return; }
-        basket.add({ kind: "evidence", id: JSON.stringify([article.id, attachmentKey, selection.page, selection.start, selection.end, selection.text]), title: `${article.title} · ${t("main.selectedText")}`, scope: t("main.readerSelectionScope"), source: `bib:${article.id}${attachmentKey ? ` · ${attachmentKey}` : ""}${selection.page ? t("main.pageN", { page: selection.page }) : ""}${selection.start !== undefined ? t("main.charRange", { start: selection.start, end: selection.end }) : ""}`, content: selection.text });
+        basket.add({ kind: "evidence", id: JSON.stringify([article.id, attachmentKey, selection.page, selection.start, selection.end, selection.annotationId, selection.regions, selection.text]), title: `${article.title} · ${t("main.selectedText")}`, scope: t("main.readerSelectionScope"), source: `bib:${article.id}${attachmentKey ? ` · ${attachmentKey}` : ""}${selection.page ? t("main.pageN", { page: selection.page }) : ""}${selection.start !== undefined ? t("main.charRange", { start: selection.start, end: selection.end }) : ""}`, location: { uri: `bib:${article.id}`, articleId: article.id, attachmentKey, page: selection.page, start: selection.start, end: selection.end, annotationId: selection.annotationId, regions: selection.regions }, content: selection.text, description: selection.description });
       } : undefined,
     })
       .then((handle) => { if (libraryAlive.current) readerRef.current = handle; else handle.close(); })
@@ -1468,12 +1466,15 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
             <div className="flex flex-wrap items-center gap-2 border-t px-2 py-1.5 text-xs">
               <label className="flex items-center gap-1.5">
                 {t("main.quickFieldsAria")}
-                <NativeSelect size="sm" aria-label={t("main.quickFieldsAria")} title={t("main.quickFieldsTitle")} disabled={indexEngine === "legacy"} value={Object.keys(quickFields).find(key => JSON.stringify(quickFields[key]) === JSON.stringify(defaultFields)) ?? "custom"} onChange={event => setDefaultFields(quickFields[event.target.value] ?? [])}>
-                  <NativeSelectOption value="all">{t("main.fieldsEverything")}</NativeSelectOption>
-                  <NativeSelectOption value="title">{t("main.fieldsTitle")}</NativeSelectOption>
-                  <NativeSelectOption value="metadata">{t("main.fieldsMetadata")}</NativeSelectOption>
-                  <NativeSelectOption value="custom" disabled>{t("main.fieldsCustom")}</NativeSelectOption>
-                </NativeSelect>
+                <Select items={{ all: t("main.fieldsEverything"), title: t("main.fieldsTitle"), metadata: t("main.fieldsMetadata"), custom: t("main.fieldsCustom") }} value={Object.keys(quickFields).find(key => JSON.stringify(quickFields[key]) === JSON.stringify(defaultFields)) ?? "custom"} onValueChange={next => setDefaultFields(quickFields[next ?? ""] ?? [])}>
+                  <SelectTrigger size="sm" aria-label={t("main.quickFieldsAria")} title={t("main.quickFieldsTitle")} disabled={indexEngine === "legacy"}><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">{t("main.fieldsEverything")}</SelectItem>
+                    <SelectItem value="title">{t("main.fieldsTitle")}</SelectItem>
+                    <SelectItem value="metadata">{t("main.fieldsMetadata")}</SelectItem>
+                    <SelectItem value="custom" disabled>{t("main.fieldsCustom")}</SelectItem>
+                  </SelectContent>
+                </Select>
               </label>
               <label className="flex shrink-0 items-center gap-1.5" title={t("main.sameAttachmentTitle")}>
                 <Checkbox aria-label={t("main.sameAttachment")} disabled={indexEngine === "legacy"} checked={sameChild} onCheckedChange={setSameChild} />
@@ -1493,12 +1494,15 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
                 <div className="flex flex-wrap items-center gap-2 border-b pb-2">
                   <label className="flex items-center gap-1.5">
                     {t("main.quickFieldsAria")}
-                    <NativeSelect size="sm" aria-label={t("main.quickFieldsAria")} title={t("main.quickFieldsTitle")} disabled={indexEngine === "legacy"} value={Object.keys(quickFields).find(key => JSON.stringify(quickFields[key]) === JSON.stringify(defaultFields)) ?? "custom"} onChange={event => setDefaultFields(quickFields[event.target.value] ?? [])}>
-                      <NativeSelectOption value="all">{t("main.fieldsEverything")}</NativeSelectOption>
-                      <NativeSelectOption value="title">{t("main.fieldsTitle")}</NativeSelectOption>
-                      <NativeSelectOption value="metadata">{t("main.fieldsMetadata")}</NativeSelectOption>
-                      <NativeSelectOption value="custom" disabled>{t("main.fieldsCustom")}</NativeSelectOption>
-                    </NativeSelect>
+                    <Select items={{ all: t("main.fieldsEverything"), title: t("main.fieldsTitle"), metadata: t("main.fieldsMetadata"), custom: t("main.fieldsCustom") }} value={Object.keys(quickFields).find(key => JSON.stringify(quickFields[key]) === JSON.stringify(defaultFields)) ?? "custom"} onValueChange={next => setDefaultFields(quickFields[next ?? ""] ?? [])}>
+                      <SelectTrigger size="sm" aria-label={t("main.quickFieldsAria")} title={t("main.quickFieldsTitle")} disabled={indexEngine === "legacy"}><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">{t("main.fieldsEverything")}</SelectItem>
+                        <SelectItem value="title">{t("main.fieldsTitle")}</SelectItem>
+                        <SelectItem value="metadata">{t("main.fieldsMetadata")}</SelectItem>
+                        <SelectItem value="custom" disabled>{t("main.fieldsCustom")}</SelectItem>
+                      </SelectContent>
+                    </Select>
                   </label>
                   <label className="flex shrink-0 items-center gap-1.5" title={t("main.sameAttachmentTitle")}>
                     <Checkbox aria-label={t("main.sameAttachment")} disabled={indexEngine === "legacy"} checked={sameChild} onCheckedChange={setSameChild} />
@@ -1953,7 +1957,10 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
               <Section title={t("main.collectionsSection")} count={associations.filter(a => a.article_id === selected.id).length}>
                 <div className="space-y-2">
                   {associations.filter(a => a.article_id === selected.id).map(a => <div key={a.collection_id} className="flex items-center gap-1 text-xs"><button className="min-w-0 flex-1 truncate text-left hover:underline" onClick={() => selectCollection(a.collection_id)}>{collectionPath(collections, a.collection_id)}</button><Button size="icon-xs" variant="ghost" aria-label={t("main.removeFromCollectionAria", { name: collectionPath(collections, a.collection_id) })} onClick={() => void updateMembership(a.collection_id, selected.id, true)}><X /></Button></div>)}
-                  <select aria-label={t("main.addToCollectionAria")} value="" className="w-full rounded border bg-background p-1.5 text-xs" onChange={e => { if (e.target.value) void updateMembership(e.target.value, selected.id); }}><option value="">{t("main.addToCollection")}</option>{collections.filter(c => !c.deleted && !associations.some(a => a.article_id === selected.id && a.collection_id === c.id)).map(c => <option key={c.id} value={c.id}>{collectionPath(collections, c.id)}</option>)}</select>
+                  <Select items={{ "": t("main.addToCollection") }} value="" onValueChange={value => { if (value) void updateMembership(value, selected.id); }}>
+                    <SelectTrigger size="sm" aria-label={t("main.addToCollectionAria")} className="w-full text-xs"><SelectValue placeholder={t("main.addToCollection")} /></SelectTrigger>
+                    <SelectContent className="max-w-(--available-width) w-(--anchor-width)"><SelectItem value="">{t("main.addToCollection")}</SelectItem>{collections.filter(c => !c.deleted && !associations.some(a => a.article_id === selected.id && a.collection_id === c.id)).map(c => <SelectItem key={c.id} value={c.id} className="whitespace-normal break-words">{collectionPath(collections, c.id)}</SelectItem>)}</SelectContent>
+                  </Select>
                 </div>
               </Section>
 

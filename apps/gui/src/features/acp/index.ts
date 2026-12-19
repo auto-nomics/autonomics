@@ -55,5 +55,6 @@ export type {
   SessionSummary,
 } from "./acp-types";
 
+export { acpFileLocation } from "./acp-file-context";
 export { AcpWorkspaceFile } from "./acp-workspace-file";
 export { registerAcpWorkspaceFileOpener, type AcpWorkspaceFileSpec } from "./acp-workspace-file-opener";

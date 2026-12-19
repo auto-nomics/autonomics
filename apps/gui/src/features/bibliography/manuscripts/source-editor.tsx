@@ -1,3 +1,4 @@
+import { clearEditorSelection, setEditorSelection, sourceRange } from "@/features/context";
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import * as monaco from "monaco-editor";
@@ -20,8 +21,10 @@ export function SourceEditor({
   insertion,
   citations,
   onSourceSelection,
+  contextId,
 }: {
   path: string;
+  contextId?: string;
   value: string;
   onChange: (value: string) => void;
   onSave: () => void;
@@ -81,6 +84,16 @@ export function SourceEditor({
     const moved = editor.onDidChangeCursorSelection((event) => {
       window.clearTimeout(cursorTimer);
       const { selection } = event;
+      if (contextId) {
+        const ranges = [selection, ...event.secondarySelections].filter(item => !item.isEmpty());
+        setEditorSelection({
+          editorId: contextId, editorKind: "manuscript", editorTitle: path, range: null,
+          source: `${contextId}#L${selection.startLineNumber}-L${selection.endLineNumber}`,
+          location: { uri: contextId, path, ranges: ranges.map(sourceRange) },
+          text: ranges
+            .map(item => model.getValueInRange(item)).join("\n"),
+        });
+      }
       const range = selection.isEmpty() ? null : {
         text: model.getValueInRange(selection),
         startLine: selection.startLineNumber,
@@ -99,6 +112,7 @@ export function SourceEditor({
       }),
     });
     return () => {
+      if (contextId) clearEditorSelection(contextId);
       detachCitations();
       window.clearTimeout(cursorTimer);
       moved.dispose();
@@ -109,7 +123,7 @@ export function SourceEditor({
     };
     // Text updates are synchronized below, while changing files creates a fresh editor.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path]);
+  }, [path, contextId]);
   useEffect(() => {
     const model = editorRef.current?.getModel();
     if (model && model.getValue() !== value) {
@@ -146,7 +160,7 @@ export function SourceEditor({
       editor.focus();
     }
   }, [insertion]);
-  return <div className="manuscript-monaco" ref={host} />;
+  return <div className="manuscript-monaco" ref={host} data-editor-model-selection="" />;
 }
 export function SourceDiff({
   original,

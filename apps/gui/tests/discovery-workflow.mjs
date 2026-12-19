@@ -121,7 +121,7 @@ try {
     assert.equal(state.request.allow_approximate, false, 'approximate source matching is opt-in');
     assert.equal(state.phase, 'running', 'fast result arrives while slow source is still running');
     await page.getByLabel(`Select ${first.title}`, { exact: true }).check();
-    await page.getByLabel('Import target collection').selectOption('target');
+    await page.getByRole('combobox',{name:'Import target collection'}).click();await page.getByRole('option',{name:'Research project',exact:true}).click();
     await page.getByRole('button', { name: 'Preview import', exact: true }).click();
     await page.getByRole('button', { name: 'Confirm import', exact: true }).waitFor();
     state.merged = true; state.phase = 'idle'; state.sequence++;
@@ -132,7 +132,7 @@ try {
     await page.getByRole('alert').filter({ hasText: 'candidate metadata changed' }).waitFor();
     await page.getByRole('button', { name: 'Show updated results', exact: true }).click();
     await page.getByRole('button', { name: first.title, exact: true }).click();
-    await page.getByLabel('Candidate source version').selectOption('1');
+    await page.getByRole('combobox',{name:'Candidate source version'}).click();await page.getByRole('option',{name:/^openalex /}).click();
     await page.getByRole('heading', { name: second.title, exact: true }).waitFor();
     await page.getByRole('button', { name: 'Preview import', exact: true }).click();
     await page.getByRole('button', { name: 'Confirm import', exact: true }).click();
@@ -140,11 +140,11 @@ try {
     await page.getByText('Already in target library', { exact: true }).waitFor();
     const imported = calls.findLast(call => call.path.endsWith('/import') && call.body?.selections?.[0]?.expected_fingerprint === 'merged-fingerprint');
     assert.equal(imported.body.selections[0].record_index, 1); assert.equal(imported.body.collection_id, 'target');
-    await page.getByLabel('Import target collection').selectOption('readonly');
+    await page.getByRole('combobox',{name:'Import target collection'}).click();await page.getByRole('option',{name:'Read-only group',exact:true}).click();
     await page.getByRole('button', { name: 'Preview import', exact: true }).click();
     await page.getByText('Target library is read only.', { exact: true }).waitFor();
     assert.equal(await page.getByRole('button', { name: 'Confirm import', exact: true }).isDisabled(), true);
-    await page.getByLabel('Import target collection').selectOption('target');
+    await page.getByRole('combobox',{name:'Import target collection'}).click();await page.getByRole('option',{name:'Research project',exact:true}).click();
     await navigation.getByRole('button', { name: 'Library', exact: true }).click();
     await page.getByRole('button', { name: /Local library paper/ }).waitFor();
     await navigation.getByRole('button', { name: 'Discover', exact: true }).click();
@@ -192,7 +192,7 @@ try {
     await page.getByRole('radio', { name: 'semantic_scholar', exact: true }).check();
     assert.deepEqual(JSON.parse(await page.getByLabel('Native source parameters').inputValue()), { query: 'gene' });
     await page.getByLabel('Native source parameters').fill('{"endpoint":"bulk","query":"gene -mice","year":"2020-2024"}');
-    await page.getByLabel('Discovery source order').selectOption('newest');
+    await page.getByRole('combobox',{name:'Discovery source order'}).click();await page.getByRole('option',{name:'Newest',exact:true}).click();
     await page.getByRole('button', { name: 'Search sources', exact: true }).click();
     await page.getByRole('button', { name: first.title, exact: true }).waitFor();
     const s2request = calls.filter(call => call.path === '/bib/search/sessions').at(-1).body;
@@ -200,7 +200,7 @@ try {
     assert.deepEqual(s2request.native, { source: 'semantic_scholar', parameters: { endpoint: 'bulk', query: 'gene -mice', year: '2020-2024' } });
     await page.getByRole('radio', { name: 'crossref', exact: true }).check();
     assert.equal(JSON.parse(await page.getByLabel('Native source parameters').inputValue())['query.bibliographic'], 'gene editing');
-    await page.getByLabel('Discovery source order').selectOption('relevance');
+    await page.getByRole('combobox',{name:'Discovery source order'}).click();await page.getByRole('option',{name:'Relevance / source default',exact:true}).click();
     await page.getByRole('checkbox', { name: 'Native query', exact: true }).uncheck();
     await page.getByRole('checkbox', { name: 'Allow approximate source matching', exact: true }).check();
     await page.getByRole('button', { name: 'Search sources', exact: true }).click();
@@ -210,14 +210,14 @@ try {
     assert.deepEqual(approximate.sources, ['crossref']);
     assert.equal(approximate.native, undefined);
     await page.getByRole('button', { name: 'Stop search', exact: true }).click();
-    await page.getByLabel('Discovery result source').selectOption('crossref');
+    await page.getByRole('combobox',{name:'Discovery result source'}).click();await page.getByRole('option',{name:'crossref',exact:true}).click();
     await page.getByRole('checkbox', { name: 'crossref', exact: true }).uncheck();
     await page.getByRole('checkbox', { name: 'pubmed', exact: true }).check();
     await page.getByRole('checkbox', { name: 'openalex', exact: true }).check();
     await page.getByRole('textbox', { name: 'Discover literature' }).fill('paging fixture');
     await page.getByRole('button', { name: 'Search sources', exact: true }).click();
     await page.getByRole('button', { name: first.title, exact: true }).waitFor();
-    assert.equal(await page.getByLabel('Discovery result source').inputValue(), '', 'new source set clears an inapplicable result filter');
+    assert.equal(await page.getByRole('combobox',{name:'Discovery result source'}).innerText(), 'All sources', 'new source set clears an inapplicable result filter');
     assert.equal(calls.filter(call => call.path.endsWith('/results')).at(-1).query.source, undefined, 'removed source is not sent to the result endpoint');
     await page.getByText('rate_limited: Fixture upstream cooldown', { exact: true }).waitFor();
     const paging = [...sessions.values()].at(-1);

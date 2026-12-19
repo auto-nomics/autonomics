@@ -1,6 +1,6 @@
 export type ReaderWorkspaceOptions = {
   host?: HTMLElement;
-  onReference?: (selection: { text: string; page?: number; start?: number; end?: number }) => void;
+  onReference?: (selection: { text: string; page?: number; start?: number; end?: number; annotationId?: string; description?: string; regions?: unknown }) => void;
   /** Fires once when the reader is destroyed for any reason (own close
    *  button, superseded by another reader). Hosts that survive the destroy
    *  use it to react — the workbench editor closes its tab. */

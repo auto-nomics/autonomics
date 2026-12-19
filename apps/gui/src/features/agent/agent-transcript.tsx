@@ -18,10 +18,10 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import i18next from "@/i18n";
-import { parseContextMessage, contextKindLabel } from "@/features/context/context-model";
-import { openResourceLink } from "./resource-links";
+import { ContextPreview, parseContextMessage, contextKindLabel, type ContextResource } from "@/features/context";
+import { AgentFileLinks, type AgentFileLink } from "./agent-link-card";
 import { attachCitationHoverCards } from "@/features/wiki/citation-hover-card";
-import { useAgentMarkdown } from "./agent-markdown";
+import { AgentMarkdownBody, useAgentMarkdown } from "./agent-markdown";
 import { IntelligentResponse } from "./intelligent-response";
 import type { ChatItem } from "@/types";
 import { Button } from "@/components/ui/button";
@@ -53,6 +53,15 @@ import { WorkContainer, isAgentWorkingStatus, parseToolCall, parseToolResult } f
 
 /** Sliding-window transcript rendering: only the tail of the message list
  *  stays mounted; earlier messages load on demand (button or scroll-to-top). */
+function HistoryAttachment({ resource, imagePath }: { resource: ContextResource; imagePath?: string }) {
+  const [open, setOpen] = useState(false);
+  return <details onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary className="cursor-pointer font-medium">{contextKindLabel[resource.kind]} · {resource.title}</summary>
+    <p className="break-all text-muted-foreground">{resource.scope} · {resource.source}</p>
+    {open && <ContextPreview resource={resource} imagePath={imagePath} />}
+  </details>;
+}
+
 export const DEFAULT_WINDOW = 60;
 export const LOAD_CHUNK = 80;
 export const MAX_WINDOW = 500;
@@ -115,12 +124,10 @@ export function TranscriptSkeleton() {
  *  (`.md-streaming > :last-child::after`) instead of a detached span. */
 export function AssistantMarkdown({ text, streaming }: { text: string; streaming: boolean }) {
   const html = useAgentMarkdown(text, streaming);
-  return (
-    <div
-      className={`md min-w-0 max-w-full [overflow-wrap:anywhere]${streaming && html ? " md-streaming" : ""}`}
-      dangerouslySetInnerHTML={{ __html: html }}
-    />
-  );
+  return <AgentMarkdownBody
+    html={html}
+    className={`md min-w-0 max-w-full [overflow-wrap:anywhere]${streaming && html ? " md-streaming" : ""}`}
+  />;
 }
 
 type MessageItemProps = {
@@ -295,11 +302,8 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, dis
           {attached && <details className="mt-2 whitespace-normal border-t pt-2 text-xs">
             <summary className="cursor-pointer">{t("message.attachedRefs", { count: attached.resources.length })}</summary>
             <div className="mt-2 flex max-h-64 flex-col gap-2 overflow-y-auto">
-              {attached.resources.map((resource, index) => <details key={index}>
-                <summary className="cursor-pointer">{contextKindLabel[resource.kind]} · {resource.title}</summary>
-                <p className="break-all text-muted-foreground">{resource.scope} · {resource.source}</p>
-                {resource.kind === "image" && resource.content.startsWith("data:image/") ? <img src={resource.content} alt={resource.title} className="mt-1 max-h-64 max-w-full object-contain" /> : <pre className="mt-1 whitespace-pre-wrap break-words">{resource.content}</pre>}
-              </details>)}
+              {attached.resources.map((resource, index) =>
+                <HistoryAttachment key={index} resource={resource} imagePath={message.historyImagePaths?.[resource.id]} />)}
             </div>
           </details>}
         </div>
@@ -667,7 +671,7 @@ export function AgentTranscript({
   onFork,
   renderHandOff,
   onOpenForkSource,
-  onOpenFileLink,
+  resolveFileLink,
   onFileLinkContextMenu,
   emptyMessage,
   autoHeight,
@@ -686,7 +690,7 @@ export function AgentTranscript({
   onFork?: (message: ChatItem) => void;
   renderHandOff?: (message: ChatItem) => ReactNode;
   onOpenForkSource?: (sessionId: string) => void;
-  onOpenFileLink?: (href: string, event: MouseEvent) => boolean;
+  resolveFileLink?: (href: string) => AgentFileLink | undefined;
   onFileLinkContextMenu?: (href: string, anchor: HTMLAnchorElement) => boolean;
   emptyMessage?: ReactNode;
   autoHeight?: boolean;
@@ -804,19 +808,6 @@ export function AgentTranscript({
     const root = containerRef.current;
     if (!root) return;
     const onClick = (event: MouseEvent) => {
-      const anchor = event.target instanceof Element ? event.target.closest("a[href]") : null;
-      if (anchor instanceof HTMLAnchorElement && root.contains(anchor) && /^(?:wiki|bib):\/\//i.test(anchor.getAttribute("href") ?? "")) {
-        event.preventDefault();
-        openResourceLink(anchor.getAttribute("href")!, anchor.textContent?.trim() ?? "");
-        return;
-      }
-      if (anchor instanceof HTMLAnchorElement && root.contains(anchor) && anchor.closest(".md")) {
-        const href = anchor.dataset.agentFileLink ?? anchor.getAttribute("href") ?? "";
-        if (onOpenFileLink?.(href, event) || anchor.dataset.agentFileLink !== undefined) {
-          event.preventDefault();
-          return;
-        }
-      }
       const button = event.target instanceof HTMLElement ? event.target.closest("[data-copy-code]") : null;
       if (!(button instanceof HTMLElement) || !root.contains(button)) return;
       const code = button.closest(".md-code")?.querySelector("pre");
@@ -841,7 +832,7 @@ export function AgentTranscript({
       root.removeEventListener("contextmenu", onContextMenu);
       detachCitations();
     };
-  }, [onFileLinkContextMenu, onOpenFileLink, t]);
+  }, [onFileLinkContextMenu, t]);
 
   const clampedStart = Math.min(windowStart, Math.max(0, messages.length - 1));
   const visibleMessages = useMemo(
@@ -861,37 +852,39 @@ export function AgentTranscript({
 
   return (
     <div ref={containerRef} className={cn("flex min-h-0 flex-1 flex-col", className)}>
-      <TranscriptArea
-        historyLoading={historyLoading}
-        hiddenCount={clampedStart}
-        blocks={blocks}
-        streamingId={streaming?.id ?? null}
-        agentWorking={isAgentWorkingStatus(running)}
-        awaitingInput={running.includes("waiting")}
-        display={display}
-        expanded={expanded}
-        onToggle={toggleExpand}
-        expandedWork={expandedWork}
-        onToggleWork={toggleWork}
-        onCopy={copyMessage}
-        onBranch={onBranch}
-        onFork={onFork}
-        renderHandOff={renderHandOff}
-        onOpenForkSource={onOpenForkSource}
-        empty={!messages.length && !streaming}
-        emptyMessage={emptyMessage}
-        loadEarlier={loadEarlier}
-        atBottom={atBottom}
-        onScrollToBottom={scrollToBottom}
-        setViewport={setTranscriptViewport}
-        rail={autoHeight ? undefined : rail}
-        onReveal={autoHeight ? undefined : revealMessage}
-        autoHeight={autoHeight}
-        viewportClassName={viewportClassName}
-        contentClassName={contentClassName}
-        workingLabel={workingLabel}
-        trailing={trailing}
-      />
+      <AgentFileLinks.Provider value={resolveFileLink}>
+        <TranscriptArea
+          historyLoading={historyLoading}
+          hiddenCount={clampedStart}
+          blocks={blocks}
+          streamingId={streaming?.id ?? null}
+          agentWorking={isAgentWorkingStatus(running)}
+          awaitingInput={running.includes("waiting")}
+          display={display}
+          expanded={expanded}
+          onToggle={toggleExpand}
+          expandedWork={expandedWork}
+          onToggleWork={toggleWork}
+          onCopy={copyMessage}
+          onBranch={onBranch}
+          onFork={onFork}
+          renderHandOff={renderHandOff}
+          onOpenForkSource={onOpenForkSource}
+          empty={!messages.length && !streaming}
+          emptyMessage={emptyMessage}
+          loadEarlier={loadEarlier}
+          atBottom={atBottom}
+          onScrollToBottom={scrollToBottom}
+          setViewport={setTranscriptViewport}
+          rail={autoHeight ? undefined : rail}
+          onReveal={autoHeight ? undefined : revealMessage}
+          autoHeight={autoHeight}
+          viewportClassName={viewportClassName}
+          contentClassName={contentClassName}
+          workingLabel={workingLabel}
+          trailing={trailing}
+        />
+      </AgentFileLinks.Provider>
     </div>
   );
 }

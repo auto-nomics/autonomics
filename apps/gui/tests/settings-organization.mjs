@@ -202,7 +202,13 @@ try {
   const monacoTab = shell.getByRole("tab", { name: "Monaco Editor", exact: true });
   assert.equal(await monacoTab.getAttribute("aria-selected"), "true");
   const monacoSettings = shell.locator('[data-setting-id="monaco-editor"]');
-  await monacoSettings.getByRole("textbox", { name: "Monaco options (JSON)" }).fill('{"fontSize":18}');
+  const fontSize = monacoSettings.getByRole("spinbutton", { name: "Font size" });
+  const applyMonaco = monacoSettings.getByRole("button", { name: "Apply", exact: true });
+  await fontSize.fill("0");
+  await applyMonaco.click();
+  assert.equal(await fontSize.evaluate((input) => input.validity.rangeUnderflow), true);
+  assert.equal(await page.evaluate(() => localStorage.getItem("autonomics.monaco.options")), null);
+  await fontSize.fill("18");
   await monacoSettings.getByRole("button", { name: "Apply", exact: true }).click();
   await monacoSettings.getByRole("status").getByText("Settings applied").waitFor();
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("autonomics.monaco.options")).fontSize), 18);

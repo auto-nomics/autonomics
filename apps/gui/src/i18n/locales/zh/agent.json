@@ -63,6 +63,21 @@
     "forkedFromUnknown": "分支来源：另一个聊天",
     "harnessSwitched": "已从 {{from}} 转交到 {{to}}"
   },
+  "links": {
+    "link": "链接",
+    "file": "文件链接",
+    "wiki": "Wiki 链接",
+    "bibliography": "文献链接",
+    "email": "电子邮件链接",
+    "openWeb": "在浏览器中打开",
+    "openLink": "打开链接",
+    "openEmail": "打开邮件应用",
+    "openWiki": "打开 Wiki 词条",
+    "openBibliography": "打开文献",
+    "copyPath": "复制路径",
+    "copyLink": "复制链接",
+    "openFailed": "无法打开链接。"
+  },
   "transcript": {
     "loadEarlier": "加载更早的消息（{{count}}）",
     "empty": "此会话还没有消息",

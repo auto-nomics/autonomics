@@ -12,7 +12,9 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use super::{FetchContext, HttpFailure, failed, ok, send, unavailable, window_from};
 use crate::usage::credentials::{self as creds, jwt_expiry_ms, now_ms, program_available};
-use crate::usage::types::{ProviderUsageSnapshot, UsageFailureKind, UsageProviderId, UsageStatus};
+use crate::usage::types::{
+    ProviderUsageSnapshot, RateLimitWindow, UsageFailureKind, UsageProviderId, UsageStatus,
+};
 
 const USAGE_URL: &str = "https://chatgpt.com/backend-api/wham/usage";
 const INIT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -33,6 +35,29 @@ fn wham_window(
     window_from(Some(value), minutes)
 }
 
+/// A week, in minutes: the line between the 5h session window and a week-long one.
+const WEEK_MINUTES: u32 = 10080;
+
+/// Sort the windows a plan reports into the session and weekly slots by how
+/// long they are. The slot says nothing about the window: a weekly-only plan
+/// (Go) puts its 7d window in `primary_window` and leaves the other null.
+fn by_duration(
+    first: Option<RateLimitWindow>,
+    second: Option<RateLimitWindow>,
+) -> (Option<RateLimitWindow>, Option<RateLimitWindow>) {
+    let is_week = |window: &RateLimitWindow| window.window_minutes >= WEEK_MINUTES;
+    match (first, second) {
+        (None, other) | (other, None) => match other {
+            Some(ref window) if is_week(window) => (None, other),
+            other => (other, None),
+        },
+        // Two windows of one length keep the slots the plan reported them in.
+        (a, b) if a.as_ref().is_some_and(is_week) == b.as_ref().is_some_and(is_week) => (a, b),
+        (Some(a), Some(b)) if is_week(&a) => (Some(b), Some(a)),
+        (a, b) => (a, b),
+    }
+}
+
 /// The wham `200` body as a reading.
 pub(super) fn parse(body: &Value) -> Option<ProviderUsageSnapshot> {
     let plan_type = body
@@ -41,8 +66,12 @@ pub(super) fn parse(body: &Value) -> Option<ProviderUsageSnapshot> {
         .filter(|p| !p.is_empty())?;
     let now = now_ms();
     let mut snapshot = ok(UsageProviderId::Codex, now);
-    snapshot.session = wham_window(body.pointer("/rate_limit/primary_window"), 300);
-    snapshot.weekly = wham_window(body.pointer("/rate_limit/secondary_window"), 10080);
+    let (session, weekly) = by_duration(
+        wham_window(body.pointer("/rate_limit/primary_window"), 300),
+        wham_window(body.pointer("/rate_limit/secondary_window"), WEEK_MINUTES),
+    );
+    snapshot.session = session;
+    snapshot.weekly = weekly;
     if snapshot.session.is_none() && snapshot.weekly.is_none() {
         snapshot.monthly = body
             .pointer("/spend_control/individual_limit")
@@ -96,8 +125,10 @@ pub(super) fn parse_rpc(result: &Value) -> Option<ProviderUsageSnapshot> {
         }
         Some(window)
     };
-    let session = to_window(limits.get("primary_window"), 300);
-    let weekly = to_window(limits.get("secondary_window"), 10080);
+    let (session, weekly) = by_duration(
+        to_window(limits.get("primary_window"), 300),
+        to_window(limits.get("secondary_window"), WEEK_MINUTES),
+    );
     (session.is_some() || weekly.is_some()).then(|| {
         let mut snapshot = ok(UsageProviderId::Codex, now_ms());
         snapshot.session = session;
@@ -324,6 +355,28 @@ mod tests {
         );
         assert_eq!(snapshot.weekly.as_ref().unwrap().window_minutes, 10080);
         assert!(snapshot.monthly.is_none());
+    }
+
+    #[test]
+    fn a_weekly_only_plan_reports_a_week_not_a_session() {
+        // A Go plan: the 7d window is the primary one, the secondary is null.
+        let body = json!({
+            "plan_type": "prolite",
+            "rate_limit": {"primary_window": {"used_percent": 44, "limit_window_seconds": 604800,
+                                              "reset_at": 1798212148},
+                           "secondary_window": null}
+        });
+        let snapshot = parse(&body).unwrap();
+        assert!(snapshot.session.is_none(), "a week is not a 5h window");
+        let weekly = snapshot.weekly.unwrap();
+        assert_eq!(weekly.window_minutes, WEEK_MINUTES);
+        assert_eq!(weekly.used_percent, 44.0);
+        assert!(snapshot.monthly.is_none());
+
+        let result = json!({"rate_limits": {"primary_window": {"used_percent": 44, "window_minutes": 10080}}});
+        let snapshot = parse_rpc(&result).unwrap();
+        assert!(snapshot.session.is_none());
+        assert_eq!(snapshot.weekly.unwrap().window_minutes, WEEK_MINUTES);
     }
 
     #[test]

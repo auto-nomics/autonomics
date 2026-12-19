@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useSyncExternalStore } from "react";
 import { editorKind } from "./editor-registry";
-import { clearEditorSelection } from "./editor-selection";
+import { clearEditorSelection } from "@/features/context";
 import { registerEditorSidebarToggle } from "./sidebar-toggle-registry";
 import {
   allGroups,

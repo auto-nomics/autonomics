@@ -3,3 +3,4 @@
 export { DiscoveryProvenance } from "./discovery-provenance";
 export { DiscoveryView } from "./discovery-view";
 export { RssSubscriptions } from "./rss";
+export { RssSyncStatus } from "./rss-sync-status";

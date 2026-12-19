@@ -22,8 +22,7 @@ import { gatewayRequest } from "@/gateway";
 import i18n from "@/i18n";
 import { appAlert } from "@/app/app-alert-dialog";
 import { AgentWorkspace, AgentDialogs, SpawnAgentDialog, leafName } from "@/features/agent";
-import { ContextBasketScope } from "@/features/context/context-basket";
-import { parseContextMessage, serializeContext } from "@/features/context/context-model";
+import { ContextBasketScope, parseContextMessage, serializeContext, useAgentContextDraft } from "@/features/context";
 import { registerWikiSearchOpener } from "@/features/wiki/wiki-state";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { cn } from "@/lib/utils";
@@ -81,8 +80,10 @@ function AgentWorkspaceHost({
   sidebarOpen?: boolean;
 }) {
   const slot = useAgentSlot(path);
-  const binding = useAgentContextBinding();
   const contextId = runtime.activeContexts[path] ?? runtime.contexts[path]?.id ?? null;
+  const scope = JSON.stringify([path, contextId]);
+  const binding = useAgentContextBinding(scope);
+  useAgentContextDraft(path, contextId);
   useEffect(() => {
     if (visible && contextId) void runtime.ensureAgentHistory(path, contextId);
   }, [contextId, path, visible, runtime.ensureAgentHistory]);
@@ -93,7 +94,6 @@ function AgentWorkspaceHost({
     runtime.selectAgent(target);
     openAgentEditor(target);
   };
-  const scope = path && contextId ? JSON.stringify([path, contextId]) : null;
   return (
     <ContextBasketScope scope={scope} label={leafName(path)}>
       <AgentWorkspace
@@ -122,7 +122,7 @@ function AgentWorkspaceHost({
         onSendMessage={(context) => {
           const attached = parseContextMessage(context ?? "")?.resources ?? [];
           const bound = binding.getResource();
-          const extras = [...(bound ? [bound] : []), ...binding.getSelectionResources()];
+          const extras = bound ? [bound] : [];
           return runtime.sendMessageTo(path, extras.length ? serializeContext([...attached, ...extras]) : context);
         }}
         onCancel={() =>

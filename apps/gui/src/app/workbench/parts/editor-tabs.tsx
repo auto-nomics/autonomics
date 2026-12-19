@@ -127,6 +127,10 @@ export function EditorTabs(props: { groupId: GroupId; group: EditorGroup }) {
         const title = getEditorTitleOverride(editor.id) ?? kind.title(editor);
         const longName = getEditorTitleOverride(editor.id) ?? kind.name?.(editor) ?? title;
         const isAgent = editor.kind === "agent";
+        const path = isAgent ? String(editor.params.path ?? "") : "";
+        const contextScope = path
+          ? JSON.stringify([path, runtime.activeContexts[path] ?? runtime.contexts[path]?.id ?? null])
+          : editor.kind === "acp-session" && editor.params.sessionId ? `acp:${editor.params.sessionId}` : undefined;
         const resource = kind.resource?.(editor);
         const dirty = resource ? dirtyDocuments.includes(resource) : Boolean((editor.state as { dirty?: boolean } | null)?.dirty);
         return (
@@ -136,6 +140,7 @@ export function EditorTabs(props: { groupId: GroupId; group: EditorGroup }) {
           <div
             key={editor.id}
             role="tab"
+            data-context-drop={contextScope}
             data-dirty={dirty || undefined}
             draggable
             onDragStart={(event) => { setEditorDrag({ groupId: props.groupId, id: editor.id }); event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", editor.id); }}

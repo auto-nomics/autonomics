@@ -37,6 +37,10 @@ pub(super) fn routes() -> Router<GatewayState> {
             "/acp/sessions/{id}/prompt",
             post(send_prompt).layer(axum::extract::DefaultBodyLimit::max(160 * 1024 * 1024)),
         )
+        .route(
+            "/acp/sessions/{id}/events/{seq}/images/{index}",
+            get(get_prompt_image),
+        )
         .route("/acp/sessions/{id}/cancel", post(cancel_turn))
         .route("/acp/sessions/{id}/stop", post(stop_session))
         .route(
@@ -90,6 +94,28 @@ pub(super) fn map_err(err: acp::AcpError) -> GatewayError {
             GatewayError::Status(status, other.to_string())
         }
     }
+}
+
+async fn get_prompt_image(
+    State(state): State<GatewayState>,
+    Path((id, seq, index)): Path<(String, i64, i64)>,
+) -> GatewayResult<impl axum::response::IntoResponse> {
+    let (mime, bytes) = state
+        .acp
+        .prompt_image(&id, seq, index)
+        .await
+        .map_err(map_err)?
+        .ok_or_else(|| {
+            GatewayError::Status(StatusCode::NOT_FOUND, "Prompt image not found".into())
+        })?;
+    Ok((
+        [
+            ("content-type", mime),
+            ("cache-control", "private, no-store".into()),
+            ("x-content-type-options", "nosniff".into()),
+        ],
+        bytes,
+    ))
 }
 
 #[utoipa::path(

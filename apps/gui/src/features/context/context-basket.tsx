@@ -1,20 +1,27 @@
-import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { ContextPreview } from "./context-preview";
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Plus, Paperclip } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-import { contextKindLabel, resourceKey, type ContextResource } from "./context-model";
+import { combineResources } from "./context-draft";
+import { contextKindLabel } from "./context-labels";
+import { resourceKey, type ContextResource } from "./context-model";
 import { DraftAttachmentChip } from "./draft-context-attachments";
 
 type Basket = {
+  scope: string | null;
   resources: ContextResource[];
   available: boolean;
-  revealVersion: number;
+  documentTarget: string;
+  setDocumentTarget: (target: string) => void;
   contextLabel: string;
   add: (resource: ContextResource) => void;
+  addMany: (resources: ContextResource[]) => void;
   remove: (resource: ContextResource) => void;
   clear: () => void;
   clearSent: (sent: ContextResource[]) => void;
+  promote: (from: string, to: string) => void;
   forScope: (scope: string | null, label: string) => Basket;
 };
 const BasketContext = createContext<Basket | null>(null);
@@ -23,9 +30,9 @@ export const useContextBasket = () => useContext(BasketContext);
 /** Kept above the module views, scoped to the agent AND context. Browsing
  * never implicitly adds resources. Snapshots stay stable until re-added. */
 export function ContextBasketProvider({ scope, contextLabel, onAdd, children }: {
-  scope: string | null; contextLabel: string; onAdd: () => void; children: ReactNode;
+  scope: string | null; contextLabel: string; onAdd?: () => void; children: ReactNode;
 }) {
-  const [revealVersion, setRevealVersion] = useState(0);
+  const [documentTargets, setDocumentTargets] = useState<Record<string, string>>({});
   const [baskets, setBaskets] = useState<Record<string, ContextResource[]>>({});
   // `value` must be memoized: the provider sits above the whole workbench,
   // which re-renders on every streaming token, and a fresh basket object per
@@ -37,19 +44,42 @@ export function ContextBasketProvider({ scope, contextLabel, onAdd, children }: 
         if (targetScope) setBaskets(current => ({ ...current, [targetScope]: transform(current[targetScope] ?? []) }));
       };
       return {
-        resources, available: Boolean(targetScope), contextLabel: label, revealVersion, forScope,
+        documentTarget: targetScope ? documentTargets[targetScope] ?? "" : "",
+        setDocumentTarget: target => {
+          if (targetScope) setDocumentTargets(current => ({ ...current, [targetScope]: target }));
+        },
+        promote: (from, to) => {
+          setDocumentTargets(current => {
+            if (!Object.hasOwn(current, from) || from === to) return current;
+            const next = { ...current, [to]: current[to] ?? current[from] };
+            delete next[from];
+            return next;
+          });
+          setBaskets(current => {
+            if (!current[from]?.length || from === to) return current;
+            const next = { ...current, [to]: combineResources(current[from], current[to] ?? []) };
+            delete next[from];
+            return next;
+          });
+        },
+        scope: targetScope, resources, available: Boolean(targetScope), contextLabel: label, forScope,
+        addMany: incoming => update(current => combineResources(current, incoming)),
         add: resource => {
-          update(current => [...current.filter(item => resourceKey(item) !== resourceKey(resource)), resource]);
-          setRevealVersion(version => version + 1);
-          onAdd();
+          update(current => combineResources(current, [resource]));
+          onAdd?.();
         },
         remove: resource => update(current => current.filter(item => resourceKey(item) !== resourceKey(resource))),
         clear: () => update(() => []),
-        clearSent: sent => update(current => current.filter(item => !sent.includes(item))),
+        clearSent: sent => {
+          if (!sent.length) return;
+          // The first context may activate while a send is in flight.
+          setBaskets(current => Object.fromEntries(Object.entries(current).map(([key, items]) =>
+            [key, items.filter(item => !sent.includes(item))])));
+        },
       };
     };
     return forScope(scope, contextLabel);
-  }, [baskets, revealVersion, scope, contextLabel, onAdd]);
+  }, [baskets, documentTargets, scope, contextLabel, onAdd]);
   return <BasketContext.Provider value={value}>{children}</BasketContext.Provider>;
 }
 
@@ -60,16 +90,27 @@ export function ContextBasketScope({ scope, label, children }: { scope: string |
   return <BasketContext.Provider value={value}>{children}</BasketContext.Provider>;
 }
 
-export function AddToContext({ resource }: { resource: ContextResource }) {
+export function useAgentContextDraft(path: string, contextId: string | null) {
+  const basket = useContextBasket();
+  const scope = JSON.stringify([path, contextId]);
+  useEffect(() => {
+    if (path && contextId) basket?.promote(JSON.stringify([path, null]), scope);
+  }, [basket, contextId, path, scope]);
+  return path ? basket?.forScope(scope, path) : undefined;
+}
+
+export function AddToContext({ resource, iconOnly = false }: { resource: ContextResource; iconOnly?: boolean }) {
   const { t } = useTranslation("context");
   const basket = useContextBasket();
   if (!basket) return null;
   const added = basket.resources.some(item => resourceKey(item) === resourceKey(resource));
-  return <Button size="xs" variant="outline" disabled={!basket.available}
-    title={basket.available ? t("addToContext.addTitle", { scope: resource.scope, label: basket.contextLabel }) : t("addToContext.needContext")}
+  const label = added ? t("tray.update") : t("tray.add");
+  return <Button size={iconOnly ? "icon-sm" : "xs"} variant={iconOnly ? "ghost" : "outline"} disabled={!basket.available}
+    aria-label={iconOnly ? label : undefined}
+    title={iconOnly ? label : resource.scope}
     onClick={() => basket.add(resource)}>
-    {added ? <Check data-icon="inline-start" /> : <Plus data-icon="inline-start" />}
-    {added ? t("addToContext.updateReference") : t("addToContext.addToSession")}
+    {added ? <Check aria-hidden data-icon="inline-start" /> : <Plus aria-hidden data-icon="inline-start" />}
+    {!iconOnly && label}
   </Button>;
 }
 
@@ -101,7 +142,7 @@ export function ContextBasket({ actions }: { actions?: ReactNode }) {
         <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader><DialogTitle className="pr-6 leading-relaxed [overflow-wrap:anywhere]">{preview?.title}</DialogTitle><DialogDescription>{preview?.scope}</DialogDescription></DialogHeader>
           <p className="break-all text-xs text-muted-foreground">{t("basket.sourceLine", { source: preview?.source })}{preview?.revision ? ` · ${t("basket.revisionLine", { revision: preview.revision })}` : ""}</p>
-          <pre className="whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]">{preview?.content}</pre>
+          {preview && <ContextPreview resource={preview} />}
         </DialogContent>
       </Dialog>
     </section>

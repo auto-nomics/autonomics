@@ -428,7 +428,11 @@ class ZoteroStylePdfReader {
       (id, patch) => this.updateAnnotation(id, patch),
       id => this.deleteAnnotation(id),
       () => { this.hideSelectionPopup(); window.getSelection()?.removeAllRanges(); },
-      this.workspace.onReference ? annotation => this.workspace.onReference?.({ text: annotation.content, page: annotation.page }) : undefined);
+      this.workspace.onReference ? annotation => this.workspace.onReference?.({
+        text: annotation.content, page: annotation.page, annotationId: annotation.id,
+        description: annotation.comment,
+        regions: [{ page: annotation.page, rects: annotation.rects }],
+      }) : undefined);
     this.restoreReadingAppearance();
     this.renderAppearancePopup();
 
@@ -810,7 +814,7 @@ class ZoteroStylePdfReader {
     action("copy-selection-toolbar", () => void this.copySelection());
     const addReference = () => {
       if (!this.anchor?.text) { toast.info(i18next.t("reader:toasts.selectTextToReference")); return; }
-      this.workspace.onReference?.({ text: this.anchor.text, page: this.anchor.page });
+      this.workspace.onReference?.({ text: this.anchor.text, page: this.anchor.page, regions: [{ page: this.anchor.page, rects: this.anchor.rects }, ...(this.anchor.extraPages ?? [])] });
       toast.success(i18next.t("reader:toasts.referenceAdded"));
     };
     action("add-context", addReference);

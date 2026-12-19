@@ -176,7 +176,6 @@
     "feedDeletedToast": "订阅源已删除。已导入文献库的论文会保留。",
     "inboxAria": "订阅收件箱",
     "allArticles": "全部文章",
-    "inboxSubtitle": "已加载 {{loaded}} 篇 · 全部订阅共 {{unread}} 篇未读",
     "searchArticlesAria": "搜索已加载文章",
     "searchArticlesPlaceholder": "搜索已加载文章…",
     "articleStatusAria": "文章状态",

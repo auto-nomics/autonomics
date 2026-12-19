@@ -121,7 +121,7 @@ export class AnnotationInspector {
       <textarea aria-label="${i18next.t('reader:inspector.commentAria')}" placeholder="${i18next.t('reader:inspector.commentPlaceholder')}" rows="3">${escapeHtml(comment)}</textarea>
       <div class="reader-annotation-tags"></div>
       <input class="reader-annotation-tag-input" aria-label="${i18next.t('reader:inspector.tagsAria')}" placeholder="${i18next.t('reader:inspector.tagsPlaceholder')}" />
-      ${this.onReference && annotation.kind !== 'comment' ? `<button type="button" class="reader-annotation-reference" data-annotation-action="reference">${escapeHtml(i18next.t('reader:inspector.sendToAgent'))}</button>` : ''}
+      ${this.onReference && annotation.content.trim() ? `<button type="button" class="reader-annotation-reference" data-annotation-action="reference">${escapeHtml(i18next.t('reader:inspector.sendToAgent'))}</button>` : ''}
       <div class="reader-annotation-options" hidden>
         <div class="reader-annotation-colors" role="group" aria-label="${i18next.t('reader:inspector.highlightColor')}">${annotationPalette().map(color => `<button type="button" data-annotation-color="${color}" aria-label="${escapeHtml(i18next.t('reader:inspector.colorName', { color }))}" style="--annotation-color:${color}"></button>`).join('')}</div>
         <button type="button" data-annotation-action="copy">${escapeHtml(i18next.t('reader:inspector.copyHighlighted'))}</button>
@@ -165,7 +165,7 @@ export class AnnotationInspector {
       void navigator.clipboard.writeText(annotation.content).catch(() => this.status(i18next.t('reader:inspector.couldNotCopy')));
     });
     this.popup.querySelector('[data-annotation-action=reference]')?.addEventListener('click', () => {
-      this.onReference?.(annotation);
+      this.onReference?.({ ...annotation, comment: this.drafts.get(annotation.id)?.comment ?? annotation.comment });
     });
     this.popup.querySelector('[data-annotation-action=delete]')!.addEventListener('click', () => {
       this.flush();

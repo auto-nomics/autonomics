@@ -75,6 +75,21 @@
     "forkedFromUnknown": "Forked from another chat",
     "harnessSwitched": "Switched from {{from}} to {{to}}"
   },
+  "links": {
+    "link": "Link",
+    "file": "File link",
+    "wiki": "Wiki link",
+    "bibliography": "Bibliography link",
+    "email": "Email link",
+    "openWeb": "Open in browser",
+    "openLink": "Open link",
+    "openEmail": "Open email app",
+    "openWiki": "Open wiki entry",
+    "openBibliography": "Open bibliography",
+    "copyPath": "Copy path",
+    "copyLink": "Copy link",
+    "openFailed": "Could not open the link."
+  },
   "transcript": {
     "loadEarlier": "Load earlier messages ({{count}})",
     "empty": "This session has no messages yet",

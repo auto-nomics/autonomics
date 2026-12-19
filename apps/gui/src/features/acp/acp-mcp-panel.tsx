@@ -19,7 +19,7 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
@@ -63,6 +63,11 @@ type SecretDraftRow = { key: string; value: string };
 
 export function AcpMcpPanel({ embedded = false }: { embedded?: boolean } = {}) {
   const { t } = useTranslation("acp");
+  const mcpAccessItems = [
+    { value: "read_only", label: t("mcpAccess.read_only") },
+    { value: "curate", label: t("mcpAccess.curate") },
+    { value: "full", label: t("mcpAccess.full") },
+  ];
   const acp = useAcpState();
 
   useEffect(() => {
@@ -344,27 +349,29 @@ export function AcpMcpPanel({ embedded = false }: { embedded?: boolean } = {}) {
                 {t("mcp.builtinPolicyHint")}
               </p>
             </div>
-            <NativeSelect
-              size="sm"
+            <Select
+              items={mcpAccessItems}
               disabled={savingPolicy}
               value={builtinMcp.access_mode}
-              aria-label={t("mcp.builtinAccessMode")}
-              onChange={(e) =>
+              onValueChange={(value) =>
                 void handleUpdateBuiltinMcp({
-                  access_mode: e.target.value as McpAccessMode,
+                  access_mode: value as McpAccessMode,
                 })
               }
             >
-              <NativeSelectOption value="read_only">
-                {t("mcpAccess.read_only")}
-              </NativeSelectOption>
-              <NativeSelectOption value="curate">
-                {t("mcpAccess.curate")}
-              </NativeSelectOption>
-              <NativeSelectOption value="full">
-                {t("mcpAccess.full")}
-              </NativeSelectOption>
-            </NativeSelect>
+              <SelectTrigger size="sm" aria-label={t("mcp.builtinAccessMode")}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {[
+                { value: "read_only", label: t("mcpAccess.read_only") },
+                { value: "curate", label: t("mcpAccess.curate") },
+                { value: "full", label: t("mcpAccess.full") },
+              ].map((access) => (
+                <SelectItem key={access.value} value={access.value}>{access.label}</SelectItem>
+              ))}
+              </SelectContent>
+            </Select>
           </div>
           <p className="text-[11px] text-muted-foreground">
             {t(`mcpAccess.hint.${builtinMcp.access_mode}`)}

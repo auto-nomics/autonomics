@@ -1,11 +1,14 @@
+import type { ContextLocation } from "./context-location";
 import { useSyncExternalStore } from "react";
 
 export interface EditorTextSelection {
   editorId: string;
   editorKind: string;
   editorTitle: string;
+  source?: string;
+  location?: ContextLocation;
   text: string;
-  /** Cloned Range so visual highlight survives clicks outside the tab. */
+  /** DOM selections keep a cloned Range for highlighting. Model selections use null. */
   range: Range | null;
   /** True when the native browser selection has moved outside this tab. */
   preserved: boolean;
@@ -16,7 +19,6 @@ const HIGHLIGHT_NAME = "editor-preserved-selection";
 const MAX_SELECTION_CHARS = 12_000;
 
 const byEditor = new Map<string, EditorTextSelection>();
-let activeEditorId: string | null = null;
 let cachedSelections: EditorTextSelection[] = [];
 const listeners = new Set<() => void>();
 
@@ -40,7 +42,6 @@ function syncPreservedHighlights() {
     const { startContainer, endContainer } = selection.range;
     if (!startContainer.isConnected || !endContainer.isConnected) {
       byEditor.delete(editorId);
-      if (activeEditorId === editorId) activeEditorId = null;
       continue;
     }
     ranges.push(selection.range);
@@ -57,6 +58,8 @@ export function setEditorSelection(input: {
   editorId: string;
   editorKind: string;
   editorTitle: string;
+  source?: string;
+  location?: ContextLocation;
   text: string;
   range: Range | null;
 }): void {
@@ -71,15 +74,16 @@ export function setEditorSelection(input: {
     editorId: input.editorId,
     editorKind: input.editorKind,
     editorTitle: input.editorTitle,
+    source: input.source,
+    location: input.location,
     text: clipped,
     range: input.range,
     preserved: false,
     updatedAt: Date.now(),
   };
   byEditor.set(input.editorId, next);
-  activeEditorId = input.editorId;
   syncPreservedHighlights();
-  if (!prev || prev.text !== next.text || prev.editorTitle !== next.editorTitle || prev.preserved !== next.preserved) {
+  if (!prev || prev.text !== next.text || prev.editorTitle !== next.editorTitle || prev.source !== next.source || JSON.stringify(prev.location) !== JSON.stringify(next.location) || prev.preserved !== next.preserved) {
     emit();
   }
 }
@@ -92,35 +96,22 @@ export function setEditorSelectionPreserved(editorId: string, preserved: boolean
   emit();
 }
 
-export function clearEditorSelection(editorId: string): void {
-  if (!byEditor.has(editorId)) return;
+export function clearEditorSelection(editorId: string, domOnly = false): void {
+  const current = byEditor.get(editorId);
+  if (!current || (domOnly && !current.range)) return;
   byEditor.delete(editorId);
-  if (activeEditorId === editorId) {
-    // Fall back to the most recently updated remaining selection, if any.
-    let latest: EditorTextSelection | null = null;
-    for (const candidate of byEditor.values()) {
-      if (!latest || candidate.updatedAt > latest.updatedAt) latest = candidate;
-    }
-    activeEditorId = latest?.editorId ?? null;
-  }
   syncPreservedHighlights();
   emit();
-}
-
-export function clearActiveEditorSelection(): void {
-  if (!activeEditorId) return;
-  clearEditorSelection(activeEditorId);
 }
 
 export function clearAllEditorSelections(): void {
   if (byEditor.size === 0) return;
   byEditor.clear();
-  activeEditorId = null;
   syncPreservedHighlights();
   emit();
 }
 
-export function getEditorSelections(): EditorTextSelection[] {
+function getEditorSelections(): EditorTextSelection[] {
   return cachedSelections;
 }
 
@@ -132,21 +123,5 @@ export function useEditorSelections(): EditorTextSelection[] {
     },
     getEditorSelections,
     getEditorSelections,
-  );
-}
-
-export function getActiveEditorSelection(): EditorTextSelection | null {
-  if (!activeEditorId) return null;
-  return byEditor.get(activeEditorId) ?? null;
-}
-
-export function useActiveEditorSelection(): EditorTextSelection | null {
-  return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => { listeners.delete(listener); };
-    },
-    getActiveEditorSelection,
-    getActiveEditorSelection,
   );
 }

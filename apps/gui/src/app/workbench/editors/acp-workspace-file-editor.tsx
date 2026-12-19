@@ -1,9 +1,11 @@
 import { useCallback, useLayoutEffect } from "react";
 import { File } from "lucide-react";
 import i18next from "i18next";
-import { AcpWorkspaceFile, registerAcpWorkspaceFileOpener, type AcpWorkspaceFileSpec } from "@/features/acp";
+import { acpFileLocation, AcpWorkspaceFile, registerAcpWorkspaceFileOpener, type AcpWorkspaceFileSpec } from "@/features/acp";
 import { registerEditorKind, type EditorContext } from "../editor-registry";
-import { openConfigEditor, openEditor, patchEditorParams } from "../workbench-store";
+import { setEditorSelection, sourceRange } from "@/features/context";
+import { resolveEditorTitle } from "../editor-tab-api";
+import { openEditor, patchEditorParams } from "../workbench-store";
 
 const KIND = "acp-workspace-file";
 const closeStates = new Map<string, { dirty: boolean; saving: boolean }>();
@@ -22,7 +24,15 @@ function WorkspaceFileBody({ editor }: EditorContext) {
       writable={writable}
       position={position}
       onCloseStateChange={onCloseStateChange}
-      onOpenEditorSettings={() => openConfigEditor("monaco")}
+      onSelectionChange={(text, lines, ranges) => setEditorSelection({
+        editorId: editor.id,
+        editorKind: editor.kind,
+        editorTitle: resolveEditorTitle(editor),
+        text,
+        source: `acp:${workspaceId}/${path}${lines ? `#${lines}` : ""}`,
+        location: { ...acpFileLocation(workspaceId, path), ranges: ranges?.map(sourceRange) },
+        range: null,
+      })}
     />
   );
 }

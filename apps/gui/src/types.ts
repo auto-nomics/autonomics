@@ -77,6 +77,7 @@ export type ChatItem = {
     sourceForked?: boolean;
     sourceMissing?: boolean;
   };
+  historyImagePaths?: Record<string, string>;
   time: number;
 };
 

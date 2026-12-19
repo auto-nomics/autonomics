@@ -1,8 +1,10 @@
+import { ContextPreview } from "./context-preview";
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ImageIcon, Paperclip, X } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-import { contextKindLabel, resourceKey, type ContextResource } from "./context-model";
+import { contextKindLabel } from "./context-labels";
+import { resourceKey, type ContextResource } from "./context-model";
 
 export function DraftAttachmentChip({ icon, children, previewLabel, previewTitle, removeLabel, onPreview, onRemove }: {
   icon: ReactNode;
@@ -59,7 +61,7 @@ export function DraftContextAttachments({ resources, onRemove, children }: {
     <Dialog open={Boolean(preview)} onOpenChange={open => { if (!open) setPreview(null); }}>
       <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader><DialogTitle className="pr-6 break-words">{preview?.title}</DialogTitle><DialogDescription>{preview && contextKindLabel[preview.kind]} · {preview?.scope}</DialogDescription></DialogHeader>
-        {preview?.kind === "image" ? <img src={preview.content} alt={preview.title} className="max-h-[65dvh] max-w-full object-contain" /> : <pre className="whitespace-pre-wrap break-words text-xs" data-draft-context-content>{preview?.content}</pre>}
+        {preview && <ContextPreview resource={preview} /> }
       </DialogContent>
     </Dialog>
   </section>;

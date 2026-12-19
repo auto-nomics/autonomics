@@ -3,7 +3,8 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { Maximize2, Minimize2, Play, RotateCcw, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useContextBasket } from "@/features/context/context-basket";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useContextBasket } from "@/features/context";
 import { clearDemoDiagnostic, recordDemoDiagnostic } from "./demo-diagnostics";
 import { buildDemoDocument, controlChannel, sandboxChannel } from "./demo-sandbox";
 
@@ -26,6 +27,8 @@ export function DemoPlayer({ title, loadSource, actions, autoRun = true, entryId
   const [consoleErrors, setConsoleErrors] = useState<string[]>([]);
   const [steps, setSteps] = useState<string[] | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
+  const [stepChoice, setStepChoice] = useState("");
+  const stepTrigger = useRef<HTMLButtonElement>(null);
   const [frameHeight, setFrameHeight] = useState(320);
 
   useEffect(() => {
@@ -147,9 +150,10 @@ export function DemoPlayer({ title, loadSource, actions, autoRun = true, entryId
       title: `Demo 调试 · ${title}`,
       scope: "Wiki Demo 运行诊断反馈",
       source: entryId && attachmentId ? `wiki-demo://${entryId}/${attachmentId}` : title,
+      location: entryId ? { uri: `wiki:${entryId}`, entryId, attachmentId } : undefined,
       content: payload,
     });
-    toast.success("已将演示报错发送到 Agent 上下文");
+    toast.success("已将演示报错加入中转站");
   }
 
   function control(action: "play" | "pause" | "reset" | "step", step?: number) {
@@ -190,15 +194,22 @@ export function DemoPlayer({ title, loadSource, actions, autoRun = true, entryId
           {steps.length > 1 && <Button size="xs" variant="outline" onClick={() => control("play")}>{t("demo.play")}</Button>}
           <Button size="xs" variant="outline" onClick={() => control("pause")}>{t("demo.pause")}</Button>
           <Button size="xs" variant="outline" onClick={() => control("reset")}>{t("demo.reset")}</Button>
-          {!!steps.length && <select className="rounded-md border bg-background px-2 py-1 text-xs" aria-label={t("demo.steps")} defaultValue=""
-            onChange={event => {
-              control("step", Number(event.currentTarget.value));
-              event.currentTarget.value = "";
-              event.currentTarget.blur();
+          {!!steps.length && <Select
+            items={[{ value: "", label: t("demo.steps") }, ...steps.map((step, index) => ({ value: String(index), label: step || index + 1 }))]}
+            value={stepChoice}
+            onValueChange={value => {
+              if (value === "" || value === null) return;
+              control("step", Number(value));
+              setStepChoice("");
+              requestAnimationFrame(() => stepTrigger.current?.blur());
             }}>
-            <option value="" disabled>{t("demo.steps")}</option>
-            {steps.map((step, index) => <option key={index} value={index}>{step || index + 1}</option>)}
-          </select>}
+            <SelectTrigger ref={stepTrigger} size="sm" className="px-2 text-xs" aria-label={t("demo.steps")}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {steps.map((step, index) => <SelectItem key={index} value={String(index)}>{step || index + 1}</SelectItem>)}
+            </SelectContent>
+          </Select>}
         </div>
       )}
       </div>

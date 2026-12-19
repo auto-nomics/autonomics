@@ -1,3 +1,5 @@
+import { useAgentContextBinding } from "@/app/workbench/agent-context-binding";
+import { DraftContextAttachments, serializeContext, useAgentContextDraft } from "@/features/context";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import {
   AlertTriangle,
@@ -875,6 +877,9 @@ export function AgentCell({
     );
   }
 
+  const contextId = runtime.activeContexts[agentPath] ?? runtime.contexts[agentPath]?.id ?? null;
+  const assigned = useAgentContextDraft(agentPath, contextId);
+  const binding = useAgentContextBinding(JSON.stringify([agentPath, contextId]));
   const status = runtime.statuses[agentPath];
   const running = statusLabel(status);
   const messages = runtime.messages[agentPath] ?? [];
@@ -1043,6 +1048,9 @@ export function AgentCell({
             >
               <QueuedMessages messages={queued} />
               <AgentComposer
+                hasAssignedContext={Boolean(assigned?.resources.length)}
+                contextControl={binding.control}
+                contextAttachments={<DraftContextAttachments resources={assigned?.resources ?? []} onRemove={item => assigned?.remove(item)}>{binding.attachments}</DraftContextAttachments>}
                 activeAgent={agentPath}
                 draft={runtime.drafts[agentPath] ?? ""}
                 busy={busy}
@@ -1058,7 +1066,11 @@ export function AgentCell({
                 onRefreshEffort={refreshEffort}
                 onChangeEffort={runtime.setAgentEffort}
                 onDraftChange={(value) => runtime.setDraftFor(agentPath, value)}
-                onSend={() => void runtime.sendMessageTo(agentPath)}
+                onSend={() => {
+                  const items = assigned?.resources ?? [];
+                  const bound = binding.getResource();
+                  void runtime.sendMessageTo(agentPath, serializeContext(bound ? [...items, bound] : items)).then(ok => { if (ok) assigned?.clearSent(items); });
+                }}
                 onCancel={() =>
                   void gatewayRequest("POST", `/agents/${agentPath}/cancel`).catch((cause) =>
                     void appAlert({

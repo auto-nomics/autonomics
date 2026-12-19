@@ -14,7 +14,6 @@ import { summarizeTokenUsage } from "./context-usage";
 import type { TokenUsage } from "@/lib/token-format";
 import { TokenUsageBadge } from "./token-usage";
 import { QueuedMessages } from "./queued-messages";
-import { openResourceLink } from "./resource-links";
 import { attachCitationHoverCards } from "@/features/wiki/citation-hover-card";
 import { useRailItems } from "./rail/rail-items";
 import type { AgentInfo, AgentModelInfo, ChatItem, ModelGroup, ModelRow, QueuedMessage, StoredAgent } from "@/types";
@@ -334,12 +333,6 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
 
   useEffect(() => {
     const onClick = (event: MouseEvent) => {
-      const anchor = event.target instanceof Element ? event.target.closest("a[href]") : null;
-      if (anchor instanceof HTMLAnchorElement && target.contains(anchor) && /^(?:wiki|bib):\/\//i.test(anchor.getAttribute("href") ?? "")) {
-        event.preventDefault();
-        openResourceLink(anchor.getAttribute("href")!, anchor.textContent?.trim() ?? "");
-        return;
-      }
       const button = event.target instanceof HTMLElement ? event.target.closest("[data-copy-code]") : null;
       if (!(button instanceof HTMLElement) || !target.contains(button)) return;
       const code = button.closest(".md-code")?.querySelector("pre");
@@ -442,7 +435,7 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
   );
 
   const content = (
-    <div className="flex min-h-0 flex-1 flex-col" data-agent-workspace={activeAgent}>
+    <div className="flex min-h-0 flex-1 flex-col" data-agent-workspace={activeAgent} data-context-drop={basket?.scope ?? undefined}>
       <div className="flex min-h-10 shrink-0 items-center gap-1.5 overflow-hidden border-b px-1.5 text-xs text-muted-foreground md:h-8 md:min-h-0 md:gap-2">
         {props.onToggleSidebar && (
           <Button
@@ -569,6 +562,7 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
 
           <QueuedMessages messages={props.queuedMessages ?? []} />
           <AgentComposer
+            hasAssignedContext={hasBasketResources}
               contextUsage={contextUsage}
     contextControl={props.contextControl}
             contextAttachments={composerAttachments}

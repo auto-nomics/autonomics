@@ -44,6 +44,7 @@ export function AcpSessionRow(props: {
           aria-label={t("sidebar.openSession", { title: session.title, status: t(`status.${session.status}`) })}
           aria-current={props.active ? "true" : undefined}
           data-acp-session-row={session.id}
+          data-context-drop={`acp:${session.id}`}
           data-workspace={session.workspace_id ?? ""}
           className={cn("flex w-full items-start gap-2 rounded-sm py-1.5 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground", props.nested ? "pl-6 pr-2" : "px-2", props.active && "bg-accent text-foreground")}
           onClick={() => props.onOpen(session)}

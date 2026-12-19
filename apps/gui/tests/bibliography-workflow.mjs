@@ -74,11 +74,11 @@ try {
     await page.goto(origin);await mount();await page.getByRole('button',{name:/Alpha gene editing/}).waitFor();
     await search().fill('alpha');await search().press('Enter');await page.locator('mark').first().waitFor();
     await page.getByRole('button',{name:'Filters',exact:true}).click();
-    await page.getByLabel('Quick search fields').selectOption('title');
+    await page.getByRole('combobox',{name:'Quick search fields'}).click();await page.getByRole('option',{name:'Title, year, author',exact:true}).click();
     await page.getByRole('button',{name:'Filters',exact:true}).click();
     await page.getByRole('button',{name:'Advanced',exact:true}).click();const dialog=page.getByRole('dialog',{name:'Advanced search'});
-    await dialog.getByLabel('Condition operator').first().selectOption('phrase');await dialog.getByLabel('Condition field').selectOption('attachment_content');await dialog.getByLabel('Condition value').fill('gene editing');
-    await dialog.getByLabel('Condition operator').first().selectOption('or');await dialog.getByRole('button',{name:'Add condition',exact:true}).click();await dialog.getByLabel('Condition value').nth(1).fill('beta');
+    await dialog.getByRole('combobox',{name:'Condition operator'}).first().click();await page.getByRole('option',{name:'Exact phrase',exact:true}).click();await dialog.getByRole('combobox',{name:'Condition field'}).click();await page.getByRole('option',{name:'Attachment text',exact:true}).click();await dialog.getByLabel('Condition value').fill('gene editing');
+    await dialog.getByRole('combobox',{name:'Condition operator'}).first().click();await page.getByRole('option',{name:'Any (OR)',exact:true}).click();await dialog.getByRole('button',{name:'Add condition',exact:true}).click();await dialog.getByLabel('Condition value').nth(1).fill('beta');
     await dialog.getByRole('button',{name:'Apply search',exact:true}).click();await dialog.waitFor({state:'detached'});
     await page.getByRole('button',{name:'Filters',exact:true}).click();await page.getByLabel('Filter year from').fill('2020');
     await page.getByRole('group',{name:'Tags',exact:true}).getByRole('checkbox',{name:/gene/}).check();
@@ -88,7 +88,7 @@ try {
     await page.getByRole('button',{name:'Save current search',exact:true}).click();await page.getByLabel('Search name').fill('Living review');await page.getByRole('button',{name:'Save rule',exact:true}).click();
     await page.getByRole('button',{name:/⌕ Living review/}).waitFor();assert.deepEqual(rules[0].request.filters.tag_ids,[7]);assert.equal(rules[0].request.scope.require_same_child,true);assert.equal(rules[0].request.expression.op,'or');
     const savedQuery=await search().inputValue();await page.reload();await mount();await page.getByRole('button',{name:/⌕ Living review/}).waitFor();
-    assert.equal(await search().inputValue(),savedQuery);assert.equal(await page.getByLabel('Filter year from').inputValue(),'2020');assert.equal(await page.getByLabel('Quick search fields').inputValue(),'title');
+    assert.equal(await search().inputValue(),savedQuery);assert.equal(await page.getByLabel('Filter year from').inputValue(),'2020');assert.equal(await page.getByRole('combobox',{name:'Quick search fields'}).innerText(),'Title, year, author');
     await page.getByRole('button',{name:'Update saved search',exact:true}).click();rules[0].version++;
     await page.getByRole('button',{name:'Save rule',exact:true}).click();await page.getByRole('dialog').getByRole('alert').filter({hasText:'changed in another window'}).waitFor();
     await page.getByRole('dialog').getByRole('button',{name:'Cancel',exact:true}).click();

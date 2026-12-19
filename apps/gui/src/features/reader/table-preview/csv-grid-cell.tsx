@@ -13,6 +13,7 @@ export function CsvGridCell({ value, column, header = false, label, sort, childr
     <div
       role={header ? "columnheader" : "cell"}
       aria-colindex={column + 2}
+      data-context-column={column + 1}
       aria-sort={sort}
       className={header
         ? "relative flex min-w-0 items-center border-b border-r border-border/60 font-medium text-foreground"

@@ -67,8 +67,36 @@ function SelectContent({
     SelectPrimitive.Positioner.Props,
     "align" | "alignOffset" | "side" | "sideOffset" | "alignItemWithTrigger"
   >) {
+  // A body-level portal renders underneath a modal `<dialog>` (top layer), so the
+  // popup is mounted inside the innermost open dialog when there is one. The host
+  // element is created imperatively (React 19 mis-parents portals into elements it
+  // rendered itself) and resolved lazily because the portal mounts when the select
+  // opens, not when this component first renders.
+  const dialogHostRef = React.useRef<HTMLElement | null>(null)
+  const container = React.useMemo<React.RefObject<HTMLElement | null>>(
+    () => ({
+      get current() {
+        const dialogs =
+          typeof document === "undefined"
+            ? []
+            : document.querySelectorAll<HTMLElement>("dialog[open]")
+        const dialog = dialogs[dialogs.length - 1]
+        if (!dialog) {
+          return null
+        }
+        if (!dialogHostRef.current?.isConnected) {
+          dialogHostRef.current = document.createElement("div")
+          dialog.appendChild(dialogHostRef.current)
+        }
+        return dialogHostRef.current
+      },
+    }),
+    [],
+  )
+  // Kept for this component's lifetime: Base UI reuses its portal node on reopen.
+  React.useEffect(() => () => dialogHostRef.current?.remove(), [])
   return (
-    <SelectPrimitive.Portal>
+    <SelectPrimitive.Portal container={container}>
       <SelectPrimitive.Positioner
         side={side}
         sideOffset={sideOffset}

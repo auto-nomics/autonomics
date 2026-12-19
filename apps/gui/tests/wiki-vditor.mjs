@@ -172,7 +172,9 @@ try {
   // Focus the canvas card so its inner interactive demo controls are clickable.
   const blocker = first().locator('[data-cell-kind="md"] .wiki-canvas-content-blocker');
   if (await blocker.count()) await blocker.first().click({ position: { x: 10, y: 10 } });
-  await demo.getByRole('combobox', { name: '跳到步骤' }).selectOption('1');
+  await demo.getByRole('combobox', { name: '跳到步骤' }).click();
+  // The select popup is portaled to the body, outside the demo region.
+  await page.locator('[data-slot=select-content]').getByRole('option').nth(1).click(); // step index 1
   await frame.locator('.ad-readout strong').getByText('4', { exact: true }).waitFor();
   assert.equal(await frame.locator('body').evaluate(() => {
     try { return !!parent.document; } catch { return false; }

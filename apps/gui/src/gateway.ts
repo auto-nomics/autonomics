@@ -22,6 +22,7 @@ export type AcpFileOpenAction = "default_app" | "containing_folder";
 declare global {
   interface Window {
     autonomicsDesktop?: {
+      openExternalLink?(address: string): Promise<void>;
       saveFile(filename: string, bytes: Uint8Array): Promise<string | null>;
       openAcpWorkspaceFile?(workspaceId: string, path: string, action: AcpFileOpenAction): Promise<void>;
       pickFolder?(title?: string): Promise<string | null>;

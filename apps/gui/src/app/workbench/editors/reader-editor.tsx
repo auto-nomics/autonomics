@@ -14,7 +14,7 @@ import { registerReaderOpener } from "@/features/reader/reader-opener";
 import type { ReaderSearchTarget } from "@/features/reader/reader-target";
 import { gatewayRequest } from "@/gateway";
 import type { BibArticle } from "@/types";
-import { useContextBasket } from "@/features/context/context-basket";
+import { useContextBasket } from "@/features/context";
 import { registerEditorKind, type EditorContext } from "../editor-registry";
 import { useEditorSidebarToggle } from "../sidebar-toggle-registry";
 import { closeEditor, openEditor } from "../workbench-store";
@@ -79,11 +79,13 @@ function ReaderEditorBody({ editor }: EditorContext) {
             }
             current.add({
               kind: "evidence",
-              id: JSON.stringify([params.articleId, params.attachmentKey ?? null, selection.page ?? null, selection.start ?? null, selection.end ?? null, selection.text]),
+              id: JSON.stringify([params.articleId, params.attachmentKey ?? null, selection.page ?? null, selection.start ?? null, selection.end ?? null, selection.annotationId ?? null, selection.regions, selection.text]),
               title: i18n.t("workbench:reader.selectionTitle", { title: params.title }),
               scope: "阅读器选中文本（非全文）",
               source: `bib:${params.articleId}${params.attachmentKey ? ` · ${params.attachmentKey}` : ""}${selection.page ? ` · 第 ${selection.page} 页` : ""}${selection.start !== undefined ? ` · 字符 ${selection.start}–${selection.end}` : ""}`,
+              location: { uri: `bib:${params.articleId}`, articleId: params.articleId, attachmentKey: params.attachmentKey, contentHash: params.expectedHash, page: selection.page, start: selection.start, end: selection.end, annotationId: selection.annotationId, regions: selection.regions },
               content: selection.text,
+              description: selection.description,
             });
           },
           // The reader destroyed while we are still mounted (its own

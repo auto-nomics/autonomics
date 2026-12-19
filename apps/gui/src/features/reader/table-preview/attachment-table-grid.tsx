@@ -170,6 +170,7 @@ export function AttachmentTableGrid({
                   aria-busy={row === undefined}
                   key={virtualRow.key}
                   data-index={index}
+                  data-context-row={getRowNumber?.(index) ?? index + 1}
                   className="group absolute left-0 top-0 grid hover:bg-accent/40"
                   style={{
                     gridTemplateColumns: gridTemplate,

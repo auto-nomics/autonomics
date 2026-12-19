@@ -3,9 +3,11 @@ import { useTranslation } from "react-i18next";
 import { ArrowLeftRight, ExternalLink, File, FolderOpen, GitFork, Square } from "lucide-react";
 import { toast } from "sonner";
 import { useWorkbenchRuntime } from "@/app/workbench/runtime-context";
-import { AgentComposer, AgentStatusIcon, AgentTranscript, QueuedMessages, summarizeReportedUsage, type SlashCommandItem } from "@/features/agent";
-import { restoreFailedContextDraft } from "@/features/context/context-draft";
-import { parseContextMessage, serializeContext, type ContextResource } from "@/features/context/context-model";
+import { AgentComposer, AgentStatusIcon, AgentTranscript, QueuedMessages, summarizeReportedUsage, type AgentFileLink, type SlashCommandItem } from "@/features/agent";
+import {
+  combineResources, DraftContextAttachments, parseContextMessage, restoreFailedContextDraft,
+  serializeContext, splitContextImages, useContextBasket, type ContextResource,
+} from "@/features/context";
 import type { ChatItem, QueuedMessage } from "@/types";
 import { useAgentContextBinding } from "@/app/workbench/agent-context-binding";
 import { Button } from "@/components/ui/button";
@@ -40,31 +42,11 @@ import {
 import { fetchAcpWorkspaceFiles, searchAcpWorkspaceFiles } from "./acp-workspace-api";
 import { isAcpFileLink, resolveAcpFileLink } from "./acp-file-links";
 import { openAcpWorkspaceFile } from "./acp-workspace-file-opener";
-import type { AcpPromptAttachment, PermissionMode, SessionDetail } from "./acp-types";
+import type { PermissionMode, SessionDetail } from "./acp-types";
 
 /** Namespace prefix for the composer's model pill (`provider:model`). */
 const ACP_MODEL_SPEC = "acp";
 const NOOP = () => {};
-
-const IMAGE_DATA_URL_RE = /^data:(image\/[a-z0-9.+-]+);base64,/i;
-
-/** Split a composer draft into the ACP wire parts: images become native
- *  prompt attachments, every other context resource (selections, bound
- *  documents, library items) stays in the text envelope the harness reads. */
-export function splitAcpDraft(draft: string) {
-  const parsed = parseContextMessage(draft);
-  const images = (parsed?.resources ?? []).filter(
-    (item): item is ContextResource & { kind: "image" } => item.kind === "image",
-  );
-  const attachments: AcpPromptAttachment[] = [];
-  for (const image of images) {
-    const match = IMAGE_DATA_URL_RE.exec(image.content);
-    if (!match) continue;
-    attachments.push({ name: image.title, mime_type: match[1], data: image.content.slice(match[0].length) });
-  }
-  const rest = (parsed?.resources ?? []).filter((item) => item.kind !== "image");
-  return { text: parsed?.text ?? draft, attachments, rest };
-}
 
 /** Session permission policies, most to least restrictive. */
 const PERMISSION_MODES: readonly PermissionMode[] = ["ask", "auto_allow_workspace", "auto_allow_all"];
@@ -127,6 +109,7 @@ export function AcpSessionBody({
   const pendingPrompts = acpState.pendingPrompts[detail.id];
 
   const [draft, setDraft] = useState("");
+  const inFlightAttachments = useRef(new Set<ContextResource>());
   const [probingCommands, setProbingCommands] = useState(false);
   const [forking, setForking] = useState(false);
   const forkingRef = useRef(false);
@@ -338,28 +321,41 @@ export function AcpSessionBody({
     [acpState.harnesses, detail],
   );
 
-  // Same document binding and tracked text selections as the internal agent
-  // composer; extras are resolved on send so they reflect the live editors.
-  const binding = useAgentContextBinding();
+  // Resolve the document binding at send time so it reflects live editor state.
+  const binding = useAgentContextBinding(`acp:${detail.id}`);
+  const basket = useContextBasket()?.forScope(`acp:${detail.id}`, detail.title);
 
   const handleSend = async (textOverride?: string) => {
     const sent = textOverride ?? draft;
-    const { text, attachments, rest } = splitAcpDraft(sent);
+    const assigned = (basket?.resources ?? []).filter(item => !inFlightAttachments.current.has(item));
+    const parsed = parseContextMessage(sent);
     const bound = binding.getResource();
-    const extras = [...(bound ? [bound] : []), ...binding.getSelectionResources()];
-    const textResources = [...rest, ...extras];
-    const body = [text.trim(), serializeContext(textResources).trim()].filter(Boolean).join("\n\n");
+    const resources = combineResources(combineResources(parsed?.resources ?? [], assigned), bound ? [bound] : []);
+    const { attachments, references } = splitContextImages(resources);
+    if (attachments.length !== resources.filter(item => item.kind === "image").length) {
+      reportAcpSessionError(detail.id, t("agent:image.unsupported"));
+      return;
+    }
+    if (attachments.length > 16 || attachments.some(item => item.data.length > Math.ceil(8 * 1024 * 1024 / 3) * 4)) {
+      reportAcpSessionError(detail.id, t("agent:image.totalTooLarge"));
+      return;
+    }
+    const body = (parsed?.text ?? sent).trim() + serializeContext(references);
     if (!body && !attachments.length) return;
+    assigned.forEach(item => inFlightAttachments.current.add(item));
     setDraft("");
     try {
       await submitAcpPrompt(detail.id, body, attachments);
+      basket?.clearSent(assigned);
     } catch (cause) {
       // A failed POST keeps the request, images included, for retry; the
-      // send-time extras (binding, selections) are re-resolved on that retry.
+      // the bound document will be resolved again on retry.
       setDraft((current) =>
         current.trim() ? restoreFailedContextDraft(current, sent) : sent,
       );
       reportAcpSessionError(detail.id, cause);
+    } finally {
+      assigned.forEach(item => inFlightAttachments.current.delete(item));
     }
   };
 
@@ -372,16 +368,11 @@ export function AcpSessionBody({
       .catch((error: unknown) => toast.error(t("session.fileLinkSystemError", { error: String(error) })));
   }, [t, workspaceId]);
 
-  const openMessageFileLink = useCallback((href: string, event?: MouseEvent) => {
-    if (!isAcpFileLink(href)) return false;
+  const openMessageFileLink = useCallback((href: string) => {
     const target = resolveAcpFileLink(href, detail.cwd);
     if (!workspaceId || !target) {
       toast.error(t("session.fileLinkOutsideWorkspace"));
-      return true;
-    }
-    if (nativeFileActions && event?.shiftKey && (event.ctrlKey || event.metaKey)) {
-      openNativeFile(target.path, "default_app");
-      return true;
+      return;
     }
     const slash = target.path.lastIndexOf("/");
     void fetchAcpWorkspaceFiles(workspaceId, slash < 0 ? "" : target.path.slice(0, slash))
@@ -391,8 +382,28 @@ export function AcpSessionBody({
         openAcpWorkspaceFile({ workspaceId, ...target, writable: file.writable });
       })
       .catch((error: unknown) => toast.error(String(error)));
-    return true;
-  }, [detail.cwd, nativeFileActions, openNativeFile, t, workspaceId]);
+  }, [detail.cwd, t, workspaceId]);
+
+  const describeFileLink = useCallback((href: string): AgentFileLink | undefined => {
+    if (!isAcpFileLink(href)) return undefined;
+    const target = resolveAcpFileLink(href, detail.cwd);
+    if (!workspaceId || !target) return { address: href, hint: t("session.fileLinkOutsideWorkspace") };
+
+    const cwd = detail.cwd.replace(/[/\\]+$/, "");
+    const separator = /^[a-z]:\\|^\\\\/i.test(detail.cwd) ? "\\" : "/";
+    const path = cwd + separator + target.path.replaceAll("/", separator);
+    const location = target.position
+      ? `:${target.position.lineNumber}${target.position.column > 1 ? `:${target.position.column}` : ""}`
+      : "";
+    const actions = [{ label: t("session.fileLinkOpen"), run: () => openMessageFileLink(href) }];
+    if (window.autonomicsDesktop?.openAcpWorkspaceFile) {
+      actions.push(
+        { label: t("session.fileLinkDefaultApp"), run: () => openNativeFile(target.path, "default_app") },
+        { label: t("session.fileLinkContainingFolder"), run: () => openNativeFile(target.path, "containing_folder") },
+      );
+    }
+    return { address: path + location, actions };
+  }, [detail.cwd, openMessageFileLink, openNativeFile, t, workspaceId]);
 
   const showFileLinkMenu = useCallback((href: string, anchor: HTMLAnchorElement) => {
     if (!workspaceId || !isAcpFileLink(href)) return false;
@@ -408,6 +419,8 @@ export function AcpSessionBody({
 
   const composer = showComposer ? (
     <AgentComposer
+      hasAssignedContext={Boolean(basket?.resources.length)}
+      onPasteContext={basket?.addMany}
       activeAgent={detail.id}
       searchWorkspaceFiles={workspaceId ? searchWorkspaceFiles : undefined}
       draft={draft}
@@ -471,7 +484,7 @@ export function AcpSessionBody({
       // Pasted images go out as native ACP image blocks (saved to a file and
       // referenced by path when the harness lacks `promptCapabilities.image`).
       contextControl={binding.control}
-      contextAttachments={binding.attachments}
+      contextAttachments={<DraftContextAttachments resources={basket?.resources ?? []} onRemove={item => basket?.remove(item)}>{binding.attachments}</DraftContextAttachments>}
       onDraftChange={setDraft}
       onSend={(textOverride) => void handleSend(textOverride)}
       onCancel={() =>
@@ -496,6 +509,7 @@ export function AcpSessionBody({
           : "flex h-full min-h-0 min-w-0 flex-1 flex-col"
       }
       data-acp-session={detail.id}
+      data-context-drop={basket?.scope ?? undefined}
     >
       {/* Same thin status row as `AgentWorkspace`. */}
       <div className="flex min-h-9 md:h-8 shrink-0 items-center gap-1.5 md:gap-2 overflow-hidden border-b px-2 md:px-1.5 text-xs text-muted-foreground">
@@ -585,7 +599,7 @@ export function AcpSessionBody({
         onFork={handleForkResponse}
         renderHandOff={renderHandOff}
         onOpenForkSource={handleOpenForkSource}
-        onOpenFileLink={openMessageFileLink}
+        resolveFileLink={describeFileLink}
         onFileLinkContextMenu={showFileLinkMenu}
         workingLabel={t("agent:work.waitingFor", { agent: detail.harness_name })}
         display={runtime.display}

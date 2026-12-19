@@ -1,5 +1,5 @@
 /**
- * Bottom panel: global runtime output tabs (Events and Notices).
+ * Bottom panel for runtime events and notices.
  */
 
 import { useTranslation } from "react-i18next";
@@ -60,7 +60,7 @@ const PANEL_TABS: readonly { id: PanelTab; titleKey: "views.events" | "views.not
 export function BottomPanel() {
   const { t } = useTranslation("workbench");
   const state = useWorkbenchState();
-  const activeTab: PanelTab = state.panel.tab === "notices" ? "notices" : "events";
+  const activeTab: PanelTab = state.panel.tab;
 
   return (
     <section

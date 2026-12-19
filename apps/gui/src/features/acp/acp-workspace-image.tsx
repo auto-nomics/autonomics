@@ -1,4 +1,6 @@
-import { useEffect, useLayoutEffect, useReducer, useRef, useState, type PointerEvent } from "react";
+import { acpFileLocation } from "./acp-file-context";
+import { readContextImage, supportsContextImage, useContextBasket } from "@/features/context";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type PointerEvent } from "react";
 import {
   ArrowUpRight, Circle, Eraser, GripVertical, Hand, Highlighter, MessageSquarePlus, Minus, Pencil,
   Plus, Redo2, Square, Trash2, Type, Undo2,
@@ -39,14 +41,17 @@ type Gesture =
   | { pointer: number; mark: Mark };
 
 export function AcpWorkspaceImage({
-  path, bytes, contentType, onCloseStateChange,
+  path, workspaceId, bytes, contentType, onCloseStateChange,
 }: {
   path: string;
+  workspaceId: string;
   bytes: Uint8Array<ArrayBuffer>;
   contentType: string;
   onCloseStateChange: (dirty: boolean, saving: boolean) => void;
 }) {
   const { t } = useTranslation("acp", { keyPrefix: "image" });
+  const basket = useContextBasket();
+  const { t: contextText } = useTranslation("context");
   const [source, setSource] = useState("");
   const [failed, setFailed] = useState(false);
   const [natural, setNatural] = useState<ImageSize>();
@@ -60,6 +65,7 @@ export function AcpWorkspaceImage({
   const [editor, setEditor] = useState<{ mark: Mark; index?: number }>();
   const [toolbarPosition, setToolbarPosition] = useState(DEFAULT_TOOLBAR_POSITION);
   const [feedback, setFeedback] = useState("");
+  const [collecting, setCollecting] = useState(false);
   const [error, setError] = useState("");
   const image = useRef<HTMLImageElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -94,6 +100,26 @@ export function AcpWorkspaceImage({
   const height = natural ? Math.max(1, Math.round(natural.height * ratio)) : 1;
   const fit = natural ? Math.min(1, Math.max(1, viewport.width - 32) / natural.width, Math.max(1, viewport.height - 32) / natural.height) : 1;
   const scale = zoom ?? fit;
+  const changeZoom = useCallback((factor: number) => {
+    setZoom(current => Math.max(Math.min(fit, 0.05), Math.min(8, (current ?? fit) * factor)));
+  }, [fit]);
+
+  useEffect(() => {
+    const element = scroller.current;
+    if (!element) return;
+
+    function onWheel(event: WheelEvent) {
+      if (!event.ctrlKey) return;
+      event.preventDefault();
+      if (natural && event.deltaY !== 0) {
+        changeZoom(event.deltaY < 0 ? 1.25 : 1 / 1.25);
+      }
+    }
+
+    element.addEventListener("wheel", onWheel, { passive: false });
+    return () => element.removeEventListener("wheel", onWheel);
+  }, [changeZoom, natural]);
+
   useLayoutEffect(() => {
     const ctx = overlay.current?.getContext("2d");
     if (!ctx || !natural) return;
@@ -183,6 +209,30 @@ export function AcpWorkspaceImage({
     return canvas;
   }
 
+  async function collect() {
+    setError("");
+    setFeedback("");
+    setCollecting(true);
+    try {
+      const original = !marks.length && supportsContextImage(contentType);
+      const content = original ? await readContextImage(new Blob([bytes], { type: contentType })) : snapshot().toDataURL("image/png");
+      if (content === "data:,") throw new Error(t("exportFailed"));
+      basket?.add({
+        kind: "image", id: crypto.randomUUID(), title: path.split("/").pop() ?? path,
+        scope: original && natural ? `${natural.width} × ${natural.height}` : `${width} × ${height}`, source: `acp:${workspaceId}/${path}`,
+        location: { ...acpFileLocation(workspaceId, path), originalSize: natural, markupCanvas: { width, height }, marks },
+        content,
+        description: marks.filter(mark => mark.text).map(mark =>
+          mark.kind === "note" ? `${mark.number}. ${mark.text}` : mark.text).join("\n"),
+      });
+      setFeedback(contextText("tray.collected"));
+    } catch {
+      setError(t("exportFailed"));
+    } finally {
+      setCollecting(false);
+    }
+  }
+
   async function copy() {
     setError("");
     setFeedback("");
@@ -196,10 +246,6 @@ export function AcpWorkspaceImage({
     } catch {
       setError(t("copyFailed"));
     }
-  }
-
-  function changeZoom(factor: number) {
-    setZoom(Math.max(Math.min(fit, 0.05), Math.min(8, scale * factor)));
   }
 
   function startToolbarDrag(event: PointerEvent<HTMLButtonElement>) {
@@ -311,6 +357,7 @@ export function AcpWorkspaceImage({
             {toolButton(t("redo"), Redo2, () => edit("redo"), { disabled: !after.length || Boolean(editor) })}
             {toolButton(t("clear"), Trash2, () => edit([]), { disabled: !marks.length || Boolean(editor) })}
             <Button size="sm" variant="outline" disabled={!marks.length || Boolean(editor || preview)} onClick={() => void copy()}>{t("copy")}</Button>
+            <Button size="sm" variant="outline" disabled={!basket || !natural || collecting || Boolean(editor || preview)} onClick={() => void collect()}>{contextText("tray.add")}</Button>
           </div>
         </div>
       </div>

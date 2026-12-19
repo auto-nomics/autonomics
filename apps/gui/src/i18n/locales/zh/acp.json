@@ -472,6 +472,7 @@
     "shownInStatusBar": "✓ 状态栏显示中"
   },
   "workspace": {
+    "fileReference": "工作区文件引用",
     "editFile": "编辑文本",
     "saveFile": "保存",
     "fileUnsaved": "有未保存的更改",

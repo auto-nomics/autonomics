@@ -3,6 +3,7 @@ import { Copy, Download, Upload } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { gatewayRequest, saveTextFile } from "@/gateway";
 import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SearchDialog } from "./search-dialog";
 import { renderCitations, type CitationStyle } from "./citation-renderer";
 import type { BibArticle } from "@/types";
@@ -19,6 +20,16 @@ export function LibraryTransferDialog({ mode, articleIds = [], collectionId, onC
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const [output, setOutput] = useState("");
+  const formatItems: Record<string, string> = {
+    ...(mode === "export"
+      ? { apa: t("libraryTransfer.formatApa"), vancouver: t("libraryTransfer.formatVancouver"), gb7714: t("libraryTransfer.formatGb7714") }
+      : {}),
+    bibtex: "BibTeX",
+    ris: "RIS",
+    ...(mode === "import"
+      ? { zotero_json: t("libraryTransfer.formatZoteroJson") }
+      : { csl_json: "CSL-JSON", markdown: "Markdown" }),
+  };
   const [citation, setCitation] = useState("");
   const invalidate = () => { setRows([]); setSelected([]); setStatus(""); setError(""); };
   useEffect(() => {
@@ -68,11 +79,14 @@ export function LibraryTransferDialog({ mode, articleIds = [], collectionId, onC
   }>
     <div className="space-y-3">
       <label className="flex items-center gap-2">{t("libraryTransfer.format")}
-        <select aria-label={t("libraryTransfer.formatAria")} disabled={busy} className="rounded border bg-background p-2" value={format} onChange={event => { setFormat(event.target.value); invalidate(); }}>
-          {mode === "export" && <><option value="apa">{t("libraryTransfer.formatApa")}</option><option value="vancouver">{t("libraryTransfer.formatVancouver")}</option><option value="gb7714">{t("libraryTransfer.formatGb7714")}</option></>}
-          <option value="bibtex">BibTeX</option><option value="ris">RIS</option>
-          {mode === "import" ? <option value="zotero_json">{t("libraryTransfer.formatZoteroJson")}</option> : <><option value="csl_json">CSL-JSON</option><option value="markdown">Markdown</option></>}
-        </select>
+        <Select items={formatItems} value={format} onValueChange={next => { setFormat(next as typeof format); invalidate(); }}>
+          <SelectTrigger aria-label={t("libraryTransfer.formatAria")} disabled={busy}><SelectValue /></SelectTrigger>
+          <SelectContent>
+            {mode === "export" && <><SelectItem value="apa">{t("libraryTransfer.formatApa")}</SelectItem><SelectItem value="vancouver">{t("libraryTransfer.formatVancouver")}</SelectItem><SelectItem value="gb7714">{t("libraryTransfer.formatGb7714")}</SelectItem></>}
+            <SelectItem value="bibtex">BibTeX</SelectItem><SelectItem value="ris">RIS</SelectItem>
+            {mode === "import" ? <SelectItem value="zotero_json">{t("libraryTransfer.formatZoteroJson")}</SelectItem> : <><SelectItem value="csl_json">CSL-JSON</SelectItem><SelectItem value="markdown">Markdown</SelectItem></>}
+          </SelectContent>
+        </Select>
       </label>
       {error && <p role="alert" className="text-destructive">{error}</p>}
       {status && <p role="status">{status}</p>}

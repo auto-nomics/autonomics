@@ -472,6 +472,7 @@
     "shownInStatusBar": "✓ shown in status bar"
   },
   "workspace": {
+    "fileReference": "Workspace file reference",
     "editFile": "Edit text",
     "saveFile": "Save",
     "fileUnsaved": "Unsaved changes",

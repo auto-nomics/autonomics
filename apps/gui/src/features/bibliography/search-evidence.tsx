@@ -1,4 +1,4 @@
-import { AddToContext } from "@/features/context/context-basket";
+import { AddToContext } from "@/features/context";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { gatewayRequest } from "@/gateway";
@@ -38,7 +38,7 @@ export function SearchEvidencePanel({ articleId, request, generation, onOpen }: 
       {evidence.semantic_evidence && evidence.semantic_evidence.snippet !== evidence.snippet && <p className="break-words text-muted-foreground">{t("searchEvidence.relatedPassage")}{evidence.semantic_evidence.snippet}</p>}
       {evidence.semantic_evidence && !evidence.highlight_ranges.length && <p className="text-muted-foreground">{t("searchEvidence.semanticNote")}</p>}
       {evidence.attachment_key || evidence.annotation_id ? <Button size="xs" variant="secondary" onClick={() => onOpen(evidence)}>{evidence.attachment_key ? t("searchEvidence.openEvidence") : t("searchEvidence.showNote")}</Button> : <p className="text-muted-foreground">{t("searchEvidence.shownInDetails")}</p>}
-      <AddToContext resource={{ kind: "evidence", id: JSON.stringify([articleId, evidence.item_key, evidence.attachment_key, evidence.annotation_key, evidence.matched_field, evidence.page, evidence.snippet]), title: `${evidence.matched_field in fieldLabel ? field(evidence.matched_field) : t("searchEvidence.match")}${evidence.page ? t("searchEvidence.pageSuffix", { page: evidence.page }) : ""}`, scope: "检索命中片段（非全文）", source: `bib:${articleId} · ${evidence.attachment_key ?? evidence.annotation_key ?? evidence.item_key}${evidence.page ? ` · 第 ${evidence.page} 页` : ""}`, revision: evidence.content_revision, content: JSON.stringify(evidence, null, 2) }} />
+      <AddToContext resource={{ kind: "evidence", id: JSON.stringify([articleId, evidence.item_key, evidence.attachment_key, evidence.annotation_key, evidence.matched_field, evidence.page, evidence.snippet]), title: `${evidence.matched_field in fieldLabel ? field(evidence.matched_field) : t("searchEvidence.match")}${evidence.page ? t("searchEvidence.pageSuffix", { page: evidence.page }) : ""}`, scope: "检索命中片段（非全文）", source: `bib:${articleId} · ${evidence.attachment_key ?? evidence.annotation_key ?? evidence.item_key}${evidence.page ? ` · 第 ${evidence.page} 页` : ""}`, location: { uri: `bib:${articleId}`, articleId, itemKey: evidence.item_key, attachmentKey: evidence.attachment_key, annotationKey: evidence.annotation_key, field: evidence.matched_field, page: evidence.page }, revision: evidence.content_revision, content: JSON.stringify(evidence, null, 2) }} />
       {evidence.location_status === "text_search" && <p className="text-muted-foreground">{t("searchEvidence.opensAttachment")}</p>}
     </div>)}
     {current && state.page.next_cursor && <Button size="xs" variant="ghost" disabled={state.loading} onClick={() => void load(state.page.next_cursor)}>{t("searchEvidence.more")}</Button>}

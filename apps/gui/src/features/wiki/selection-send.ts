@@ -1,17 +1,18 @@
 /**
- * "Send selection to agent" for a rendered wiki entry.
+ * Collect a selection from a rendered wiki entry.
  *
  * When the reader selects text inside the entry body, a small floating
  * action appears under the selection. Activating it adds the passage to
- * the context basket, which attaches it to the agent's next message.
+ * the workbench context tray.
  *
  * The passage keeps the entry's references: citation marks and wikilink
  * chips are rendered as their source syntax (`[@citekey]`, `[[target]]`)
  * so the agent receives keys it can resolve, not superscript numbers.
  */
+import i18n from "@/i18n";
 import { wikiTitleHref } from "@/lib/wiki-reference";
 import { toast } from "sonner";
-import { useContextBasket } from "@/features/context/context-basket";
+import { renderedTextOffset, useContextBasket } from "@/features/context";
 import type { WikiEntry } from "./wiki-types";
 
 /** Longer passages are cut; the source pointer lets the agent read the rest. */
@@ -60,7 +61,7 @@ export function selectionText(fragment: Node): string {
   return out.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
-type Passage = { text: string; rect: DOMRect };
+type Passage = { text: string; rect: DOMRect; renderedStart: number; renderedEnd: number; cellId?: string };
 
 function readSelection(container: HTMLElement): Passage | null {
   const selection = window.getSelection();
@@ -75,7 +76,12 @@ function readSelection(container: HTMLElement): Passage | null {
   if (!text) return null;
   const rect = range.getBoundingClientRect();
   if (!rect.width && !rect.height) return null;
-  return { text, rect };
+  return {
+    text, rect,
+    renderedStart: renderedTextOffset(container, range.startContainer, range.startOffset),
+    renderedEnd: renderedTextOffset(container, range.endContainer, range.endOffset),
+    cellId: container.closest<HTMLElement>("[data-cell-id]")?.dataset.cellId,
+  };
 }
 
 export function attachSelectionSend(
@@ -93,8 +99,8 @@ export function attachSelectionSend(
   const button = document.createElement("button");
   button.type = "button";
   button.className = "wiki-selection-send-action";
-  button.textContent = "发送到 Agent";
-  button.title = "把选中内容作为参考资料发给当前 Agent 会话";
+  button.textContent = i18n.t("context:tray.add");
+  button.title = button.textContent;
   popup.append(button);
   document.body.append(popup);
 
@@ -143,16 +149,17 @@ export function attachSelectionSend(
       kind: "knowledge",
       // Same entry + same passage = same resource: re-adding refreshes it
       // instead of stacking a duplicate in the basket.
-      id: JSON.stringify([entry.id, text]),
+      id: JSON.stringify([entry.id, passage.cellId, passage.renderedStart, passage.renderedEnd, text]),
       // The chip shows the opening words, so two passages of one entry
       // stay distinguishable in the basket strip.
       title: `${entry.title} · ${text.replace(/\s+/g, " ").slice(0, 14)}${text.length > 14 ? "…" : ""}`,
       scope: "知识词条中被选中的片段（非全文）",
       source: wikiTitleHref(entry.title),
+      location: { uri: `wiki:${entry.id}`, entryId: entry.id, cellId: passage.cellId, renderedStart: passage.renderedStart, renderedEnd: passage.renderedEnd },
       revision: entry.mtime ? String(entry.mtime) : undefined,
       content: text,
     });
-    toast.success(`已加入当前会话引用 · ${basket.contextLabel}`);
+    toast.success(i18n.t("context:tray.collected"));
     window.getSelection()?.removeAllRanges();
     hide();
   };

@@ -6,13 +6,15 @@
  * base lives in `lib/comark-markdown`. Output is sanitized through the
  * same DOMPurify profile as `lib/markdown`.
  */
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState, type MouseEvent } from "react";
 import type { ComarkPlugin } from "comark";
 import { renderHtml } from "@comark/html";
 import DOMPurify from "dompurify";
 import { comarkBasePlugins, comarkBaseComponents } from "@/lib/comark-markdown";
 import { RESOURCE_LINK_URI_REGEXP, SANITIZE } from "@/lib/markdown";
 import { createCitationPlugin, wikilinkPlugin } from "@/features/wiki/markdown";
+
+import { AgentFileLinks, AgentLinkCard } from "./agent-link-card";
 
 export const fileLinkPlugin: ComarkPlugin = {
   name: "agent-file-links",
@@ -87,4 +89,33 @@ export function useAgentMarkdown(text: string, streaming = false): string {
     };
   }, [text, streaming]);
   return html;
+}
+
+export function AgentMarkdownBody({ html, className }: { html: string; className: string }) {
+  const resolveFileLink = useContext(AgentFileLinks);
+  const [selected, setSelected] = useState<{ anchor: HTMLAnchorElement; html: string }>();
+  if (selected && selected.html !== html) setSelected(undefined);
+  const anchor = selected?.anchor;
+  const href = anchor?.dataset.agentFileLink ?? anchor?.getAttribute("href");
+  const file = href ? resolveFileLink?.(href) ?? (
+    anchor?.dataset.agentFileLink !== undefined ? { address: href } : undefined
+  ) : undefined;
+
+  function activateLink(event: MouseEvent<HTMLDivElement>) {
+    if (event.defaultPrevented) return;
+    const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
+    if (!(link instanceof HTMLAnchorElement) || !event.currentTarget.contains(link)) return;
+    event.preventDefault();
+    setSelected({ anchor: link, html });
+  }
+
+  return (<>
+    <div
+      className={className}
+      onClick={activateLink}
+      onAuxClick={(event) => { if (event.button === 1) activateLink(event); }}
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+    {anchor && <AgentLinkCard anchor={anchor} file={file} onClose={() => setSelected(undefined)} />}
+  </>);
 }

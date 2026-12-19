@@ -7,9 +7,11 @@ import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { AgentStatusIcon, leafName, statusLabel } from "@/features/agent";
 import { AcpUsageStatusSegment } from "@/features/acp";
+import { RssSyncStatus } from "@/features/discovery";
 import { TokenUsageBadge } from "@/features/agent/token-usage";
 import { LanguageSwitcher } from "@/i18n/language-switcher";
 import type { AgentRuntime } from "../runtime-context";
+import { ContextTrayPopover } from "./context-tray-popover";
 import { useActiveEditorContext } from "../active-editor-context";
 
 export function StatusBar({ runtime }: { runtime: AgentRuntime }) {
@@ -39,8 +41,10 @@ export function StatusBar({ runtime }: { runtime: AgentRuntime }) {
         {activeInfo?.model ?? t("workbench.statusbar.noModel")}
       </span>
       {editor && <span aria-label={t("workbench.statusbar.editor")} title={kind?.name?.(editor) ?? editor.id} className="min-w-0 truncate text-muted-foreground">{kind?.title(editor) ?? editor.kind}</span>}
-      <span className="ml-auto flex shrink-0 items-center gap-3">
+      <span className="ml-auto flex min-w-0 items-center gap-3">
         {usage ? <TokenUsageBadge usage={usage} className="text-[10px]" /> : null}
+        <RssSyncStatus />
+        <ContextTrayPopover />
         <AcpUsageStatusSegment />
         <LanguageSwitcher className="size-4 shrink-0 [&_svg]:size-3" />
       </span>

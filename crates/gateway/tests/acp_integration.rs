@@ -198,7 +198,9 @@ async fn acp_independent_rest_and_sse_lifecycle() {
     let accepted = http
         .post(format!("{base}/acp/sessions/{session_id}/prompt"))
         .header("Authorization", &auth)
-        .json(&json!({ "text": "update readme" }))
+        .json(&json!({ "text": "update readme", "attachments": [{
+            "name": "capture.png", "mime_type": "image/png", "data": "aGVsbG8="
+        }] }))
         .send()
         .await
         .unwrap();
@@ -284,6 +286,27 @@ async fn acp_independent_rest_and_sse_lifecycle() {
             .iter()
             .any(|e| e["kind"] == "assistant_message" && e["payload"]["text"] == "Done via ACP.")
     );
+
+    let event = detail["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|event| event["kind"] == "user_prompt")
+        .unwrap();
+    assert_eq!(event["payload"]["attachments"][0], "capture.png");
+    let seq = event["seq"].as_i64().unwrap();
+    let image = http
+        .get(format!(
+            "{base}/acp/sessions/{session_id}/events/{seq}/images/0"
+        ))
+        .header("Authorization", &auth)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_eq!(image.headers()[reqwest::header::CONTENT_TYPE], "image/png");
+    assert_eq!(&image.bytes().await.unwrap()[..], b"hello");
 
     // 8b. Wiki `acp` cell referencing this session hydrates immediately on save,
     // is searchable via BM25, and syncs live when the ACP session title changes.

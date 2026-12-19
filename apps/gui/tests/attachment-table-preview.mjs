@@ -105,8 +105,10 @@ try {
   assert.equal(await page.getByRole("cell").first().textContent(), "alpha");
   await page.getByRole("searchbox", { name: "Filter rows" }).fill("beta");
   assert.equal(await page.getByRole("cell").first().textContent(), "beta; one");
-  await page.getByLabel("Delimiter").selectOption(",");
-  await page.getByLabel("Delimiter").selectOption("auto");
+  await page.getByRole("combobox", { name: "Delimiter" }).click();
+  await page.getByRole("option", { name: "Comma", exact: true }).click();
+  await page.getByRole("combobox", { name: "Delimiter" }).click();
+  await page.getByRole("option", { name: "Auto detect", exact: true }).click();
   await page.getByRole("cell", { name: "alpha" }).waitFor();
   assert.equal(requests.length, 2);
 

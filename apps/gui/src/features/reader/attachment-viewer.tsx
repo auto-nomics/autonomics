@@ -6,7 +6,8 @@
  * real opener (one editor tab per attachment); without one (feature mount
  * harnesses) the component is hosted directly by the caller.
  */
-
+import { readContextImage, supportsContextImage, useContextBasket, type ContextLocation } from "@/features/context";
+import { toast } from "sonner";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Download, File as FileIcon, Loader2, Minus, Plus, RotateCw, Table2 } from "lucide-react";
 import { i18next } from "./i18n";
@@ -103,7 +104,9 @@ function ViewerError({ message, onRetry }: { message: string; onRetry: () => voi
 // Image
 // ---------------------------------------------------------------------------
 
-function ImageViewer({ bytes, contentType, name }: { bytes: Uint8Array; contentType: string; name: string }) {
+function ImageViewer({ bytes, contentType, name, location }: { bytes: Uint8Array; contentType: string; name: string; location?: ContextLocation }) {
+  const basket = useContextBasket();
+  const [collecting, setCollecting] = useState(false);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const [natural, setNatural] = useState<{ width: number; height: number } | null>(null);
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
@@ -152,6 +155,15 @@ function ImageViewer({ bytes, contentType, name }: { bytes: Uint8Array; contentT
         <strong>{name}</strong>
         {natural && <span className="attachment-viewer-meta">{natural.width} × {natural.height}</span>}
         <span className="ml-auto flex items-center gap-1">
+          {basket && supportsContextImage(contentType) && <button type="button" disabled={collecting}
+            onClick={() => {
+              setCollecting(true);
+              void readContextImage(new Blob([bytes as BlobPart], { type: contentType })).then(content => {
+                basket.add({ kind: "image", id: crypto.randomUUID(), title: name, source: location?.uri ?? name, location,
+                  scope: natural ? `${natural.width} × ${natural.height}` : "", content });
+                toast.success(t("context:tray.collected"));
+              }).catch(() => toast.error(t("agent:image.readFailed"))).finally(() => setCollecting(false));
+            }}>{t("context:tray.add")}</button>}
           <button type="button" aria-label={t("reader:image.zoomOutAria")} onClick={() => setZoomAt(scale / 1.25)}><Minus /></button>
           <output aria-live="polite">{Math.round(scale * 100)}%</output>
           <button type="button" aria-label={t("reader:image.zoomInAria")} onClick={() => setZoomAt(scale * 1.25)}><Plus /></button>
@@ -356,7 +368,11 @@ export function AttachmentViewer({ spec }: { spec: AttachmentViewerSpec }) {
   const openSource = useCallback((signal: AbortSignal) =>
     openBibAttachmentPreview(spec.articleId, spec.attachmentKey, spec.expectedHash ?? null, signal),
   [spec.articleId, spec.attachmentKey, spec.expectedHash]);
-  if (delimited) return <DelimitedFileViewer filename={spec.filename} contentType={spec.contentType} openSource={openSource} />;
+  const location = { uri: `bib:${spec.articleId}/${spec.attachmentKey}`, articleId: spec.articleId,
+    attachmentKey: spec.attachmentKey, contentHash: spec.expectedHash, filename: spec.filename };
+  if (delimited) return <div className="flex min-h-0 flex-1 flex-col" data-context-location={JSON.stringify(location)}>
+    <DelimitedFileViewer filename={spec.filename} contentType={spec.contentType} openSource={openSource} />
+  </div>;
   if (classified.kind === "pdf") {
     // Should not reach here (the bibliography list routes PDFs to the reader); keep a graceful exit.
     return <Centered><FileIcon className="size-8 opacity-40" />{t("reader:attachmentViewer.pdfInReader")}</Centered>;
@@ -365,9 +381,9 @@ export function AttachmentViewer({ spec }: { spec: AttachmentViewerSpec }) {
   if (error) return <ViewerError message={error} onRetry={retry} />;
   if (!bytes) return <Centered><Loader2 className="size-8 animate-spin" /></Centered>;
 
-  return <LoadedFileViewer key={JSON.stringify([spec.articleId, spec.attachmentKey])}
+  return <div className="flex min-h-0 flex-1 flex-col" data-context-location={JSON.stringify(location)}><LoadedFileViewer key={JSON.stringify([spec.articleId, spec.attachmentKey])}
     classified={classified} filename={spec.filename} bytes={bytes} contentType={contentType}
-    fallback={<FileViewer spec={spec} />} />;
+    location={location} fallback={<FileViewer spec={spec} />} /></div>;
 }
 
 export function DelimitedFileViewer(props: Pick<Parameters<typeof DelimitedFilePreview>[0],
@@ -378,7 +394,8 @@ export function DelimitedFileViewer(props: Pick<Parameters<typeof DelimitedFileP
   />;
 }
 
-export function LoadedFileViewer({ classified, filename, bytes, contentType, fallback }: {
+export function LoadedFileViewer({ classified, filename, bytes, contentType, fallback, location }: {
+  location?: ContextLocation;
   classified: ClassifiedAttachment;
   filename: string;
   bytes: Uint8Array;
@@ -387,7 +404,7 @@ export function LoadedFileViewer({ classified, filename, bytes, contentType, fal
 }) {
   switch (classified.kind) {
     case "image":
-      return <ImageViewer bytes={bytes} contentType={contentType} name={filename} />;
+      return <ImageViewer bytes={bytes} contentType={contentType} name={filename} location={location} />;
     case "table":
       return <SheetLoader bytes={bytes} extension={classified.extension} />;
     case "media": {

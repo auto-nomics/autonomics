@@ -44,6 +44,7 @@ agentik-proc = { path = "../agentik-proc" }
 agentik-sdk = { path = "../agentik-sdk" }
 schemars.workspace = true
 sha2 = "0.10"
+html-escape = "0.2"
 quick-xml = { version = "0.38", features = ["serialize"] }
 regex = "1"
 base64 = "0.22"

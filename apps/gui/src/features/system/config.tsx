@@ -566,7 +566,7 @@ export function ConfigView({
         sectionLabel: t("monaco.tab"),
         title: t("monaco.settings"),
         description: t("monaco.description"),
-        keywords: "monaco editor font size tab width indentation word wrap line numbers minimap theme language json 编辑器 字号 缩进 换行 行号 缩略图 主题",
+        keywords: "monaco editor font size tab width indentation word wrap line numbers minimap theme font family wrap column detect indentation spaces 编辑器 字体 字号 缩进 换行 换行列 行号 缩略图 主题 空格",
         targetId: "monaco-editor",
       },
       {
@@ -846,7 +846,7 @@ export function ConfigView({
             id: "monaco",
             label: t("monaco.tab"),
             icon: <Code2 />,
-            keywords: tabKeywords("monaco", "monaco editor json options 编辑器 配置"),
+            keywords: tabKeywords("monaco", "monaco editor options 编辑器 配置"),
           },
           {
             id: "wiki",

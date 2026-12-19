@@ -1,5 +1,6 @@
 {
   "kind": {
+    "file": "文件",
     "article": "文献",
     "evidence": "证据",
     "knowledge": "知识",
@@ -29,5 +30,28 @@
     "needContext": "请先选择 Agent 上下文",
     "addToSession": "加入当前会话",
     "updateReference": "更新会话引用"
+  },
+  "tray": {
+    "close": "关闭",
+    "zoomImage": "放大图片",
+    "fitImage": "适应窗口",
+    "update": "更新托盘资料",
+    "drag": "拖到 Agent 聊天区或会话标签",
+    "release": "松开加入草稿",
+    "preview": "预览",
+    "saveImage": "保存图片",
+    "loadingImage": "正在加载图片…",
+    "imageUnavailable": "图片不可用",
+    "collected": "已加入中转站",
+    "title": "上下文",
+    "add": "加入中转站",
+    "hint": "在编辑器中选取文字，或将资料加入中转站。",
+    "deselect": "取消全选",
+    "selectAll": "全选",
+    "clear": "清空托盘",
+    "empty": "暂无收集的资料",
+    "keep": "保留选段",
+    "remove": "移除",
+    "selection": "选中文本"
   }
 }
