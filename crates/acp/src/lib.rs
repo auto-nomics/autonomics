@@ -8,6 +8,7 @@
 
 pub mod adapter_version;
 pub mod client;
+mod deployment;
 pub mod dialect;
 pub mod error;
 pub mod freehand;

@@ -23,6 +23,7 @@ pub struct GatewayState {
     pub infra: SharedInfra,
     /// Independent external ACP harness & session manager.
     pub acp: Arc<acp::AcpManager>,
+    pub(crate) acp_adapter_releases: Arc<super::acp_versions::AdapterReleases>,
     /// Shared Research Information Layer MCP server (serves `/mcp` and the
     /// loopback ACP relay `/mcp-relay/builtin/autonomics-research/mcp`).
     pub mcp: McpServer,

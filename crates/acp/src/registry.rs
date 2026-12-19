@@ -137,6 +137,25 @@ pub fn parse_registry_json(doc: &Value) -> Vec<RegistryAgentEntry> {
     out
 }
 
+fn registry_preset(id: &str) -> &str {
+    match id {
+        "amp-acp" => "amp",
+        "antigravity-acp" => "antigravity",
+        "auggie" => "aug",
+        "claude-acp" => "claude-code",
+        "codex-acp" => "codex",
+        "codebuddy-code" => "codebuddy",
+        "factory-droid" => "droid",
+        "github-copilot-cli" => "copilot",
+        "grok-build" => "grok",
+        "kimi-code" => "kimi",
+        "muse-code" => "muse",
+        "opencode-v2" => "opencode2",
+        "pi-acp" => "pi",
+        _ => id,
+    }
+}
+
 fn parse_single_agent(
     item: &Value,
     target: &str,
@@ -147,6 +166,7 @@ fn parse_single_agent(
     if id.is_empty() {
         return None;
     }
+    let preset = registry_preset(&id).to_owned();
     let name = item
         .get("name")
         .and_then(Value::as_str)
@@ -171,12 +191,16 @@ fn parse_single_agent(
     // Prefer npx / uvx for zero-install direct invocation when available, or
     // fall back to binary metadata for the host platform.
     if let Some(npx) = dist.get("npx")
+        && (has_npx || dist.get("binary").is_none())
         && let Some(pkg) = npx.get("package").and_then(Value::as_str)
     {
         let mut args = vec!["-y".to_string(), pkg.to_string()];
         args.extend(string_array(npx.get("args")));
+        let installable =
+            crate::adapter_version::managed_adapter(None, "npx", &args).is_some() && has_npx;
         return Some(RegistryAgentEntry {
             id,
+            preset,
             name,
             version,
             description,
@@ -187,16 +211,30 @@ fn parse_single_agent(
             env: string_map(npx.get("env")),
             runnable: has_npx,
             archive_url: None,
+            installable,
+            binary_artifact: None,
         });
     }
 
     if let Some(uvx) = dist.get("uvx")
+        && (has_uvx || dist.get("binary").is_none())
         && let Some(pkg) = uvx.get("package").and_then(Value::as_str)
     {
-        let mut args = vec![pkg.to_string()];
+        // Registry uvx entries can spell an exact distribution using @.
+        let spec = pkg
+            .split_once('@')
+            .filter(|(_, version)| crate::adapter_version::stable_version(version).is_some())
+            .map_or_else(
+                || pkg.to_owned(),
+                |(name, version)| format!("{name}=={version}"),
+            );
+        let mut args = vec![spec];
         args.extend(string_array(uvx.get("args")));
+        let installable =
+            crate::adapter_version::managed_adapter(None, "uvx", &args).is_some() && has_uvx;
         return Some(RegistryAgentEntry {
             id,
+            preset,
             name,
             version,
             description,
@@ -207,14 +245,17 @@ fn parse_single_agent(
             env: string_map(uvx.get("env")),
             runnable: has_uvx,
             archive_url: None,
+            installable,
+            binary_artifact: None,
         });
     }
 
     if let Some(binaries) = dist.get("binary").and_then(Value::as_object) {
-        let bin = binaries
-            .get(target)
-            .or_else(|| binaries.get(&format!("{target}-musl")))
-            .or_else(|| binaries.values().next());
+        let bin = binaries.get(target).or_else(|| {
+            (cfg!(target_env = "musl"))
+                .then(|| binaries.get(&format!("{target}-musl")))
+                .flatten()
+        });
         if let Some(bin) = bin {
             let raw_cmd = bin.get("cmd").and_then(Value::as_str).unwrap_or_default();
             let base_cmd = raw_cmd
@@ -224,8 +265,11 @@ fn parse_single_agent(
                 .trim_start_matches("./")
                 .to_string();
             let runnable = !base_cmd.is_empty() && resolve_executable(&base_cmd).is_some();
+            let artifact = crate::deployment::BinaryArtifact::from_registry(bin, raw_cmd);
+
             return Some(RegistryAgentEntry {
                 id,
+                preset,
                 name,
                 version,
                 description,
@@ -239,8 +283,26 @@ fn parse_single_agent(
                     .get("archive")
                     .and_then(Value::as_str)
                     .map(ToOwned::to_owned),
+                installable: artifact.is_some(),
+                binary_artifact: artifact,
             });
         }
+        return Some(RegistryAgentEntry {
+            id,
+            preset,
+            name,
+            version,
+            description,
+            repository,
+            distribution: "binary".to_owned(),
+            command: None,
+            args: Vec::new(),
+            env: Default::default(),
+            runnable: false,
+            archive_url: None,
+            installable: false,
+            binary_artifact: None,
+        });
     }
 
     None

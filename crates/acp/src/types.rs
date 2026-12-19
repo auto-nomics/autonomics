@@ -185,8 +185,11 @@ pub struct HarnessConfig {
     pub enabled: bool,
     pub created_at: i64,
     pub updated_at: i64,
-    #[serde(skip)]
+    /// Optimistic concurrency token for the saved launch configuration.
+    #[serde(default)]
     pub(crate) launch_revision: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) previous_deployed_command: Option<String>,
     #[serde(skip)]
     pub(crate) previous_adapter_version: Option<String>,
     #[serde(skip)]
@@ -265,6 +268,9 @@ pub struct HarnessPreset {
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct RegistryAgentEntry {
     pub id: String,
+    /// Preset identity used to preserve built-in behavior for this catalog entry.
+    #[serde(default)]
+    pub preset: String,
     pub name: String,
     pub version: String,
     pub description: String,
@@ -282,6 +288,10 @@ pub struct RegistryAgentEntry {
     pub runnable: bool,
     #[serde(default)]
     pub archive_url: Option<String>,
+    #[serde(default)]
+    pub installable: bool,
+    #[serde(skip)]
+    pub(crate) binary_artifact: Option<crate::deployment::BinaryArtifact>,
 }
 
 /// Result of scanning the local machine and importing newly detected harnesses.

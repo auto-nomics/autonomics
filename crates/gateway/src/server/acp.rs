@@ -14,6 +14,7 @@ pub(super) fn routes() -> Router<GatewayState> {
     Router::new()
         .route("/acp/presets", get(list_presets))
         .route("/acp/registry", get(list_registry))
+        .route("/acp/registry/{id}/deploy", post(deploy_registry_harness))
         .route("/acp/probe", post(probe_draft))
         .route("/acp/harnesses", get(list_harnesses).post(create_harness))
         .route("/acp/harnesses/discover", post(discover_harnesses))
@@ -48,6 +49,7 @@ pub(super) fn routes() -> Router<GatewayState> {
         .route("/acp/sessions/{id}/model", put(set_model))
         .merge(super::acp_mcp_skills::routes())
         .merge(super::acp_usage::routes())
+        .merge(super::acp_versions::routes())
         .merge(super::acp_workspaces::routes())
         .merge(super::acp_git::routes())
 }
@@ -56,6 +58,11 @@ pub(super) fn routes() -> Router<GatewayState> {
 pub(crate) struct RegistryQuery {
     #[serde(default)]
     pub refresh: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct HarnessUpdateQuery {
+    revision: Option<i64>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -123,6 +130,50 @@ pub(crate) async fn list_registry(
     Ok(Json(entries))
 }
 
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DeployRegistryHarness {
+    version: String,
+    harness_id: Option<String>,
+    revision: Option<i64>,
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/registry/{id}/deploy",
+    tag = "acp",
+    params(("id" = String, Path, description = "ACP Registry entry ID")),
+    request_body = DeployRegistryHarness,
+    responses(
+        (status = 200, body = acp::HarnessConfig),
+        (status = 400, description = "Unsupported release or invalid request"),
+        (status = 404, description = "Registry entry or harness not found"),
+        (status = 409, description = "Configuration or selected release changed"),
+        (status = 502, description = "Deployment or ACP handshake failed")
+    )
+)]
+pub(crate) async fn deploy_registry_harness(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+    Json(input): Json<DeployRegistryHarness>,
+) -> GatewayResult<Json<acp::HarnessConfig>> {
+    let existing = match (input.harness_id.as_deref(), input.revision) {
+        (Some(id), Some(revision)) => Some((id, revision)),
+        (None, None) => None,
+        _ => {
+            return Err(GatewayError::Message(
+                "harness_id and revision must be supplied together".into(),
+            ));
+        }
+    };
+    let config = state
+        .acp
+        .deploy_registry_harness(&id, &input.version, existing)
+        .await
+        .map_err(map_err)?;
+    Ok(Json(config))
+}
+
 #[utoipa::path(
     post,
     path = "/api/v1/acp/harnesses/discover",
@@ -172,20 +223,29 @@ pub(crate) async fn create_harness(
     put,
     path = "/api/v1/acp/harnesses/{id}",
     tag = "acp",
-    params(("id" = String, Path, description = "Harness ID")),
+    params(
+        ("id" = String, Path, description = "Harness ID"),
+        ("revision" = Option<i64>, Query, description = "Expected managed adapter launch revision")
+    ),
     request_body = acp::HarnessInput,
-    responses((status = 200, body = acp::HarnessConfig))
+    responses((status = 200, body = acp::HarnessConfig), (status = 409, description = "Launch configuration changed"))
 )]
 pub(crate) async fn update_harness(
     State(state): State<GatewayState>,
     Path(id): Path<String>,
+    Query(query): Query<HarnessUpdateQuery>,
     Json(input): Json<acp::HarnessInput>,
 ) -> GatewayResult<Json<acp::HarnessConfig>> {
-    let updated = state
-        .acp
-        .update_harness(&id, &input)
-        .await
-        .map_err(map_err)?;
+    let updated = match query.revision {
+        Some(revision) => {
+            state
+                .acp
+                .update_harness_at_revision(&id, &input, revision)
+                .await
+        }
+        None => state.acp.update_harness(&id, &input).await,
+    }
+    .map_err(map_err)?;
     Ok(Json(updated))
 }
 

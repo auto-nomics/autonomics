@@ -562,6 +562,263 @@ impl AcpManager {
         self.registry.list(force_refresh).await
     }
 
+    /// Stage the selected catalog release, verify ACP, then publish its launch configuration.
+    pub async fn deploy_registry_harness(
+        &self,
+        registry_id: &str,
+        expected_version: &str,
+        existing: Option<(&str, i64)>,
+    ) -> Result<HarnessConfig> {
+        use crate::adapter_version::{managed_adapter, stable_version};
+
+        let entry = self
+            .registry
+            .list(false)
+            .await?
+            .into_iter()
+            .find(|entry| entry.id == registry_id)
+            .ok_or_else(|| {
+                AcpError::NotFound(format!("ACP Registry entry `{registry_id}` not found"))
+            })?;
+        if entry.version != expected_version {
+            return Err(AcpError::Conflict(
+                "catalog release changed; refresh and select it again".into(),
+            ));
+        }
+        if !entry.installable {
+            return Err(AcpError::InvalidConfig(
+                "this release cannot be deployed on the gateway host".into(),
+            ));
+        }
+        let target = existing.map(|(id, _)| id);
+        let installed = if let Some((id, revision)) = existing {
+            let config = self.get_harness(id).await?;
+            let preset = config.preset.as_deref();
+            if config.launch_revision != revision
+                || (preset != Some(registry_id) && preset != Some(entry.preset.as_str()))
+            {
+                return Err(AcpError::Conflict(
+                    "harness launch configuration changed".into(),
+                ));
+            }
+            Some(config)
+        } else {
+            None
+        };
+
+        let command = entry
+            .command
+            .as_deref()
+            .ok_or_else(|| AcpError::InvalidConfig("catalog release has no command".into()))?;
+        let mut input = installed
+            .as_ref()
+            .map(harness_to_input)
+            .unwrap_or_else(|| HarnessInput {
+                name: entry.name.clone(),
+                preset: Some(entry.preset.clone()),
+                command: command.to_owned(),
+                args: entry.args.clone(),
+                env: entry.env.clone(),
+                env_remove: Vec::new(),
+                default_cwd: None,
+                auth_method: None,
+                permission_mode: PermissionMode::Ask,
+                description: Some(entry.description.clone()),
+                tags: Vec::new(),
+                attach_mcp: true,
+                mcp_access: McpAccessMode::ReadOnly,
+                enabled: true,
+            });
+        let native_preset_command = builtin_presets()
+            .into_iter()
+            .find(|preset| preset.id == entry.preset)
+            .map(|preset| preset.command);
+        let replacing_native = installed
+            .as_ref()
+            .is_some_and(|old| native_preset_command.as_deref() == Some(old.command.as_str()));
+        let mut package_version = None;
+        let mut previous_binary = None;
+        if let Some(artifact) = &entry.binary_artifact {
+            let base = self
+                .state_dir
+                .join(crate::deployment::DIRECTORY)
+                .join(registry_id);
+            if let Some(old) = &installed {
+                if let Ok(relative) = Path::new(&old.command).strip_prefix(&base) {
+                    previous_binary = Some(old.command.as_str());
+                    let installed_version = relative
+                        .iter()
+                        .next()
+                        .and_then(|value| value.to_str())
+                        .and_then(|release| release.rsplit_once('-'))
+                        .map(|(version, _)| version);
+                    if installed_version
+                        .and_then(stable_version)
+                        .zip(stable_version(&entry.version))
+                        .is_some_and(|(current, candidate)| candidate < current)
+                    {
+                        return Err(AcpError::Conflict(
+                            "catalog release is older than the configured binary".into(),
+                        ));
+                    }
+                } else if replacing_native || old.command == command {
+                    // The registry button explicitly selects a private copy of the same named harness.
+                    input.args = entry.args.clone();
+                    input.env.extend(entry.env.clone());
+                } else {
+                    return Err(AcpError::Conflict(
+                        "existing harness uses a different launch command".into(),
+                    ));
+                }
+            }
+            let program = artifact
+                .install(&self.state_dir, registry_id, &entry.version)
+                .await?;
+            input.command = program
+                .into_os_string()
+                .into_string()
+                .map_err(|_| AcpError::InvalidConfig("deployment path is not UTF-8".into()))?;
+        } else {
+            let published = managed_adapter(None, command, &entry.args).ok_or_else(|| {
+                AcpError::InvalidConfig("catalog package is not a supported named package".into())
+            })?;
+            if replacing_native {
+                input.command = command.to_owned();
+                input.args = entry.args.clone();
+                input.env.extend(entry.env.clone());
+            }
+            let local = managed_adapter(input.preset.as_deref(), &input.command, &input.args)
+                .filter(|local| {
+                    local.runner == published.runner && local.package == published.package
+                })
+                .ok_or_else(|| {
+                    AcpError::Conflict(
+                        "existing installation uses a different command or package".into(),
+                    )
+                })?;
+            let version = published.version.unwrap_or(&entry.version);
+            let parsed = stable_version(version).ok_or_else(|| {
+                AcpError::InvalidConfig(
+                    "catalog package version is not an exact stable release".into(),
+                )
+            })?;
+            if local
+                .version
+                .and_then(stable_version)
+                .is_some_and(|current| parsed < current)
+            {
+                return Err(AcpError::Conflict(
+                    "catalog release is older than the configured package".into(),
+                ));
+            }
+            let index = local.index;
+            input.args[index] = format!("{}{}{version}", local.package, local.runner.separator());
+            package_version = Some(version);
+        }
+
+        let probe =
+            crate::client::probe_harness_with_timeout(&input, Duration::from_secs(180)).await;
+        if !probe.ok {
+            return Err(AcpError::Process(probe.error.unwrap_or_else(|| {
+                "deployed harness did not complete the ACP handshake".into()
+            })));
+        }
+        let saved = match (target, existing, package_version) {
+            (Some(id), Some((_, revision)), Some(version)) if !replacing_native => {
+                self.apply_adapter_version(id, revision, version).await?
+            }
+            (Some(id), Some((_, revision)), None) if previous_binary.is_some() => {
+                if previous_binary == Some(input.command.as_str()) {
+                    let current = self.get_harness(id).await?;
+                    if current.launch_revision != revision {
+                        return Err(AcpError::Conflict(
+                            "harness launch configuration changed during deployment".into(),
+                        ));
+                    }
+                    current
+                } else {
+                    let updated = self
+                        .storage
+                        .switch_deployed_command(id, revision, &input.command, previous_binary)
+                        .await?;
+                    self.emit(AcpGatewayEvent::HarnessesChanged);
+                    updated
+                }
+            }
+            (Some(id), Some((_, revision)), _) => {
+                self.update_harness_at_revision(id, &input, revision)
+                    .await?
+            }
+            _ => self.create_harness(&input).await?,
+        };
+        if let Some(version) = package_version {
+            if let Some(old) = &installed {
+                let was_selected = old
+                    .adapter_version()
+                    .and_then(|state| state.configured_version)
+                    .as_deref()
+                    == Some(version);
+                if saved.launch_revision != old.launch_revision + i64::from(!was_selected) {
+                    return Err(AcpError::Conflict(
+                        "harness launch configuration changed during deployment".into(),
+                    ));
+                }
+            }
+            self.record_adapter_verification(&saved, Ok(probe.agent_info.as_ref()))
+                .await;
+            return self.get_harness(&saved.id).await;
+        }
+        Ok(saved)
+    }
+
+    pub async fn restore_binary_deployment(
+        &self,
+        id: &str,
+        revision: i64,
+    ) -> Result<HarnessConfig> {
+        let current = self.get_harness(id).await?;
+        if current.launch_revision != revision {
+            return Err(AcpError::Conflict(
+                "harness launch configuration changed".into(),
+            ));
+        }
+        let previous = current
+            .previous_deployed_command
+            .as_deref()
+            .ok_or_else(|| AcpError::Conflict("no previous managed binary deployment".into()))?;
+        let base = self.state_dir.join(crate::deployment::DIRECTORY);
+        let current_path = Path::new(&current.command);
+        let previous_path = Path::new(previous);
+        let current_id = current_path
+            .strip_prefix(&base)
+            .ok()
+            .and_then(|path| path.components().next());
+        let previous_id = previous_path
+            .strip_prefix(&base)
+            .ok()
+            .and_then(|path| path.components().next());
+        if current_id.is_none() || current_id != previous_id || !previous_path.is_file() {
+            return Err(AcpError::Conflict(
+                "previous managed deployment is unavailable".into(),
+            ));
+        }
+        let mut input = harness_to_input(&current);
+        input.command = previous.to_owned();
+        let probe =
+            crate::client::probe_harness_with_timeout(&input, Duration::from_secs(180)).await;
+        if !probe.ok {
+            return Err(AcpError::Process(probe.error.unwrap_or_else(|| {
+                "previous deployment failed ACP verification".into()
+            })));
+        }
+        let restored = self
+            .storage
+            .switch_deployed_command(id, revision, previous, None)
+            .await?;
+        self.emit(AcpGatewayEvent::HarnessesChanged);
+        Ok(restored)
+    }
+
     /// Scan all built-in Orca presets on this host and import any locally
     /// installed harnesses (including adapter presets whose host CLI + `npx`
     /// fallback are both present, such as `codex` via `@agentclientprotocol/codex-acp`)
@@ -701,6 +958,61 @@ impl AcpManager {
         Ok(updated)
     }
 
+    /// Verify a named package release before replacing the saved launch configuration.
+    pub async fn deploy_adapter_version(
+        &self,
+        id: &str,
+        revision: i64,
+        version: &str,
+    ) -> Result<HarnessConfig> {
+        use crate::adapter_version::{managed_adapter, stable_version};
+
+        let harness = self.get_harness(id).await?;
+        if harness.launch_revision != revision {
+            return Err(AcpError::Conflict(
+                "harness launch configuration changed".into(),
+            ));
+        }
+        let adapter = managed_adapter(harness.preset.as_deref(), &harness.command, &harness.args)
+            .ok_or_else(|| {
+            AcpError::InvalidConfig("harness has no managed package adapter".into())
+        })?;
+        let target = stable_version(version).ok_or_else(|| {
+            AcpError::InvalidConfig("expected an exact stable package version".into())
+        })?;
+        if adapter
+            .version
+            .and_then(stable_version)
+            .is_some_and(|current| target < current)
+        {
+            return Err(AcpError::Conflict(
+                "candidate is older than the configured package".into(),
+            ));
+        }
+        let mut input = harness_to_input(&harness);
+        input.args[adapter.index] =
+            format!("{}{}{version}", adapter.package, adapter.runner.separator());
+        let probe =
+            crate::client::probe_harness_with_timeout(&input, Duration::from_secs(180)).await;
+        if !probe.ok {
+            return Err(AcpError::Process(
+                probe
+                    .error
+                    .unwrap_or_else(|| "package failed ACP verification".into()),
+            ));
+        }
+        let expected_saved_revision = revision + i64::from(adapter.version != Some(version));
+        let saved = self.apply_adapter_version(id, revision, version).await?;
+        if saved.launch_revision != expected_saved_revision {
+            return Err(AcpError::Conflict(
+                "harness launch configuration changed during deployment".into(),
+            ));
+        }
+        self.record_adapter_verification(&saved, Ok(probe.agent_info.as_ref()))
+            .await;
+        self.get_harness(id).await
+    }
+
     pub async fn restore_adapter_version(&self, id: &str, revision: i64) -> Result<HarnessConfig> {
         let updated = self.storage.restore_adapter_version(id, revision).await?;
         self.emit(AcpGatewayEvent::HarnessesChanged);
@@ -746,7 +1058,11 @@ impl AcpManager {
     pub async fn probe_harness_id(&self, id: &str) -> Result<ProbeResult> {
         let harness = self.get_harness(id).await?;
         let input = harness_to_input(&harness);
-        let probe = probe_harness(&input).await;
+        let probe = if harness.adapter_version().is_some() {
+            crate::client::probe_harness_with_timeout(&input, Duration::from_secs(180)).await
+        } else {
+            probe_harness(&input).await
+        };
         let result = if probe.ok && probe.protocol_version == Some(1) {
             Ok(probe.agent_info.as_ref())
         } else {

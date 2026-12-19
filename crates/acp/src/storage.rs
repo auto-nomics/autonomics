@@ -81,7 +81,8 @@ CREATE TABLE IF NOT EXISTS acp_harnesses (
     updated_at      INTEGER NOT NULL,
     launch_revision INTEGER NOT NULL DEFAULT 0,
     previous_adapter_version TEXT,
-    adapter_verification_json TEXT
+    adapter_verification_json TEXT,
+    previous_deployed_command TEXT
 );
 
 CREATE TABLE IF NOT EXISTS acp_sessions (
@@ -211,6 +212,7 @@ const MIGRATION_ALTERS: &[&str] = &[
     "ALTER TABLE acp_harnesses ADD COLUMN launch_revision INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE acp_harnesses ADD COLUMN previous_adapter_version TEXT",
     "ALTER TABLE acp_harnesses ADD COLUMN adapter_verification_json TEXT",
+    "ALTER TABLE acp_harnesses ADD COLUMN previous_deployed_command TEXT",
     "ALTER TABLE acp_harnesses ADD COLUMN auth_method TEXT",
     "ALTER TABLE acp_harnesses ADD COLUMN description TEXT",
     "ALTER TABLE acp_harnesses ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]'",
@@ -379,7 +381,7 @@ impl AcpStorage {
                 "SELECT id, name, preset, command, args_json, env_json, env_remove_json,
                         default_cwd, auth_method, permission_mode, description, tags_json,
                         attach_mcp, enabled, created_at, updated_at, mcp_access,
-                        launch_revision, previous_adapter_version, adapter_verification_json
+                        launch_revision, previous_adapter_version, adapter_verification_json, previous_deployed_command
                  FROM acp_harnesses
                  ORDER BY created_at ASC, name ASC",
                 (),
@@ -421,6 +423,7 @@ impl AcpStorage {
             created_at: now,
             updated_at: now,
             launch_revision: 0,
+            previous_deployed_command: None,
             previous_adapter_version: None,
             adapter_verification: None,
         };
@@ -535,7 +538,8 @@ impl AcpStorage {
                      attach_mcp = ?12, mcp_access = ?13, enabled = ?14, updated_at = ?15,
                      launch_revision = launch_revision + ?18,
                      previous_adapter_version = CASE WHEN ?19 = 1 THEN NULL ELSE previous_adapter_version END,
-                     adapter_verification_json = CASE WHEN ?18 = 1 THEN NULL ELSE adapter_verification_json END
+                     adapter_verification_json = CASE WHEN ?18 = 1 THEN NULL ELSE adapter_verification_json END,
+                     previous_deployed_command = CASE WHEN command = ?3 THEN previous_deployed_command ELSE NULL END
                  WHERE id = ?16 AND launch_revision = ?17",
                 params,
             )
@@ -586,7 +590,7 @@ impl AcpStorage {
             .await?
             .ok_or_else(|| missing_harness(id))?;
         let state = harness.adapter_version().ok_or_else(|| {
-            AcpError::InvalidConfig("this harness has no managed npm adapter".into())
+            AcpError::InvalidConfig("this harness has no managed package adapter".into())
         })?;
         if candidate.is_some() && candidate == state.configured_version.as_deref() {
             return Ok(harness);
@@ -597,7 +601,7 @@ impl AcpStorage {
 
         let (target, previous) = if let Some(candidate) = candidate {
             let parsed = stable_version(candidate).ok_or_else(|| {
-                AcpError::InvalidConfig("expected an exact stable npm version".into())
+                AcpError::InvalidConfig("expected an exact stable package version".into())
             })?;
             if state
                 .configured_version
@@ -626,7 +630,12 @@ impl AcpStorage {
             })?;
             (previous, None)
         };
-        harness.args[1] = format!("{}@{target}", state.package);
+        let adapter = managed_adapter(harness.preset.as_deref(), &harness.command, &harness.args)
+            .ok_or_else(|| {
+            AcpError::InvalidConfig("invalid package launch configuration".into())
+        })?;
+        let index = adapter.index;
+        harness.args[index] = format!("{}{}{target}", state.package, state.runner.separator());
         let args_json = serde_json::to_string(&harness.args).map_err(storage_err)?;
         let changed = conn
             .execute(
@@ -641,6 +650,32 @@ impl AcpStorage {
                     id,
                     expected_revision,
                 ),
+            )
+            .await
+            .map_err(storage_err)?;
+        if changed == 0 {
+            return Err(stale_harness());
+        }
+        read_harness(&conn, id)
+            .await?
+            .ok_or_else(|| missing_harness(id))
+    }
+
+    /// Switch between already verified private binary deployments.
+    pub(crate) async fn switch_deployed_command(
+        &self,
+        id: &str,
+        revision: i64,
+        command: &str,
+        previous: Option<&str>,
+    ) -> Result<HarnessConfig> {
+        let conn = self.conn.lock().await;
+        let changed = conn
+            .execute(
+                "UPDATE acp_harnesses SET command = ?1, previous_deployed_command = ?2,
+                 launch_revision = launch_revision + 1, updated_at = ?3
+             WHERE id = ?4 AND launch_revision = ?5",
+                (command, opt_sql_text(previous), now_ms(), id, revision),
             )
             .await
             .map_err(storage_err)?;
@@ -1820,7 +1855,7 @@ async fn read_harness(conn: &Connection, id: &str) -> Result<Option<HarnessConfi
             "SELECT id, name, preset, command, args_json, env_json, env_remove_json,
                         default_cwd, auth_method, permission_mode, description, tags_json,
                         attach_mcp, enabled, created_at, updated_at, mcp_access,
-                        launch_revision, previous_adapter_version, adapter_verification_json
+                        launch_revision, previous_adapter_version, adapter_verification_json, previous_deployed_command
                  FROM acp_harnesses WHERE id = ?1",
             [id],
         )
@@ -1862,6 +1897,7 @@ fn decode_harness(row: &turso::Row) -> Result<HarnessConfig> {
         updated_at: col_i64(row, 15)?,
         launch_revision: col_i64(row, 17)?,
         previous_adapter_version: col_opt_text(row, 18)?,
+        previous_deployed_command: col_opt_text(row, 20)?,
         adapter_verification: col_opt_text(row, 19)?
             .map(|json| serde_json::from_str(&json).map_err(storage_err))
             .transpose()?,
@@ -2078,6 +2114,52 @@ fn map_unique_err(err: impl std::fmt::Display) -> AcpError {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn binary_deployment_switches_save_a_single_revision_checked_recovery_point() {
+        let store = AcpStorage::open_in_memory().await.unwrap();
+        let input: HarnessInput = serde_json::from_value(json!({
+            "name": "Native fixture", "command": "/managed/v1/agent", "args": ["acp"]
+        }))
+        .unwrap();
+        let initial = store.create_harness(&input).await.unwrap();
+        let upgraded = store
+            .switch_deployed_command(
+                &initial.id,
+                initial.launch_revision,
+                "/managed/v2/agent",
+                Some(&initial.command),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            upgraded.previous_deployed_command.as_deref(),
+            Some("/managed/v1/agent")
+        );
+        assert_eq!(upgraded.args, ["acp"]);
+        assert!(matches!(
+            store
+                .switch_deployed_command(
+                    &initial.id,
+                    initial.launch_revision,
+                    &initial.command,
+                    None
+                )
+                .await,
+            Err(AcpError::Conflict(_))
+        ));
+        let restored = store
+            .switch_deployed_command(
+                &initial.id,
+                upgraded.launch_revision,
+                &initial.command,
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(restored.command, initial.command);
+        assert!(restored.previous_deployed_command.is_none());
+    }
 
     #[tokio::test]
     async fn adapter_switches_are_revision_checked_and_restore_after_reopen() {

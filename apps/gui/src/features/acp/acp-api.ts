@@ -1,6 +1,8 @@
 import { gatewayRequest } from "@/gateway";
 import type {
   AcpPromptAttachment,
+  AdapterReleaseCheck,
+  AdapterVersionState,
   AvailableCommand,
   ConfigOption,
   CreateSessionRequest,
@@ -48,6 +50,17 @@ export function fetchAcpRegistry(refresh = false): Promise<RegistryAgentEntry[]>
   return gatewayRequest("GET", refresh ? "/acp/registry?refresh=true" : "/acp/registry");
 }
 
+export function deployAcpRegistryHarness(
+  entry: RegistryAgentEntry,
+  existing?: HarnessConfig,
+): Promise<HarnessConfig> {
+  return gatewayRequest("POST", `/acp/registry/${encodeURIComponent(entry.id)}/deploy`, {
+    version: entry.version,
+    harness_id: existing?.id,
+    revision: existing?.launch_revision,
+  });
+}
+
 export function fetchAcpHarnesses(): Promise<HarnessConfig[]> {
   return gatewayRequest("GET", "/acp/harnesses");
 }
@@ -60,8 +73,45 @@ export function createAcpHarness(input: HarnessInput): Promise<HarnessConfig> {
   return gatewayRequest("POST", "/acp/harnesses", input);
 }
 
-export function updateAcpHarness(id: string, input: HarnessInput): Promise<HarnessConfig> {
-  return gatewayRequest("PUT", `/acp/harnesses/${encodeURIComponent(id)}`, input);
+export function updateAcpHarness(
+  id: string,
+  input: HarnessInput,
+  revision?: number,
+): Promise<HarnessConfig> {
+  const query = revision === undefined ? "" : `?revision=${revision}`;
+  return gatewayRequest("PUT", `/acp/harnesses/${encodeURIComponent(id)}${query}`, input);
+}
+
+function adapterVersionPath(id: string): string {
+  return `/acp/harnesses/${encodeURIComponent(id)}/version`;
+}
+
+export function fetchAcpAdapterVersion(id: string): Promise<AdapterVersionState> {
+  return gatewayRequest("GET", adapterVersionPath(id));
+}
+
+export function checkAcpAdapterVersion(id: string): Promise<AdapterReleaseCheck> {
+  return gatewayRequest("POST", `${adapterVersionPath(id)}/check`);
+}
+
+export function applyAcpAdapterVersion(
+  id: string,
+  revision: number,
+  version: string,
+  deploy = false,
+): Promise<AdapterVersionState> {
+  return gatewayRequest("PUT", adapterVersionPath(id), { revision, version, deploy });
+}
+
+export function restoreAcpAdapterVersion(
+  id: string,
+  revision: number,
+): Promise<AdapterVersionState> {
+  return gatewayRequest("POST", `${adapterVersionPath(id)}/restore`, { revision });
+}
+
+export function restoreAcpBinaryDeployment(id: string, revision: number): Promise<HarnessConfig> {
+  return gatewayRequest("POST", `/acp/harnesses/${encodeURIComponent(id)}/deployment/restore`, { revision });
 }
 
 export function deleteAcpHarness(id: string): Promise<void> {

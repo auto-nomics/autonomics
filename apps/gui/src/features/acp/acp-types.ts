@@ -37,6 +37,28 @@ export type HarnessConfig = {
   enabled: boolean;
   created_at: number;
   updated_at: number;
+  launch_revision?: number;
+  previous_deployed_command?: string;
+};
+
+export type AdapterVerification =
+  | { Verified: { reported_version: string | null } }
+  | { Failed: { error: string } };
+
+export type AdapterVersionState = {
+  package: string;
+  runner: "npx" | "uvx";
+  configured_version: string | null;
+  revision: number;
+  previous_version: string | null;
+  verification: AdapterVerification | null;
+};
+
+export type AdapterReleaseCheck = {
+  current: AdapterVersionState;
+  candidate_version: string;
+  status: "available" | "current" | "older" | "prerelease" | "invalid";
+  registry: string;
 };
 
 export type HarnessInput = {
@@ -75,6 +97,7 @@ export type HarnessPreset = {
 
 export type RegistryAgentEntry = {
   id: string;
+  preset?: string;
   name: string;
   version: string;
   description: string;
@@ -83,6 +106,7 @@ export type RegistryAgentEntry = {
   command?: string | null;
   args: string[];
   env: Record<string, string>;
+  installable?: boolean;
   runnable: boolean;
   archive_url?: string | null;
 };
