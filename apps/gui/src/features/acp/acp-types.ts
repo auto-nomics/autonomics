@@ -316,7 +316,10 @@ export type ForkSessionRequest = {
   title?: string | null;
 };
 
+export type ResearchTask = "verify_citations";
+
 export type SessionSummary = {
+  research_task?: ResearchTask;
   id: string;
   harness_id: string;
   harness_name: string;
@@ -392,6 +395,7 @@ export type SessionDetail = SessionSummary & {
 };
 
 export type CreateSessionRequest = {
+  research_task?: ResearchTask;
   harness_id: string;
   title?: string;
   cwd?: string;

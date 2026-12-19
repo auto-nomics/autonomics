@@ -104,6 +104,23 @@ description: 用户要求核实 Wiki 结论、查找本库证据或检查引用�
 | 工具可用性 | 区分服务端预检通过、已投递、目标会话真实调用成功。未上报的状态保留未知 |
 | 任务已验证 | 指定版本组合跑过固定样例，调用轨迹与结果断言通过。模型声称「已加载」不能单独作为依据 |
 
+### 引用核验 API
+
+通过 `POST /api/v1/acp/sessions` 创建引用核验会话。工作区需要先为该 harness 启用 `autonomics-evidence`。
+
+```json
+{
+  "research_task": "verify_citations",
+  "workspace_id": "<managed workspace id>",
+  "harness_id": "<enabled harness id>",
+  "auto_start": true
+}
+```
+
+请求成功后通过现有会话 prompt 接口提交待核验的条目、卡片或引用。创建时检查任务工具是否由 Gateway 提供，并检查实际 harness 绑定、已安装版本、共享文件摘要和对应 provider 路径。缺失或被修改的放置返回冲突。启动和恢复进程前重新检查文件。切换 harness 前检查目标绑定，已有会话的 MCP 限制在 fork 与 handoff 后继续生效。
+
+启动阶段还会确认实际投递的 MCP 列表含内置 Research MCP。任务提示指向经过预检的 `SKILL.md`，会话响应中的 `research_task` 标记该任务。适配器的原生发现结果和模型执行质量由后续验收验证。
+
 ### 权限边界
 
 [现有 relay](../../crates/gateway/src/server/mcp_relay.rs) 按会话解析 `mcp_access`，结合 Wiki、文献写开关。直接 `/mcp` 的配置与 ACP 会话模式分开处理。新增研究任务只在现有权限上收窄，安装、升级和切换 Skill 都不改变授权。

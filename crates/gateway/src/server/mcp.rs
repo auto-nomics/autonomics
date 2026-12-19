@@ -346,6 +346,39 @@ impl McpServer {
         EffectiveMcpPolicy::from_config(&self.config.load())
     }
 
+    /// Verify that the installed evidence workflow's required tools are registered and allowed.
+    pub(crate) fn preflight_citation_verification(&self) -> Result<(), String> {
+        use acp::skills::system::{EVIDENCE_SKILL_ID, SYSTEM_SKILLS};
+
+        let evidence = SYSTEM_SKILLS
+            .iter()
+            .find(|skill| skill.id == EVIDENCE_SKILL_ID)
+            .ok_or_else(|| "Autonomics evidence skill is missing from the catalog".to_string())?;
+        let config = self.config_snapshot();
+        let policy = EffectiveMcpPolicy::for_session(McpAccessMode::ReadOnly, &config)
+            .restrict_to_citation_verification();
+        let missing: Vec<_> = evidence
+            .required_tools
+            .iter()
+            .copied()
+            .filter(|&name| {
+                self.registry.get(name).is_none()
+                    || !self
+                        .meta
+                        .get(name)
+                        .is_some_and(|&meta| policy.allows_tool(name, meta))
+            })
+            .collect();
+        if missing.is_empty() {
+            Ok(())
+        } else {
+            Err(format!(
+                "Citation verification requires these unavailable Research MCP tools: {}",
+                missing.join(", ")
+            ))
+        }
+    }
+
     /// Build the axum router mounted at `/mcp`.
     ///
     /// Per the MCP Streamable HTTP specification, `POST /mcp` serves JSON-RPC
@@ -966,6 +999,7 @@ mod tests {
             state_dir: directory.path().to_owned(),
             version: "test",
         };
+        assert_eq!(server.preflight_citation_verification(), Ok(()));
         let ordinary = server.direct_policy();
         let restricted = ordinary.restrict_to_citation_verification();
         let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
@@ -1019,6 +1053,14 @@ mod tests {
                     .contains("unavailable during citation verification")
             );
         }
+        let mut missing = server.clone();
+        Arc::make_mut(&mut missing.meta).remove("wiki_get");
+        assert!(
+            missing
+                .preflight_citation_verification()
+                .unwrap_err()
+                .contains("wiki_get")
+        );
     }
 
     #[tokio::test]
