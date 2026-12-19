@@ -19,7 +19,7 @@ export { AcpSettingsSidebar } from "./acp-settings-sidebar";
 export { acpAgentStatus } from "./acp-transcript";
 export { AcpUsageSettings } from "./acp-usage-settings";
 export { AcpUsageStatusSegment } from "./acp-usage-status-segment";
-export { cancelAcpSelectionTurn, createAcpSelectionSession, createAcpSession } from "./acp-api";
+export { cancelAcpSelectionTurn, createAcpSelectionSession, createAcpSession, fetchAcpWorkspaceSystemSkills } from "./acp-api";
 export { AcpPermissionGate } from "./acp-permission-gate";
 export { AcpWorkspacePanel } from "./acp-workspace-panel";
 export {
