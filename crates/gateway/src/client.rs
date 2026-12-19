@@ -745,17 +745,17 @@ impl GatewayClient {
     }
 
     pub async fn acp_presets(&self) -> Result<Vec<acp::HarnessPreset>> {
-        self.get("/api/v1/acp/presets").await
+        self.get("/acp/presets").await
     }
 
     pub async fn acp_harnesses(&self) -> Result<Vec<acp::HarnessConfig>> {
-        self.get("/api/v1/acp/harnesses").await
+        self.get("/acp/harnesses").await
     }
 
     pub async fn acp_discover_harnesses(&self) -> Result<acp::DiscoverHarnessesResult> {
         self.request(
             reqwest::Method::POST,
-            "/api/v1/acp/harnesses/discover",
+            "/acp/harnesses/discover",
             None::<&serde_json::Value>,
         )
         .await
@@ -765,7 +765,7 @@ impl GatewayClient {
         &self,
         input: &acp::HarnessInput,
     ) -> Result<acp::HarnessConfig> {
-        self.request(reqwest::Method::POST, "/api/v1/acp/harnesses", Some(input))
+        self.request(reqwest::Method::POST, "/acp/harnesses", Some(input))
             .await
     }
 
@@ -776,7 +776,7 @@ impl GatewayClient {
     ) -> Result<acp::HarnessConfig> {
         self.request(
             reqwest::Method::PUT,
-            &format!("/api/v1/acp/harnesses/{id}"),
+            &format!("/acp/harnesses/{id}"),
             Some(input),
         )
         .await
@@ -785,7 +785,7 @@ impl GatewayClient {
     pub async fn acp_delete_harness(&self, id: &str) -> Result<()> {
         let response = self
             .http
-            .delete(self.url(&format!("/api/v1/acp/harnesses/{id}")))
+            .delete(self.url(&format!("/acp/harnesses/{id}")))
             .send()
             .await?;
         if !response.status().is_success() {
@@ -800,26 +800,26 @@ impl GatewayClient {
     pub async fn acp_probe_harness(&self, id: &str) -> Result<acp::ProbeResult> {
         self.request(
             reqwest::Method::POST,
-            &format!("/api/v1/acp/harnesses/{id}/probe"),
+            &format!("/acp/harnesses/{id}/probe"),
             None::<&serde_json::Value>,
         )
         .await
     }
 
     pub async fn acp_sessions(&self) -> Result<Vec<acp::SessionSummary>> {
-        self.get("/api/v1/acp/sessions").await
+        self.get("/acp/sessions").await
     }
 
     pub async fn acp_create_session(
         &self,
         req: &acp::CreateSessionRequest,
     ) -> Result<acp::SessionDetail> {
-        self.request(reqwest::Method::POST, "/api/v1/acp/sessions", Some(req))
+        self.request(reqwest::Method::POST, "/acp/sessions", Some(req))
             .await
     }
 
     pub async fn acp_session(&self, id: &str) -> Result<acp::SessionDetail> {
-        self.get(&format!("/api/v1/acp/sessions/{id}")).await
+        self.get(&format!("/acp/sessions/{id}")).await
     }
 
     pub async fn acp_send_prompt(&self, id: &str, text: &str) -> Result<()> {
@@ -827,7 +827,7 @@ impl GatewayClient {
         let _: serde_json::Value = self
             .request(
                 reqwest::Method::POST,
-                &format!("/api/v1/acp/sessions/{id}/prompt"),
+                &format!("/acp/sessions/{id}/prompt"),
                 Some(&body),
             )
             .await?;
@@ -837,7 +837,7 @@ impl GatewayClient {
     pub async fn acp_cancel_turn(&self, id: &str) -> Result<()> {
         let response = self
             .http
-            .post(self.url(&format!("/api/v1/acp/sessions/{id}/cancel")))
+            .post(self.url(&format!("/acp/sessions/{id}/cancel")))
             .send()
             .await?;
         if !response.status().is_success() {
@@ -852,7 +852,7 @@ impl GatewayClient {
     pub async fn acp_stop_session(&self, id: &str) -> Result<acp::SessionSummary> {
         self.request(
             reqwest::Method::POST,
-            &format!("/api/v1/acp/sessions/{id}/stop"),
+            &format!("/acp/sessions/{id}/stop"),
             None::<&serde_json::Value>,
         )
         .await
@@ -861,7 +861,7 @@ impl GatewayClient {
     pub async fn acp_delete_session(&self, id: &str) -> Result<()> {
         let response = self
             .http
-            .delete(self.url(&format!("/api/v1/acp/sessions/{id}")))
+            .delete(self.url(&format!("/acp/sessions/{id}")))
             .send()
             .await?;
         if !response.status().is_success() {
@@ -882,7 +882,7 @@ impl GatewayClient {
         let response = self
             .http
             .post(self.url(&format!(
-                "/api/v1/acp/sessions/{session_id}/permissions/{request_id}"
+                "/acp/sessions/{session_id}/permissions/{request_id}"
             )))
             .json(decision)
             .send()

@@ -20,6 +20,8 @@ mod lifecycle;
 pub(crate) mod mcp;
 pub(crate) mod mcp_relay;
 mod model_config;
+#[cfg(unix)]
+pub(crate) mod remote_hosts;
 mod router;
 mod settings;
 mod state;

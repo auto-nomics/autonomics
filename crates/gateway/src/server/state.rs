@@ -17,6 +17,8 @@ use runtime::model_actor::ModelHandle;
 /// everything inside is an Arc or a channel sender.
 #[derive(Clone)]
 pub struct GatewayState {
+    #[cfg(unix)]
+    pub(crate) remote_hosts: super::remote_hosts::RemoteHosts,
     pub hub: EventHub,
     pub contexts: ContextCache,
     pub control: HostControl,

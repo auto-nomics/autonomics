@@ -1,4 +1,21 @@
 {
+  "remoteHosts": {
+    "name": "Name",
+    "alias": "OpenSSH alias",
+    "runtime": "Runtime ID",
+    "socket": "Remote socket path",
+    "add": "Add host",
+    "connect": "Connect",
+    "disconnect": "Disconnect",
+    "workspaces": "Workspaces",
+    "remove": "Remove host",
+    "empty": "No workspaces",
+    "offline": "Offline",
+    "reconnecting": "Reconnecting",
+    "connecting": "Connecting",
+    "ready": "Ready",
+    "failed": "Failed"
+  },
   "monaco": {
     "tab": "Monaco Editor",
     "applied": "Settings applied",
@@ -60,6 +77,7 @@
       "models": "Models",
       "agentRuntime": "Agent Runtime",
       "embedding": "Embedding",
+      "remoteHosts": "Remote hosts",
       "externalResources": "External Resources",
       "acpHarnesses": "ACP Harnesses",
       "acpMcp": "MCP Servers",

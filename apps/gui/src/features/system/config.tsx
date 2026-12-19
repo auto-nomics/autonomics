@@ -46,6 +46,7 @@ import { setLanguage } from "@/i18n";
 import { languages } from "@/i18n/languages";
 import { openPalette } from "@/app/workbench/command-registry";
 import { AcpHarnessesView, AcpMcpPanel, AcpSkillsPanel, AcpUsageSettings } from "@/features/acp";
+import { RemoteHostsPanel } from "./remote-hosts-panel";
 import { ExternalResourcesPanel } from "./external-resources-panel";
 import { GeminiOAuthPanel } from "./gemini-oauth-panel";
 import { WikiPreferencesPanel } from "./wiki-preferences-panel";
@@ -69,6 +70,7 @@ type DisplaySettings = StateSnapshot["display_settings"];
 type SettingsTabId =
   | "general"
   | "external-resources"
+  | "remote-hosts"
   | "appearance"
   | "monaco"
   | "wiki"
@@ -82,6 +84,7 @@ type SettingsTabId =
 
 function normalizeSettingsTab(tab?: string): SettingsTabId {
   switch (tab) {
+    case "remote-hosts":
     case "general":
     case "external-resources":
     case "appearance":
@@ -828,6 +831,12 @@ export function ConfigView({
             keywords: tabKeywords("general", "general language workspace reset reload 通用 语言 工作台"),
           },
           {
+            id: "remote-hosts",
+            label: t("config.tabs.remoteHosts"),
+            icon: <Terminal />,
+            keywords: "SSH hosts remote 远程主机",
+          },
+          {
             id: "external-resources",
             label: t("config.tabs.externalResources"),
             icon: <KeyRound />,
@@ -1092,6 +1101,8 @@ export function ConfigView({
           </SettingsSection>
         </>
       )}
+
+      {!searching && activeTab === "remote-hosts" && <RemoteHostsPanel />}
 
       {!loading && !error && !searching && activeTab === "external-resources" && (
         <ExternalResourcesPanel highlightedId={highlightedId} />

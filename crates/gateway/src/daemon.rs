@@ -220,6 +220,9 @@ pub async fn run_daemon(
     // Poll external harness account quotas until the daemon stops.
     acp_manager.start_usage_monitor(shutdown.clone());
     let state = GatewayState {
+        #[cfg(unix)]
+        remote_hosts: crate::server::remote_hosts::RemoteHosts::load(&config.state_dir)
+            .map_err(|error| DaemonError::Message(format!("load remote hosts: {error}")))?,
         hub: hub.clone(),
         contexts: contexts.clone(),
         control: host.control(),
@@ -240,6 +243,9 @@ pub async fn run_daemon(
     let wiki_shared = state.infra.wiki.clone();
     crate::hub::attach_acp_to_wiki(wiki_shared.clone(), acp_manager.clone()).await;
     crate::hub::spawn_wiki_event_bridge(state.hub.clone(), (*wiki_shared).clone());
+    #[cfg(unix)]
+    let export_state =
+        (std::env::var("AUTONOMICS_REMOTE_EXPORT").as_deref() == Ok("1")).then(|| state.clone());
     let router = router_with_bib(
         state,
         gateway_token.clone(),
@@ -258,6 +264,12 @@ pub async fn run_daemon(
     if detach_stdio_on_ready {
         detach_stdio().map_err(|source| DaemonError::Message(format!("detach stdio: {source}")))?;
     }
+
+    #[cfg(unix)]
+    let remote_export = export_state
+        .map(|state| crate::server::remote_hosts::export(&config.state_dir, state))
+        .transpose()
+        .map_err(|error| DaemonError::Message(format!("remote gateway export: {error}")))?;
 
     // Server is up — publish the bound address to the handlers, then the
     // token + pid files. Permissions are owner-only: the token is a
@@ -298,6 +310,10 @@ pub async fn run_daemon(
     // ── Graceful shutdown ────────────────────────────────────────────
     if let Err(error) = server.shutdown().await {
         tracing::warn!(error = %error, "failed to shut down HTTP server");
+    }
+    #[cfg(unix)]
+    if let Some(task) = remote_export {
+        let _ = task.await;
     }
     acp_manager.shutdown_all().await;
     if tokio::time::timeout(

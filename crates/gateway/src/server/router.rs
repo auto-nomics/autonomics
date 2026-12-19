@@ -19,7 +19,10 @@ use super::{
 /// Build the gateway API router. Routes are relative and mounted by the
 /// caller under `/api/v1` (see [`router_with_bib`]).
 pub fn api_router(state: GatewayState) -> Router {
-    Router::new()
+    let router = Router::new();
+    #[cfg(unix)]
+    let router = router.merge(super::remote_hosts::routes());
+    router
         .merge(acp::routes())
         .merge(datalake::routes())
         // ── daemon lifecycle ──
