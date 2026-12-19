@@ -282,6 +282,11 @@ pub trait WireProtocol: Send + Sync {
         state: &mut StreamState,
     ) -> Result<Option<MessageStreamEvent>>;
 
+    /// Whether closing the transport before a terminal event is an error.
+    fn requires_stream_stop(&self) -> bool {
+        false
+    }
+
     /// Called once when the underlying SSE stream reaches EOF so protocols
     /// without an explicit `[DONE]` / `message_stop` sentinel (such as Gemini)
     /// can close open blocks and emit `MessageDelta` + `MessageStop`.

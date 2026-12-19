@@ -370,13 +370,24 @@ pub struct ModelCatalog {
 
 impl From<ModelCatalogData> for ModelCatalog {
     fn from(data: ModelCatalogData) -> Self {
+        let mut providers = data.providers;
+        for provider in &mut providers {
+            if provider.provider_type.eq_ignore_ascii_case("openai")
+                || provider.auth_method.eq_ignore_ascii_case("chatgpt")
+            {
+                provider.api_key.clear();
+            }
+        }
         Self {
-            providers: data.providers,
+            providers,
             models: data.models,
             active_model: data.active_model,
             openai_token: data.openai_token.map(|t| OpenaiTokenState {
                 present: t.present,
                 expired: t.expired,
+                email: t.email,
+                plan_type: t.plan_type,
+                last_refresh: Some(t.last_refresh),
             }),
             gemini_token: data.gemini_token.map(|t| GeminiTokenState {
                 present: t.present,
@@ -480,10 +491,17 @@ fn default_member_weight() -> u32 {
     1
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct OpenaiTokenState {
     pub present: bool,
     pub expired: bool,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub plan_type: Option<String>,
+    #[serde(default)]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub last_refresh: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
@@ -860,6 +878,30 @@ pub struct PutSettingRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn catalog_omits_chatgpt_credentials() {
+        let catalog = ModelCatalog::from(ModelCatalogData {
+            providers: vec![ProviderRow {
+                id: 1,
+                name: "openai".into(),
+                provider_type: "openai".into(),
+                base_url: "https://api.openai.com".into(),
+                api_key: "test-chatgpt-credential".into(),
+                auth_method: "chatgpt".into(),
+            }],
+            openai_token: Some(runtime::model_actor::OpenaiTokenHealth {
+                present: true,
+                expired: false,
+                email: Some("test@example.com".into()),
+                plan_type: None,
+                last_refresh: chrono::Utc::now(),
+            }),
+            ..Default::default()
+        });
+        assert!(catalog.providers[0].api_key.is_empty());
+        assert!(catalog.openai_token.unwrap().present);
+    }
 
     /// The wire contract for `AgentEvent` is "serde default externally
     /// tagged enum" — pin the JSON shape so frontends can rely on it.

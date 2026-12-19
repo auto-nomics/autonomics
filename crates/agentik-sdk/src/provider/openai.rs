@@ -1,10 +1,10 @@
-//! OpenAI（ChatGPT 订阅 OAuth）provider preset。
+//! OpenAI provider with ChatGPT plan authorization.
 //!
-//! 与其他 provider 不同：不填 API key，而是通过 OAuth 浏览器登录
-//! （Codex CLI 同款流程，见 [`oauth`] 模块）拿订阅 token。token blob
-//! （JSON）存在 `ProviderConfig::api_key` 里，由 `Model::new` 解析。
+//! Autonomics starts official Sign in with ChatGPT through [`siwc`]. The
+//! legacy OAuth and wire implementations remain available for saved sessions.
 
 pub mod oauth;
+pub mod siwc;
 
 use crate::http::auth::AuthMethod;
 use crate::model::ModelInfo;
@@ -98,6 +98,59 @@ impl OpenaiProvider {
             entry("gpt-reserve", 272_000, ReasoningEffort::Max),
             // 注：codex-auto-review 为后端内部审查模型，不进用户目录。
         ]
+    }
+
+    /// Fetch the catalog authorized for the selected ChatGPT plan.
+    pub async fn fetch_plan_catalog(access_token: &str) -> Result<Vec<ModelInfo>, String> {
+        #[derive(serde::Deserialize)]
+        struct PlanCatalog {
+            models: Vec<PlanModel>,
+        }
+
+        #[derive(serde::Deserialize)]
+        struct PlanModel {
+            #[serde(flatten)]
+            model: RemoteModel,
+            visibility: String,
+        }
+
+        let response = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(std::time::Duration::from_secs(30))
+            .build()
+            .map_err(|e| e.to_string())?
+            .get(format!("{}/v1/models", siwc::API_ORIGIN))
+            .bearer_auth(access_token)
+            .send()
+            .await
+            .and_then(reqwest::Response::error_for_status)
+            .map_err(|e| format!("ChatGPT model catalogue request failed: {e}"))?;
+        let catalog: PlanCatalog = response
+            .json()
+            .await
+            .map_err(|e| format!("ChatGPT model catalogue decode failed: {e}"))?;
+        let presets = Self::model_definitions();
+        let mut models = map_remote(
+            catalog
+                .models
+                .into_iter()
+                .filter(|entry| entry.visibility == "list")
+                .map(|entry| entry.model)
+                .collect(),
+        );
+        for model in &mut models {
+            let preset = presets
+                .iter()
+                .find(|preset| preset.model_name == model.model_name);
+            if model.context_length == 0 {
+                model.context_length = preset.map_or(128_000, |preset| preset.context_length);
+            }
+            if let Some(preset) = preset {
+                model.supports_function_calling |= preset.supports_function_calling;
+                model.vision_ability |= preset.vision_ability;
+            }
+        }
+        Ok(models)
     }
 
     /// 登录后实时拉取模型目录（`GET /backend-api/codex/models?

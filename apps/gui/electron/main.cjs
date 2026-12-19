@@ -169,18 +169,28 @@ app.whenReady().then(async () => {
   view.setVisible(false);
   window.contentView.addChildView(view);
   const page = view.webContents;
-  const shell = window.webContents;
+  const shellContents = window.webContents;
   agentBrowser = await startAgentBrowser(page, stateDir, allowedPage);
-  const fromWorkbench = (event) => event.sender === shell && event.senderFrame === shell.mainFrame
+  const fromWorkbench = (event) => event.sender === shellContents && event.senderFrame === shellContents.mainFrame
     && URL.parse(event.senderFrame.url)?.origin === workbench.origin;
 
-  shell.setWindowOpenHandler(() => ({ action: "deny" }));
+  shellContents.setWindowOpenHandler(({ url }) => {
+    const target = URL.parse(url);
+    if (target?.origin === "https://auth.openai.com"
+        && target.pathname === "/api/accounts/authorize"
+        && !target.username && !target.password) {
+      void shell.openExternal(target.href).catch(() => {
+        console.error("Could not open the system browser for ChatGPT sign-in.");
+      });
+    }
+    return { action: "deny" };
+  });
   for (const name of ["will-frame-navigate", "will-redirect"]) {
-    shell.on(name, (event) => {
+    shellContents.on(name, (event) => {
       if (URL.parse(event.url)?.origin !== workbench.origin) event.preventDefault();
     });
   }
-  shell.on("did-start-navigation", (event) => {
+  shellContents.on("did-start-navigation", (event) => {
     if (event.isMainFrame && !event.isSameDocument) {
       view.setVisible(false);
       if (agentBrowser?.agent) void agentBrowser.share(null).catch(console.error);
@@ -207,7 +217,7 @@ app.whenReady().then(async () => {
   }
 
   function publish() {
-    if (!shell.isDestroyed()) shell.send("browser:state", state());
+    if (!shellContents.isDestroyed()) shellContents.send("browser:state", state());
   }
 
   for (const name of ["did-navigate", "did-navigate-in-page", "page-title-updated", "did-stop-loading"]) {

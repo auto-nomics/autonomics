@@ -332,7 +332,7 @@ impl App {
                             Some(t!("tui.events.copyFailedDetail", error = e).to_string()),
                         );
 
-                        tracing::info!(url = %url, "chatgpt login authorize url");
+                        Self::open_in_browser(&url);
                     }
                 }
             }

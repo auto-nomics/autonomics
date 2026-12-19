@@ -132,7 +132,9 @@
       "notSignedIn": "ChatGPT：未登录",
       "tokenExpired": "ChatGPT：令牌已过期",
       "tokenActive": "ChatGPT：令牌有效",
-      "login": "登录",
+      "login": "使用 ChatGPT 继续",
+      "openAuthorization": "打开授权页面",
+      "signedIn": "已登录 ChatGPT",
       "refreshToken": "刷新令牌"
     },
     "gemini": {

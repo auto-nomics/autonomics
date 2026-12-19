@@ -200,10 +200,13 @@ impl ModelBinding {
 pub struct EmbeddingConfigData(pub text_embedding::EmbeddingConfig);
 
 /// Health of the stored ChatGPT token.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct OpenaiTokenHealth {
     pub present: bool,
     pub expired: bool,
+    pub email: Option<String>,
+    pub plan_type: Option<String>,
+    pub last_refresh: chrono::DateTime<chrono::Utc>,
 }
 
 /// Health and metadata of the stored Gemini OAuth token.
@@ -1027,12 +1030,11 @@ impl ModelWorker {
                     reason: "token_refresh",
                 }
             };
-            if let Err(e) = tx.try_send(cmd) {
-                tracing::error!(
-                    error = %e,
-                    provider = if is_gemini { "gemini" } else { "chatgpt" },
-                    "model worker busy or gone; oauth token refresh not persisted"
-                );
+            if let Err(tokio::sync::mpsc::error::TrySendError::Full(cmd)) = tx.try_send(cmd) {
+                let tx = tx.clone();
+                tokio::spawn(async move {
+                    let _ = tx.send(cmd).await;
+                });
             }
         })
     }
@@ -1110,6 +1112,9 @@ impl ModelWorker {
                 .map(|blob| OpenaiTokenHealth {
                     present: true,
                     expired: blob.access_token_expired(),
+                    email: blob.email,
+                    plan_type: blob.plan_type,
+                    last_refresh: blob.last_refresh,
                 }),
             None => None,
         };
@@ -1198,12 +1203,30 @@ impl ModelWorker {
                     .to_string(),
             );
         }
-        let (url, waiter) = oauth::login_flow()?;
+        const HOST_ID_KEY: &str = "runtime.oauth.chatgpt_host_id";
+        let host_id = match self
+            .storage
+            .get_setting(HOST_ID_KEY)
+            .await
+            .map_err(|e| e.to_string())?
+        {
+            Some(host_id) => host_id,
+            None => {
+                let host_id = format!("urn:uuid:{}", uuid::Uuid::new_v4());
+                self.storage
+                    .put_setting(HOST_ID_KEY, &host_id)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                host_id
+            }
+        };
+        let previous = self.chatgpt_blob().await.and_then(|blob| blob.registration);
+        let (url, waiter) = agentik_sdk::provider::openai::siwc::Login::start(&host_id, previous)?;
         self.login_in_flight = true;
         let tx = self.tx.clone();
         tokio::spawn(async move {
             let result = waiter.wait().await;
-            let _ = tx.try_send(ModelCommand::LoginCompleted { result });
+            let _ = tx.send(ModelCommand::LoginCompleted { result }).await;
         });
         Ok(url)
     }
@@ -1223,6 +1246,8 @@ impl ModelWorker {
                                 spec: None,
                                 reason: "chatgpt_login".to_string(),
                             });
+                            self.fetch_remote_catalog("openai".to_string(), String::new())
+                                .await;
                             ModelEvent::ChatgptLogin {
                                 result: Ok(success),
                             }
@@ -1270,7 +1295,9 @@ impl ModelWorker {
         let tx = self.tx.clone();
         tokio::spawn(async move {
             let result = oauth::refresh_blob(&blob).await;
-            let _ = tx.try_send(ModelCommand::RefreshCompleted { result, reply });
+            let _ = tx
+                .send(ModelCommand::RefreshCompleted { result, reply })
+                .await;
         });
     }
 
@@ -1281,6 +1308,9 @@ impl ModelWorker {
     ) {
         let outcome: std::result::Result<(), String> = async {
             let blob = result?;
+            if !self.accept_chatgpt_refresh(&blob).await {
+                return Ok(());
+            }
             let json = blob.to_json()?;
             self.storage
                 .save_chatgpt_blob_json(&json)
@@ -1309,7 +1339,27 @@ impl ModelWorker {
         }
     }
 
+    async fn accept_chatgpt_refresh(&self, updated: &TokenBlob) -> bool {
+        let Some(current) = self.chatgpt_blob().await else {
+            return false;
+        };
+        match (&current.registration, &updated.registration) {
+            (Some(current_reg), Some(updated_reg)) => {
+                current_reg.session_id == updated_reg.session_id
+                    && updated.last_refresh > current.last_refresh
+            }
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
     async fn persist_chatgpt_blob(&self, json: &str, reason: &'static str) {
+        let Ok(updated) = TokenBlob::from_json(json) else {
+            return;
+        };
+        if !self.accept_chatgpt_refresh(&updated).await {
+            return;
+        }
         match self.storage.save_chatgpt_blob_json(json).await {
             Ok(()) => {
                 tracing::info!("chatgpt token refreshed and persisted by daemon");
@@ -1495,6 +1545,9 @@ impl ModelWorker {
         tokio::spawn(async move {
             let result = if matches!(provider_type, ProviderType::Openai) {
                 match openai_blob {
+                    Some(blob) if blob.registration.is_some() => {
+                        OpenaiProvider::fetch_plan_catalog(&blob.access_token).await
+                    }
                     Some(blob) => {
                         OpenaiProvider::fetch_remote_catalog(
                             &base_url,

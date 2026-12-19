@@ -28,7 +28,7 @@ import type {
   StateSnapshot,
 } from "@/types";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -219,6 +219,7 @@ export function ConfigView({
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [credentialProvider, setCredentialProvider] = useState("");
   const [geminiOAuthOpen, setGeminiOAuthOpen] = useState(false);
+  const [chatgptAuthUrl, setChatgptAuthUrl] = useState<string | null>(null);
   const [apiKey, setApiKey] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
   const [modelForm, setModelForm] = useState<CustomModelDraft | null>(null);
@@ -234,6 +235,23 @@ export function ConfigView({
     setCatalog(next);
     return next;
   }, []);
+
+  useEffect(() => {
+    const onChatgptNotice = (event: Event) => {
+      const notice = (event as CustomEvent<{
+        kind: string;
+        result: { Ok?: unknown; Err?: string };
+      }>).detail;
+      if (notice.kind === "chatgpt_login") {
+        setChatgptAuthUrl(null);
+        if (notice.result.Err) toast.error(notice.result.Err);
+        else toast.success(t("config.chatgpt.signedIn"));
+      }
+      void refreshCatalog().catch((cause) => toast.error(String(cause)));
+    };
+    window.addEventListener("autonomics:chatgpt-notice", onChatgptNotice);
+    return () => window.removeEventListener("autonomics:chatgpt-notice", onChatgptNotice);
+  }, [refreshCatalog, t]);
 
   const loadAll = useCallback(async (agent: string) => {
     setLoading(true);
@@ -461,8 +479,8 @@ export function ConfigView({
   const chatgptLogin = async () => {
     try {
       const response = await gatewayRequest("POST", "/model-config/chatgpt/login");
-      toast.info(t("config.authorizeInBrowser", { url: response.url }));
-      window.open(response.url, "_blank", "noopener");
+      setChatgptAuthUrl(response.url);
+      window.open(response.url, "_blank", "noopener,noreferrer");
     } catch (cause) {
       toast.error(String(cause));
     }
@@ -1286,6 +1304,7 @@ export function ConfigView({
                 const open = expanded.has(provider.name);
                 const models = modelsFor(provider.name);
                 const token = catalog.openai_token;
+                const configured = provider.provider_type === "openai" ? token?.present : Boolean(provider.api_key);
                 const providerSettingId = `provider:${provider.name}`;
                 return (
                   <div
@@ -1314,8 +1333,8 @@ export function ConfigView({
                           {models.length} {models.length === 1 ? t("config.modelOne") : t("config.modelOther")} · {provider.provider_type}
                         </span>
                       </span>
-                      <Badge variant={provider.api_key ? "secondary" : "outline"}>
-                        {provider.api_key ? t("config.configured") : t("config.notConfigured")}
+                      <Badge variant={configured ? "secondary" : "outline"}>
+                        {configured ? t("config.configured") : t("config.notConfigured")}
                       </Badge>
                       <ChevronDown
                         aria-hidden="true"
@@ -1463,9 +1482,20 @@ export function ConfigView({
                                   : t("config.chatgpt.tokenActive")}
                             </span>
                             <div className="flex items-center gap-2">
-                              <Button size="xs" variant="secondary" onClick={() => void chatgptLogin()}>
-                                {t("config.chatgpt.login")}
-                              </Button>
+                              {chatgptAuthUrl ? (
+                                <a
+                                  className={buttonVariants({ size: "xs", variant: "secondary" })}
+                                  href={chatgptAuthUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                >
+                                  {t("config.chatgpt.openAuthorization")}
+                                </a>
+                              ) : (
+                                <Button size="xs" variant="secondary" onClick={() => void chatgptLogin()}>
+                                  {t("config.chatgpt.login")}
+                                </Button>
+                              )}
                               <Button size="xs" variant="outline" onClick={() => void refreshChatgpt()}>
                                 {t("config.chatgpt.refreshToken")}
                               </Button>

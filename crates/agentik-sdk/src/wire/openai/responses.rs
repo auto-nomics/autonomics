@@ -601,6 +601,106 @@ impl WireProtocol for OpenAiResponsesWire {
     }
 }
 
+/// Public Responses API with the ChatGPT plan preview request constraints.
+pub(crate) struct ChatgptPlanWire;
+
+impl WireProtocol for ChatgptPlanWire {
+    fn id(&self) -> &'static str {
+        "chatgpt_plan_responses"
+    }
+
+    fn requires_stream_stop(&self) -> bool {
+        true
+    }
+
+    fn features(&self) -> ProtocolFeatures {
+        OpenAiResponsesWire.features()
+    }
+
+    fn encode_request(&self, params: &MessageCreateParams, streaming: bool) -> Result<WireRequest> {
+        if !streaming {
+            return Err(AnthropicError::Configuration {
+                message: "ChatGPT plan requests require streaming".to_string(),
+            });
+        }
+        let mut request = OpenAiResponsesWire.encode_request(params, streaming)?;
+        let mut body: serde_json::Map<String, Value> = serde_json::from_slice(&request.body)?;
+        for field in ["max_output_tokens", "temperature", "top_p"] {
+            body.remove(field);
+        }
+        if let Some(Value::Array(input)) = body.get_mut("input") {
+            for item in input {
+                if item["type"] == "function_call" {
+                    item["namespace"] = json!("autonomics");
+                }
+            }
+        }
+        if let Some(Value::Array(tools)) = body.get_mut("tools") {
+            for tool in tools.iter_mut() {
+                // Preserve optional fields in Autonomics tool schemas.
+                tool["strict"] = json!(false);
+            }
+            let tools = std::mem::take(tools);
+            body["tools"] = json!([{
+                "type": "namespace",
+                "name": "autonomics",
+                "description": "Tools provided by Autonomics",
+                "tools": tools,
+            }]);
+            if let Some(Value::Object(choice)) = body.get_mut("tool_choice")
+                && choice.get("type").and_then(Value::as_str) == Some("function")
+            {
+                choice.insert("namespace".to_string(), json!("autonomics"));
+            }
+        }
+        request.body = serde_json::to_vec(&body)?;
+        Ok(request)
+    }
+
+    fn decode_response(
+        &self,
+        status: u16,
+        body: &str,
+        request_id: Option<RequestId>,
+    ) -> Result<Message> {
+        OpenAiResponsesWire.decode_response(status, body, request_id)
+    }
+
+    fn adapt_sse_event(
+        &self,
+        event_type: &str,
+        data: &str,
+        state: &mut StreamState,
+    ) -> Result<Option<MessageStreamEvent>> {
+        if data == "[DONE]" {
+            return Ok(None);
+        }
+        let payload;
+        let event_type = if event_type.is_empty() || event_type == "message" {
+            payload = serde_json::from_str::<Value>(data)?;
+            payload["type"].as_str().unwrap_or(event_type)
+        } else {
+            event_type
+        };
+        if matches!(
+            event_type,
+            "response.failed" | "response.incomplete" | "error"
+        ) {
+            let value: Value = serde_json::from_str(data)?;
+            let code = value
+                .pointer("/response/error/code")
+                .or_else(|| value.pointer("/response/incomplete_details/reason"))
+                .or_else(|| value.get("code"))
+                .and_then(Value::as_str)
+                .unwrap_or("unknown_error");
+            return Err(AnthropicError::StreamError(format!(
+                "ChatGPT plan inference ended with {event_type}: {code}"
+            )));
+        }
+        OpenAiResponsesWire.adapt_sse_event(event_type, data, state)
+    }
+}
+
 /// Convert a Chat-shaped content value into a Responses `message` input item.
 ///
 /// Responses uses `input_text` / `input_image` content part types rather than
@@ -661,6 +761,58 @@ mod tests {
     use super::*;
     use crate::types::messages::MessageCreateBuilder;
     use crate::types::tools::{ToolChoice, ToolDefinitionBuilder};
+
+    #[test]
+    fn chatgpt_plan_request_obeys_public_preview_constraints() {
+        let params = MessageCreateBuilder::new("gpt-6.1-sol", 1024)
+            .system("Be helpful.")
+            .user("hi")
+            .tools(vec![
+                ToolDefinitionBuilder::new("lookup", "Look up a record").build(),
+            ])
+            .build();
+        let request = ChatgptPlanWire.encode_request(&params, true).unwrap();
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        assert_eq!(request.endpoint_path, "/v1/responses");
+        assert_eq!(body["store"], false);
+        assert_eq!(body["stream"], true);
+        assert_eq!(body["instructions"], "Be helpful.");
+        assert_eq!(body["tools"][0]["type"], "namespace");
+        assert_eq!(body["tools"][0]["tools"][0]["name"], "lookup");
+        assert!(body.get("max_output_tokens").is_none());
+        assert!(ChatgptPlanWire.encode_request(&params, false).is_err());
+    }
+
+    #[test]
+    fn chatgpt_plan_requires_completed_inference() {
+        let mut state = StreamState::default();
+        assert!(ChatgptPlanWire.requires_stream_stop());
+        assert!(
+            ChatgptPlanWire
+                .adapt_sse_event("message", "[DONE]", &mut state)
+                .unwrap()
+                .is_none()
+        );
+        let failure = r#"{"type":"response.failed","response":{"error":{"code":"subscription_sharing_usage_limit_exceeded"}}}"#;
+        let error = ChatgptPlanWire
+            .adapt_sse_event("message", failure, &mut state)
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("subscription_sharing_usage_limit_exceeded")
+        );
+        assert!(matches!(
+            ChatgptPlanWire
+                .adapt_sse_event(
+                    "response.completed",
+                    r#"{"response":{"status":"completed"}}"#,
+                    &mut state
+                )
+                .unwrap(),
+            Some(MessageStreamEvent::MessageStop)
+        ));
+    }
 
     #[test]
     fn responses_image_part_flattens_url_object_to_string() {

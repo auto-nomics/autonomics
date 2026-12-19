@@ -246,6 +246,7 @@ mod tests {
             email: Some("a@b.c".into()),
             plan_type: Some("plus".into()),
             last_refresh: chrono::Utc::now(),
+            registration: None,
         }
     }
 

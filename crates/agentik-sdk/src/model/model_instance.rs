@@ -72,10 +72,14 @@ impl Model {
                 }
             })?;
             let ctx = OAuthContext::new(blob.clone());
-            client_config = ClientConfig::new(&blob.access_token, &provider.base_url)
-                .with_auth_method(crate::http::auth::AuthMethod::Chatgpt {
-                    account_id: blob.account_id.clone(),
-                })
+            let (base_url, account_id) = if blob.registration.is_some() {
+                custom_wire = Some(Arc::new(crate::wire::openai::responses::ChatgptPlanWire));
+                (crate::provider::openai::siwc::API_ORIGIN, String::new())
+            } else {
+                (provider.base_url.as_str(), blob.account_id.clone())
+            };
+            client_config = ClientConfig::new(&blob.access_token, base_url)
+                .with_auth_method(crate::http::auth::AuthMethod::Chatgpt { account_id })
                 .with_oauth_token_slot(Some(ctx.token_slot()));
             oauth = Some(ctx);
         } else if provider.provider_type == crate::model::ProviderType::Gemini {
@@ -258,6 +262,18 @@ impl Model {
         messages: Vec<Message>,
         tools: &[ToolDefinition],
     ) -> Result<Message, AnthropicError> {
+        if let Some(ctx) = &self.oauth
+            && ctx
+                .chatgpt_blob()
+                .await
+                .is_some_and(|blob| blob.registration.is_some())
+        {
+            return self
+                .request_stream(messages, tools)
+                .await?
+                .final_message()
+                .await;
+        }
         let messages = sanitize_messages(messages);
         let response = match self
             .client
@@ -378,6 +394,7 @@ mod tests {
             email: Some("user@example.com".to_string()),
             plan_type: Some("plus".to_string()),
             last_refresh: chrono::Utc::now(),
+            registration: None,
         }
         .to_json()
         .unwrap()

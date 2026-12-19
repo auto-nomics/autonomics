@@ -28,6 +28,13 @@ impl App {
             })
             .collect();
         *state = crate::widgets::model_config_widget::build_catalog(&db_tuples, &catalog.models);
+        if let Some(token) = catalog.openai_token.as_ref().filter(|token| token.present)
+            && let Some(provider) = state.providers.iter_mut().find(|p| p.name == "openai")
+        {
+            provider.configured = true;
+            provider.expanded = true;
+            provider.chatgpt = Some(token.clone());
+        }
 
         // Full "provider:model" spec: the tree marker matches on both
         // (provider, model); dropping the provider would light up
@@ -427,11 +434,7 @@ impl App {
                 .providers
                 .iter()
                 .find(|p| p.name == "openai")
-                .is_some_and(|p| {
-                    p.api_key
-                        .as_deref()
-                        .is_some_and(|k| k.contains("refresh_token"))
-                });
+                .is_some_and(|p| p.chatgpt.is_some());
             if !present {
                 self.state.toasts.error(
                     "Sign in required",
