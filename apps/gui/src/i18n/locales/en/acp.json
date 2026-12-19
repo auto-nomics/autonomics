@@ -441,6 +441,34 @@
     }
   },
   "skills": {
+    "system": {
+      "title": "Autonomics system skills",
+      "workspace": "Managed workspace",
+      "skill": "Skill",
+      "noWorkspaces": "Create a managed ACP workspace to enable system skills.",
+      "installedVersion": "Installed version {{version}}",
+      "bundledVersion": "Bundled version {{version}}",
+      "notInstalled": "none",
+      "harnesses": "Enabled for harnesses",
+      "noHarnesses": "Add or enable a Codex or Claude Code harness to use this skill.",
+      "unavailableHarness": "{{name}} (unavailable)",
+      "sharedVisibility": "Other harnesses may discover skills in shared workspace directories.",
+      "preview": "Preview changes",
+      "previewUpdate": "Preview update to {{version}}",
+      "previewRollback": "Preview rollback to {{version}}",
+      "previewVersion": "Target version {{version}}",
+      "requiredTools": "Required tools",
+      "previewRemoval": "Remove the workspace installation",
+      "changed": "The workspace skill changed. Review the latest settings and preview again.",
+      "apply": "Apply changes",
+      "applied": "System skill settings saved.",
+      "placement": {
+        "install": "Install",
+        "keep": "Keep",
+        "update": "Update",
+        "remove": "Remove"
+      }
+    },
     "searchPlaceholder": "Search skills by name, description, or harness…",
     "install": "Install skill",
     "installNow": "Install",

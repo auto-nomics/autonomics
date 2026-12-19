@@ -32,6 +32,7 @@ pub mod linked;
 pub mod plugins;
 pub mod profiles;
 pub mod providers;
+pub mod system;
 pub mod types;
 
 pub(crate) mod frontmatter;

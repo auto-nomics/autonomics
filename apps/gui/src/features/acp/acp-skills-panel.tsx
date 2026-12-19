@@ -14,6 +14,7 @@ import {
   uninstallAcpSkill,
 } from "./acp-api";
 import { useAcpState } from "./acp-store";
+import { AcpSystemSkillsPanel } from "./acp-system-skills-panel";
 import type {
   InstallSkillScope,
   ManagedSkillInstall,
@@ -294,6 +295,8 @@ export function AcpSkillsPanel() {
         </section>
       )}
 
+      <AcpSystemSkillsPanel />
+
       {/* Managed Installs */}
       {installed.length > 0 && (
         <section className="space-y-2 rounded-xl border bg-card p-3.5 text-xs">
@@ -317,16 +320,18 @@ export function AcpSkillsPanel() {
                       {entry.canonical_path}
                     </div>
                   </div>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    disabled={removingKey === key}
-                    onClick={() => void handleUninstall(entry)}
-                  >
-                    <Trash2 className="size-3 text-destructive" />
-                    {t("skills.uninstall")}
-                  </Button>
+                  {!(entry.source && "system" in entry.source) && (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      disabled={removingKey === key}
+                      onClick={() => void handleUninstall(entry)}
+                    >
+                      <Trash2 className="size-3 text-destructive" />
+                      {t("skills.uninstall")}
+                    </Button>
+                  )}
                 </div>
               );
             })}
