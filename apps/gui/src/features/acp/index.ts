@@ -53,6 +53,7 @@ export type {
   HarnessPreset,
   PermissionMode,
   ProbeResult,
+  ResearchTask,
   SessionDetail,
   SessionStatus,
   SessionSummary,
