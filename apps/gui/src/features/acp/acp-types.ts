@@ -721,6 +721,7 @@ export type ManagedSkillInstall = {
   name: string;
   scope: InstallSkillScope;
   destination_identity: string;
+  source?: SkillInstallSource | { system: { id: string; version: string } };
   canonical_path: string;
   digest: string;
   installed_at: number;
@@ -730,6 +731,39 @@ export type ManagedSkillInstall = {
     skill_path: string;
     mode: "canonical" | "symlink" | "copy";
   }[];
+};
+
+export type AcpSystemSkill = {
+  id: string;
+  version: string;
+  required_tools: string[];
+};
+
+export type AcpSystemSkillState = {
+  skill_id: string;
+  version: string | null;
+  previous_version: string | null;
+  revision: string | null;
+  harness_ids: string[];
+};
+
+export type AcpSystemSkillRequest = {
+  skill_id: string;
+  harness_ids: string[];
+  action: "set" | "rollback";
+  version?: string;
+};
+
+export type AcpSystemSkillPreview = {
+  current: AcpSystemSkillState;
+  version: string | null;
+  placements: {
+    provider: string;
+    path: string;
+    action: "install" | "keep" | "update" | "remove";
+    conflict: string | null;
+  }[];
+  conflicts: string[];
 };
 
 export type SkillInstallOutcome = {

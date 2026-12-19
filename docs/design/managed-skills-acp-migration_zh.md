@@ -75,16 +75,16 @@ description: 用户要求核实 Wiki 结论、查找本库证据或检查引用�
 
 ### 谁安装、安装在哪里
 
-1. 在现有 [Skills 面板](../../apps/gui/src/features/acp/acp-skills-panel.tsx) 增加「Autonomics 托管」。选择工作区、harness 和技能，预览实际路径、可见范围、冲突与所需工具。用户在应用托管的工作区启用一次，后续由系统维护。已有工作区保持原状。普通项目和 worktree 单独选择是否落盘，全局安装需显式选择。
+1. 在现有 [Skills 面板](../../apps/gui/src/features/acp/acp-skills-panel.tsx) 增加「Autonomics 托管」。选择工作区、harness 和技能，预览实际路径、可见范围、冲突与所需工具。用户在应用托管的工作区选择要启用的 harness，可在同一面板显式更新、回退或停用。普通项目、worktree 与全局目录继续使用已有的通用安装方式。
 2. 首批目标为 `codex`、`claude-code`。按当前 [providers](../../crates/acp/src/skills/providers.rs) 和 [profiles](../../crates/acp/src/skills/profiles.rs)，工作区主副本在 `.agents/skills/<id>`，Claude Code 另放 `.claude/skills/<id>` 链接或副本。共用目录的其他 harness 也可能发现该包。安装预览必须展示这一点。禁止以「对某会话停用」暗示共享目录内的文件已经不可见。
 3. 对支持动态根的 preset，可将版本目录作为 `SkillRoot::plugin` 传入 [launch](../../crates/acp/src/skills/launch.rs)，适合不希望改动仓库的用户。当前动态加载表未覆盖 Codex 和 Claude Code。扩展时要验证 [manager](../../crates/acp/src/manager.rs) 实际写入参数、环境及 `plugin_dirs`，按每个根判断是否成功。不能安装时可提供显式的任务指令模式，标明「仅指令」，不计入原生安装成功。
 
 ### 版本、所有权和恢复
 
 - 新增托管来源标识，用服务端内置目录解析 `id + version + digest`，复用 [install.rs](../../crates/acp/src/skills/install.rs) 的目录校验、暂存、原子替换、账本、恢复日志和扫描缓存失效。通用安装接口不能自行声明系统来源。已有用户包即使同名也不自动接管。
-- ACP 存储记录期望配置 `workspace_id + harness_id → enabled_ids, revision`。安装账本记录实际文件，沿用 `destination_identity + name` 作为物理安装键。按同一目标的全部引用合并 provider，避免第二个 harness 更新时丢掉第一个的放置记录。存储变更以预期修订号防止并发覆盖，文件操作在同一目标串行处理。重启先恢复安装日志，再比较期望和实况，按差异重试。
-- 版本以物理目录为单位。共享根有活跃会话时推迟升级，空闲后只更新归属明确且未修改的文件。保留上一个可校验版本，失败时按包恢复。会话记录启动时的包版本、摘要和投递方式。恢复旧会话时提示差异，不能假设外部进程缓存已刷新。
-- 遇到用户修改、同名覆盖、外部链接或 `Partial` 时展示具体 provider 和路径，禁止后台强制覆盖。停用先移除绑定，最后一个引用释放后才卸载未修改的托管文件。普通卸载入口遵循同一规则。显式移除后不在下次启动时重新安装。文件缺失与已停用分开显示。
+- 第一个 PR 在同一份安装账本中保存工作区、技能和 harness ID 集合。实际文件沿用 `destination_identity + name` 作为安装键。变更按选中 harness 的 preset 合并落点，预览后提交账本修订号，过时请求返回 409。文件和账本变更共用恢复日志。
+- 版本以物理目录为单位。工作区有活跃会话时，先停止会话再变更。系统只替换归属明确且摘要匹配的文件。显式更新后可回退到上一个仍随应用发布的版本，回退成功后清除该恢复点。会话启动快照与 MCP 依赖检查在第二个 PR 实现。
+- 预览显示实际路径、操作和冲突。移除某个 harness 后，仍有其他 harness 需要的路径会保留。最后一个绑定撤销时仅移除未修改的托管文件。修复缺失文件可重新预览并提交。通用卸载入口会引导用户在工作区停用系统技能。
 
 ## 4. 从安装到实际调用
 
@@ -119,12 +119,13 @@ description: 用户要求核实 Wiki 结论、查找本库证据或检查引用�
 
 | 接口 | 用途 |
 | --- | --- |
-| `GET /skills/system` | 返回随应用发布的包、版本、任务、工具依赖 |
-| `POST /skills/system/preview` | 输入工作区、harness 和所选 ID，返回实际落点、冲突、共同使用者、权限缺口和修订号，不写文件 |
-| `PUT /workspaces/{id}/system-skills` | 提交 harness、期望 ID 集合及预期修订号。重复提交幂等，过时修改返回 409，逐包返回结果 |
-| `GET /sessions/{id}/system-skills` | 显示本次启动快照、可见性证据、缺失依赖、调用结果和是否需重启 |
+| `GET /skills/system` | 返回随应用发布的包、当前版本和工具依赖 |
+| `GET /workspaces/{id}/system-skills` | 返回工作区的技能版本、恢复点、绑定和修订号 |
+| `POST /skills/system/preview` | 按工作区、技能 ID、目标 harness ID 集合及操作预览落点、冲突和当前修订号。预览只读 |
+| `PUT /workspaces/{id}/system-skills` | 提交预览所用的操作和修订号。空集合表示停用，回退保留现有 harness 集合 |
+| `GET /sessions/{id}/system-skills` | 后续会话集成拟增加此接口，显示启动快照和工具可用性 |
 
-服务端从工作区记录推导绝对路径，从目录解析内容。首版只开放托管工作区级安装。Gateway 负责把任务映射到研究策略，ACP crate 负责安装和会话投递，避免 ACP 反向依赖研究服务。同步更新 OpenAPI、GUI 类型及中英文文案。
+首版从工作区记录推导路径，从随应用发布的包解析内容。Gateway 提供 API，ACP crate 负责计划、落盘和账本。新增接口纳入 OpenAPI，Skills 面板提供操作入口。
 
 ## 5. 逐步切换与退役
 

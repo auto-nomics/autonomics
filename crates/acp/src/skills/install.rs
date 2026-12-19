@@ -31,6 +31,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{AcpError, Result};
 
+pub(crate) mod system;
+
 use super::discovery::is_skill_staging_entry_name;
 use super::frontmatter::parse_skill_frontmatter;
 use super::fsutil::{
@@ -439,6 +441,8 @@ pub struct ManagedSkillInstall {
 struct Ledger {
     version: u8,
     installs: Vec<ManagedSkillInstall>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    system_skills: BTreeMap<String, BTreeMap<String, super::system::SystemSkillState>>,
 }
 
 const LEDGER_VERSION: u8 = 1;
@@ -464,7 +468,7 @@ fn read_ledger(ledger_dir: &Path) -> Result<Ledger> {
     match std::fs::read(&path) {
         Ok(bytes) if bytes.is_empty() => Ok(Ledger {
             version: LEDGER_VERSION,
-            installs: Vec::new(),
+            ..Ledger::default()
         }),
         Ok(bytes) => {
             let ledger: Ledger = serde_json::from_slice(&bytes)
@@ -479,7 +483,7 @@ fn read_ledger(ledger_dir: &Path) -> Result<Ledger> {
         }
         Err(error) if super::fsutil::is_definitive_absence(&error) => Ok(Ledger {
             version: LEDGER_VERSION,
-            installs: Vec::new(),
+            ..Ledger::default()
         }),
         Err(error) => Err(storage("skill-install-ledger-unreadable", error)),
     }
@@ -1248,7 +1252,7 @@ pub async fn install_skill_resolving(
     req: &InstallSkillRequest,
     resolution: ConflictResolution,
 ) -> Result<SkillInstallOutcome> {
-    let _busy = lock_ledger(&req.ledger_dir).await?;
+    let guard = lock_ledger(&req.ledger_dir).await?;
     let req = req.clone();
     // The network half stays on the async runtime; the filesystem work blocks.
     let extracted: Option<(Extracted, Option<String>)> = match &req.source {
@@ -1292,9 +1296,12 @@ pub async fn install_skill_resolving(
         }
         SkillInstallSource::LocalDir { .. } | SkillInstallSource::System { .. } => None,
     };
-    tokio::task::spawn_blocking(move || install_sync(&req, resolution, extracted))
-        .await
-        .map_err(|error| storage("skill-install-failed", error))?
+    tokio::task::spawn_blocking(move || {
+        let _guard = guard;
+        install_sync(&req, resolution, extracted)
+    })
+    .await
+    .map_err(|error| storage("skill-install-failed", error))?
 }
 
 /// Undo what journal `steps` did, last one first; answers what was removed.
@@ -1446,7 +1453,9 @@ fn place_private_inner(
             }
             // Only a link the ledger recorded as this provider's is replaced; any
             // other is someone's.
-            if !previous.is_some_and(|previous| previous.mode == PlacementMode::Symlink) {
+            if matches!(req.source, SkillInstallSource::System { .. })
+                || !previous.is_some_and(|previous| previous.mode == PlacementMode::Symlink)
+            {
                 return Err("skill-placement-conflict-external-link".to_string());
             }
             std::fs::remove_file(&path).map_err(|error| error.to_string())?;
@@ -1513,7 +1522,6 @@ fn place_private_inner(
             digest: Some(copied.digest),
         })
     } else {
-        make_symlink(canonical_path, &path, true).map_err(|error| error.to_string())?;
         step(
             &req.ledger_dir,
             journal,
@@ -1524,6 +1532,7 @@ fn place_private_inner(
             },
         )
         .map_err(|error| error.to_string())?;
+        make_symlink(canonical_path, &path, true).map_err(|error| error.to_string())?;
         Ok(RecordedPlacement {
             provider: dest.provider.to_string(),
             root_path: root.clone(),
@@ -1571,8 +1580,6 @@ fn install_transaction(
             PathState::Missing => {}
             PathState::Present(meta) if meta.is_dir() && !meta.file_type().is_symlink() => {
                 let backup = canonical_root.join(backup_name(name));
-                std::fs::rename(canonical_path, &backup)
-                    .map_err(|error| storage("skill-install-stage", error))?;
                 step(
                     &req.ledger_dir,
                     journal,
@@ -1581,6 +1588,8 @@ fn install_transaction(
                         backup: backup.clone(),
                     },
                 )?;
+                std::fs::rename(canonical_path, &backup)
+                    .map_err(|error| storage("skill-install-stage", error))?;
                 placed.backups.push(backup);
             }
             // A link or file at the canonical path was refused unless discarding was allowed.
@@ -1613,9 +1622,6 @@ fn install_transaction(
                 path: staged.clone(),
             },
         )?;
-        std::fs::rename(&staged, canonical_path)
-            .map_err(|error| storage("skill-install-stage", error))?;
-        journal.steps.pop();
         step(
             &req.ledger_dir,
             journal,
@@ -1625,6 +1631,8 @@ fn install_transaction(
                 digest: Some(digest.to_string()),
             },
         )?;
+        std::fs::rename(&staged, canonical_path)
+            .map_err(|error| storage("skill-install-stage", error))?;
     }
     for dest in destinations {
         if dest.reads_canonical_root {
@@ -1672,6 +1680,16 @@ fn install_transaction(
     Ok(placed)
 }
 
+fn stage_system_markdown(ledger_dir: &Path, markdown: &str) -> Result<tempfile::TempDir> {
+    let scratch = ledger_dir.join(EXTRACT_DIR);
+    std::fs::create_dir_all(&scratch).map_err(|error| storage("skill-system-stage", error))?;
+    let dir =
+        tempfile::tempdir_in(scratch).map_err(|error| storage("skill-system-stage", error))?;
+    std::fs::write(dir.path().join("SKILL.md"), markdown)
+        .map_err(|error| storage("skill-system-stage", error))?;
+    Ok(dir)
+}
+
 fn install_sync(
     req: &InstallSkillRequest,
     resolution: ConflictResolution,
@@ -1701,17 +1719,9 @@ fn install_sync(
                     "expected a workspace and safe replacement",
                 ));
             }
-            let skill = super::system::SYSTEM_SKILLS
-                .iter()
-                .find(|skill| skill.id == id && skill.version == version)
+            let markdown = super::system::package_markdown(id, version)
                 .ok_or_else(|| invalid("skill-system-unknown", id))?;
-            std::fs::create_dir_all(&req.ledger_dir)
-                .map_err(|error| storage("skill-system-stage", error))?;
-            let dir = tempfile::tempdir_in(&req.ledger_dir)
-                .map_err(|error| storage("skill-system-stage", error))?;
-            std::fs::write(dir.path().join("SKILL.md"), skill.markdown)
-                .map_err(|error| storage("skill-system-stage", error))?;
-            Some(dir)
+            Some(stage_system_markdown(&req.ledger_dir, markdown)?)
         }
         _ => None,
     };
@@ -1910,11 +1920,14 @@ pub async fn uninstall_skill_resolving(
     ledger_dir: &Path,
     resolution: ConflictResolution,
 ) -> Result<Vec<PathBuf>> {
-    let _busy = lock_ledger(ledger_dir).await?;
+    let guard = lock_ledger(ledger_dir).await?;
     let (name, scope, ledger_dir) = (name.to_string(), scope.clone(), ledger_dir.to_path_buf());
-    tokio::task::spawn_blocking(move || uninstall_sync(&name, &scope, &ledger_dir, resolution))
-        .await
-        .map_err(|error| storage("skill-remove-failed", error))?
+    tokio::task::spawn_blocking(move || {
+        let _guard = guard;
+        uninstall_sync(&name, &scope, &ledger_dir, resolution)
+    })
+    .await
+    .map_err(|error| storage("skill-remove-failed", error))?
 }
 
 fn uninstall_sync(
@@ -1930,6 +1943,11 @@ fn uninstall_sync(
         .position(|install| install.name == name && install.scope == *scope)
         .ok_or_else(|| AcpError::NotFound(format!("skill-remove-not-installed: {name}")))?;
     let record = ledger.installs[index].clone();
+    if matches!(record.source, SkillInstallSource::System { .. }) {
+        return Err(AcpError::Conflict(
+            "Disable the system skill in its workspace to remove it.".into(),
+        ));
+    }
     let discard = resolution == ConflictResolution::ReplaceAndDiscardLocal;
     let mut removed = Vec::new();
     // Everything is checked before anything is removed, so a refused removal removes nothing:
@@ -2092,7 +2110,12 @@ pub fn recover_stale_staging(ledger_dir: &Path) -> Result<Vec<PathBuf>> {
         let committed = ledger
             .installs
             .iter()
-            .any(|install| install.operation_id == journal.id);
+            .any(|install| install.operation_id == journal.id)
+            || ledger
+                .system_skills
+                .values()
+                .flat_map(|skills| skills.values())
+                .any(|state| state.revision.as_deref() == Some(journal.id.as_str()));
         if committed {
             removed.extend(finalize_steps(&journal));
         } else {
